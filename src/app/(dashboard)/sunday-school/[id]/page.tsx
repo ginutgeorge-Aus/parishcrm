@@ -16,6 +16,7 @@ import { TeachersPanel } from "@/components/sunday-school/TeachersPanel"
 import { EnrolPanel } from "@/components/sunday-school/EnrolPanel"
 import { RollMarkersPanel } from "@/components/sunday-school/RollMarkersPanel"
 import { enrolCandidateWhere } from "@/lib/sundaySchoolAccess"
+import { ExportPanel } from "@/components/sunday-school/ExportPanel"
 import { rollCounts } from "@/lib/sundaySchoolRollView"
 import { lockedYears } from "@/lib/sundaySchoolYearLock"
 
@@ -225,6 +226,8 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
           )}
         </CardContent>
       </Card>
+
+      <ExportPanel classId={cls.id} year={cls.year} />
 
       {markerViewer && (
         <Card>
