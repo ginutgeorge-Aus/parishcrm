@@ -15,10 +15,13 @@ import { EmptyState } from "@/components/shared/EmptyState"
 import { GraduationCap } from "lucide-react"
 import { isFeatureOn } from "@/lib/featureFlags"
 
-type Props = { searchParams: Promise<{ year?: string; rolled?: string }> }
+type Props = { searchParams: Promise<{ year?: string; rolled?: string; imported?: string }> }
 
 /** Exact shape of rolloverYear's success message — anything else in `?rolled=` is ignored. */
 const ROLLED = /^Created \d+ classes for \d{4}; moved \d+ child(?:ren)?; \d+ need placing by hand$/
+
+/** Exact shape of commitEnrolmentImport's success message. */
+const IMPORTED = /^Enrolled \d+, moved \d+, unchanged \d+$/
 
 /**
  * The roll-over summary passed by RolloverButton, or null when absent or not
@@ -42,6 +45,7 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
   // Parent registrations: link + pending count for editors, only while that feature is on.
   const regsOn = canEdit(session.user.role) && (await isFeatureOn("sundaySchoolRegistration"))
   const pendingRegs = regsOn ? await prisma.sundaySchoolRegistration.count({ where: { status: "PENDING" } }) : 0
+  const imported = sp.imported && IMPORTED.test(sp.imported) ? sp.imported : null
 
   const classes = await prisma.sundaySchoolClass.findMany({
     where: { year, archivedAt: null },
@@ -91,6 +95,7 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
       </div>
 
       {rolled && <FormFeedback state={{ success: rolled }} />}
+      {imported && <FormFeedback state={{ success: `Import done: ${imported}` }} />}
 
       {locked && (
         <div className="space-y-2">
@@ -106,6 +111,11 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
           <Button asChild>
             <Link href={`/sunday-school/new?year=${year}`}>New class</Link>
           </Button>
+          {classes.length > 0 && (
+            <Button variant="outline" asChild className="min-h-11 sm:min-h-0">
+              <Link href={`/sunday-school/import?year=${year}`}>Import enrolments (CSV)</Link>
+            </Button>
+          )}
           {canRollover && <RolloverButton fromYear={year} classCount={classes.length} />}
           {/* Admin re-lock of an open past year (editor is already false when locked). */}
           {isAdmin(session.user.role) && classes.length > 0 && year < currentSchoolYear() && (
