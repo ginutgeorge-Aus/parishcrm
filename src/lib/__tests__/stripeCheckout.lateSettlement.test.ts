@@ -125,7 +125,7 @@ it("scrubs a legacy EXPIRED row (expiredAt null) by expiresAt, and spares a fres
     for (const r of rows) if (matches(r, where)) { Object.assign(r, data); count++ }
     return { count }
   })
-  expect(await sweepExpiredCheckouts()).toEqual({ expired: 0, scrubbed: 1 })
+  expect(await sweepExpiredCheckouts()).toEqual({ expired: 0, scrubbed: 1, staleFundraiser: 0 })
   expect(rows[0].payload).toBe("")
   expect(rows[1].payload).toBe("enc:x")
 })
