@@ -452,7 +452,7 @@ export async function handleStripeWebhook(
         if (fundraiserPayment) {
           await notifyStripeAlert(
             "fundraiser card payment: partial refund",
-            `Charge ${charge.id}: partial refund (${charge.amount_refunded} of ${charge.amount}) on fundraiser entry ${fundraiserPayment.entryId}. The payment is unchanged in the app; adjust by hand if needed.`,
+            `Charge ${charge.id}: partial refund (${charge.amount_refunded} of ${charge.amount}) on fundraiser entry ${fundraiserPayment.entryId}. The payment is unchanged in the app, which cannot reduce an Online payment. Reconcile it outside the app: see "Reconciling a partial refund or a lost dispute" in the fundraiser docs.`,
           )
         } else {
           await notifyStripeAlert(
@@ -1156,7 +1156,7 @@ async function checkoutInFlight(pi: string, reason: string): Promise<boolean | "
         "fundraiser card payment disputed",
         head +
           `The payment is unchanged in the app until Stripe closes the dispute. ` +
-          `If it is lost, adjust fundraiser entry ${recorded.entryId} by hand (FundraiserPayment ${recorded.id}, stripePaymentRef = ${pi}).`,
+          `If it is lost, reconcile fundraiser entry ${recorded.entryId} outside the app (FundraiserPayment ${recorded.id}, stripePaymentRef = ${pi}): see "Reconciling a partial refund or a lost dispute" in the fundraiser docs.`,
       )
     } else if (staging?.status === "COMPLETED" && (await alreadyRefunded(pi))) {
       console.error(`Stripe webhook: refund/dispute on fundraiser card payment PI ${pi}; already refunded and removed earlier, nothing to do`)

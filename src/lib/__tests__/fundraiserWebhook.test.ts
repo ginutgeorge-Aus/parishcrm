@@ -339,7 +339,7 @@ describe("refund/dispute of a fundraiser card payment", () => {
     expect(prisma.fundraiserPayment.deleteMany).not.toHaveBeenCalled()
     const body = notifyStripeAlert.mock.calls[0][1] as string
     expect(body).toContain("fundraiser entry 7")
-    expect(body).toContain("adjust by hand")
+    expect(body).toContain("Reconcile it outside the app")
     expect(body).not.toContain("Seat left active")
   })
 
