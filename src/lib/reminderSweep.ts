@@ -24,6 +24,24 @@ const SEND_CHUNK_SIZE = 10
 // morning.
 const REMINDER_LEASE_MS = 10 * 60 * 1000
 
+/**
+ * Stamp the registrations whose reminder was just delivered, so no later sweep emails them again (AUD-6-07).
+ * A failed write is logged, not thrown: the event-level lease/marker still bounds a resend to this one event.
+ * @param ids - Registration ids whose send succeeded.
+ * @param now - Sweep time, stored as the sent timestamp.
+ * @param eventId - Event id, for the log line.
+ */
+async function markRegistrationsReminded(ids: number[], now: Date, eventId: number): Promise<void> {
+  if (ids.length === 0) return
+  try {
+    await prisma.registration.updateMany({ where: { id: { in: ids } }, data: { reminderSentAt: now } })
+  } catch (err) {
+    console.error(
+      `[reminderSweep] event ${eventId}: delivered ${ids.length} reminder(s) but failed to persist per-registration markers — a stale-lease resend may duplicate them; ${err instanceof Error ? err.message : String(err)}`
+    )
+  }
+}
+
 // Cron sweep core. Kept out of the route module so unit tests don't import
 // next/server (which references the jsdom-absent Request global at load), and
 // separate from the pure isReminderDue helper so its DB/email deps don't leak
@@ -62,8 +80,9 @@ export async function runReminderSweep(
     },
     include: {
       registrations: {
-        where: { paymentStatus: { not: "CANCELLED" }, anonymizedAt: null },
-        select: { firstName: true, lastName: true, email: true },
+        // Only people not yet emailed (AUD-6-07): a stale-lease resend or a retry after partial failure skips them.
+        where: { paymentStatus: { not: "CANCELLED" }, anonymizedAt: null, reminderSentAt: null },
+        select: { id: true, firstName: true, lastName: true, email: true },
       },
     },
   })
@@ -146,12 +165,14 @@ export async function runReminderSweep(
           })
         )
       )
-      for (const r of results) {
+      const deliveredIds: number[] = []
+      results.forEach((r, idx) => {
         // One bad address must not abort the batch; sendEmail already retries
         // transient SMTP. Count and continue.
-        if (r.status === "fulfilled") eventSent++
+        if (r.status === "fulfilled") { eventSent++; deliveredIds.push(chunk[idx].id) }
         else eventFailed++
-      }
+      })
+      await markRegistrationsReminded(deliveredIds, now, event.id)
     }
     emailsSent += eventSent
     emailsFailed += eventFailed
@@ -166,25 +187,17 @@ export async function runReminderSweep(
     // next sweep retries, and surface the failure. Partial/full success below
     // sets the durable reminderSentAt marker only now — AFTER delivery work
     // has actually completed — and clears the lease.
-    if (event.registrations.length > 0 && eventSent === 0) {
+    if (event.registrations.length > 0 && (eventSent === 0 || eventFailed > 0)) {
       await prisma.event.updateMany({
         where: { id: event.id, reminderClaimedAt: lease },
         data: { reminderClaimedAt: null },
       })
       console.error(
-        `[reminderSweep] event ${event.id} "${event.title}": all ${eventFailed} reminder send(s) failed; released claim for retry`
+        eventSent === 0
+          ? `[reminderSweep] event ${event.id} "${event.title}": all ${eventFailed} reminder send(s) failed; released claim for retry`
+          : `[reminderSweep] event ${event.id} "${event.title}": partial reminder delivery — ${eventSent} sent, ${eventFailed} failed; released claim, a later sweep retries only the failed recipients`
       )
       continue
-    }
-    // Partial failure (some delivered, some bounced): the durable marker is
-    // still set below (at-most-once for the addresses that received it), but
-    // a mass partial bounce would otherwise be invisible — the workflow
-    // checks HTTP status only and status stays 200. Surface a structured
-    // line so it reaches container logs / App Insights.
-    if (eventFailed > 0) {
-      console.error(
-        `[reminderSweep] event ${event.id} "${event.title}": partial reminder delivery — ${eventSent} sent, ${eventFailed} failed`
-      )
     }
     // Delivery work is done (or there was nothing to deliver) — only now is
     // the durable "sent" marker set, and the lease released. This
