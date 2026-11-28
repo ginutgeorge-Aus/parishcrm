@@ -702,6 +702,10 @@ model CheckoutSession {
   surchargeCents  Int            @default(0)
   publicToken     String? // set by webhook on success → lets the success page resolve the created Registration
   expiresAt       DateTime
+  // When the sweep marked the row EXPIRED (#813). The payload scrub window runs from here (a
+  // delayed-settlement `completed` pushes it forward). Null on rows EXPIRED before this column
+  // existed: the sweep falls back to `expiresAt` for those.
+  expiredAt       DateTime?
   createdAt       DateTime       @default(now())
   completedAt     DateTime?
   // Set by the retention purge when `payload` has been scrubbed for an
@@ -804,6 +808,9 @@ model Registration {
   // Set by the retention purge when this row's PII has been scrubbed.
   // Doubles as the idempotency marker — already-anonymised rows are skipped.
   anonymizedAt     DateTime?
+  // Per-registration event-reminder marker (AUD-6-07): set after that person's reminder email is delivered, so a
+  // restart or partial failure only re-sends to people not yet emailed.
+  reminderSentAt   DateTime?
   items            RegistrationItem[]
   paymentReminders PaymentReminderSend[]
   checkoutSessions CheckoutSession[]

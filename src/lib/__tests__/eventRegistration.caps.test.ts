@@ -27,6 +27,7 @@ jest.mock("@/lib/dbRateLimit", () => ({
   dbRateLimit: jest.fn(() => Promise.resolve(true)),
   dbRateLimitRefund: jest.fn(() => Promise.resolve()),
 }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(() => Promise.resolve(true)) }))
 jest.mock("@/lib/churchSettings", () => ({
   getChurchSettings: jest.fn(async () => ({ name: "Test Church", address: "", abn: "", email: "", website: "" })),
 }))
@@ -53,6 +54,7 @@ import { verifyTurnstile } from "@/lib/turnstile"
 import { rateLimit, rateLimitRefund } from "@/lib/rateLimit"
 import { dbRateLimit, dbRateLimitRefund } from "@/lib/dbRateLimit"
 import { sendRegistrationConfirmationEmail } from "@/lib/email"
+import { logAudit } from "@/lib/audit"
 
 const findUnique = prisma.event.findUnique as jest.Mock
 const $transaction = prisma.$transaction as jest.Mock
@@ -144,6 +146,8 @@ describe("AUD-2-03 — confirmation mail budgets", () => {
     expect(tx.registration.create).toHaveBeenCalledTimes(1)
     expect(sendConfirmationMock).not.toHaveBeenCalled()
     expect(dbRateLimitMock).toHaveBeenCalledWith("regmail:event:1", 200, 3_600_000)
+    // Staff-visible: one system audit row for the exhausted event budget.
+    expect(logAudit).toHaveBeenCalledWith(null, "EVENT_MAIL_BUDGET_EXHAUSTED", "Event", 1, { scope: "event:1" })
   })
 
   it("skips the confirmation email when the global daily budget is exhausted; registration still created", async () => {
@@ -157,6 +161,7 @@ describe("AUD-2-03 — confirmation mail budgets", () => {
     expect(dbRateLimitMock).toHaveBeenCalledWith("regmail:global", 500, 86_400_000)
     // The event slot charged before the global denial is given back.
     expect(dbRateLimitRefund).toHaveBeenCalledWith("regmail:event:1")
+    expect(logAudit).toHaveBeenCalledWith(null, "EVENT_MAIL_BUDGET_EXHAUSTED", "System", undefined, { scope: "global" })
     // The in-memory per-recipient slot is refunded too: no mail was sent.
     expect(rateLimitRefund).toHaveBeenCalledTimes(1)
     expect(rateLimitRefund).toHaveBeenCalledWith("regmail:hash:jane@example.com", expect.any(Number))
