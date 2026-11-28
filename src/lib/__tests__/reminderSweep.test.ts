@@ -167,6 +167,33 @@ it("a retry sweep only selects registrations without a per-person marker (AUD-6-
   )
 })
 
+it("retries the per-registration stamp 3 times, then loud-logs without aborting", async () => {
+  findMany.mockResolvedValue([dueEvent])
+  updateMany.mockResolvedValue({ count: 1 })
+  const regUpdate = prisma.registration.updateMany as jest.Mock
+  regUpdate.mockRejectedValue(new Error("db down"))
+  const err = jest.spyOn(console, "error").mockImplementation(() => {})
+  const res = await sendDueReminders("Bearer s3cret", now)
+  expect(res.status).toBe(200)
+  expect(regUpdate).toHaveBeenCalledTimes(3)
+  expect(err).toHaveBeenCalledWith(expect.stringContaining("per-registration markers after 3 attempts"))
+  err.mockRestore()
+  regUpdate.mockReset()
+})
+
+it("stamps delivered chunks even when the lease is lost mid-send", async () => {
+  const regs = Array.from({ length: 11 }, (_, i) => ({ id: 100 + i, firstName: "A", lastName: "B", email: `e${i}` }))
+  findMany.mockResolvedValue([{ ...dueEvent, registrations: regs }])
+  updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 }) // claim ok, renewal lost
+  send.mockResolvedValue(undefined)
+  const regUpdate = prisma.registration.updateMany as jest.Mock
+  const err = jest.spyOn(console, "error").mockImplementation(() => {})
+  await sendDueReminders("Bearer s3cret", now)
+  expect(regUpdate).toHaveBeenCalledTimes(1)
+  expect(regUpdate).toHaveBeenCalledWith({ where: { id: { in: regs.slice(0, 10).map((r) => r.id) } }, data: { reminderSentAt: now } })
+  err.mockRestore()
+})
+
 it("stamps every delivered registration on full success", async () => {
   findMany.mockResolvedValue([dueEvent])
   updateMany.mockResolvedValue({ count: 1 })
@@ -182,6 +209,7 @@ it("releases the lease (not a durable marker, since none was set) for retry when
   const res = await sendDueReminders("Bearer s3cret", now)
   // Nothing delivered → not counted as reminded.
   expect(res.body).toEqual({ eventsReminded: 0, emailsSent: 0, emailsFailed: 2 })
+  expect(prisma.registration.updateMany).not.toHaveBeenCalled()
   // Two updateMany calls: the claim, then the lease release (reminderSentAt
   // is never touched — it was never set before delivery, matching).
   expect(updateMany).toHaveBeenCalledTimes(2)
