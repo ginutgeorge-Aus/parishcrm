@@ -159,7 +159,7 @@ export default async function CashFlowPage(props: Readonly<Props>) {
       </div>
 
       {/* Section 2: Cash position per account */}
-      <h3 className="text-lg font-semibold text-foreground mb-2">Cash position by account</h3>
+      <h2 className="text-lg font-semibold text-foreground mb-2">Cash position by account</h2>
       <div className="overflow-x-auto">
         <table className="w-full min-w-table text-sm">
           <thead>

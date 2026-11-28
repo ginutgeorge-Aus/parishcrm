@@ -404,13 +404,15 @@ export default async function PersonDetailPage(props: Readonly<{ params: Promise
           </div>
         }
         actions={
-          <PersonHeaderActions
-            userCanEdit={userCanEdit}
-            userIsAdmin={userIsAdmin}
-            personId={person.id}
-            familyId={person.family.id}
-            fullName={fullName}
-          />
+          userCanEdit || userIsAdmin ? (
+            <PersonHeaderActions
+              userCanEdit={userCanEdit}
+              userIsAdmin={userIsAdmin}
+              personId={person.id}
+              familyId={person.family.id}
+              fullName={fullName}
+            />
+          ) : undefined
         }
       />
 

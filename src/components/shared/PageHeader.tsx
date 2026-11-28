@@ -47,11 +47,11 @@ export function PageHeader({
         {eyebrow}
         {badge ? (
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-semibold text-foreground break-words">{title}</h1>
+            <h1 className="min-w-0 max-w-full text-2xl font-semibold text-foreground break-words">{title}</h1>
             {badge}
           </div>
         ) : (
-          <h1 className="text-2xl font-semibold text-foreground break-words">{title}</h1>
+          <h1 className="min-w-0 max-w-full text-2xl font-semibold text-foreground break-words">{title}</h1>
         )}
         {description && <div className="mt-1 text-sm text-muted-foreground">{description}</div>}
         {meta}
