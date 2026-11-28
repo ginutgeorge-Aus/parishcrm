@@ -23,6 +23,14 @@ scheduler.
 | Error digest | Once per Sydney week, from Monday 09:00. Opt-in: needs `ERROR_DIGEST=true` plus `GITHUB_TOKEN` and `GITHUB_REPO`. |
 | Data retention purge | At least once per Sydney day (again after an app restart) while the in-app scheduler is on, so it does not run when `IN_APP_CRON=false`. Deletes error-log rows and page-view counters older than 90 days. With `IN_APP_CRON=false`, call `POST /api/cron/error-issues` at least weekly; it runs the same purge whether or not `ERROR_DIGEST` is set. |
 
+**Monitoring.** Every tick (5 minutes) the scheduler saves a heartbeat in the
+database, and each job saves the time of its last full success. `GET /api/health`
+reports a coarse `scheduler` field next to `status`: `ok` (ticked in the last 15
+minutes), `stale` (it did not; the timer is stuck or the app is down), `off`
+(in-app scheduler disabled) or `unknown` (no tick yet since the app started, or the status could not be read). A
+stale scheduler never fails the probe, so point your uptime monitor at the field
+rather than the status code.
+
 A period job that does not fully succeed is retried 30 minutes later, at most
 3 times per day, week or month. The timer only fires while the process is up, so on a
 host that scales to zero or sleeps idle apps, set `IN_APP_CRON=false` and use
