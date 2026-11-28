@@ -1,4 +1,7 @@
+import type { Metadata } from "next"
 import Link from "next/link"
+
+export const metadata: Metadata = { title: "Page not found" }
 
 /**
  * Custom root 404 page. Next's built-in not-found UI emits an un-nonced
