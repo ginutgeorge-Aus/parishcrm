@@ -3,6 +3,15 @@ import { sweepExpiredCheckouts, PAYLOAD_GRACE_MS } from "@/lib/checkoutSweep"
 
 jest.mock("@/lib/prisma", () => ({ prisma: { checkoutSession: { updateMany: jest.fn() } } }))
 const { prisma } = require("@/lib/prisma")
+jest.mock("@/lib/fundraiserCheckout", () => ({ expireStaleFundraiserCheckouts: jest.fn() }))
+const { expireStaleFundraiserCheckouts } = require("@/lib/fundraiserCheckout")
+
+it("retries expiry of stale-priced fundraiser checkouts each run (#1006)", async () => {
+  expireStaleFundraiserCheckouts.mockResolvedValueOnce(4)
+  const res = await sweepExpiredCheckouts()
+  expect(expireStaleFundraiserCheckouts).toHaveBeenCalledTimes(1)
+  expect(res.staleFundraiser).toBe(4)
+})
 
 // bearerOk moved to @/lib/cronAuth (single shared impl) — see cronAuth.test.ts.
 

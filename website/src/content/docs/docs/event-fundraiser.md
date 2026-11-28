@@ -41,8 +41,9 @@ had when it was added.
 When a delivery price is set, each row is either **Pickup** or **Delivery**. Pick one when adding
 a row, and change it later from the row's Pickup/Delivery menu. Switching reprices the row at the
 fundraiser's current price for the new choice, and is refused once the row has any recorded
-payment (delete the row's payments first). The app tries to cancel any open card payment for the old amount; this is best-effort, so if Stripe
-fails to expire one, that old checkout may stay payable until it times out. You cannot clear
+payment (delete the row's payments first). The app tries to cancel any open card payment for the old amount. If Stripe
+fails to expire one, the failure is written to the audit log and the hourly checkout sweep tries again;
+if the old checkout is still paid, the payment is recorded and the office is alerted when the row still owes money. You cannot clear
 the delivery price while any row is a delivery. The buyer's payment page shows "(pickup)" or
 "(delivery)" next to the price. Without a delivery price none of this appears.
 
@@ -111,8 +112,8 @@ You can send again at any time. Every attempt is logged with its status.
   kept. If that family already has a row in the same fundraiser at the same price and the same Pickup/Delivery choice, and the
   combined row stays within the per-entry limits ($999,999.99 owed, quantity 9999), the two rows
   are combined: quantities are added and the payments move across. The app then tries to cancel
-  any open card checkout so it cannot be paid at the old amount; this is best-effort, so if Stripe
-  fails to expire one, that old checkout may stay payable until it times out. The merged-away
+  any open card checkout so it cannot be paid at the old amount. If Stripe fails to expire one, the
+  failure is written to the audit log and the hourly checkout sweep tries again. The merged-away
   row's pay link and bank reference stop working, so use the kept row's (send a new reminder). The
   old bank reference is kept in the audit log, so a late transfer that quotes it can still be
   traced. If the prices or the Pickup/Delivery choices differ, or the combined row would exceed either limit, the row is kept as

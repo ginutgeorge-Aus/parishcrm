@@ -48,9 +48,15 @@ export function isLateClaimable(row: { status: string; registrationId: number | 
  * anything still OPEN past expiresAt was abandoned mid-checkout, or its paid
  * confirmation is late. Expiry keeps the payload so `completePaidCheckout`
  * can still claim the row when Stripe confirms late.
- * @returns rows newly expired, and rows whose payload was scrubbed
+ * First retries the expiry of live fundraiser checkouts whose price went stale
+ * (`expireStaleFundraiserCheckouts`, never throws), so a failed post-commit
+ * expiry after a payment or quantity change does not stay payable.
+ * @returns rows newly expired, rows whose payload was scrubbed, and stale
+ *   fundraiser checkouts expired in Stripe
  */
-export async function sweepExpiredCheckouts(): Promise<{ expired: number; scrubbed: number }> {
+export async function sweepExpiredCheckouts(): Promise<{ expired: number; scrubbed: number; staleFundraiser: number }> {
+  // Dynamic: many modules import this file for its constants; keep Stripe out of them.
+  const staleFundraiser = await (await import("@/lib/fundraiserCheckout")).expireStaleFundraiserCheckouts()
   const now = Date.now()
   // Scrub BEFORE expiring: a row this run newly marks EXPIRED (e.g. the sweep
   // was down for days, so expiresAt is long past) is then not scrubbed until
@@ -68,5 +74,5 @@ export async function sweepExpiredCheckouts(): Promise<{ expired: number; scrubb
     // (possibly days-old) Stripe session expiry the sweep only noticed late.
     data: { status: "EXPIRED", expiresAt: new Date(now) },
   })
-  return { expired: expired.count, scrubbed: scrubbed.count }
+  return { expired: expired.count, scrubbed: scrubbed.count, staleFundraiser }
 }

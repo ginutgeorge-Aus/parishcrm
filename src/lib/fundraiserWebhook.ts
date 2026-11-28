@@ -37,7 +37,7 @@ export type FundraiserStaging = {
 type Outcome =
   | { kind: "lost" }
   | { kind: "missing" }
-  | { kind: "recorded"; paymentId: number; entryId: number; overpaidCents: number }
+  | { kind: "recorded"; paymentId: number; entryId: number; overpaidCents: number; shortCents: number }
 
 /**
  * Normalise a Stripe expandable PaymentIntent reference to its id.
@@ -130,7 +130,10 @@ async function claimAndRecord(
       select: { id: true },
     })
     const overpaidCents = Math.max(0, toCents(amount) - remainingCents)
-    return { kind: "recorded" as const, paymentId: created.id, entryId: liveEntryId, overpaidCents }
+    // A checkout is staged for the full balance, so a shortfall means the
+    // balance rose after it was priced (stale checkout that was not expired).
+    const shortCents = Math.max(0, remainingCents - toCents(amount))
+    return { kind: "recorded" as const, paymentId: created.id, entryId: liveEntryId, overpaidCents, shortCents }
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
 }
 
@@ -153,6 +156,8 @@ async function extendForRetry(stagingId: number): Promise<void> {
  * already marked EXPIRED is still claimed and recorded (late payment). An amount mismatch or
  * a deleted entry records nothing and alerts ops. An overpayment (a cash/bank
  * payment cleared the balance first) is still recorded, and ops is alerted.
+ * So is a shortfall (a stale checkout priced before the balance rose, whose
+ * expiry failed): recorded, flagged in the audit row, and alerted so the rest is collected.
  * A serialization conflict (P2034) with a concurrent staff write returns 500
  * without an alert: the claim rolled back and Stripe redelivers.
  * @param session the paid Stripe Checkout Session
@@ -227,6 +232,11 @@ export async function completeFundraiserPayment(
       "fundraiser card payment: entry overpaid",
       `Session ${session.id}: card payment recorded on fundraiser entry ${outcome.entryId}, which is now overpaid by ${outcome.overpaidCents} cents (another payment cleared it first). Review whether to refund.`,
     )
+  } else if (outcome.shortCents > 0) {
+    await notifyStripeAlert(
+      "fundraiser card payment: stale checkout paid",
+      `Session ${session.id}: card payment recorded on fundraiser entry ${outcome.entryId}, but it was priced before the balance changed; ${outcome.shortCents} cents is still owed${staging.status === "EXPIRED" ? " (staging row was already EXPIRED)" : ""}. Check the entry and collect the rest.`,
+    )
   }
   return { status: 200 }
 }
@@ -241,7 +251,7 @@ export async function completeFundraiserPayment(
  */
 async function auditOnlinePayment(
   sessionId: string,
-  outcome: { paymentId: number; entryId: number; overpaidCents: number },
+  outcome: { paymentId: number; entryId: number; overpaidCents: number; shortCents: number },
   staging: FundraiserStaging,
 ): Promise<void> {
   try {
@@ -250,6 +260,9 @@ async function auditOnlinePayment(
       amountCents: toCents(staging.totalAmount),
       surchargeCents: staging.surchargeCents,
       overpaidCents: outcome.overpaidCents,
+      shortCents: outcome.shortCents,
+      // Paid on a row already EXPIRED (by the clock sweep or a stale-price expiry): flag for reconcile.
+      lateOnExpiredRow: staging.status === "EXPIRED",
     })
   } catch (err) {
     console.error(`Stripe webhook: fundraiser payment ${outcome.paymentId} recorded but its audit row failed`, err instanceof Error ? err.message : err)
