@@ -1,6 +1,6 @@
 "use server"
 
-import { LATE_CLAIMABLE_WHERE } from "@/lib/checkoutSweep"
+import { LATE_CLAIMABLE_WHERE, payNowLateClaimableWhere } from "@/lib/checkoutSweep"
 import { auth } from "@/auth"
 import { logger } from "@/lib/logger"
 import { actorId } from "@/lib/actor"
@@ -355,10 +355,11 @@ async function assertNoActiveRegistrationsOrCheckouts(tx: Prisma.TransactionClie
   if (activeRegistrations > 0 || openCheckouts > 0) {
     throw new Error("GUARDED_DELETE_BLOCKED")
   }
-  // Blocked only by an EXPIRED checkout that can still be claimed late: no
-  // registration exists to cancel, the block lifts once the sweep scrubs it.
+  // Blocked only by an EXPIRED checkout that can still be claimed late (ticket
+  // row holding its payload, or a pay-now row inside the 72h grace): nothing to
+  // cancel, the block lifts once the sweep scrubs it / the grace window ends.
   const lateClaimable = await tx.checkoutSession.count({
-    where: { eventId: id, ...LATE_CLAIMABLE_WHERE },
+    where: { eventId: id, OR: [LATE_CLAIMABLE_WHERE, payNowLateClaimableWhere()] },
   })
   if (lateClaimable > 0) throw new Error("LATE_CHECKOUT_DELETE_BLOCKED")
   // Terminal states that still stand for taken money: a charged-but-unbooked
@@ -367,7 +368,9 @@ async function assertNoActiveRegistrationsOrCheckouts(tx: Prisma.TransactionClie
   // remove the only CRM record of the payment.
   const paymentRecords =
     (await tx.checkoutSession.count({
-      where: { eventId: id, status: { in: ["COMPLETED", "UNFULFILLED"] } },
+      // Fundraiser-linked rows are excluded: a live entry is reported by the
+      // FUNDRAISER_DELETE_BLOCKED check below with an accurate message.
+      where: { eventId: id, fundraiserEntryId: null, status: { in: ["COMPLETED", "UNFULFILLED"] } },
     })) +
     (await tx.registration.count({ where: { eventId: id, paymentRef: { not: null } } }))
   if (paymentRecords > 0) throw new Error("PAYMENT_RECORDS_DELETE_BLOCKED")

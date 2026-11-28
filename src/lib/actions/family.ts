@@ -20,6 +20,7 @@ import {
 import { AuditWriteError, auditWriteFailedResult } from "@/lib/auditGuard"
 import { expireOpenFundraiserCheckouts } from "@/lib/fundraiserCheckout"
 import { isFeatureOn } from "@/lib/featureFlags"
+import { lockMergeSubmissions } from "@/lib/familySubmissionLock"
 
 // Upper bound on monthly subscription dues — sanity cap, not a business rule.
 const MAX_MONTHLY_DUES_DOLLARS = 100_000
@@ -338,13 +339,14 @@ export async function archiveFamily(id: number): Promise<ActionResult> {
   const now = new Date()
   // Members are locked in id order first: bulk WWCC verify takes Person
   // locks in the same order, so the two can't deadlock.
-  await prisma.$transaction([
-    prisma.family.update({ where: { id }, data: { archivedAt: now } }),
+  // The audit row commits with the archive (logAuditTx), so a failed write rolls it back.
+  await prisma.$transaction(async (tx) => {
+    await tx.family.update({ where: { id }, data: { archivedAt: now } })
     // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
-    prisma.$queryRaw`SELECT id FROM "Person" WHERE "familyId" = ${id} ORDER BY id FOR UPDATE`,
-    prisma.person.updateMany({ where: { familyId: id }, data: { archivedAt: now } }),
-  ])
-  await logAudit(actorId(session), "FAMILY_ARCHIVED", "Family", id)
+    await tx.$queryRaw`SELECT id FROM "Person" WHERE "familyId" = ${id} ORDER BY id FOR UPDATE`
+    await tx.person.updateMany({ where: { familyId: id }, data: { archivedAt: now } })
+    await logAuditTx(tx, actorId(session), "FAMILY_ARCHIVED", "Family", id)
+  })
   revalidatePath("/families")
   // parity with updateFamily, which revalidates both the list and the
   // detail page — a tab open on /families/[id] otherwise keeps showing
@@ -361,11 +363,11 @@ export async function unarchiveFamily(id: number): Promise<ActionResult> {
   if (!family) return { error: "Not found" }
 
   // Atomic with members — same rationale as archiveFamily.
-  await prisma.$transaction([
-    prisma.family.update({ where: { id }, data: { archivedAt: null } }),
-    prisma.person.updateMany({ where: { familyId: id }, data: { archivedAt: null } }),
-  ])
-  await logAudit(actorId(session), "FAMILY_UNARCHIVED", "Family", id)
+  await prisma.$transaction(async (tx) => {
+    await tx.family.update({ where: { id }, data: { archivedAt: null } })
+    await tx.person.updateMany({ where: { familyId: id }, data: { archivedAt: null } })
+    await logAuditTx(tx, actorId(session), "FAMILY_UNARCHIVED", "Family", id)
+  })
   revalidatePath("/families")
   revalidatePath("/families/archived")
   // same parity gap as archiveFamily above.
@@ -390,6 +392,10 @@ const ARCHIVED_MERGE_ERROR = "Archived families can't be merged — unarchive fi
 const MERGE_LINKED_ERROR = "Merge failed — other records still reference the source family. Please re-run preview."
 
 class ArchivedDuringMerge extends Error {}
+class PendingDuringMerge extends Error {}
+
+/** Friendly error when a self-update was submitted for the source family after the merge preview. */
+const PENDING_DURING_MERGE_ERROR = "A self-update was submitted for the source family while merging — review or reject it, then merge again."
 
 /**
  * Validate a merge of `sourceId` into `targetId` and summarise it: archived or
@@ -495,6 +501,10 @@ export async function mergeFamilies(
   let sourceName = preview.source.name
   try {
     await prisma.$transaction(async (tx) => {
+      // Submission advisory locks first, before any row lock (same order as submitFamilyUpdate,
+      // which locks before claiming the invite row this merge reparents below): a self-update
+      // submitted after the preview cannot leave two PENDING rows on the target.
+      if ((await lockMergeSubmissions(tx, sourceId, targetId)) > 0) throw new PendingDuringMerge()
       // re-check archival inside the tx. The no-op UPDATE row-locks both
       // families, so a concurrent archiveFamily waits for this merge to commit
       // instead of racing it; count < 2 means one was archived after preview.
@@ -539,9 +549,15 @@ export async function mergeFamilies(
       sourceName = source.name
       fundraiser = await reassignFundraiserEntriesTx(tx, sourceId, targetId, sourceName, actor)
       await tx.family.delete({ where: { id: sourceId } })
+      // Audit commits with the merge (no family name: the audit log is never purged and holds no PII).
+      await logAuditTx(tx, actor, "FAMILY_MERGED", "Family", targetId, {
+        sourceId,
+        fundraiserEntries: { moved: fundraiser.moved, folded: fundraiser.folded, unlinked: fundraiser.unlinked },
+      })
     })
   } catch (e: unknown) {
     if (e instanceof ArchivedDuringMerge) return { error: ARCHIVED_MERGE_ERROR }
+    if (e instanceof PendingDuringMerge) return { error: PENDING_DURING_MERGE_ERROR }
     // A failed (guarded) audit write rolled the merge back; never report it as a P2003.
     if (e instanceof AuditWriteError) return auditWriteFailedResult(e, "mergeFamilies")
     // A write conflict / deadlock rolled the merge back; safe to retry.
@@ -559,14 +575,6 @@ export async function mergeFamilies(
   // updateEntryQuantity; never throws.
   for (const entryId of fundraiser.foldedEntryIds) await expireOpenFundraiserCheckouts(entryId)
   const counts: FundraiserReassignCounts = { moved: fundraiser.moved, folded: fundraiser.folded, unlinked: fundraiser.unlinked }
-
-  await logAudit(
-    actor,
-    "FAMILY_MERGED",
-    "Family",
-    targetId,
-    { sourceId, sourceName, fundraiserEntries: counts }
-  )
 
   revalidatePath("/families")
   // a tab open on either the source or target family detail page keeps
