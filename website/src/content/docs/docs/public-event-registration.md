@@ -90,7 +90,9 @@ explicit "registration cancelled" state instead of live booking details.
    itself rate-limited per recipient email to stop the public endpoint being used as a spam
    relay. Unpaid public registrations also share two overall mail budgets that survive a
    restart: 200 confirmation emails per event per hour and 500 per day across the whole app. Over
-   budget, the registration still succeeds but the email is skipped. Paid (card) registrations
+   budget, the registration still succeeds but the email is skipped; the registrant is told to keep their
+   confirmation page, and staff can see an
+   `EVENT_MAIL_BUDGET_EXHAUSTED` entry in the audit log (at most one per hour per event or global budget). Paid (card) registrations
    always get their receipt.
 
 The response never echoes a duplicate registration's public token back to the resubmitting
