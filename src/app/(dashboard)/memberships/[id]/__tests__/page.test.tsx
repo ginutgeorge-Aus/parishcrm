@@ -14,6 +14,7 @@ jest.mock("next/navigation", () => ({
 }))
 jest.mock("@/lib/crypto", () => ({
   decrypt: jest.fn((v: string) => v.replace(/^enc:/, "")),
+  safeDecrypt: jest.fn((v: string) => v.replace(/^enc:/, "")),
   encrypt: jest.fn((v: string) => `enc:${v}`),
 }))
 jest.mock("@/lib/prisma", () => ({ prisma: { membershipApplication: { findUnique: jest.fn() } } }))

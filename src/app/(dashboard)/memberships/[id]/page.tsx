@@ -4,6 +4,7 @@ import Link from "next/link"
 import { prisma } from "@/lib/prisma"
 import { canEdit } from "@/lib/roleGuard"
 import { decrypt } from "@/lib/crypto"
+import { readReviewNote } from "@/lib/reviewNote"
 import { readPayload, buildNotesBlock, overseasFieldLabels } from "@/lib/membership"
 import { getMembershipSettings } from "@/lib/membershipSettings"
 import { findMembershipMatches } from "@/lib/actions/membership"
@@ -56,7 +57,7 @@ export default async function MembershipDetailPage({ params }: Readonly<{ params
           {app.reviewedBy?.name ? ` by ${app.reviewedBy.name}` : ""}
           {` on ${formatSydneyDate(app.reviewedAt)}`}
         </p>
-        {app.reviewNote && <p className="mt-1 text-muted-foreground">Note: {decrypt(app.reviewNote)}</p>}
+        {app.reviewNote && <p className="mt-1 text-muted-foreground">Note: {readReviewNote(app.reviewNote)}</p>}
       </section>
     ) : null
 
