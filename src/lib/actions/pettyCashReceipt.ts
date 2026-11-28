@@ -348,10 +348,11 @@ export async function updateReceipt(
       if (!fresh) return { error: "Invalid account" }
       // Negative-float warning on edit (AUD-3-04), the same soft confirm as an expense. Read on THIS
       // Serializable tx so the figure matches the write; only a reduction can newly overdraw.
-      if (!parsed.data.confirmNegative && toCents(parsed.data.amount) < toCents(receipt.amount)) {
+      if (!parsed.data.confirmNegative) {
         const snap = await readFloatSnapshotTx(tx, receipt.sessionId)
         const oldCents = snap?.receiptCents(id) ?? null
-        if (snap && oldCents !== null) {
+        // Compare to the in-tx amount, not the stale pre-tx read: a concurrent edit may have changed it.
+        if (snap && oldCents !== null && toCents(parsed.data.amount) < oldCents) {
           const afterCents = snap.balanceCents - oldCents + toCents(parsed.data.amount)
           if (afterCents < 0)
             return { error: reduceReceiptWarning(parsed.data.amount, afterCents), negativeBalanceWarning: true }

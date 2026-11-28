@@ -23,6 +23,7 @@ export function DeleteReceiptButton({ id, locked = false }: Readonly<{ id: numbe
       triggerVariant="outline"
       disabled={locked}
       disabledReason="Period locked"
+      onClose={() => setConfirmNegative(false)}
     />
   )
 }

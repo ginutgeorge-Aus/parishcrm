@@ -326,10 +326,11 @@ export async function updateExpense(
       // THIS Serializable tx so the figure matches the write. Cash available to this expense =
       // running balance with its old amount added back (same snapshot). Only an increase can newly
       // overdraw. Gone = deleted concurrently; the update below fails on its own, so no warning.
-      if (!parsed.data.confirmNegative && toCents(parsed.data.amount) > toCents(expense.amount)) {
+      if (!parsed.data.confirmNegative) {
         const snap = await readFloatSnapshotTx(tx, expense.sessionId)
         const oldCents = snap?.expenseCents(id) ?? null
-        if (snap && oldCents !== null) {
+        // Compare to the in-tx amount, not the stale pre-tx read: a concurrent edit may have changed it.
+        if (snap && oldCents !== null && toCents(parsed.data.amount) > oldCents) {
           const availableCents = snap.balanceCents + oldCents
           if (toCents(parsed.data.amount) > availableCents)
             return { error: negativeFloatWarning(parsed.data.amount, availableCents / 100), negativeBalanceWarning: true }
