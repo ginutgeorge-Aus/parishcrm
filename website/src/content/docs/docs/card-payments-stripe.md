@@ -101,7 +101,7 @@ marked `EXPIRED`): within it, the registration is still marked paid; after it, o
 instead. A pay-now payment that settles for a registration that has since been cancelled keeps the
 money, raises a "registration cancelled" alert (not "already settled") and marks the checkout
 `UNFULFILLED`. During the window, deleting the event or resetting its registrations is blocked, and
-a refund or dispute that arrives before its completion is deferred for redelivery only inside the
+a refund or dispute for a pay-now payment that arrives before its completion is deferred for redelivery only inside the
 same window. A misconfigured/missing `CRON_SECRET` makes the sweep refuse every call
 (HTTP 503) rather than silently no-op, so the failure is visible in logs.
 

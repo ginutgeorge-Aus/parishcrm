@@ -320,7 +320,6 @@ describe("resetEventRegistrations", () => {
     ;(prisma.checkoutSession.count as jest.Mock).mockResolvedValue(1)
     const result = await resetEventRegistrations(1)
     expect(result).toEqual({ error: expect.stringContaining("payment is in progress") })
-    expect(prisma.registration.deleteMany).not.toHaveBeenCalled()
     expect(prisma.checkoutSession.count).toHaveBeenCalledWith({ where: { eventId: 1, fundraiserEntryId: null, OR: [{ status: "OPEN" }, { status: "EXPIRED", registrationId: null, payload: { not: "" } }, { status: "EXPIRED", registrationId: { not: null }, expiresAt: { gte: expect.any(Date) } }] } })
     expect(prisma.registration.deleteMany).not.toHaveBeenCalled()
     expect(logAudit).not.toHaveBeenCalled()
@@ -376,6 +375,15 @@ describe("resetEventRegistrations", () => {
     expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" })
   })
 
+  it("refuses when the event was published between the pre-check and the transaction", async () => {
+    mockSession("ADMIN")
+    ;(prisma.event.findUnique as jest.Mock)
+      .mockResolvedValueOnce({ id: 1, isPublished: false })
+      .mockResolvedValueOnce({ isPublished: true })
+    expect(await resetEventRegistrations(1)).toEqual({ error: "This event is published — reset is disabled." })
+    expect(prisma.registration.deleteMany).not.toHaveBeenCalled()
+  })
+
   it("retries on a P2034 serialization race, then succeeds", async () => {
     mockSession("ADMIN")
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 1, isPublished: false })
@@ -391,6 +399,7 @@ describe("resetEventRegistrations", () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 1, isPublished: false })
     ;(prisma.$transaction as jest.Mock).mockRejectedValue(Object.assign(new Error("race"), { code: "P2034" }))
     expect(await resetEventRegistrations(1)).toEqual({ error: expect.stringContaining("registering for this event right now") })
+    expect(prisma.$transaction).toHaveBeenCalledTimes(3)
     expect(logAudit).not.toHaveBeenCalled()
   })
 })

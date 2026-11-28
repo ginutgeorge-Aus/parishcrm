@@ -20,7 +20,6 @@ import {
   isLateClaimable,
   isPayNowLateClaimable,
   LATE_CLAIMABLE_WHERE,
-  PAYLOAD_GRACE_MS,
   payNowLateClaimableWhere,
 } from "@/lib/checkoutSweep"
 import type { Prisma } from "@/lib/generated/prisma/client"
@@ -1113,10 +1112,10 @@ async function checkoutInFlight(pi: string): Promise<boolean> {
     (await prisma.checkoutSession.count({
       where: {
         stripeSessionId: data[0].id,
-        // Bounded: past the grace window no completion can still arrive (Stripe
-        // stops retrying ~3 days out), so a reversal must not be deferred (500)
-        // until the scrub. expiresAt is when the sweep marked the row EXPIRED.
-        expiresAt: { gte: new Date(Date.now() - PAYLOAD_GRACE_MS) },
+        // Only the pay-now branch is time-bounded (payNowLateClaimableWhere):
+        // its late claim stops at the grace window, so a reversal must not be
+        // deferred (500) past it. A ticket row's late claim is bounded only by
+        // the payload scrub, so its deferral stays until then.
         OR: [LATE_CLAIMABLE_WHERE, payNowLateClaimableWhere()],
       },
     })) > 0

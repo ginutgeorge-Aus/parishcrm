@@ -866,18 +866,29 @@ describe("reversal delivered before its checkout completion", () => {
     errSpy.mockRestore()
   })
 
-  it("bounds the deferral to the 72h grace: the in-flight count filters on expiresAt (#3369)", async () => {
+  it("bounds only the pay-now branch of the deferral to the 72h grace (#3369)", async () => {
     const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
     constructEvent.mockReturnValue(refundEvent())
     prisma.checkoutSession.findUnique.mockResolvedValue({ status: "EXPIRED", publicToken: null })
-    prisma.checkoutSession.count.mockResolvedValue(0) // past the window: no row matches
-    const before = Date.now()
+    prisma.checkoutSession.count.mockResolvedValue(0)
     expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
     const where = prisma.checkoutSession.count.mock.calls[0][0].where
     expect(where.stripeSessionId).toBe("cs_early")
-    const cutoff = where.expiresAt.gte.getTime()
-    expect(cutoff).toBeLessThanOrEqual(before - 72 * 60 * 60 * 1000 + 1000)
-    expect(cutoff).toBeGreaterThan(before - 72 * 60 * 60 * 1000 - 60_000)
+    expect(where.expiresAt).toBeUndefined() // no bound on the ticket branch
+    expect(where.OR[0]).toEqual({ status: "EXPIRED", registrationId: null, payload: { not: "" } })
+    const cutoff = where.OR[1].expiresAt.gte.getTime()
+    expect(where.OR[1].registrationId).toEqual({ not: null })
+    expect(Math.abs(cutoff - (Date.now() - 72 * 60 * 60 * 1000))).toBeLessThan(5000)
+    errSpy.mockRestore()
+  })
+
+  it("still defers a ticket row past expiresAt while its payload is held (late completion could build a refunded booking)", async () => {
+    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
+    constructEvent.mockReturnValue(refundEvent())
+    prisma.checkoutSession.findUnique.mockResolvedValue({ status: "EXPIRED", publicToken: null })
+    prisma.checkoutSession.count.mockResolvedValue(1) // ticket row, payload held, expiresAt long past
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 500 })
+    expect(prisma.checkoutSession.count.mock.calls[0][0].where.expiresAt).toBeUndefined()
     errSpy.mockRestore()
   })
 

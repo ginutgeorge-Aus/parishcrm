@@ -129,6 +129,7 @@ export async function toggleAttendeeCheckIn(
 
 // Caller-facing message per guard sentinel thrown by assertResetAllowed.
 const RESET_BLOCK_MESSAGES: Record<string, string> = {
+  RESET_PUBLISHED: "This event is published — reset is disabled.",
   RESET_REGISTRATIONS: "This event has registrations — cancel them individually before resetting.",
   RESET_PAYMENT_IN_PROGRESS: "A payment is in progress — wait for it to finish before resetting.",
   RESET_PAYMENT_RECORDS: "This event has card payment records, so its registrations cannot be reset.",
@@ -145,9 +146,13 @@ const RESET_BLOCK_MESSAGES: Record<string, string> = {
  * checkouts are excluded: the reset keeps their staging rows.
  * @param tx the reset transaction client
  * @param eventId Event.id
- * @throws Error with a RESET_BLOCK_MESSAGES key when a guard trips
+ * @throws Error with a RESET_BLOCK_MESSAGES key when a guard trips (incl. RESET_PUBLISHED)
  */
 async function assertResetAllowed(tx: Prisma.TransactionClient, eventId: number): Promise<void> {
+  // Re-read publish state inside the tx: a publish between the pre-check and
+  // here must not let the reset through.
+  const event = await tx.event.findUnique({ where: { id: eventId }, select: { isPublished: true } })
+  if (!event || event.isPublished) throw new Error("RESET_PUBLISHED")
   const activeRegistrations = await tx.registration.count({
     where: { eventId, paymentStatus: { not: "CANCELLED" } },
   })
@@ -218,8 +223,7 @@ export async function resetEventRegistrations(eventId: number): Promise<ActionRe
         return { error: "Someone is registering for this event right now — reload the page and try again." }
       }
       const msg = e instanceof Error ? e.message : String(e)
-      const blocked = RESET_BLOCK_MESSAGES[msg]
-      if (blocked) return { error: blocked }
+      if (Object.hasOwn(RESET_BLOCK_MESSAGES, msg)) return { error: RESET_BLOCK_MESSAGES[msg] }
       logger.error("[resetEventRegistrations] reset failed", { error: msg })
       return { error: "Could not reset this event. Please try again." }
     }
