@@ -4,6 +4,8 @@
 // outcome keeps the money and alerts ops, like the ticket flow.
 // A payment that lands after the hourly sweep marked its row EXPIRED is still
 // recorded: entry and amount are both known, so there is nothing to resolve by hand.
+// Unless a full refund arrived first: that closes the EXPIRED row UNFULFILLED
+// (stripeCheckout.ts checkoutInFlight), so the late completion records nothing.
 import type Stripe from "stripe"
 import { prisma } from "@/lib/prisma"
 import { toCents } from "@/lib/formatting"
@@ -151,7 +153,8 @@ async function extendForRetry(stagingId: number): Promise<void> {
  * Settle a paid fundraiser Checkout Session: record one ONLINE payment for the
  * base amount (charge minus the snapshotted card fee). Idempotent across Stripe
  * redeliveries (atomic claim + unique `stripePaymentRef`). A row the sweep
- * already marked EXPIRED is still claimed and recorded (late payment). An amount mismatch or
+ * already marked EXPIRED is still claimed and recorded (late payment), unless a full
+ * refund closed it UNFULFILLED first (then nothing is recorded). An amount mismatch or
  * a deleted entry records nothing and alerts ops. An overpayment (a cash/bank
  * payment cleared the balance first) is still recorded, and ops is alerted.
  * A serialization conflict (P2034) with a concurrent staff write returns 500
@@ -164,7 +167,8 @@ export async function completeFundraiserPayment(
   session: Stripe.Checkout.Session,
   staging: FundraiserStaging,
 ): Promise<{ status: number }> {
-  // COMPLETED/UNFULFILLED: already handled by an earlier delivery.
+  // COMPLETED/UNFULFILLED: already handled by an earlier delivery, or (UNFULFILLED)
+  // fully refunded while EXPIRED: a refunded charge must not be recorded as paid.
   if (staging.status !== "OPEN" && staging.status !== "EXPIRED") return { status: 200 }
   if (staging.status === "EXPIRED") {
     console.warn(`Stripe webhook: paid fundraiser session ${session.id} matched an EXPIRED staging row; recording it anyway`)

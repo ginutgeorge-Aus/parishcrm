@@ -1035,6 +1035,22 @@ async function alreadyRefunded(pi: string): Promise<boolean> {
   return row != null
 }
 
+/**
+ * Close a fully refunded fundraiser checkout that expired before it was recorded:
+ * flip its staging row EXPIRED→UNFULFILLED so `completeFundraiserPayment` treats a
+ * late `checkout.session.completed` as already handled and inserts no payment.
+ * Conditional on EXPIRED, so it never touches a row a completion already claimed.
+ * @param stripeSessionId Stripe Checkout Session id of the staging row
+ * @returns true when this call closed the row, false when it was no longer EXPIRED
+ */
+async function closeRefundedExpiredFundraiserRow(stripeSessionId: string): Promise<boolean> {
+  const r = await prisma.checkoutSession.updateMany({
+    where: { stripeSessionId, status: "EXPIRED" },
+    data: { status: "UNFULFILLED", completedAt: new Date() },
+  })
+  return r.count > 0
+}
+
 // Normalises a Stripe expandable reference (string id or expanded object) to a
 // plain id string, or null when absent.
 function piOf(pi: string | { id: string } | null | undefined): string | null {
@@ -1091,7 +1107,11 @@ async function cancelRegistrationByPaymentIntent(pi: string | null, reason: stri
 // caller then acknowledges. A replayed full refund (or a later dispute on an
 // already refunded charge) finds the payment row gone but a
 // FUNDRAISER_PAYMENT_REFUNDED audit row for the PI: logged and acknowledged
-// without alerting ops.
+// without alerting ops. An EXPIRED fundraiser row has no payment yet but is
+// still claimable by a late completion (fundraiserWebhook CLAIMABLE), so a full
+// refund closes it EXPIRED→UNFULFILLED first: the late completion then finds a
+// terminal row and records nothing. If that completion claimed the row in the
+// meantime, return true (500) so the redelivered refund reverses its payment.
 /**
  * Decide whether a reversal must wait for Stripe redelivery.
  * @param pi Stripe PaymentIntent id
@@ -1111,8 +1131,9 @@ async function checkoutInFlight(pi: string, reason: string): Promise<boolean | "
     const entryRef = staging?.fundraiserEntryId ?? data[0].metadata?.fundraiserEntryId ?? "unknown"
     const head = `PI ${pi} (session ${data[0].id}, fundraiser entry ${entryRef}): a refund or dispute was received for a fundraiser card payment. `
     // Only a COMPLETED staging row can have a recorded FundraiserPayment; any
-    // other state (UNFULFILLED, EXPIRED, no row) never counted as paid. Even
-    // when COMPLETED, look the row up before giving row-specific instructions.
+    // other state (UNFULFILLED, EXPIRED, no row) has not counted as paid. An
+    // EXPIRED row could still be claimed later, so a refund closes it below.
+    // Even when COMPLETED, look the row up before giving row-specific instructions.
     const recorded = staging?.status === "COMPLETED"
       ? await prisma.fundraiserPayment.findUnique({ where: { stripePaymentRef: pi }, select: { id: true, entryId: true } })
       : null
@@ -1147,6 +1168,17 @@ async function checkoutInFlight(pi: string, reason: string): Promise<boolean | "
           `The checkout is marked completed, but no FundraiserPayment row with stripePaymentRef = ${pi} was found. ` +
           `Check the fundraiser ledger for entry ${entryRef} for a manually recorded (cash/bank) payment for this charge. ` +
           `If one exists, delete it in the app from the event's fundraiser page (deleting a manual payment is audited). ` +
+          `Check in Stripe that the money was returned to the payer.`,
+      )
+    } else if (staging?.status === "EXPIRED" && reason === "refund") {
+      const closed = await closeRefundedExpiredFundraiserRow(data[0].id)
+      if (!closed) return true // a late completion claimed it meanwhile: redeliver, then reverse it
+      console.error(`Stripe webhook: full refund on unrecorded fundraiser card payment PI ${pi} (EXPIRED); row closed UNFULFILLED so a late completion cannot record it`)
+      await notifyStripeAlert(
+        "fundraiser card payment refunded",
+        head +
+          `The checkout expired before it was recorded in the app, so no FundraiserPayment row exists for this charge ` +
+          `and the fundraiser ledger needs no correction. The checkout is now closed, so a late completion for it will not record a payment. ` +
           `Check in Stripe that the money was returned to the payer.`,
       )
     } else {

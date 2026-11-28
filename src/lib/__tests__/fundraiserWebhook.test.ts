@@ -385,6 +385,53 @@ describe("refund/dispute of a fundraiser card payment", () => {
     expect(prisma.fundraiserPayment.findUnique).not.toHaveBeenCalled()
   })
 
+  it("full refund on an EXPIRED row, then a late completion → row closed, no payment inserted", async () => {
+    rowStatus = "EXPIRED"
+    getStripe().webhooks.constructEvent.mockReturnValue(refundEvent())
+    prisma.registration.findFirst.mockResolvedValue(null)
+    getStripe().checkout.sessions.list.mockResolvedValue({ data: [{ id: "cs_f", metadata: { fundraiserEntryId: "7" } }] })
+    prisma.checkoutSession.findUnique.mockResolvedValue({ status: "EXPIRED", publicToken: null, fundraiserEntryId: 7 })
+    jest.spyOn(console, "error").mockImplementation(() => {})
+    jest.spyOn(console, "warn").mockImplementation(() => {})
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+    expect(rowStatus).toBe("UNFULFILLED")
+    expect(notifyStripeAlert.mock.calls[0][1] as string).toContain("will not record a payment")
+
+    // The completion Stripe delivered out of order now arrives.
+    getStripe().webhooks.constructEvent.mockReturnValue({
+      type: "checkout.session.completed",
+      data: { object: { ...(session() as object), payment_status: "paid" } },
+    })
+    prisma.checkoutSession.findUnique.mockResolvedValue({ ...staging({ status: rowStatus }), registrationId: null, payload: "", eventId: 3, publicToken: null })
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+    expect(prisma.fundraiserPayment.create).not.toHaveBeenCalled()
+    expect(rowStatus).toBe("UNFULFILLED")
+  })
+
+  it("full refund that finds the EXPIRED row already claimed by a completion → 500 so the redelivery reverses it", async () => {
+    rowStatus = "COMPLETED" // the completion's claim landed after our read
+    getStripe().webhooks.constructEvent.mockReturnValue(refundEvent())
+    prisma.registration.findFirst.mockResolvedValue(null)
+    getStripe().checkout.sessions.list.mockResolvedValue({ data: [{ id: "cs_f", metadata: { fundraiserEntryId: "7" } }] })
+    prisma.checkoutSession.findUnique.mockResolvedValue({ status: "EXPIRED", publicToken: null, fundraiserEntryId: 7 })
+    jest.spyOn(console, "error").mockImplementation(() => {})
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 500 })
+    expect(rowStatus).toBe("COMPLETED")
+    expect(notifyStripeAlert).not.toHaveBeenCalled()
+  })
+
+  it("a dispute on an EXPIRED row leaves it claimable (alert only)", async () => {
+    rowStatus = "EXPIRED"
+    getStripe().webhooks.constructEvent.mockReturnValue({ type: "charge.dispute.created", data: { object: { payment_intent: "pi_f" } } })
+    prisma.registration.findFirst.mockResolvedValue(null)
+    getStripe().checkout.sessions.list.mockResolvedValue({ data: [{ id: "cs_f", metadata: { fundraiserEntryId: "7" } }] })
+    prisma.checkoutSession.findUnique.mockResolvedValue({ status: "EXPIRED", publicToken: null, fundraiserEntryId: 7 })
+    jest.spyOn(console, "error").mockImplementation(() => {})
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+    expect(rowStatus).toBe("EXPIRED")
+    expect(notifyStripeAlert.mock.calls[0][1] as string).toContain("EXPIRED")
+  })
+
   it("a COMPLETED checkout with no payment row does not point ops at a row that does not exist", async () => {
     getStripe().webhooks.constructEvent.mockReturnValue({
       type: "charge.refunded",
