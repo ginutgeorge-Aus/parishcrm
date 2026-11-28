@@ -49,6 +49,8 @@ value.
 
 **Sacramental register.** Adds, edits and deletes are audited as `SACRAMENT_RECORD_CREATED`, `SACRAMENT_RECORD_UPDATED` and `SACRAMENT_RECORD_DELETED`, each certificate PDF as `SACRAMENT_CERTIFICATE_PRINTED`, and each opening of an entry's detail or edit page as `VIEW_SACRAMENT_RECORD`, against the register entry. The entries carry the register number, rite and person ids only, never the encrypted spouse name, godparents or notes. See [Sacramental Register](/parishcrm/docs/sacramental-register/).
 
+**Event confirmation mail.** When the per-event or global confirmation-mail budget runs out, a system `EVENT_MAIL_BUDGET_EXHAUSTED` entry is recorded (at most one per hour per budget per server process). Metadata is the scope (`event:<id>` or `global`) only.
+
 **What's deliberately *not* logged.** Metadata is scoped to avoid duplicating the very PII
 the log exists to hold accountable access to — for example, a person-record update logs
 which family the person belongs to, not the person's new phone number or notes content.

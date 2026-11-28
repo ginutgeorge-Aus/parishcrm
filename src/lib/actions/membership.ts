@@ -18,6 +18,7 @@ import { renderMembershipPdf } from "@/lib/pdf/MembershipPdf"
 import { logAudit } from "@/lib/audit"
 import { encryptFamilyFields } from "@/lib/familyFields"
 import { isP2002 } from "@/lib/validation"
+import { sydneyToday } from "@/lib/dates"
 import { Prisma } from "@/lib/generated/prisma/client"
 import { membershipSubmitSchema, firstIssueMessage, encryptPayload, readPayload, buildNotesBlock, deriveFamilyName, type MembershipPayload } from "@/lib/membership"
 import { getChurchSettings } from "@/lib/churchSettings"
@@ -346,7 +347,7 @@ async function createApprovedFamily(
     name, address: p.personal.address, suburb: p.personal.suburb, state: p.personal.state, postcode: p.personal.postcode,
     marriageDate, monthlyDues: dues, notes: notes || null,
     // Approval date is the membership start (AUD-9-17).
-    joinedDate: new Date(),
+    joinedDate: sydneyToday(),
   }
   encryptFamilyFields(famData as never)
   const fam = await tx.family.create({ data: famData as never })

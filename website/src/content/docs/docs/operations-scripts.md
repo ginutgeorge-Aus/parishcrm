@@ -35,6 +35,10 @@ write.
 | `purge-membership-application-pii` | Retention purge — anonymises decided (approved/declined) membership applications a set period after the decision, leaving pending applications untouched. Idempotent. |
 | `unlock-admins` | **Emergency only** — clears password and sign-in-code lockout on every `ADMIN` account. A single locked-out admin can be unlocked from the Users UI by another admin, or waits out the automatic cooldown; this script is for the rare case where every admin account is locked at once. Dry run by default; pass `--apply --yes` to write. |
 
+## Upgrading: raw-token links (breaking)
+
+Crew and venue-calendar links are now looked up by their hashed token only. Before upgrading, run `npx tsx scripts/encrypt-audit-phase1-fields.ts --apply --yes` on the old version so every existing link is hashed. Links that were never hashed return a 404 after the upgrade; if that happens, run the script and they work again.
+
 ## Health endpoint
 
 `GET /api/health` is a public, unauthenticated liveness/readiness probe —
