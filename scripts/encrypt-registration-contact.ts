@@ -63,10 +63,8 @@ async function main() {
       // updateMany count is 0 when the row changed since it was read (guarded where).
       const results = await prisma.$transaction(ops)
       results.forEach((r, i) => {
-        if (r.count > 0) {
-          if (opFields[i].email) writtenEmail += r.count
-          if (opFields[i].phone) writtenPhone += r.count
-        }
+        if (opFields[i].email) writtenEmail += r.count
+        if (opFields[i].phone) writtenPhone += r.count
       })
     }
     done += rows.length
