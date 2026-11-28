@@ -66,6 +66,9 @@ export async function readJobLastSuccess(job: string): Promise<Date | null> {
 
 export type SchedulerHealth = "ok" | "stale" | "off" | "unknown"
 
+/** Max wait for the heartbeat read in `schedulerHealth` before answering "unknown". */
+const HEALTH_READ_TIMEOUT_MS = 2_000
+
 /**
  * Coarse scheduler state for the public health probe (no timestamps: they aid
  * fingerprinting). "off" when the in-app scheduler is disabled, "unknown" before
@@ -77,7 +80,11 @@ export type SchedulerHealth = "ok" | "stale" | "off" | "unknown"
 export async function schedulerHealth(now: Date = new Date(), env: Record<string, string | undefined> = process.env): Promise<SchedulerHealth> {
   if (!schedulerEnabled(env)) return "off"
   try {
-    const row = await prisma.appSetting.findUnique({ where: { key: HEARTBEAT_KEY } })
+    // Bound the read so a slow DB cannot hold the probe response; the query itself is not cancelled.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), HEALTH_READ_TIMEOUT_MS) })
+    const row = await Promise.race([prisma.appSetting.findUnique({ where: { key: HEARTBEAT_KEY } }), deadline]).finally(() => clearTimeout(timer))
+    if (row === "timeout") return "unknown"
     const at = row ? new Date(row.value).getTime() : NaN
     if (Number.isNaN(at)) return "unknown"
     if (now.getTime() - at <= HEARTBEAT_STALE_MS) return "ok"

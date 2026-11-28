@@ -49,4 +49,16 @@ describe("jobStatus", () => {
     findUnique.mockResolvedValueOnce({ value: new Date(Date.now() - 3600_000).toISOString() })
     expect(await schedulerHealth(new Date(), ON)).toBe("unknown")
   })
+
+  it("schedulerHealth: a hung heartbeat read answers unknown after the deadline", async () => {
+    jest.useFakeTimers()
+    try {
+      findUnique.mockReturnValueOnce(new Promise(() => {}))
+      const p = schedulerHealth(NOW, ON)
+      await jest.advanceTimersByTimeAsync(2_500)
+      expect(await p).toBe("unknown")
+    } finally {
+      jest.useRealTimers()
+    }
+  })
 })
