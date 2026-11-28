@@ -2,6 +2,7 @@
 
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
+import { lockFamilySubmissions } from "@/lib/familySubmissionLock"
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
@@ -75,13 +76,7 @@ export async function sendFamilyUpdateInvite(
     return { error: "Server misconfiguration: AUTH_URL is not set or invalid" }
   }
 
-  // One live invite per family: supersede any outstanding SENT invites so an old
-  // forwarded link can't coexist with the new one.
-  await prisma.familyUpdateInvite.updateMany({
-    where: { familyId, status: "SENT" }, data: { status: "REVOKED" },
-  })
-
-  await prisma.familyUpdateInvite.create({
+  const created = await prisma.familyUpdateInvite.create({
     data: {
       familyId,
       tokenHash,
@@ -89,9 +84,24 @@ export async function sendFamilyUpdateInvite(
       expiresAt: new Date(Date.now() + INVITE_TTL_MS),
       createdById: actorId(session),
     },
+    select: { id: true },
   })
 
-  await sendFamilyUpdateInviteEmail(parsedEmail.data, url, family.name)
+  // Send BEFORE superseding the old invite: if the email fails, the family keeps its
+  // working link and the unsent new invite is revoked.
+  try {
+    await sendFamilyUpdateInviteEmail(parsedEmail.data, url, family.name)
+  } catch {
+    await prisma.familyUpdateInvite.update({ where: { id: created.id }, data: { status: "REVOKED" } })
+    return { error: "The invite email could not be sent. The previous link (if any) is still valid. Please try again." }
+  }
+
+  // One live invite per family: supersede only OLDER outstanding SENT invites so an old
+  // forwarded link can't coexist with the new one, and overlapping resends can't revoke
+  // each other (the newest invite always stays SENT).
+  await prisma.familyUpdateInvite.updateMany({
+    where: { familyId, status: "SENT", id: { lt: created.id } }, data: { status: "REVOKED" },
+  })
 
   await logAudit(actorId(session), "FAMILY_INVITE_SENT", "Family", familyId)
   revalidatePath(`/families/${familyId}`)
@@ -107,6 +117,19 @@ type SubmitInput = {
 
 class InviteNoLongerValid extends Error {}
 
+// Thrown inside the submit transaction when the family already has a PENDING submission.
+// Rolls back the SENT→SUBMITTED invite claim so the link stays usable once staff review.
+
+class SubmissionAlreadyPending extends Error {}
+
+// Thrown when a merge reparented the invite to another family after it was read; the submit
+// retries holding the new family's lock.
+class InviteFamilyMoved extends Error {
+  constructor(readonly familyId: number) { super("invite family moved") }
+}
+
+/** Retries after an invite is reparented by a merge (each retry needs another merge to land). */
+const MAX_FAMILY_MOVES = 3
 /**
  * Applies a family's self-service update submitted through an invite link: validates the invite
  * and payload, throttles per client IP and records the change for staff review.
@@ -122,7 +145,12 @@ export async function submitFamilyUpdate(input: SubmitInput): Promise<ActionResu
   const ip = rateKeyFromHeaders(await headers())
 
   // 5 submits / IP / 10 min — generous for a human, throttles scripted abuse.
-  if (!rateLimit(`familyUpdate:${ip}`, 5, 10 * 60_000)) return { error: "Too many requests" }
+  // A known IP always gets its own bucket, which the caller cannot dodge by varying the token.
+  // With no IP available (all visitors would share "unknown"), fall back to a per-token bucket
+  // so one visitor cannot exhaust every family's allowance.
+  const tokenKey = typeof input.token === "string" ? hashInviteToken(input.token).slice(0, 16) : "none"
+  const rateKey = ip === "unknown" ? `familyUpdate:unknown:${tokenKey}` : `familyUpdate:${ip}`
+  if (!rateLimit(rateKey, 5, 10 * 60_000)) return { error: "Too many requests" }
   // Public form: generic message, never the admin wording.
   if (await featureGuard("familyUpdates")) return { error: PUBLIC_FEATURE_OFF_MESSAGE }
 
@@ -149,39 +177,60 @@ export async function submitFamilyUpdate(input: SubmitInput): Promise<ActionResu
   const parsed = FamilyUpdatePayloadSchema.safeParse(input.payload)
   if (!parsed.success) return { error: "Please check the form — some required fields are missing." }
 
-  // Status check moved inside the transaction — concurrent requests with the
-  // same token both pass a pre-check, but only the first atomically flips
-  // status from SENT→SUBMITTED. Second request gets count=0 → error.
-  let submitted: boolean
+  // Lock order everywhere: family submission advisory lock FIRST, then row locks (the invite
+  // claim below; a merge's invite reparent). The advisory lock is taken on the family the invite
+  // pointed at when read; a merge may have reparented it since, so re-read under the lock and
+  // retry on the new family. Plain reads take no row lock, so this cannot deadlock a merge.
+  let submitted = false
+  let lockFamilyId = invite.familyId
   try {
-    submitted = await prisma.$transaction(async (tx) => {
-      const updated = await tx.familyUpdateInvite.updateMany({
-        where: { id: invite.id, status: "SENT" },
-        data: { status: "SUBMITTED", submittedAt: new Date() },
-      })
-      if (updated.count === 0) return false
-      // a merge may have reparented this invite (and deleted its source
-      // family) since the pre-check read. The claim above waits on any in-flight
-      // merge's row lock, so this re-read sees the invite's current family.
-      // Throw (not return) so the SENT→SUBMITTED claim rolls back.
-      const current = await tx.familyUpdateInvite.findUnique({
-        where: { id: invite.id },
-        select: { familyId: true, family: { select: { archivedAt: true } } },
-      })
-      if (!current || current.family?.archivedAt) throw new InviteNoLongerValid()
-      await tx.familyUpdateSubmission.create({
-        data: {
-          familyId: current.familyId,
-          inviteId: invite.id,
-          // Encrypt the PII-bearing payload at rest — stored as a JSON
-          // string scalar; readers decrypt via readSubmissionPayload().
-          payload: encrypt(JSON.stringify(parsed.data)),
-          status: "PENDING",
-        },
-      })
-      return true
-    })
+    for (let attempt = 0; attempt < MAX_FAMILY_MOVES; attempt++) {
+      try {
+        submitted = await prisma.$transaction(async (tx) => {
+          await lockFamilySubmissions(tx, lockFamilyId)
+          // A merge may have reparented this invite (and deleted its source family) since the
+          // pre-check read; a merge of this family needs the lock we now hold, so what we read
+          // here stays true until we commit.
+          const current = await tx.familyUpdateInvite.findUnique({
+            where: { id: invite.id },
+            select: { familyId: true, family: { select: { archivedAt: true } } },
+          })
+          if (!current || current.family?.archivedAt) throw new InviteNoLongerValid()
+          if (current.familyId !== lockFamilyId) throw new InviteFamilyMoved(current.familyId)
+          // Status check inside the transaction — concurrent requests with the same token both
+          // pass the pre-check, but only the first atomically flips SENT→SUBMITTED.
+          const updated = await tx.familyUpdateInvite.updateMany({
+            where: { id: invite.id, status: "SENT" },
+            data: { status: "SUBMITTED", submittedAt: new Date() },
+          })
+          if (updated.count === 0) return false
+          // One PENDING submission per family: check under the lock, so two links used in the
+          // invite-resend window can't both insert (stale data could be approved out of order).
+          const pending = await tx.familyUpdateSubmission.findFirst({
+            where: { familyId: lockFamilyId, status: "PENDING" }, select: { id: true },
+          })
+          if (pending) throw new SubmissionAlreadyPending()
+          await tx.familyUpdateSubmission.create({
+            data: {
+              familyId: lockFamilyId,
+              inviteId: invite.id,
+              // Encrypt the PII-bearing payload at rest — stored as a JSON
+              // string scalar; readers decrypt via readSubmissionPayload().
+              payload: encrypt(JSON.stringify(parsed.data)),
+              status: "PENDING",
+            },
+          })
+          return true
+        })
+        break
+      } catch (e) {
+        if (!(e instanceof InviteFamilyMoved)) throw e
+        lockFamilyId = e.familyId
+      }
+    }
   } catch (e) {
+    if (e instanceof SubmissionAlreadyPending)
+      return { error: "An update for this family is already awaiting review. Please try again after the office has reviewed it." }
     if (!(e instanceof InviteNoLongerValid)) throw e
     submitted = false
   }
