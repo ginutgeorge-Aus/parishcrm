@@ -1002,6 +1002,19 @@ async function completeExistingRegistrationPayment(
   return { status: 200 }
 }
 
+/**
+ * True when a FUNDRAISER_PAYMENT_REFUNDED audit row exists for this PaymentIntent,
+ * i.e. the payment was already removed by an earlier full refund.
+ * @param pi Stripe PaymentIntent id
+ */
+async function alreadyRefunded(pi: string): Promise<boolean> {
+  const row = await prisma.auditLog.findFirst({
+    where: { action: "FUNDRAISER_PAYMENT_REFUNDED", metadata: { path: ["stripePaymentRef"], equals: pi } },
+    select: { id: true },
+  })
+  return row != null
+}
+
 // Normalises a Stripe expandable reference (string id or expanded object) to a
 // plain id string, or null when absent.
 function piOf(pi: string | { id: string } | null | undefined): string | null {
@@ -1023,7 +1036,12 @@ async function cancelRegistrationByPaymentIntent(pi: string | null, reason: stri
     })
   let reg = await findReg()
   if (!reg) {
-    if (await checkoutInFlight(pi, reason)) {
+    const inFlight = await checkoutInFlight(pi, reason)
+    if (inFlight === "busy") {
+      console.error(`Stripe webhook: ${reason} for PI ${pi} could not be applied (repeated write conflicts); deferring for Stripe redelivery`)
+      return { status: 500 }
+    }
+    if (inFlight) {
       console.error(`Stripe webhook: ${reason} for PI ${pi} arrived before its checkout completed; deferring for Stripe redelivery`)
       return { status: 500 }
     }
@@ -1050,8 +1068,18 @@ async function cancelRegistrationByPaymentIntent(pi: string | null, reason: stri
 // A fundraiser card payment never gets a registration or a publicToken, so its
 // COMPLETED row is settled, not in flight: a full refund removes the recorded ONLINE
 // payment (reverseFundraiserPayment) and alerts ops; a dispute only alerts. The
-// caller then acknowledges.
-async function checkoutInFlight(pi: string, reason: string): Promise<boolean> {
+// caller then acknowledges. A replayed full refund (or a later dispute on an
+// already refunded charge) finds the payment row gone but a
+// FUNDRAISER_PAYMENT_REFUNDED audit row for the PI: logged and acknowledged
+// without alerting ops.
+/**
+ * Decide whether a reversal must wait for Stripe redelivery.
+ * @param pi Stripe PaymentIntent id
+ * @param reason "refund" or "dispute"
+ * @returns true when the checkout is still in flight, "busy" when the fundraiser
+ * reversal hit repeated write conflicts (retry), false when the caller may acknowledge
+ */
+async function checkoutInFlight(pi: string, reason: string): Promise<boolean | "busy"> {
   const { data } = await getStripe().checkout.sessions.list({ payment_intent: pi, limit: 1 })
   if (!data[0]) return false
   const staging = await prisma.checkoutSession.findUnique({
@@ -1071,7 +1099,7 @@ async function checkoutInFlight(pi: string, reason: string): Promise<boolean> {
     if (recorded && reason === "refund") {
       // Full refund (partials never reach here): Stripe is authoritative, so take the payment off the order.
       const rev = await reverseFundraiserPayment(pi, "refund")
-      if (rev.kind === "busy") return true // 500 so Stripe redelivers
+      if (rev.kind === "busy") return "busy" // 500 so Stripe redelivers
       console.error(`Stripe webhook: full refund on fundraiser card payment PI ${pi}; payment ${recorded.id} removed from entry ${recorded.entryId}`)
       if (rev.kind === "reversed") {
         await notifyStripeAlert(
@@ -1089,6 +1117,8 @@ async function checkoutInFlight(pi: string, reason: string): Promise<boolean> {
           `The payment is unchanged in the app until Stripe closes the dispute. ` +
           `If it is lost, adjust fundraiser entry ${recorded.entryId} by hand (FundraiserPayment ${recorded.id}, stripePaymentRef = ${pi}).`,
       )
+    } else if (staging?.status === "COMPLETED" && (await alreadyRefunded(pi))) {
+      console.error(`Stripe webhook: refund/dispute on fundraiser card payment PI ${pi}; already refunded and removed earlier, nothing to do`)
     } else if (staging?.status === "COMPLETED") {
       console.error(`Stripe webhook: refund/dispute on fundraiser card payment PI ${pi}; checkout COMPLETED but no payment row found`)
       await notifyStripeAlert(

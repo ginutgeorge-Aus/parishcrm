@@ -15,6 +15,7 @@ jest.mock("@/lib/prisma", () => {
     fundraiserPayment: { create: jest.fn(), findUnique: jest.fn(), deleteMany: jest.fn() },
     event: { findUnique: jest.fn() },
     registration: { findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
+    auditLog: { findFirst: jest.fn() },
     $queryRaw: jest.fn(),
     $transaction: jest.fn(),
   }
@@ -58,6 +59,7 @@ beforeEach(() => {
   prisma.fundraiserEntry.findUnique.mockResolvedValue({ quantity: 4, unitPrice: "10.00", payments: [{ amount: "10.00" }] })
   prisma.fundraiserPayment.create.mockResolvedValue({ id: 99 })
   prisma.fundraiserPayment.findUnique.mockResolvedValue(null)
+  prisma.auditLog.findFirst.mockResolvedValue(null)
 })
 
 // Tests silence console.error / console.warn with spies; restore them so a
@@ -291,10 +293,33 @@ describe("refund/dispute of a fundraiser card payment", () => {
     getStripe().webhooks.constructEvent.mockReturnValue(refundEvent())
     completedFundraiser()
     prisma.fundraiserPayment.findUnique.mockResolvedValue(null)
+    prisma.auditLog.findFirst.mockResolvedValue({ id: 5 })
     jest.spyOn(console, "error").mockImplementation(() => {})
     expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
     expect(prisma.fundraiserPayment.deleteMany).not.toHaveBeenCalled()
     expect(logAuditTx).not.toHaveBeenCalled()
+    expect(notifyStripeAlert).not.toHaveBeenCalled()
+  })
+
+  it("full refund with no refund audit row and no payment row still alerts ops", async () => {
+    getStripe().webhooks.constructEvent.mockReturnValue(refundEvent())
+    completedFundraiser()
+    prisma.fundraiserPayment.findUnique.mockResolvedValue(null)
+    jest.spyOn(console, "error").mockImplementation(() => {})
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+    expect(notifyStripeAlert).toHaveBeenCalledTimes(1)
+  })
+
+  it("reversal conflicts (busy) return 500 so Stripe redelivers, with a conflict log line", async () => {
+    getStripe().webhooks.constructEvent.mockReturnValue(refundEvent())
+    completedFundraiser()
+    prisma.$transaction.mockRejectedValue(Object.assign(new Error("write conflict"), { code: "P2034" }))
+    const err = jest.spyOn(console, "error").mockImplementation(() => {})
+    jest.spyOn(console, "warn").mockImplementation(() => {})
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 500 })
+    expect(err).toHaveBeenCalledWith(expect.stringContaining("repeated write conflicts"))
+    expect(err).not.toHaveBeenCalledWith(expect.stringContaining("before its checkout completed"))
+    expect(notifyStripeAlert).not.toHaveBeenCalled()
   })
 
   it("a lost race (deleteMany count 0) writes no audit row", async () => {
