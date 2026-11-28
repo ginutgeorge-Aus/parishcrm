@@ -188,6 +188,47 @@ async function alertExpiryFailure(entryId: number, reason: "error" | "unconfirme
 }
 
 /**
+ * Sweep retry for `expireOpenFundraiserCheckouts`: find live OPEN fundraiser
+ * checkouts whose staged amount no longer equals the entry's remaining balance
+ * (a payment change, quantity/delivery edit or family fold moved it and the
+ * post-commit expiry failed) and expire every open checkout of those entries.
+ * A checkout is always staged for the full remaining balance under the entry
+ * lock, so a mismatch means its price is stale. Rows already past `expiresAt`
+ * are left to the clock-based sweep (their Stripe session has lapsed too).
+ * Never throws: a read failure is logged and retried on the next run.
+ * @returns number of staging rows marked EXPIRED
+ */
+export async function expireStaleFundraiserCheckouts(): Promise<number> {
+  let rows: {
+    fundraiserEntryId: number | null
+    totalAmount: Prisma.Decimal
+    fundraiserEntry: { quantity: number; unitPrice: Prisma.Decimal; payments: { amount: Prisma.Decimal }[] } | null
+  }[]
+  try {
+    rows = await prisma.checkoutSession.findMany({
+      where: { status: "OPEN", fundraiserEntryId: { not: null }, expiresAt: { gte: new Date() } },
+      select: {
+        fundraiserEntryId: true,
+        totalAmount: true,
+        fundraiserEntry: { select: { quantity: true, unitPrice: true, payments: { select: { amount: true } } } },
+      },
+    })
+  } catch (e) {
+    console.warn("Fundraiser checkout: stale-checkout sweep read failed: %s", e instanceof Error ? e.message : String(e))
+    return 0
+  }
+  const stale = new Set<number>()
+  for (const r of rows) {
+    if (r.fundraiserEntryId == null || !r.fundraiserEntry) continue
+    const { remainingCents } = entryTotals(r.fundraiserEntry, r.fundraiserEntry.payments)
+    if (toCents(r.totalAmount) !== remainingCents) stale.add(r.fundraiserEntryId)
+  }
+  let expired = 0
+  for (const entryId of stale) expired += await expireOpenFundraiserCheckouts(entryId)
+  return expired
+}
+
+/**
  * Retrieve every OPEN prior session of an entry from Stripe, outside any lock.
  * One indexed DB read first; Stripe is only called when OPEN rows exist.
  * `retrievePrior` absorbs Stripe errors; a DB read failure is busy (retryable)

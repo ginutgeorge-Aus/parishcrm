@@ -174,6 +174,28 @@ it("paid after the sweep expired the row → payment still recorded, row COMPLET
   )
   expect(rowStatus).toBe("COMPLETED")
   expect(notifyStripeAlert).not.toHaveBeenCalled()
+  // Not silent: the audit row flags the late settlement for reconcile.
+  expect(logAudit).toHaveBeenCalledWith(null, "FUNDRAISER_PAYMENT_ONLINE", "FundraiserPayment", 99,
+    expect.objectContaining({ lateOnExpiredRow: true, shortCents: 0, overpaidCents: 0 }))
+})
+
+it("stale checkout paid after the balance rose (expiry failed) → recorded, shortfall audited, ops alerted", async () => {
+  // Staged at $30; quantity then went 4 → 6, so $50 is now owed.
+  rowStatus = "EXPIRED"
+  jest.spyOn(console, "warn").mockImplementation(() => {})
+  prisma.fundraiserEntry.findUnique.mockResolvedValue({ quantity: 6, unitPrice: "10.00", payments: [{ amount: "10.00" }] })
+  expect(await completeFundraiserPayment(session(), staging({ status: "EXPIRED" }))).toEqual({ status: 200 })
+  expect(prisma.fundraiserPayment.create).toHaveBeenCalledTimes(1)
+  expect(logAudit).toHaveBeenCalledWith(null, "FUNDRAISER_PAYMENT_ONLINE", "FundraiserPayment", 99,
+    expect.objectContaining({ shortCents: 2000, lateOnExpiredRow: true }))
+  expect(notifyStripeAlert).toHaveBeenCalledWith("fundraiser card payment: stale checkout paid", expect.stringContaining("2000 cents is still owed (staging row was already EXPIRED)"))
+})
+
+it("a fresh OPEN-row payment carries no stale/late flags", async () => {
+  await completeFundraiserPayment(session(), staging())
+  expect(logAudit).toHaveBeenCalledWith(null, "FUNDRAISER_PAYMENT_ONLINE", "FundraiserPayment", 99,
+    expect.objectContaining({ shortCents: 0, lateOnExpiredRow: false }))
+  expect(notifyStripeAlert).not.toHaveBeenCalled()
 })
 
 it("late payment on an EXPIRED row redelivered → exactly one payment", async () => {
