@@ -5,7 +5,7 @@ import { actorId } from "@/lib/actor"
 import { canViewAccounting, canAccessAccounting } from "@/lib/roleGuard"
 import { logAudit } from "@/lib/audit"
 import { fmtAUD } from "@/lib/formatting"
-import { fyLabel, currentFyEndYear, dgrStatusBadgeVariant, dgrShowsSentAt } from "@/lib/dgr"
+import { fyLabel, currentFyEndYear, dgrStatusBadgeVariant, dgrShowsSentAt, dgrSendAction } from "@/lib/dgr"
 import { listDgrReceipts } from "@/lib/actions/dgrReceipt"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -116,7 +116,7 @@ export default async function DgrReceiptsPage(props: Readonly<Props>) {
                         donorName={r.donorName}
                         donorEmail={r.donorEmail}
                         status={r.status}
-                        sentAt={r.sentAt}
+                        {...dgrSendAction(r.status, r.sentAt)}
                         canManage={canManage}
                       />
                     </td>
@@ -153,7 +153,7 @@ export default async function DgrReceiptsPage(props: Readonly<Props>) {
                     donorName={r.donorName}
                     donorEmail={r.donorEmail}
                     status={r.status}
-                    sentAt={r.sentAt}
+                    {...dgrSendAction(r.status, r.sentAt)}
                     canManage={canManage}
                   />
                 </div>

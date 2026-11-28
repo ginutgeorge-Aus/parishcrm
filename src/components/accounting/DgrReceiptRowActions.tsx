@@ -5,13 +5,7 @@ import Link from "next/link";
 import { sendDgrReceipt, deleteDgrReceipt } from "@/lib/actions/dgrReceipt";
 import { Button } from "@/components/ui/button";
 import { DeleteConfirmButton } from "@/components/shared/DeleteConfirmButton";
-import {
-  DGR_STATUS,
-  isDgrPossiblyDelivered,
-  isDgrReceiptEditable,
-  isDgrReceiptDeletable,
-  isDgrSendStale,
-} from "@/lib/dgr";
+import { isDgrReceiptEditable, isDgrReceiptDeletable } from "@/lib/dgr";
 
 type Props = {
   id: number;
@@ -20,8 +14,9 @@ type Props = {
   donorName?: string;
   donorEmail?: string | null;
   status: string;
-  /** Claim time while SENDING (sent time once SENT); decides when a stuck send becomes resendable. */
-  sentAt?: Date | null;
+  /** Computed on the server (dgrSendAction) so a skewed browser clock cannot show or hide Send/Resend. */
+  canSend: boolean;
+  sendVerb: "Send" | "Resend";
   canManage: boolean;
 };
 
@@ -31,7 +26,8 @@ export function DgrReceiptRowActions({
   donorName,
   donorEmail,
   status,
-  sentAt = null,
+  canSend,
+  sendVerb,
   canManage,
 }: Readonly<Props>) {
   const [error, setError] = useState<string | null>(null);
@@ -43,13 +39,6 @@ export function DgrReceiptRowActions({
     if (res && "error" in res) return { error: res.error };
   }
 
-  // SENT is frozen (the server refuses a duplicate delivery), so no send action;
-  // UNKNOWN and a stale SENDING (possibly delivered) are the only resends. A live
-  // SENDING has no action: the server would refuse a second claim.
-  const canSend =
-    status !== DGR_STATUS.SENT &&
-    (status !== DGR_STATUS.SENDING || isDgrSendStale(status, sentAt));
-  const sendVerb = isDgrPossiblyDelivered(status, sentAt) ? "Resend" : "Send";
   const toDonor = donorName ? ` to ${donorName}` : "";
   const atEmail = donorEmail ? ` (${donorEmail})` : "";
 

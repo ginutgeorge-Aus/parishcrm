@@ -50,11 +50,22 @@ describe("rateLimit", () => {
       expect(rateLimit("user:z", 1, 60_000, t)).toBe(false)
     })
 
-    it("does not touch an expired window", () => {
+    it("does not decrement a newer window when the charge was in an expired one", () => {
       const t = 1_000_000
-      rateLimit("user:e", 1, 60_000, t)
-      rateLimitRefund("user:e", t + 60_001)
-      expect(rateLimit("user:e", 1, 60_000, t + 60_002)).toBe(true)
+      rateLimit("user:e", 2, 60_000, t) // window A, count 1
+      // window A expires; two charges open window B (count 2, at limit)
+      expect(rateLimit("user:e", 2, 60_000, t + 70_000)).toBe(true)
+      expect(rateLimit("user:e", 2, 60_000, t + 70_001)).toBe(true)
+      // refund of the window-A charge must not give window B a slot back
+      rateLimitRefund("user:e", t)
+      expect(rateLimit("user:e", 2, 60_000, t + 70_002)).toBe(false)
+    })
+
+    it("still refunds a charge made in the current window", () => {
+      const t = 1_000_000
+      rateLimit("user:c", 1, 60_000, t)
+      rateLimitRefund("user:c", t + 5)
+      expect(rateLimit("user:c", 1, 60_000, t + 10)).toBe(true)
     })
   })
 })

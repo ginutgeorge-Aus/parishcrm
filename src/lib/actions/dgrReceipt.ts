@@ -350,6 +350,9 @@ export async function deleteDgrReceipt(id: number): Promise<{ error: string } | 
 }
 
 const SEND_RACE_ERROR = "This receipt is already being sent or has already been sent."
+const SEND_SENT_ERROR = "This receipt has already been sent."
+const SEND_NO_SNAPSHOT_ERROR =
+  "This receipt was interrupted before its first document was recorded, so it cannot be resent safely. Check with the donor whether it arrived, then contact an administrator to reconcile it."
 const SEND_STALE_ERROR = "This receipt was edited while it was being prepared. Review the changes and send it again."
 
 /**
@@ -358,12 +361,13 @@ const SEND_STALE_ERROR = "This receipt was edited while it was being prepared. R
  * @param id Receipt id.
  * @param readStatus Status the send read before building its document.
  * @returns The stale-content error when the status is unchanged or is now DRAFT (an edit after
- *   our read; editing a FAILED row resets it to DRAFT), not-found when the row is gone, else the
- *   "already being sent" error.
+ *   our read; editing a FAILED row resets it to DRAFT), not-found when the row is gone, the
+ *   "already sent" error when it is now SENT, else the "already being sent" error.
  */
 async function claimLostError(id: number, readStatus: string): Promise<{ error: string }> {
   const now = await prisma.dgrReceipt.findUnique({ where: { id }, select: { status: true } })
   if (!now) return { error: "Receipt not found." }
+  if (now.status === DGR_STATUS.SENT) return { error: SEND_SENT_ERROR }
   // A SENDING row that is still SENDING was re-claimed by another send, not edited.
   if (readStatus === DGR_STATUS.SENDING && now.status === DGR_STATUS.SENDING) return { error: SEND_RACE_ERROR }
   if (now.status === readStatus || now.status === DGR_STATUS.DRAFT) return { error: SEND_STALE_ERROR }
@@ -419,6 +423,9 @@ export async function sendDgrReceipt(id: number, confirmedEmail?: string | null)
   // An UNKNOWN row may already have reached the donor: its first document (issuer snapshot,
   // issue date, encrypted PDF) was stored on that attempt and a retry must resend exactly that.
   const keptSnapshot = possiblyDelivered ? parseIssuerSnapshot(row.issuer) : null
+  // A legacy stale SENDING row (claimed before issuer snapshots existed) has no first document to repeat:
+  // a resend would use live settings and createdAt, possibly a different document from the one the donor may hold.
+  if (row.status === DGR_STATUS.SENDING && possiblyDelivered && !keptSnapshot) return { error: SEND_NO_SNAPSHOT_ERROR }
   // A usable snapshot carries the whole issuer identity, so the strict live settings read is skipped.
   let church: Pick<ChurchSettings, "name" | "abn" | "address" | "email">
   if (keptSnapshot) {

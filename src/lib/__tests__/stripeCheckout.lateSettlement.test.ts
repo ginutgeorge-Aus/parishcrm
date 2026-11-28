@@ -13,6 +13,8 @@ jest.mock("@/lib/stripe", () => {
   return { getStripe: () => ({ webhooks, refunds, checkout }), STRIPE_API_VERSION: "2026-11-18.endive" }
 })
 jest.mock("@/lib/eventRegistrationPersist", () => ({ persistRegistration: jest.fn() }))
+// No fundraiser checkouts in this flow; the stale-price retry is covered in fundraiserCheckout.test.ts.
+jest.mock("@/lib/fundraiserCheckout", () => ({ expireStaleFundraiserCheckouts: jest.fn(async () => 0) }))
 jest.mock("@/lib/prisma", () => ({ prisma: {
   checkoutSession: { findUnique: jest.fn(), updateMany: jest.fn(), update: jest.fn(), count: jest.fn() },
   event: { findUnique: jest.fn() },
@@ -82,7 +84,7 @@ it("keeps the payload through the sweep and an unpaid completed, then builds the
   persistRegistration.mockResolvedValue({ ok: true, ref: "REG-BECS" })
 
   // 1. Sweep: lapsed OPEN row becomes EXPIRED but keeps its payload.
-  expect(await sweepExpiredCheckouts()).toEqual({ expired: 1, scrubbed: 0 })
+  expect(await sweepExpiredCheckouts()).toEqual({ expired: 1, scrubbed: 0, staleFundraiser: 0 })
   expect(row.status).toBe("EXPIRED")
   expect(row.payload).not.toBe("")
 
@@ -95,7 +97,7 @@ it("keeps the payload through the sweep and an unpaid completed, then builds the
   expect(persistRegistration).not.toHaveBeenCalled()
 
   // 3. A sweep right after must not scrub the pushed-out row.
-  expect(await sweepExpiredCheckouts()).toEqual({ expired: 0, scrubbed: 0 })
+  expect(await sweepExpiredCheckouts()).toEqual({ expired: 0, scrubbed: 0, staleFundraiser: 0 })
   expect(row.payload).not.toBe("")
 
   // 4. Settlement: async_payment_succeeded claims the EXPIRED row.
@@ -103,7 +105,8 @@ it("keeps the payload through the sweep and an unpaid completed, then builds the
     data: { object: { id: "cs_becs", payment_intent: "pi_b", amount_total: 2000, payment_status: "paid" } } })
   expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
   expect(row.status).toBe("COMPLETED")
-  expect(persistRegistration).toHaveBeenCalledWith(expect.anything(), expect.anything(),
+  expect(persistRegistration).toHaveBeenCalledWith(expect.anything(),
+    expect.objectContaining({ firstName: "A", totalAmount: 20, items: [], capacityChecks: [] }),
     { paymentStatus: "PAID", paymentRef: "pi_b" })
   expect(notifyStripeAlert).not.toHaveBeenCalled()
 })
@@ -123,7 +126,7 @@ it("scrubs a legacy EXPIRED row (expiredAt null) by expiresAt, and spares a fres
     for (const r of rows) if (matches(r, where)) { Object.assign(r, data); count++ }
     return { count }
   })
-  expect(await sweepExpiredCheckouts()).toEqual({ expired: 0, scrubbed: 1 })
+  expect(await sweepExpiredCheckouts()).toEqual({ expired: 0, scrubbed: 1, staleFundraiser: 0 })
   expect(rows[0].payload).toBe("")
   expect(rows[1].payload).toBe("enc:x")
 })

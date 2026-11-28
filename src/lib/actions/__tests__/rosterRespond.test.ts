@@ -1,0 +1,24 @@
+/** @jest-environment node */
+jest.mock("next/headers", () => ({ headers: jest.fn(async () => new Headers()) }))
+jest.mock("@/lib/clientIp", () => ({ resolveClientIp: jest.fn(() => ({ ip: "1.1.1.1", key: "1.1.1.1" })) }))
+jest.mock("@/lib/rosterConfirm", () => ({ applyRosterResponse: jest.fn() }))
+const redirect = jest.fn((url: string) => { throw new Error(`REDIRECT:${url}`) })
+jest.mock("next/navigation", () => ({ redirect: (u: string) => redirect(u) }))
+
+import { applyRosterResponse } from "@/lib/rosterConfirm"
+import { respondToRoster } from "@/lib/actions/rosterRespond"
+
+const apply = applyRosterResponse as jest.Mock
+const VALID = "a".repeat(10) + "." + "b".repeat(10)
+
+beforeEach(() => jest.clearAllMocks())
+
+it("applies a well-formed token then redirects back to the page", async () => {
+  await expect(respondToRoster(VALID)).rejects.toThrow(`REDIRECT:/roster/respond/${encodeURIComponent(VALID)}`)
+  expect(apply).toHaveBeenCalledWith(VALID, { ip: "1.1.1.1", key: "1.1.1.1" })
+})
+
+it("does not apply a malformed token but still redirects", async () => {
+  await expect(respondToRoster("bad token")).rejects.toThrow("REDIRECT:/roster/respond/bad%20token")
+  expect(apply).not.toHaveBeenCalled()
+})

@@ -275,16 +275,15 @@ describe("createExpense — submission token (#487)", () => {
     expect(redirect).toHaveBeenCalledWith("/accounting/petty-cash/sessions/1")
   })
 
-  it("a negative-float warning falls back to the warning when the re-check throws, and returns reused when the token was reused (#563)", async () => {
-    ;(prisma.pettyCashSession.findUnique as jest.Mock).mockResolvedValue({
-      id: 1, status: "OPEN", title: "15-MAY-2026", openingBalance: "5.00", receipts: [], expenses: [], transfers: [],
-    })
-    const spy = jest.spyOn(console, "error").mockImplementation(() => {})
-    mockExpenseFind.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error("db down"))
-    expect(await createExpense(1, undefined, fd({ ...expenseFields, submissionToken: TOKEN }))).toEqual(expect.objectContaining({ negativeBalanceWarning: true }))
-    mockExpenseFind.mockResolvedValueOnce(null).mockResolvedValueOnce({ ...sameExpense, payee: "enc:Other" })
-    expect(await createExpense(1, undefined, fd({ ...expenseFields, submissionToken: TOKEN }))).toEqual({ error: SUBMISSION_TOKEN_REUSED_ERROR })
-    spy.mockRestore()
+  it("a negative-float warning fires inside the write transaction (ledger read on the tx) and writes nothing", async () => {
+    const tx = txMock()
+    tx.pettyCashSession.findUnique.mockResolvedValue({ openingBalance: "5.00", receipts: [], expenses: [], transfers: [] })
+    mock$tx.mockImplementation((fn: (t: unknown) => unknown) => fn(tx))
+    const res = await createExpense(1, undefined, fd({ ...expenseFields, submissionToken: TOKEN }))
+    expect(res).toEqual(expect.objectContaining({ negativeBalanceWarning: true }))
+    expect(tx.pettyCashSession.findUnique).toHaveBeenCalled()
+    expect(tx.pettyCashExpense.create).not.toHaveBeenCalled()
+    expect(redirect).not.toHaveBeenCalled()
   })
 
   it("a session closed mid-flight (SessionClosedError) redirects when a twin committed (#563)", async () => {
@@ -350,14 +349,13 @@ describe("createExpense — submission token (#487)", () => {
   })
 
 
-  it("a twin whose negative-float warning fires redirects when the token now replays (#556)", async () => {
-    mockExpenseFind.mockResolvedValueOnce(null).mockResolvedValue(sameExpense)
-    ;(prisma.pettyCashSession.findUnique as jest.Mock).mockResolvedValue({
-      id: 1, status: "OPEN", title: "15-MAY-2026", openingBalance: "5.00", receipts: [], expenses: [], transfers: [],
-    })
+  it("a twin that committed meanwhile redirects in the tx before the negative-float warning can fire (#556)", async () => {
+    const tx = txMock({ expense: sameExpense })
+    tx.pettyCashSession.findUnique.mockResolvedValue({ openingBalance: "5.00", receipts: [], expenses: [], transfers: [] })
+    mock$tx.mockImplementation((fn: (t: unknown) => unknown) => fn(tx))
     const res = await createExpense(1, undefined, fd({ ...expenseFields, submissionToken: TOKEN }))
     expect(res).toBeUndefined()
-    expect(mock$tx).not.toHaveBeenCalled()
+    expect(tx.pettyCashExpense.create).not.toHaveBeenCalled()
     expect(redirect).toHaveBeenCalledWith("/accounting/petty-cash/sessions/1")
   })
 

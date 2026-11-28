@@ -38,7 +38,9 @@ jest.mock("@/lib/prisma", () => ({
   prisma: {
     pettyCashSession: { findUnique: jest.fn() },
     pettyCashExpense: { findMany: jest.fn() },
-    $transaction: jest.fn(async (cb: (tx: unknown) => unknown) => cb({})),
+    // The negative-float ledger read happens on the tx client, so expose the same session mock.
+    $transaction: jest.fn(async (cb: (tx: unknown) => unknown) =>
+      cb({ pettyCashSession: jest.requireMock("@/lib/prisma").prisma.pettyCashSession })),
   },
 }))
 

@@ -15,10 +15,13 @@ jest.mock("@/lib/prisma", () => {
   return { prisma: { ...tx, $transaction: jest.fn((fn: (t: unknown) => unknown) => fn(tx)) } }
 })
 jest.mock("@/lib/cardFeeSettings", () => ({ getCardFeeConfig: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(true) }))
+jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }))
 
 import {
   createFundraiserCheckoutSession,
   expireOpenFundraiserCheckouts,
+  expireStaleFundraiserCheckouts,
   fundraiserSurchargeCents,
   FundraiserNotPayableError,
   FundraiserAmountOutOfRangeError,
@@ -28,6 +31,8 @@ import { grossUpTotal } from "@/lib/cardFee"
 const { getStripe } = require("@/lib/stripe")
 const { prisma } = require("@/lib/prisma")
 const { getCardFeeConfig } = require("@/lib/cardFeeSettings")
+const { logAudit } = require("@/lib/audit")
+const { logger } = require("@/lib/logger")
 const sessionsCreate = getStripe().checkout.sessions.create
 const sessionsRetrieve = getStripe().checkout.sessions.retrieve
 const sessionsExpire = getStripe().checkout.sessions.expire
@@ -346,10 +351,119 @@ describe("expireOpenFundraiserCheckouts", () => {
     expect(sessionsExpire).not.toHaveBeenCalled()
   })
 
-  it("swallows a DB failure", async () => {
+  it("swallows a DB failure and writes an operator-visible audit row", async () => {
     jest.spyOn(console, "warn").mockImplementation(() => {})
     prisma.checkoutSession.findMany.mockRejectedValue(new Error("db down"))
     expect(await expireOpenFundraiserCheckouts(7)).toBe(0)
+    expect(logAudit).toHaveBeenCalledWith(null, "FUNDRAISER_CHECKOUT_EXPIRE_FAILED", "FundraiserEntry", 7, expect.objectContaining({ reason: "error" }))
+  })
+
+  it("audits a session Stripe would not expire that may still be payable (still open or unknown)", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {})
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_open" }, { stripeSessionId: "cs_unknown" }])
+    sessionsExpire.mockRejectedValue(new Error("timeout"))
+    sessionsRetrieve.mockImplementation(async (id: string) => {
+      if (id === "cs_open") return { id, status: "open" }
+      throw new Error("5xx")
+    })
+    expect(await expireOpenFundraiserCheckouts(7)).toBe(0)
+    expect(prisma.checkoutSession.updateMany).not.toHaveBeenCalled()
+    expect(logAudit).toHaveBeenCalledWith(null, "FUNDRAISER_CHECKOUT_EXPIRE_FAILED", "FundraiserEntry", 7, expect.objectContaining({ reason: "unconfirmed", unconfirmed: 2 }))
+  })
+
+  it("does not audit when every session is confirmed dead or already paid", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {})
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_paid" }, { stripeSessionId: "cs_lapsed" }])
+    sessionsExpire.mockRejectedValue(new Error("not open"))
+    sessionsRetrieve.mockImplementation(async (id: string) => ({ id, status: id === "cs_paid" ? "complete" : "expired" }))
+    await expireOpenFundraiserCheckouts(7)
+    expect(logAudit).not.toHaveBeenCalled()
+  })
+})
+
+describe("expireStaleFundraiserCheckouts (sweep retry)", () => {
+  // Entry owes 4 x $10 - $10 paid = $30.
+  const entryRow = { quantity: 4, unitPrice: "10.00", payments: [{ amount: "10.00" }] }
+
+  it("expires open checkouts of entries whose staged amount no longer matches the balance", async () => {
+    prisma.checkoutSession.findMany
+      .mockResolvedValueOnce([
+        { fundraiserEntryId: 7, totalAmount: "40.00", fundraiserEntry: entryRow }, // stale: priced before a $10 payment
+        { fundraiserEntryId: 8, totalAmount: "30.00", fundraiserEntry: entryRow }, // current
+      ])
+      .mockResolvedValueOnce([{ stripeSessionId: "cs_stale" }])
+    sessionsExpire.mockResolvedValue({})
+    prisma.checkoutSession.updateMany.mockResolvedValue({ count: 1 })
+    expect(await expireStaleFundraiserCheckouts()).toBe(1)
+    const where = prisma.checkoutSession.findMany.mock.calls[0][0].where
+    expect(where).toMatchObject({ status: "OPEN", fundraiserEntryId: { not: null } })
+    expect(where.expiresAt.gte).toBeInstanceOf(Date)
+    expect(prisma.checkoutSession.findMany.mock.calls[1][0].where).toEqual({ fundraiserEntryId: 7, status: "OPEN" })
+    expect(prisma.checkoutSession.findMany).toHaveBeenCalledTimes(2) // entry 8 untouched
+    expect(sessionsExpire).toHaveBeenCalledWith("cs_stale")
+  })
+
+  it("does nothing when every open checkout matches its balance", async () => {
+    prisma.checkoutSession.findMany.mockResolvedValueOnce([{ fundraiserEntryId: 8, totalAmount: "30.00", fundraiserEntry: entryRow }])
+    expect(await expireStaleFundraiserCheckouts()).toBe(0)
+    expect(sessionsExpire).not.toHaveBeenCalled()
+  })
+
+  it("never throws on a read failure", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {})
+    prisma.checkoutSession.findMany.mockRejectedValueOnce(new Error("db down"))
+    expect(await expireStaleFundraiserCheckouts()).toBe(0)
+  })
+
+  it("alerts staff (audit row + error log for the digest) on a DB failure", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {})
+    prisma.checkoutSession.findMany.mockRejectedValue(new Error("db down"))
+    expect(await expireOpenFundraiserCheckouts(7)).toBe(0)
+    expect(logAudit).toHaveBeenCalledWith(
+      null, "FUNDRAISER_CHECKOUT_EXPIRE_FAILED", "FundraiserEntry", 7, expect.objectContaining({ reason: "error" }),
+    )
+    expect(logger.error).toHaveBeenCalledTimes(1)
+  })
+
+  it("alerts staff when Stripe cannot confirm a session is dead", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {})
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_a" }, { stripeSessionId: "cs_b" }])
+    sessionsExpire.mockRejectedValue(new Error("stripe 503"))
+    sessionsRetrieve.mockRejectedValue(new Error("stripe 503"))
+    expect(await expireOpenFundraiserCheckouts(7)).toBe(0)
+    expect(logAudit).toHaveBeenCalledWith(
+      null, "FUNDRAISER_CHECKOUT_EXPIRE_FAILED", "FundraiserEntry", 7, expect.objectContaining({ reason: "unconfirmed", unconfirmed: 2 }),
+    )
+    expect(logger.error).toHaveBeenCalledTimes(1)
+  })
+
+  it("alerts when expire fails but Stripe reports the session still open", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {})
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_a" }, { stripeSessionId: "cs_b" }])
+    sessionsExpire.mockRejectedValue(new Error("stripe 429"))
+    sessionsRetrieve.mockImplementation(async (id: string) => ({ id, status: id === "cs_a" ? "open" : "expired" }))
+    expect(await expireOpenFundraiserCheckouts(7)).toBe(1)
+    expect(logAudit).toHaveBeenCalledWith(
+      null, "FUNDRAISER_CHECKOUT_EXPIRE_FAILED", "FundraiserEntry", 7, expect.objectContaining({ reason: "unconfirmed", unconfirmed: 1 }),
+    )
+  })
+
+  it("does not alert when only the row update fails after Stripe expired the sessions", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {})
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_a" }])
+    sessionsExpire.mockResolvedValue({})
+    prisma.checkoutSession.updateMany.mockRejectedValue(new Error("db blip"))
+    expect(await expireOpenFundraiserCheckouts(7)).toBe(0)
+    expect(logAudit).not.toHaveBeenCalled()
+  })
+
+  it("does not alert when a completed session is left for its webhook", async () => {
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_paid" }])
+    sessionsExpire.mockRejectedValue(new Error("not open"))
+    sessionsRetrieve.mockResolvedValue({ id: "cs_paid", status: "complete" })
+    await expireOpenFundraiserCheckouts(7)
+    expect(logAudit).not.toHaveBeenCalled()
+    expect(logger.error).not.toHaveBeenCalled()
   })
 })
 

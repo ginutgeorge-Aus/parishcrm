@@ -41,3 +41,12 @@ test("Next control-flow errors (redirect after a successful delete) are re-throw
   expect(mockRethrow).toHaveBeenCalledWith(redirectErr)
   expect(screen.queryByText(/something went wrong/i)).not.toBeInTheDocument()
 })
+
+test("onClose fires when the dialog is cancelled", async () => {
+  const onClose = jest.fn()
+  render(<DeleteConfirmButton onConfirm={(async () => undefined) as never} title="Delete thing?" description="x" onClose={onClose} />)
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }))
+  const dialog = await screen.findByRole("alertdialog")
+  await act(async () => { fireEvent.click(Array.from(dialog.querySelectorAll("button")).find((b) => b.textContent === "Cancel")!) })
+  expect(onClose).toHaveBeenCalledTimes(1)
+})

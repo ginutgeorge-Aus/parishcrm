@@ -16,6 +16,7 @@ Inside an open session (`/accounting/petty-cash/sessions/[id]`):
   Manual-transfer guard:
   - A manual transfer is rejected when a matching imported cash-out already exists (same amount, with its paired bank deposit) — otherwise petty cash would be reduced twice. The check covers an unlinked imported cash-out of the same amount dated within 7 days of the transfer date (inclusive), not just the same day. Adopt the imported deposit via the picker instead (if it is on a different day, set the transfer date to the deposit's date first).
   - If that cash-out is already reconciled, un-reconcile it first, then pick the deposit.
+  - The reverse order works too: a later bank import's "from petty cash" deposit that matches an already-recorded transfer (same amount, within 7 days) books no second cash-out and is linked to that transfer. Each transfer can be claimed by only one deposit, across all imports.
   - An **ADMIN** can override only this 7-day check, for example a fixed recurring weekly deposit that legitimately repeats the same amount. After the rejection, tick **Admin: record anyway (separate deposit)** and submit again. The override is audit-logged and never bypasses the same-day check below.
   - The same applies when the imported deposit was already recorded as a transfer: a second manual transfer for that amount and day is rejected. For a genuinely separate deposit, use a different date.
   - An unlinked imported cash-out 8 or more days from the transfer date is not caught, so use the picker whenever the deposit was imported. A cash-out already linked to another transfer only blocks a manual transfer on the same day.
@@ -28,7 +29,7 @@ A near-identical repeat entry (same date/amount/category/donor or payee) is flag
 
 **Closing a session** (ADMIN/PASTOR) locks it — no further receipts/expenses/transfers. Optionally enter the counted physical cash; if it differs from the system-calculated balance, a note explaining the variance is required before the close is accepted. Once closed, the count and variance are frozen permanently. Close notes written from this release on are stored encrypted (older notes stay as saved).
 
-**Editing an entry** that would push the session's cash balance below zero (raising an expense, or lowering a receipt) shows the same "Record anyway" warning as adding a new expense.
+**Editing an entry** that would push the session's cash balance below zero (raising an expense, or lowering a receipt) shows the same "Record anyway" warning as adding a new expense. **Deleting a receipt** that would do the same shows the warning in the delete dialog; click Delete again to remove it anyway. (Deleting an expense or transfer only raises the balance, and a transfer that exceeds the balance is refused outright.)
 
 **Bulk CSV import** (`/accounting/petty-cash/import`, ADMIN only) lets a backlog of receipts/expenses be loaded from a spreadsheet in one pass — rows are grouped into (and auto-create) the correct weekly sessions, donors are matched by name/banking-name with an override picker for anything ambiguous, and rows matching an already-imported entry are skipped.
 

@@ -180,6 +180,11 @@ function isUniqueViolation(e: unknown): boolean {
   return isP2002(e)
 }
 
+/** `serializableWrite` outcome when every attempt of the weekly auto-open hit a conflict. */
+const ENSURE_BUSY = { error: "busy" }
+/** `serializableWrite` outcome when a row the auto-open references (the custodian) is gone. */
+const ENSURE_GONE = { error: "gone" }
+
 export type EnsureWeeklyResult = {
   status: "created" | "exists" | "skipped-no-custodian" | "skipped-missing-custodian" | "not-editor"
   /**
@@ -305,15 +310,18 @@ export async function ensureWeeklySession(): Promise<EnsureWeeklyResult> {
         ...(provisional ? { provisional: true } : {}),
       })
       return { ok: true }
-    }, { error: "busy" })
-    // Every attempt conflicted: the session rolled back; render without it, the next load retries.
-    if ("error" in outcome) return { status: "exists" }
+    }, ENSURE_BUSY, ENSURE_GONE)
+    // Every attempt conflicted (serializableWrite already retried P2034): the session rolled
+    // back; render without it, the next load retries.
+    if ("error" in outcome && outcome.error === ENSURE_BUSY.error) return { status: "exists" }
+    // A referenced row (the custodian) vanished mid-write — not a retryable conflict. Fail
+    // closed exactly like the up-front missing-custodian check.
+    if ("error" in outcome) return { status: "skipped-missing-custodian" }
   } catch (e) {
     if (isUniqueViolation(e)) return { status: "exists" }
     // This runs during the page's server render: a failing audit insert (rolled the
     // session back) must not make every visit throw. Log it and render without the
     // auto-opened session; the next load retries.
-    if (isP2034(e)) return { status: "exists" }
     if (e instanceof AuditWriteError) {
       auditWriteFailedResult(e, "ensureWeeklySession")
       return { status: "exists" }
@@ -358,15 +366,20 @@ async function rollOpeningForward(
 ): Promise<number | null> {
   // Find the recipient through its recorded provenance, not by date: a manual session
   // backfilled between the two weeks must not hide the auto-opened successor.
-  const carried = await tx.auditLog.findFirst({
-    where: {
-      action: "PETTY_CASH_SESSION_AUTO_OPENED",
-      resourceType: "PettyCashSession",
-      metadata: { path: ["carriedFromSessionId"], equals: closing.id },
-    },
-    orderBy: { id: "desc" },
-    select: { resourceId: true },
-  })
+  // Look up by the indexed (resourceType, resourceId) pair and match the source id in memory:
+  // a metadata JSON-path scan inside this Serializable tx widens its read footprint and causes
+  // spurious P2034 retries. Only OPEN sessions can still receive a roll-forward, so the set is small.
+  const openIds = (await tx.pettyCashSession.findMany({ where: { status: "OPEN" }, select: { id: true } })).map((r) => r.id)
+  const provenance = openIds.length
+    ? await tx.auditLog.findMany({
+        where: { action: "PETTY_CASH_SESSION_AUTO_OPENED", resourceType: "PettyCashSession", resourceId: { in: openIds } },
+        orderBy: { id: "desc" },
+        select: { resourceId: true, metadata: true },
+      })
+    : []
+  const carried = provenance.find(
+    (r) => (r.metadata as { carriedFromSessionId?: unknown } | null)?.carriedFromSessionId === closing.id,
+  )
   const nextId = carried?.resourceId
   if (nextId == null) return null
   const next = await tx.pettyCashSession.findUnique({

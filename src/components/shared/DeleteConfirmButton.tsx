@@ -41,6 +41,7 @@ export function DeleteConfirmButton({
   pendingLabel = "Deleting…",
   disabled = false,
   disabledReason,
+  onClose,
 }: Readonly<{
   onConfirm: () => Promise<ActionResult | { error?: string } | void>
   title: string
@@ -55,6 +56,8 @@ export function DeleteConfirmButton({
   // used to block deletes on locked accounting periods.
   disabled?: boolean
   disabledReason?: string
+  // Called when the dialog closes (Cancel, Escape, outside click) so callers can drop per-dialog state.
+  onClose?: () => void
 }>) {
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -112,7 +115,10 @@ export function DeleteConfirmButton({
   function handleOpenChange(o: boolean) {
     if (!o && pending) return
     setOpen(o)
-    if (!o) setError(null)
+    if (!o) {
+      setError(null)
+      onClose?.()
+    }
   }
 
   return (
