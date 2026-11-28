@@ -43,3 +43,28 @@ it("scrubs before expiring, so rows newly marked EXPIRED this run keep their pay
   expect(first).toEqual({ payload: "" })
   expect(second).toEqual({ status: "EXPIRED", expiresAt: expect.any(Date) })
 })
+
+describe("pay-now late-claim time bound (#3371)", () => {
+  const { isPayNowLateClaimable, payNowLateClaimableWhere, PAYLOAD_GRACE_MS } = jest.requireActual("@/lib/checkoutSweep")
+  const now = 1_000_000_000_000
+
+  it("claimable inside the grace window, not after", () => {
+    const row = (age: number) => ({ status: "EXPIRED", registrationId: 3, expiresAt: new Date(now - age) })
+    expect(isPayNowLateClaimable(row(PAYLOAD_GRACE_MS - 1), now)).toBe(true)
+    expect(isPayNowLateClaimable(row(PAYLOAD_GRACE_MS + 1), now)).toBe(false)
+  })
+
+  it("never claimable when not EXPIRED or without a registration", () => {
+    const fresh = new Date(now)
+    expect(isPayNowLateClaimable({ status: "OPEN", registrationId: 3, expiresAt: fresh }, now)).toBe(false)
+    expect(isPayNowLateClaimable({ status: "EXPIRED", registrationId: null, expiresAt: fresh }, now)).toBe(false)
+  })
+
+  it("where fragment carries the same cutoff", () => {
+    expect(payNowLateClaimableWhere(now)).toEqual({
+      status: "EXPIRED",
+      registrationId: { not: null },
+      expiresAt: { gte: new Date(now - PAYLOAD_GRACE_MS) },
+    })
+  })
+})
