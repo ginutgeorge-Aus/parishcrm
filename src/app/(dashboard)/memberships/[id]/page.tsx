@@ -4,6 +4,7 @@ import Link from "next/link"
 import { prisma } from "@/lib/prisma"
 import { canEdit } from "@/lib/roleGuard"
 import { decrypt } from "@/lib/crypto"
+import { readReviewNote } from "@/lib/reviewNote"
 import { readPayload, buildNotesBlock, overseasFieldLabels } from "@/lib/membership"
 import { getMembershipSettings } from "@/lib/membershipSettings"
 import { findMembershipMatches } from "@/lib/actions/membership"
@@ -38,6 +39,28 @@ export default async function MembershipDetailPage({ params }: Readonly<{ params
   })
   if (!app) notFound()
 
+  // Review outcome survives anonymisation (the decision is retained for the audit trail),
+  // so it is rendered by both the redacted and the full view.
+  const reviewOutcome =
+    app.status !== "PENDING" && app.reviewedAt ? (
+      <section className="rounded-md border p-4 text-sm" aria-label="Review outcome">
+        <p>
+          {app.status === "APPROVED" ? "Approved" : "Rejected"}
+          {app.status === "APPROVED" && app.linkedFamily && (
+            <>
+              {" into "}
+              <Link href={`/families/${app.linkedFamily.id}`} className="inline-flex min-h-11 items-center text-primary underline">
+                {app.linkedFamily.name}
+              </Link>
+            </>
+          )}
+          {app.reviewedBy?.name ? ` by ${app.reviewedBy.name}` : ""}
+          {` on ${formatSydneyDate(app.reviewedAt)}`}
+        </p>
+        {app.reviewNote && <p className="mt-1 text-muted-foreground">Note: {readReviewNote(app.reviewNote)}</p>}
+      </section>
+    ) : null
+
   // Retention purge: the PII purge sets payload/signature to "" and
   // stamps anonymizedAt, keeping the decision row for the audit trail. readPayload
   // would JSON.parse("") and 500, so render a redacted state instead of parsing.
@@ -52,6 +75,7 @@ export default async function MembershipDetailPage({ params }: Readonly<{ params
           The personal details of this application were removed under the data-retention policy
           on {app.anonymizedAt.toLocaleDateString(APP_LOCALE)}. The decision is retained for the audit trail.
         </section>
+        {reviewOutcome}
       </div>
     )
   }
@@ -155,24 +179,7 @@ export default async function MembershipDetailPage({ params }: Readonly<{ params
         </section>
       )}
 
-      {app.status !== "PENDING" && app.reviewedAt && (
-        <section className="rounded-md border p-4 text-sm" aria-label="Review outcome">
-          <p>
-            {app.status === "APPROVED" ? "Approved" : "Rejected"}
-            {app.status === "APPROVED" && app.linkedFamily && (
-              <>
-                {" into "}
-                <Link href={`/families/${app.linkedFamily.id}`} className="inline-flex min-h-11 items-center text-primary underline">
-                  {app.linkedFamily.name}
-                </Link>
-              </>
-            )}
-            {app.reviewedBy?.name ? ` by ${app.reviewedBy.name}` : ""}
-            {` on ${formatSydneyDate(app.reviewedAt)}`}
-          </p>
-          {app.reviewNote && <p className="mt-1 text-muted-foreground">Note: {decrypt(app.reviewNote)}</p>}
-        </section>
-      )}
+      {reviewOutcome}
 
       <ReviewPanel applicationId={id} matches={matches} incoming={incoming} status={app.status} />
     </div>
