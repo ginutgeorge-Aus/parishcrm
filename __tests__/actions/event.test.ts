@@ -375,7 +375,13 @@ describe("deleteEvent", () => {
     expect(result).toEqual({ error: expect.stringContaining("nothing to cancel") })
     expect(prisma.event.delete).not.toHaveBeenCalled()
     expect(prisma.checkoutSession.count).toHaveBeenLastCalledWith({
-      where: { eventId: 1, status: "EXPIRED", registrationId: null, payload: { not: "" } },
+      where: {
+        eventId: 1,
+        OR: [
+          { status: "EXPIRED", registrationId: null, payload: { not: "" } },
+          { status: "EXPIRED", registrationId: { not: null }, OR: [{ expiredAt: { gte: expect.any(Date) } }, { expiredAt: null, expiresAt: { gte: expect.any(Date) } }] },
+        ],
+      },
     })
   })
 
@@ -386,7 +392,7 @@ describe("deleteEvent", () => {
     const result = await deleteEvent(1)
     expect(result).toEqual({ error: expect.stringContaining("card payment records") })
     expect(prisma.checkoutSession.count).toHaveBeenCalledWith({
-      where: { eventId: 1, status: { in: ["COMPLETED", "UNFULFILLED"] } },
+      where: { eventId: 1, fundraiserEntryId: null, status: { in: ["COMPLETED", "UNFULFILLED"] } },
     })
     expect(prisma.event.delete).not.toHaveBeenCalled()
   })

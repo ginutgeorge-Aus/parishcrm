@@ -47,6 +47,15 @@ it("blank BSB and account: shows the office-will-send sentence, no bank block", 
   expect(text).toContain("The church office will send you payment details.")
   expect(text).not.toContain("Bank transfer details")
   expect(text).not.toContain("Account number")
+  // Amount sits right after its label in the notice, so the summary's own $25.00 can't satisfy this.
+  expect(text).toMatch(/Amount owed:?\s*\$25\.00/)
+})
+
+it("blank bank, card unavailable: shows the amount owed alongside the office-will-send sentence", async () => {
+  ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(event({ bankBsb: null, bankAccount: null }))
+  const text = await renderPage()
+  expect(text).toContain("Amount owed")
+  expect(text).toContain("$25.00")
 })
 
 it("bank details set: shows the bank block", async () => {
