@@ -320,7 +320,7 @@ describe("resetEventRegistrations", () => {
     ;(prisma.checkoutSession.count as jest.Mock).mockResolvedValue(1)
     const result = await resetEventRegistrations(1)
     expect(result).toEqual({ error: expect.stringContaining("payment is in progress") })
-    expect(prisma.checkoutSession.count).toHaveBeenCalledWith({ where: { eventId: 1, fundraiserEntryId: null, OR: [{ status: "OPEN" }, { status: "EXPIRED", registrationId: null, payload: { not: "" } }, { status: "EXPIRED", registrationId: { not: null }, expiresAt: { gte: expect.any(Date) } }] } })
+    expect(prisma.checkoutSession.count).toHaveBeenCalledWith({ where: { eventId: 1, fundraiserEntryId: null, OR: [{ status: "OPEN" }, { status: "EXPIRED", registrationId: null, payload: { not: "" } }, { status: "EXPIRED", registrationId: { not: null }, OR: [{ expiredAt: { gte: expect.any(Date) } }, { expiredAt: null, expiresAt: { gte: expect.any(Date) } }] }] } })
     expect(prisma.registration.deleteMany).not.toHaveBeenCalled()
     expect(logAudit).not.toHaveBeenCalled()
   })

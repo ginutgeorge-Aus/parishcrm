@@ -379,7 +379,7 @@ describe("deleteEvent", () => {
         eventId: 1,
         OR: [
           { status: "EXPIRED", registrationId: null, payload: { not: "" } },
-          { status: "EXPIRED", registrationId: { not: null }, expiresAt: { gte: expect.any(Date) } },
+          { status: "EXPIRED", registrationId: { not: null }, OR: [{ expiredAt: { gte: expect.any(Date) } }, { expiredAt: null, expiresAt: { gte: expect.any(Date) } }] },
         ],
       },
     })
