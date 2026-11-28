@@ -811,6 +811,9 @@ model Registration {
   // Per-registration event-reminder marker (AUD-6-07): set after that person's reminder email is delivered, so a
   // restart or partial failure only re-sends to people not yet emailed.
   reminderSentAt   DateTime?
+  // Failed event-reminder sends (#1029): after REMINDER_MAX_FAILURES the sweep stops retrying this person so a
+  // permanently bad address cannot keep the event's reminderSentAt unset forever.
+  reminderFailures Int                   @default(0)
   items            RegistrationItem[]
   paymentReminders PaymentReminderSend[]
   checkoutSessions CheckoutSession[]
