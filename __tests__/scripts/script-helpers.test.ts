@@ -1,6 +1,6 @@
 /** @jest-environment node */
 // AUD-7-12: wrong-database guard prints host/dbname and honours an optional --host expectation.
-import { dbTarget, requireConfirmation } from "../../scripts/lib/script-helpers"
+import { dbHost, dbTarget, requireConfirmation } from "../../scripts/lib/script-helpers"
 
 describe("script-helpers wrong-database guard", () => {
   const prevArgv = process.argv
@@ -17,6 +17,11 @@ describe("script-helpers wrong-database guard", () => {
 
   it("dbTarget shows host and database name but no credentials", () => {
     expect(dbTarget("postgresql://u:secret@db.example.com:5432/parish")).toBe("db.example.com:5432/parish")
+  })
+
+  it("dbHost uses the ?host= / ?port= override the driver would connect to", () => {
+    expect(dbHost("postgresql://u:p@a.example.com:5432/d")).toBe("a.example.com:5432")
+    expect(dbHost("postgresql://u:p@a.example.com:5432/d?host=b.example.com&port=6543")).toBe("b.example.com:6543")
   })
 
   it("dbTarget falls back safely on an unparseable URL", () => {

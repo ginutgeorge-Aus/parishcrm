@@ -13,4 +13,13 @@ describe("encrypt-* backfill scripts use guarded writes", () => {
     const src = readFileSync(join(dir, f), "utf8")
     expect(src).not.toMatch(/\.update\(/)
   })
+  it.each(files)("%s guards every updateMany with more than one predicate (row key plus value read)", (f) => {
+    const src = readFileSync(join(dir, f), "utf8")
+    for (const m of src.matchAll(/updateMany\(\{\s*where:\s*\{([^}]*)\}/g)) {
+      expect(m[1].split(",").length).toBeGreaterThan(1)
+    }
+  })
+  it("the transaction notes backfill guards on the notes value it read", () => {
+    expect(readFileSync(join(dir, "encrypt-transaction-notes.ts"), "utf8")).toMatch(/where:\s*\{\s*id:\s*row\.id,\s*notes:\s*row\.notes\s*\}/)
+  })
 })

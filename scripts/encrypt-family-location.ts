@@ -31,6 +31,8 @@ async function main() {
   let done = 0
   let changedState = 0
   let changedPostcode = 0
+  let plannedRows = 0
+  let writtenRows = 0
   while (done < total) {
     const rows = await prisma.family.findMany({
       where: { OR: [{ state: { not: null } }, { postcode: { not: null } }] },
@@ -55,15 +57,17 @@ async function main() {
         changedPostcode++
       }
       if (APPLY && (data.state || data.postcode)) {
+        plannedRows++
         ops.push(prisma.family.updateMany({ where: { id: row.id, state: row.state, postcode: row.postcode }, data }))
       }
     }
-    if (ops.length) await prisma.$transaction(ops)
+    if (ops.length) writtenRows += (await prisma.$transaction(ops)).reduce((n, r) => n + r.count, 0)
     done += rows.length
   }
 
-  console.log(`family.state:    ${changedState} row(s) ${APPLY ? "encrypted" : "would be encrypted"}`)
-  console.log(`family.postcode: ${changedPostcode} row(s) ${APPLY ? "encrypted" : "would be encrypted"}`)
+  console.log(`family.state:    ${changedState} value(s) ${APPLY ? "planned" : "would be encrypted"}`)
+  console.log(`family.postcode: ${changedPostcode} value(s) ${APPLY ? "planned" : "would be encrypted"}`)
+  if (APPLY) console.log(`family rows: ${writtenRows} encrypted, ${plannedRows - writtenRows} skipped (edited since read; re-run)`)
   console.log(APPLY ? "Done." : "Dry run complete. Re-run with --apply --yes to write.")
   await prisma.$disconnect()
 }

@@ -28,10 +28,17 @@ export function parseScriptArgs(): ScriptArgs {
   }
 }
 
-/** Host portion of a DB connection string, or a safe placeholder if unparseable. */
+/**
+ * Host (and port) of a DB connection string, or a safe placeholder if unparseable.
+ * Mirrors the pg driver: a `?host=` / `?port=` query parameter overrides the
+ * authority, so the --host pin and the logged target match where it connects.
+ */
 export function dbHost(url: string | undefined): string {
   try {
-    return new URL(url!).host
+    const u = new URL(url!)
+    const host = u.searchParams.get("host") || u.hostname
+    const port = u.searchParams.get("port") || u.port
+    return port ? `${host}:${port}` : host
   } catch {
     return "(unparseable DATABASE_URL)"
   }
@@ -43,8 +50,7 @@ export function dbHost(url: string | undefined): string {
  */
 export function dbTarget(url: string | undefined): string {
   try {
-    const u = new URL(url!)
-    return `${u.host}${u.pathname}`
+    return `${dbHost(url)}${new URL(url!).pathname}`
   } catch {
     return "(unparseable DATABASE_URL)"
   }
