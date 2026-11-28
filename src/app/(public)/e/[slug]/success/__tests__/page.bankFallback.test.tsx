@@ -47,8 +47,8 @@ it("blank BSB and account: shows the office-will-send sentence, no bank block", 
   expect(text).toContain("The church office will send you payment details.")
   expect(text).not.toContain("Bank transfer details")
   expect(text).not.toContain("Account number")
-  expect(text).toContain("Amount owed")
-  expect(text).toContain("$25.00")
+  // Amount sits right after its label in the notice, so the summary's own $25.00 can't satisfy this.
+  expect(text).toMatch(/Amount owed:?\s*\$25\.00/)
 })
 
 it("bank details set: shows the bank block", async () => {
