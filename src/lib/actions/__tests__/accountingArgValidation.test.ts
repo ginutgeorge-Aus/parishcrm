@@ -19,9 +19,12 @@ jest.mock("@/lib/accountingLock", () => ({
 }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn(), unstable_cache: (fn: (...a: unknown[]) => unknown) => fn }))
 jest.mock("next/navigation", () => ({ redirect: jest.fn() }))
+// Every Prisma call funnels through one spy, so a test can assert that validation ran before any DB access.
+const mockDbCall = jest.fn()
 jest.mock("@/lib/prisma", () => {
-  const model = () => new Proxy({}, { get: () => jest.fn() })
-  return { prisma: new Proxy({}, { get: (_t, k) => (k === "$transaction" ? jest.fn() : model()) }) }
+  const op = () => jest.fn((...a: unknown[]) => mockDbCall(...a))
+  const model = () => new Proxy({}, { get: () => op() })
+  return { prisma: new Proxy({}, { get: (_t, k) => (k === "$transaction" ? op() : model()) }) }
 })
 
 import { auth } from "@/auth"
@@ -69,6 +72,7 @@ describe("id arguments are rejected before any DB read", () => {
       deleteTransfer(bad),
     ])
     for (const r of results) expect(r).toEqual({ error: expect.any(String) })
+    expect(mockDbCall).not.toHaveBeenCalled()
   })
 
   it("reconcileMany rejects an id above int4", async () => {
