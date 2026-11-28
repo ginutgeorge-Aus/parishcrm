@@ -1,6 +1,7 @@
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     event: { findMany: jest.fn(), updateMany: jest.fn() },
+    registration: { updateMany: jest.fn() },
   },
 }))
 jest.mock("@/lib/email", () => ({ sendEventReminderEmail: jest.fn() }))
@@ -30,8 +31,8 @@ const dueEvent = {
   date: new Date("2026-07-15T09:00:00Z"), // 2 days after now → due
   location: "Hall",
   registrations: [
-    { firstName: "Ann", lastName: "B", email: "e1" },
-    { firstName: "Cy", lastName: "D", email: "e2" },
+    { id: 11, firstName: "Ann", lastName: "B", email: "e1" },
+    { id: 12, firstName: "Cy", lastName: "D", email: "e2" },
   ],
 }
 
@@ -141,34 +142,63 @@ it("skips an event that isReminderDue rejects (already reminded) — no send, no
   expect(updateMany).not.toHaveBeenCalled()
 })
 
-it("counts a failed send but still sets the durable marker (partial delivery)", async () => {
+it("partial delivery: stamps only delivered registrations and releases the lease so failed ones are retried (AUD-6-07)", async () => {
   findMany.mockResolvedValue([dueEvent])
   updateMany.mockResolvedValue({ count: 1 })
-  send.mockRejectedValueOnce(new Error("smtp")).mockResolvedValueOnce(undefined)
-  jest.spyOn(console, "error").mockImplementation(() => {})
-  const res = await sendDueReminders("Bearer s3cret", now)
-  expect(res.body).toEqual({ eventsReminded: 1, emailsSent: 1, emailsFailed: 1 })
-  // claim + durable-mark = 2 calls (no release, partial success keeps it).
-  expect(updateMany).toHaveBeenCalledTimes(2)
-  expect(updateMany).toHaveBeenLastCalledWith({
-    where: { id: 1, reminderClaimedAt: now },
-    data: { reminderSentAt: now, reminderClaimedAt: null },
-  })
-})
-
-it("logs a structured line on partial delivery failure", async () => {
-  findMany.mockResolvedValue([dueEvent])
-  updateMany.mockResolvedValue({ count: 1 })
-  // One of two registrations bounces → partial failure (durable marker still set).
   send.mockRejectedValueOnce(new Error("smtp")).mockResolvedValueOnce(undefined)
   const err = jest.spyOn(console, "error").mockImplementation(() => {})
   const res = await sendDueReminders("Bearer s3cret", now)
-  expect(res.body).toEqual({ eventsReminded: 1, emailsSent: 1, emailsFailed: 1 })
-  // The partial-failure branch surfaced it (previously silent on 200).
-  expect(err).toHaveBeenCalledWith(
-    expect.stringContaining("partial reminder delivery — 1 sent, 1 failed")
-  )
+  expect(res.body).toEqual({ eventsReminded: 0, emailsSent: 1, emailsFailed: 1 })
+  expect(prisma.registration.updateMany).toHaveBeenCalledWith({ where: { id: { in: [12] } }, data: { reminderSentAt: now } })
+  // claim + lease release; the durable event marker is NOT set.
+  expect(updateMany).toHaveBeenCalledTimes(2)
+  expect(updateMany).toHaveBeenLastCalledWith({ where: { id: 1, reminderClaimedAt: now }, data: { reminderClaimedAt: null } })
+  expect(err).toHaveBeenCalledWith(expect.stringContaining("partial reminder delivery — 1 sent, 1 failed"))
   err.mockRestore()
+})
+
+it("a retry sweep only selects registrations without a per-person marker (AUD-6-07)", async () => {
+  findMany.mockResolvedValue([])
+  await runReminderSweep(now)
+  expect(findMany).toHaveBeenCalledWith(
+    expect.objectContaining({
+      include: { registrations: expect.objectContaining({ where: expect.objectContaining({ reminderSentAt: null }) }) },
+    })
+  )
+})
+
+it("retries the per-registration stamp 3 times, then loud-logs without aborting", async () => {
+  findMany.mockResolvedValue([dueEvent])
+  updateMany.mockResolvedValue({ count: 1 })
+  const regUpdate = prisma.registration.updateMany as jest.Mock
+  regUpdate.mockRejectedValue(new Error("db down"))
+  const err = jest.spyOn(console, "error").mockImplementation(() => {})
+  const res = await sendDueReminders("Bearer s3cret", now)
+  expect(res.status).toBe(200)
+  expect(regUpdate).toHaveBeenCalledTimes(3)
+  expect(err).toHaveBeenCalledWith(expect.stringContaining("per-registration markers after 3 attempts"))
+  err.mockRestore()
+  regUpdate.mockReset()
+})
+
+it("stamps delivered chunks even when the lease is lost mid-send", async () => {
+  const regs = Array.from({ length: 11 }, (_, i) => ({ id: 100 + i, firstName: "A", lastName: "B", email: `e${i}` }))
+  findMany.mockResolvedValue([{ ...dueEvent, registrations: regs }])
+  updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 }) // claim ok, renewal lost
+  send.mockResolvedValue(undefined)
+  const regUpdate = prisma.registration.updateMany as jest.Mock
+  const err = jest.spyOn(console, "error").mockImplementation(() => {})
+  await sendDueReminders("Bearer s3cret", now)
+  expect(regUpdate).toHaveBeenCalledTimes(1)
+  expect(regUpdate).toHaveBeenCalledWith({ where: { id: { in: regs.slice(0, 10).map((r) => r.id) } }, data: { reminderSentAt: now } })
+  err.mockRestore()
+})
+
+it("stamps every delivered registration on full success", async () => {
+  findMany.mockResolvedValue([dueEvent])
+  updateMany.mockResolvedValue({ count: 1 })
+  await sendDueReminders("Bearer s3cret", now)
+  expect(prisma.registration.updateMany).toHaveBeenCalledWith({ where: { id: { in: [11, 12] } }, data: { reminderSentAt: now } })
 })
 
 it("releases the lease (not a durable marker, since none was set) for retry when every send fails", async () => {
@@ -179,6 +209,7 @@ it("releases the lease (not a durable marker, since none was set) for retry when
   const res = await sendDueReminders("Bearer s3cret", now)
   // Nothing delivered → not counted as reminded.
   expect(res.body).toEqual({ eventsReminded: 0, emailsSent: 0, emailsFailed: 2 })
+  expect(prisma.registration.updateMany).not.toHaveBeenCalled()
   // Two updateMany calls: the claim, then the lease release (reminderSentAt
   // is never touched — it was never set before delivery, matching).
   expect(updateMany).toHaveBeenCalledTimes(2)
