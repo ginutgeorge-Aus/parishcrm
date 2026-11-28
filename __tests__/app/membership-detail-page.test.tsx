@@ -95,8 +95,8 @@ test("approved application shows who approved it, when, and the family it joined
     linkedFamily: { id: 7, name: "Doe Family" },
     reviewNote: "enc:welcome",
   })
-  // First decrypt call is the signature; the second is the stored (encrypted) review note.
-  ;(decrypt as jest.Mock).mockReturnValueOnce("data:image/png;base64,sig").mockReturnValueOnce("Welcome aboard")
+  // Key on the ciphertext, not call order: the review outcome is built before the signature is decrypted.
+  ;(decrypt as jest.Mock).mockImplementation((v: string) => (v === "enc:welcome" ? "Welcome aboard" : "data:image/png;base64,sig"))
   const html = renderToStaticMarkup(await MembershipDetailPage(props))
   expect(html).toContain('aria-label="Review outcome"')
   expect(html).toContain("Approved")

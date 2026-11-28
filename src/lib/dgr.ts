@@ -34,7 +34,7 @@ export const DGR_SEND_STALE_MS = 15 * 60 * 1000
  * @param sentAt claim time while SENDING
  * @param now current time
  */
-export function isDgrSendStale(status: string, sentAt: Date | null | undefined, now: Date = new Date()): boolean {
+function isDgrSendStale(status: string, sentAt: Date | null | undefined, now: Date = new Date()): boolean {
   if (status !== DGR_STATUS.SENDING) return false
   return !sentAt || now.getTime() - sentAt.getTime() > DGR_SEND_STALE_MS
 }
