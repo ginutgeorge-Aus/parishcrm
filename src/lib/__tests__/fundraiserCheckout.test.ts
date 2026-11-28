@@ -15,6 +15,8 @@ jest.mock("@/lib/prisma", () => {
   return { prisma: { ...tx, $transaction: jest.fn((fn: (t: unknown) => unknown) => fn(tx)) } }
 })
 jest.mock("@/lib/cardFeeSettings", () => ({ getCardFeeConfig: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(true) }))
+jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }))
 
 import {
   createFundraiserCheckoutSession,
@@ -28,6 +30,8 @@ import { grossUpTotal } from "@/lib/cardFee"
 const { getStripe } = require("@/lib/stripe")
 const { prisma } = require("@/lib/prisma")
 const { getCardFeeConfig } = require("@/lib/cardFeeSettings")
+const { logAudit } = require("@/lib/audit")
+const { logger } = require("@/lib/logger")
 const sessionsCreate = getStripe().checkout.sessions.create
 const sessionsRetrieve = getStripe().checkout.sessions.retrieve
 const sessionsExpire = getStripe().checkout.sessions.expire
@@ -350,6 +354,57 @@ describe("expireOpenFundraiserCheckouts", () => {
     jest.spyOn(console, "warn").mockImplementation(() => {})
     prisma.checkoutSession.findMany.mockRejectedValue(new Error("db down"))
     expect(await expireOpenFundraiserCheckouts(7)).toBe(0)
+  })
+
+  it("alerts staff (audit row + error log for the digest) on a DB failure", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {})
+    prisma.checkoutSession.findMany.mockRejectedValue(new Error("db down"))
+    expect(await expireOpenFundraiserCheckouts(7)).toBe(0)
+    expect(logAudit).toHaveBeenCalledWith(
+      null, "FUNDRAISER_CHECKOUT_EXPIRE_FAILED", "FundraiserEntry", 7, expect.objectContaining({ reason: "error" }),
+    )
+    expect(logger.error).toHaveBeenCalledTimes(1)
+  })
+
+  it("alerts staff when Stripe cannot confirm a session is dead", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {})
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_a" }, { stripeSessionId: "cs_b" }])
+    sessionsExpire.mockRejectedValue(new Error("stripe 503"))
+    sessionsRetrieve.mockRejectedValue(new Error("stripe 503"))
+    expect(await expireOpenFundraiserCheckouts(7)).toBe(0)
+    expect(logAudit).toHaveBeenCalledWith(
+      null, "FUNDRAISER_CHECKOUT_EXPIRE_FAILED", "FundraiserEntry", 7, expect.objectContaining({ reason: "unconfirmed", unconfirmed: 2 }),
+    )
+    expect(logger.error).toHaveBeenCalledTimes(1)
+  })
+
+  it("alerts when expire fails but Stripe reports the session still open", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {})
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_a" }, { stripeSessionId: "cs_b" }])
+    sessionsExpire.mockRejectedValue(new Error("stripe 429"))
+    sessionsRetrieve.mockImplementation(async (id: string) => ({ id, status: id === "cs_a" ? "open" : "expired" }))
+    expect(await expireOpenFundraiserCheckouts(7)).toBe(1)
+    expect(logAudit).toHaveBeenCalledWith(
+      null, "FUNDRAISER_CHECKOUT_EXPIRE_FAILED", "FundraiserEntry", 7, expect.objectContaining({ reason: "unconfirmed", unconfirmed: 1 }),
+    )
+  })
+
+  it("does not alert when only the row update fails after Stripe expired the sessions", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {})
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_a" }])
+    sessionsExpire.mockResolvedValue({})
+    prisma.checkoutSession.updateMany.mockRejectedValue(new Error("db blip"))
+    expect(await expireOpenFundraiserCheckouts(7)).toBe(0)
+    expect(logAudit).not.toHaveBeenCalled()
+  })
+
+  it("does not alert when a completed session is left for its webhook", async () => {
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_paid" }])
+    sessionsExpire.mockRejectedValue(new Error("not open"))
+    sessionsRetrieve.mockResolvedValue({ id: "cs_paid", status: "complete" })
+    await expireOpenFundraiserCheckouts(7)
+    expect(logAudit).not.toHaveBeenCalled()
+    expect(logger.error).not.toHaveBeenCalled()
   })
 })
 
