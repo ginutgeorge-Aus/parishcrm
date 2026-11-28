@@ -20,6 +20,7 @@ import {
 import { AuditWriteError, auditWriteFailedResult } from "@/lib/auditGuard"
 import { expireOpenFundraiserCheckouts } from "@/lib/fundraiserCheckout"
 import { isFeatureOn } from "@/lib/featureFlags"
+import { lockMergeSubmissions } from "@/lib/familySubmissionLock"
 
 // Upper bound on monthly subscription dues — sanity cap, not a business rule.
 const MAX_MONTHLY_DUES_DOLLARS = 100_000
@@ -391,6 +392,10 @@ const ARCHIVED_MERGE_ERROR = "Archived families can't be merged — unarchive fi
 const MERGE_LINKED_ERROR = "Merge failed — other records still reference the source family. Please re-run preview."
 
 class ArchivedDuringMerge extends Error {}
+class PendingDuringMerge extends Error {}
+
+/** Friendly error when a self-update was submitted for the source family after the merge preview. */
+const PENDING_DURING_MERGE_ERROR = "A self-update was submitted for the source family while merging — review or reject it, then merge again."
 
 /**
  * Validate a merge of `sourceId` into `targetId` and summarise it: archived or
@@ -496,6 +501,10 @@ export async function mergeFamilies(
   let sourceName = preview.source.name
   try {
     await prisma.$transaction(async (tx) => {
+      // Submission advisory locks first, before any row lock (same order as submitFamilyUpdate,
+      // which locks before claiming the invite row this merge reparents below): a self-update
+      // submitted after the preview cannot leave two PENDING rows on the target.
+      if ((await lockMergeSubmissions(tx, sourceId, targetId)) > 0) throw new PendingDuringMerge()
       // re-check archival inside the tx. The no-op UPDATE row-locks both
       // families, so a concurrent archiveFamily waits for this merge to commit
       // instead of racing it; count < 2 means one was archived after preview.
@@ -548,6 +557,7 @@ export async function mergeFamilies(
     })
   } catch (e: unknown) {
     if (e instanceof ArchivedDuringMerge) return { error: ARCHIVED_MERGE_ERROR }
+    if (e instanceof PendingDuringMerge) return { error: PENDING_DURING_MERGE_ERROR }
     // A failed (guarded) audit write rolled the merge back; never report it as a P2003.
     if (e instanceof AuditWriteError) return auditWriteFailedResult(e, "mergeFamilies")
     // A write conflict / deadlock rolled the merge back; safe to retry.

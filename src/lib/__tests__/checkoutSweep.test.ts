@@ -48,3 +48,39 @@ it("scrubs before expiring, so rows newly marked EXPIRED this run keep their pay
   expect(first).toEqual({ payload: "" })
   expect(second).toEqual({ status: "EXPIRED", expiredAt: expect.any(Date) })
 })
+
+describe("pay-now late-claim time bound (#3371)", () => {
+  const { isPayNowLateClaimable, payNowLateClaimableWhere, PAYLOAD_GRACE_MS } = jest.requireActual("@/lib/checkoutSweep")
+  const now = 1_000_000_000_000
+
+  it("claimable inside the grace window, not after", () => {
+    const row = (age: number) => ({ status: "EXPIRED", registrationId: 3, expiresAt: new Date(now - age) })
+    expect(isPayNowLateClaimable(row(PAYLOAD_GRACE_MS - 1), now)).toBe(true)
+    expect(isPayNowLateClaimable(row(PAYLOAD_GRACE_MS + 1), now)).toBe(false)
+  })
+
+  it("window runs from expiredAt when set, falling back to expiresAt for legacy rows", () => {
+    const old = new Date(now - PAYLOAD_GRACE_MS * 2)
+    const recent = new Date(now - 1000)
+    expect(isPayNowLateClaimable({ status: "EXPIRED", registrationId: 3, expiresAt: old, expiredAt: recent }, now)).toBe(true)
+    expect(isPayNowLateClaimable({ status: "EXPIRED", registrationId: 3, expiresAt: recent, expiredAt: old }, now)).toBe(false)
+    expect(isPayNowLateClaimable({ status: "EXPIRED", registrationId: 3, expiresAt: old, expiredAt: null }, now)).toBe(false)
+  })
+
+  it("never claimable when not EXPIRED or without a registration", () => {
+    const fresh = new Date(now)
+    expect(isPayNowLateClaimable({ status: "OPEN", registrationId: 3, expiresAt: fresh }, now)).toBe(false)
+    expect(isPayNowLateClaimable({ status: "EXPIRED", registrationId: null, expiresAt: fresh }, now)).toBe(false)
+  })
+
+  it("where fragment carries the same cutoff", () => {
+    expect(payNowLateClaimableWhere(now)).toEqual({
+      status: "EXPIRED",
+      registrationId: { not: null },
+      OR: [
+        { expiredAt: { gte: new Date(now - PAYLOAD_GRACE_MS) } },
+        { expiredAt: null, expiresAt: { gte: new Date(now - PAYLOAD_GRACE_MS) } },
+      ],
+    })
+  })
+})

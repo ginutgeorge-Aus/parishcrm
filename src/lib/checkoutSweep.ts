@@ -13,20 +13,41 @@ export const PAYLOAD_GRACE_MS = 72 * 60 * 60 * 1000
 
 // Prisma filter for an EXPIRED new-registration ticket row that still holds
 // its staged payload: a late paid confirmation can still claim it. Pay-now
-// rows (registrationId set) are excluded here; see PAY_NOW_LATE_CLAIMABLE_WHERE.
+// rows (registrationId set) are excluded here; see payNowLateClaimableWhere.
 export const LATE_CLAIMABLE_WHERE = { status: "EXPIRED", registrationId: null, payload: { not: "" } } as const
 
-// Pay-now twin: an EXPIRED row tied to an existing Registration. It holds no
-// payload, so late completion needs nothing but the registration itself.
-export const PAY_NOW_LATE_CLAIMABLE_WHERE = { status: "EXPIRED", registrationId: { not: null } } as const
+/**
+ * Pay-now twin of LATE_CLAIMABLE_WHERE: an EXPIRED row tied to an existing
+ * Registration. It holds no payload, so late completion needs nothing but the
+ * registration itself. Bounded like the ticket path: only while `expiredAt`
+ * (stamped when the sweep expired the row; `expiresAt` for rows expired before
+ * that column existed) is within PAYLOAD_GRACE_MS, so guards that key off this
+ * filter can lift.
+ * @param now epoch ms to measure the window from (default: current time)
+ * @returns Prisma where fragment for a still-claimable EXPIRED pay-now row
+ */
+export function payNowLateClaimableWhere(now: number = Date.now()) {
+  return {
+    status: "EXPIRED" as const,
+    registrationId: { not: null },
+    OR: [
+      { expiredAt: { gte: new Date(now - PAYLOAD_GRACE_MS) } },
+      { expiredAt: null, expiresAt: { gte: new Date(now - PAYLOAD_GRACE_MS) } },
+    ],
+  }
+}
 
 /**
- * In-memory twin of PAY_NOW_LATE_CLAIMABLE_WHERE.
+ * In-memory twin of payNowLateClaimableWhere.
  * @param row the staged CheckoutSession fields
+ * @param now epoch ms to measure the window from (default: current time)
  * @returns whether a paid delivery may still claim the EXPIRED pay-now row
  */
-export function isPayNowLateClaimable(row: { status: string; registrationId: number | null }): boolean {
-  return row.status === "EXPIRED" && row.registrationId != null
+export function isPayNowLateClaimable(
+  row: { status: string; registrationId: number | null; expiresAt: Date; expiredAt?: Date | null },
+  now: number = Date.now(),
+): boolean {
+  return row.status === "EXPIRED" && row.registrationId != null && (row.expiredAt ?? row.expiresAt).getTime() >= now - PAYLOAD_GRACE_MS
 }
 
 /**
