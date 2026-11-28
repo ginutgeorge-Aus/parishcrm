@@ -378,6 +378,26 @@ describe("expireOpenFundraiserCheckouts", () => {
     expect(logger.error).toHaveBeenCalledTimes(1)
   })
 
+  it("alerts when expire fails but Stripe reports the session still open", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {})
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_a" }, { stripeSessionId: "cs_b" }])
+    sessionsExpire.mockRejectedValue(new Error("stripe 429"))
+    sessionsRetrieve.mockImplementation(async (id: string) => ({ id, status: id === "cs_a" ? "open" : "expired" }))
+    expect(await expireOpenFundraiserCheckouts(7)).toBe(1)
+    expect(logAudit).toHaveBeenCalledWith(
+      null, "FUNDRAISER_CHECKOUT_EXPIRE_FAILED", "FundraiserEntry", 7, expect.objectContaining({ reason: "unconfirmed", unconfirmed: 1 }),
+    )
+  })
+
+  it("does not alert when only the row update fails after Stripe expired the sessions", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {})
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_a" }])
+    sessionsExpire.mockResolvedValue({})
+    prisma.checkoutSession.updateMany.mockRejectedValue(new Error("db blip"))
+    expect(await expireOpenFundraiserCheckouts(7)).toBe(0)
+    expect(logAudit).not.toHaveBeenCalled()
+  })
+
   it("does not alert when a completed session is left for its webhook", async () => {
     prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_paid" }])
     sessionsExpire.mockRejectedValue(new Error("not open"))
