@@ -482,7 +482,7 @@ it("unclaims back to OPEN and returns 500 when persisting throws unexpectedly â€
   // 31-min window leaves too little runway for Stripe's retry before the
   // hourly sweep expires the row out from under it.
   expect(prisma.checkoutSession.updateMany).toHaveBeenNthCalledWith(2,
-    { where: { id: 5, status: "COMPLETED" }, data: { status: "OPEN", completedAt: null, expiresAt: expect.any(Date) } })
+    { where: { id: 5, status: "COMPLETED" }, data: { status: "OPEN", completedAt: null, expiresAt: expect.any(Date), expiredAt: null } })
   const unclaimArg = prisma.checkoutSession.updateMany.mock.calls[1][0]
   expect(unclaimArg.data.expiresAt.getTime()).toBeGreaterThan(Date.now())
   expect(prisma.checkoutSession.update).not.toHaveBeenCalled()
@@ -602,7 +602,7 @@ it("claims an EXPIRED pay-now row (registrationId set) and marks its registratio
   prisma.registration.updateMany.mockResolvedValue({ count: 1 })
   expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
   expect(prisma.checkoutSession.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-    where: { id: 5, status: "EXPIRED", registrationId: { not: null }, expiresAt: { gte: expect.any(Date) } },
+    where: { id: 5, status: "EXPIRED", registrationId: { not: null }, OR: [{ expiredAt: { gte: expect.any(Date) } }, { expiredAt: null, expiresAt: { gte: expect.any(Date) } }] },
     data: expect.objectContaining({ status: "COMPLETED" }),
   }))
   expect(prisma.registration.updateMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -717,18 +717,23 @@ it("does NOT create a registration when payment_status is not 'paid' (async meth
   // late, after the sweep) keeps its EXPIRED status (no resurrection) and only
   // has expiresAt pushed out, so the 72h scrub can't wipe it before settlement.
   expect(prisma.checkoutSession.updateMany).toHaveBeenCalledWith({
+    where: { stripeSessionId: "cs_async", status: "OPEN" },
+    data: { expiresAt: expect.any(Date) }, // status untouched: never re-opened
+  })
+  expect(prisma.checkoutSession.updateMany).toHaveBeenCalledWith({
     where: {
       stripeSessionId: "cs_async",
       OR: [
-        { status: "OPEN" },
         { status: "EXPIRED", registrationId: null, payload: { not: "" } },
-        { status: "EXPIRED", registrationId: { not: null }, expiresAt: { gte: expect.any(Date) } },
+        expect.objectContaining({ status: "EXPIRED", registrationId: { not: null } }),
       ],
     },
-    data: { expiresAt: expect.any(Date) }, // status untouched: never re-opened
+    data: { expiredAt: expect.any(Date) }, // late-claimable row: push the scrub window only
   })
   const arg = prisma.checkoutSession.updateMany.mock.calls[0][0]
   expect(arg.data.expiresAt.getTime()).toBeGreaterThan(Date.now() + 60 * 60 * 1000)
+  const lateArg = prisma.checkoutSession.updateMany.mock.calls[1][0]
+  expect(lateArg.data.expiredAt.getTime()).toBeGreaterThan(Date.now() + 60 * 60 * 1000)
 })
 
 it("persists on checkout.session.async_payment_succeeded", async () => {
@@ -876,7 +881,7 @@ describe("reversal delivered before its checkout completion", () => {
     expect(where.stripeSessionId).toBe("cs_early")
     expect(where.expiresAt).toBeUndefined() // no bound on the ticket branch
     expect(where.OR[0]).toEqual({ status: "EXPIRED", registrationId: null, payload: { not: "" } })
-    const cutoff = where.OR[1].expiresAt.gte.getTime()
+    const cutoff = where.OR[1].OR[0].expiredAt.gte.getTime()
     expect(where.OR[1].registrationId).toEqual({ not: null })
     expect(Math.abs(cutoff - (Date.now() - 72 * 60 * 60 * 1000))).toBeLessThan(5000)
     errSpy.mockRestore()
