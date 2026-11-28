@@ -14,7 +14,7 @@ import { dbHost, parseScriptArgs, requireConfirmation } from "./lib/script-helpe
 // MembershipApplication.mobileHash rows were computed pre-normalisation. A
 // format-variant row (e.g. "0412 345 678" vs "+61412345678") hashes to a stale
 // value and silently misses the blind-index auto-match. This recomputes the hash
-// for EVERY row with a mobile (unconditional — unlike backfill-mobile-hash.ts,
+// for EVERY row with a mobile (every row is considered, unlike backfill-mobile-hash.ts,
 // which only fills nulls). decrypt() is plaintext-safe, so it tolerates any
 // still-plaintext legacy mobile; a genuinely corrupt ciphertext is skipped so one
 // bad row can't abort the pass. Idempotent — a row already on the normalised hash
@@ -27,13 +27,14 @@ const { apply: APPLY, confirmed: CONFIRMED, batchSize: BATCH } = parseScriptArgs
 
 type MobileDelegate = {
   findMany(args: unknown): Promise<{ id: number; mobile: string | null }[]>
-  update(args: unknown): Prisma.PrismaPromise<unknown>
+  updateMany(args: unknown): Prisma.PrismaPromise<{ count: number }>
 }
 
 async function rehash(label: string, delegate: MobileDelegate): Promise<void> {
   let afterId = 0
   let changed = 0
   let scanned = 0
+  let written = 0
   while (true) {
     const rows = await delegate.findMany({
       where: { id: { gt: afterId }, mobile: { not: null } },
@@ -42,7 +43,7 @@ async function rehash(label: string, delegate: MobileDelegate): Promise<void> {
       select: { id: true, mobile: true },
     })
     if (rows.length === 0) break
-    const ops: Prisma.PrismaPromise<unknown>[] = []
+    const ops: Prisma.PrismaPromise<{ count: number }>[] = []
     for (const row of rows) {
       afterId = row.id
       if (!row.mobile) continue
@@ -55,11 +56,16 @@ async function rehash(label: string, delegate: MobileDelegate): Promise<void> {
         continue
       }
       changed++
-      if (APPLY) ops.push(delegate.update({ where: { id: row.id }, data: { mobileHash: hash } }))
+      // Guarded on the mobile we read: a concurrent edit matches 0 rows, so a stale hash is never written.
+      if (APPLY) ops.push(delegate.updateMany({ where: { id: row.id, mobile: row.mobile }, data: { mobileHash: hash } }))
     }
-    if (ops.length) await prisma.$transaction(ops)
+    if (ops.length) written += (await prisma.$transaction(ops)).reduce((n, r) => n + r.count, 0)
   }
-  console.log(`${label}.mobileHash: ${changed} row(s) ${APPLY ? "re-hashed" : "would be re-hashed"} (of ${scanned} with a mobile)`)
+  if (APPLY) {
+    console.log(`${label}.mobileHash: ${written} row(s) re-hashed, ${changed - written} skipped (edited since read; re-run) (of ${scanned} with a mobile)`)
+  } else {
+    console.log(`${label}.mobileHash: ${changed} row(s) would be re-hashed (of ${scanned} with a mobile)`)
+  }
 }
 
 async function main() {
