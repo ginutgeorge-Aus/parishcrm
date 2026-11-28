@@ -7,7 +7,7 @@ import { z } from "zod"
 import { prisma } from "@/lib/prisma"
 import { canAccessAccounting, isAdmin } from "@/lib/roleGuard"
 import { toCents, sessionDateFromTitle } from "@/lib/formatting"
-import { calcRunningBalance } from "@/lib/pettyCashLedger"
+import { readFloatSnapshotTx } from "./pettyCashFloat"
 import { encrypt, safeDecrypt } from "@/lib/crypto"
 import { logPettyCashEntryAuditTx, logPettyCashEntryDeletedAuditTx } from "@/lib/pettyCashAuditTx"
 import { assertUnlocked, assertUnlockedTx, holdAccountingLock } from "@/lib/accountingLock"
@@ -63,18 +63,11 @@ function negativeFloatWarning(amount: string, available: number): string {
   return `This expense of ${amount} exceeds the running balance of ${available.toFixed(2)} and would make the float negative. Submit again to record it anyway.`
 }
 
-// Loads the session (with the ledger rows needed for the negative-float check)
-// and runs the open/dated/lock checks shared by createExpense's setup —
+// Loads the session and runs the open/dated/lock checks shared by createExpense's setup —
 // bundled so the caller sees one guard clause instead of four.
 async function loadOpenExpenseSession(sessionId: number) {
   const existing = await prisma.pettyCashSession.findUnique({
     where: { id: sessionId },
-    // Ledger amounts needed for the negative-float check below.
-    include: {
-      receipts: { select: { amount: true } },
-      expenses: { select: { amount: true } },
-      transfers: { select: { amount: true } },
-    },
   })
   if (!existing) return { error: "Session not found" }
   if (existing.status === "CLOSED") return { error: "Session is closed" }
@@ -213,29 +206,6 @@ export async function createExpense(
     })
   }
 
-  // Negative-float guard: unlike transfers, expense creation had no
-  // running-balance check, so a re-keyed/erroneous expense could drive the
-  // session float negative — which then silently blocks all future transfers
-  // and inflates EXPENSE in the P&L mirror. Real cash can't go negative, so
-  // this is always a data-entry error worth surfacing. Warn, don't hard-block
-  // (mirrors the duplicate-warning UX): the "Record anyway" resubmit sets
-  // confirmNegative. The balance is a pre-insert read here (not inside the
-  // insert tx) — a soft warning, not the hard concurrency guard transfers need.
-  // Computed unconditionally (pure arithmetic over already-fetched rows, no I/O)
-  // so the confirmNegative check below can be a single condition.
-  const balance = calcRunningBalance(
-    existing.openingBalance,
-    existing.receipts,
-    existing.expenses,
-    existing.transfers
-  )
-  if (!parsed.data.confirmNegative && toCents(parsed.data.amount) > toCents(balance)) {
-    return orReplay({
-      error: negativeFloatWarning(parsed.data.amount, balance),
-      negativeBalanceWarning: true,
-    })
-  }
-
   // Resolved once, not per row — mirrors the xferAccountId pattern in
   // pettyCashTransfer.ts.
   const cashAccount = await getCashAccount()
@@ -244,7 +214,7 @@ export async function createExpense(
     // Account re-check + write + audit share one Serializable transaction so a
     // concurrent retype can't land between them, and the entry can never commit
     // without its "created" audit row (so a replay never needs to backfill one, #563).
-    const result = await serializableWrite<{ error: string } | { id: number } | { replay: true }>(async (tx) => {
+    const result = await serializableWrite<{ error: string; negativeBalanceWarning?: boolean } | { id: number } | { replay: true }>(async (tx) => {
       // Lock order: shared accounting advisory lock first, before any row lock or session-row write, so this
       // write and setAccountingLockDate (exclusive) never wait on each other in a cycle (AUD-3-08).
       await holdAccountingLock(tx, "shared")
@@ -263,6 +233,17 @@ export async function createExpense(
       if (txLockError) return { error: txLockError }
       const fresh = await accountMatches(tx, parsed.data.accountId, "EXPENSE")
       if (!fresh) return { error: "Invalid account" }
+      // Negative-float guard (soft): unlike transfers, expense creation had no running-balance
+      // check, so a re-keyed/erroneous expense could drive the float negative, which then blocks
+      // future transfers and inflates EXPENSE in the P&L mirror. Warn, don't hard-block (mirrors
+      // the duplicate-warning UX): the "Record anyway" resubmit sets confirmNegative. The ledger
+      // is read on THIS Serializable tx, after the token replay check above, so the figure can't
+      // be stale and a twin's own row never trips the warning.
+      if (!parsed.data.confirmNegative) {
+        const snap = await readFloatSnapshotTx(tx, sessionId)
+        if (snap && toCents(parsed.data.amount) > snap.balanceCents)
+          return { error: negativeFloatWarning(parsed.data.amount, snap.balanceCents / 100), negativeBalanceWarning: true }
+      }
       const id = await createExpenseEntry(tx, {
         sessionId, date: sessionDate, accountId: parsed.data.accountId, accountName: fresh.name,
         amount: parsed.data.amount, payee: parsed.data.payee, description: parsed.data.description,
@@ -318,31 +299,6 @@ export async function updateExpense(
   if (!account) return { error: "Invalid account" }
   if (parsed.data.fundId != null && !(await validateFund(parsed.data.fundId, { allowInactive: true })))
     return { error: "Invalid fund" }
-  // Negative-float warning on edit (AUD-3-04), same soft-confirm UX as createExpense.
-  // Cash available to this expense = running balance with its old amount added back.
-  // Only an increase can newly overdraw, so a same-or-lower edit skips the read.
-  if (!parsed.data.confirmNegative && toCents(parsed.data.amount) > toCents(expense.amount)) {
-    const ledger = await prisma.pettyCashSession.findUnique({
-      where: { id: expense.sessionId },
-      select: {
-        openingBalance: true,
-        receipts: { select: { amount: true } },
-        expenses: { select: { id: true, amount: true } },
-        transfers: { select: { amount: true } },
-      },
-    })
-    // Add back this expense's amount from the SAME snapshot as the balance: a concurrent
-    // edit between the first read and this one must not mix two versions. Gone = deleted
-    // concurrently; the write below fails on its own, so no warning.
-    const ledgerExpense = ledger?.expenses.find((e) => e.id === id)
-    if (ledger && ledgerExpense) {
-      const availableCents =
-        toCents(calcRunningBalance(ledger.openingBalance, ledger.receipts, ledger.expenses, ledger.transfers)) +
-        toCents(ledgerExpense.amount)
-      if (toCents(parsed.data.amount) > availableCents)
-        return { error: negativeFloatWarning(parsed.data.amount, availableCents / 100), negativeBalanceWarning: true }
-    }
-  }
   // confirmDuplicate/confirmNegative are form-only flags — strip
   // them so they can't land in the Prisma update payload; PettyCashExpense has
   // no such column and the spread below would otherwise throw
@@ -352,7 +308,7 @@ export async function updateExpense(
   const cashAccount = await getCashAccount()
   try {
     // Account re-check + write share one Serializable transaction (see createExpense).
-    const result = await serializableWrite<{ error: string } | null>(async (tx) => {
+    const result = await serializableWrite<{ error: string; negativeBalanceWarning?: boolean } | null>(async (tx) => {
       // Lock order: shared accounting advisory lock first, before any row lock or session-row write, so this
       // write and setAccountingLockDate (exclusive) never wait on each other in a cycle (AUD-3-08).
       await holdAccountingLock(tx, "shared")
@@ -366,6 +322,19 @@ export async function updateExpense(
       await assertMirrorNotReconciledTx(tx, expense.transaction?.id, RECONCILED_EDIT_ERROR)
       const fresh = await accountMatches(tx, parsed.data.accountId, "EXPENSE", { allowInactive: true })
       if (!fresh) return { error: "Invalid account" }
+      // Negative-float warning on edit (AUD-3-04), same soft-confirm UX as createExpense. Read on
+      // THIS Serializable tx so the figure matches the write. Cash available to this expense =
+      // running balance with its old amount added back (same snapshot). Only an increase can newly
+      // overdraw. Gone = deleted concurrently; the update below fails on its own, so no warning.
+      if (!parsed.data.confirmNegative && toCents(parsed.data.amount) > toCents(expense.amount)) {
+        const snap = await readFloatSnapshotTx(tx, expense.sessionId)
+        const oldCents = snap?.expenseCents(id) ?? null
+        if (snap && oldCents !== null) {
+          const availableCents = snap.balanceCents + oldCents
+          if (toCents(parsed.data.amount) > availableCents)
+            return { error: negativeFloatWarning(parsed.data.amount, availableCents / 100), negativeBalanceWarning: true }
+        }
+      }
       await tx.pettyCashExpense.update({
       where: { id },
       data: {

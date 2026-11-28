@@ -7,7 +7,7 @@ import { z } from "zod"
 import { prisma } from "@/lib/prisma"
 import { canAccessAccounting, isAdmin } from "@/lib/roleGuard"
 import { toCents, sessionDateFromTitle } from "@/lib/formatting"
-import { calcRunningBalance } from "@/lib/pettyCashLedger"
+import { readFloatSnapshotTx, NegativeFloatError } from "./pettyCashFloat"
 import { encrypt, safeDecrypt } from "@/lib/crypto"
 import { logPettyCashEntryAuditTx, logPettyCashEntryDeletedAuditTx } from "@/lib/pettyCashAuditTx"
 import { assertUnlocked, assertUnlockedTx, holdAccountingLock } from "@/lib/accountingLock"
@@ -325,32 +325,6 @@ export async function updateReceipt(
   if (!parsed.success) return { error: parsed.error.issues[0].message }
   const refError = await validateEditRefs(parsed.data)
   if (refError) return { error: refError }
-  // Negative-float warning on edit (AUD-3-04), the same soft confirm as an expense:
-  // only a reduction can newly overdraw, so a same-or-higher edit skips the read.
-  if (!parsed.data.confirmNegative && toCents(parsed.data.amount) < toCents(receipt.amount)) {
-    const ledger = await prisma.pettyCashSession.findUnique({
-      where: { id: receipt.sessionId },
-      select: {
-        openingBalance: true,
-        receipts: { select: { id: true, amount: true } },
-        expenses: { select: { amount: true } },
-        transfers: { select: { amount: true } },
-      },
-    })
-    // Subtract this receipt's amount from the SAME snapshot as the balance (see updateExpense).
-    const ledgerReceipt = ledger?.receipts.find((r) => r.id === id)
-    if (ledger && ledgerReceipt) {
-      const afterCents =
-        toCents(calcRunningBalance(ledger.openingBalance, ledger.receipts, ledger.expenses, ledger.transfers)) -
-        toCents(ledgerReceipt.amount) +
-        toCents(parsed.data.amount)
-      if (afterCents < 0)
-        return {
-          error: `Reducing this receipt to ${parsed.data.amount} would make the float negative (running balance ${(afterCents / 100).toFixed(2)}). Submit again to record it anyway.`,
-          negativeBalanceWarning: true,
-        }
-    }
-  }
   // confirmDuplicate/confirmNegative are form-only flags, not columns —
   // strip them before spreading, or Prisma rejects the whole update.
   const { confirmDuplicate: _confirmDuplicate, confirmNegative: _confirmNegative, ...receiptData } = parsed.data
@@ -358,7 +332,7 @@ export async function updateReceipt(
   const cashAccount = await getCashAccount()
   try {
     // Account re-check + write share one Serializable transaction (see createReceipt).
-    const result = await serializableWrite<{ error: string } | null>(async (tx) => {
+    const result = await serializableWrite<{ error: string; negativeBalanceWarning?: boolean } | null>(async (tx) => {
       // Lock order: shared accounting advisory lock first, before any row lock or session-row write, so this
       // write and setAccountingLockDate (exclusive) never wait on each other in a cycle (AUD-3-08).
       await holdAccountingLock(tx, "shared")
@@ -372,6 +346,17 @@ export async function updateReceipt(
       await assertMirrorNotReconciledTx(tx, receipt.transaction?.id, RECONCILED_EDIT_ERROR)
       const fresh = await accountMatches(tx, parsed.data.accountId, "INCOME", { allowInactive: true })
       if (!fresh) return { error: "Invalid account" }
+      // Negative-float warning on edit (AUD-3-04), the same soft confirm as an expense. Read on THIS
+      // Serializable tx so the figure matches the write; only a reduction can newly overdraw.
+      if (!parsed.data.confirmNegative && toCents(parsed.data.amount) < toCents(receipt.amount)) {
+        const snap = await readFloatSnapshotTx(tx, receipt.sessionId)
+        const oldCents = snap?.receiptCents(id) ?? null
+        if (snap && oldCents !== null) {
+          const afterCents = snap.balanceCents - oldCents + toCents(parsed.data.amount)
+          if (afterCents < 0)
+            return { error: reduceReceiptWarning(parsed.data.amount, afterCents), negativeBalanceWarning: true }
+        }
+      }
       await tx.pettyCashReceipt.update({
       where: { id },
       data: {
@@ -428,8 +413,23 @@ export async function updateReceipt(
   redirect(`/accounting/petty-cash/sessions/${receipt.sessionId}`)
 }
 
-/** Delete a petty cash receipt. ADMIN only. */
-export async function deleteReceipt(id: number): Promise<ActionResult> {
+/**
+ * Soft-warning text when reducing a receipt would drive the float negative.
+ * @param amount the submitted (reduced) receipt amount
+ * @param afterCents running balance after the edit, in cents (negative)
+ */
+function reduceReceiptWarning(amount: string, afterCents: number): string {
+  return `Reducing this receipt to ${amount} would make the float negative (running balance ${(afterCents / 100).toFixed(2)}). Submit again to record it anyway.`
+}
+
+/**
+ * Delete a petty cash receipt. ADMIN only. Removing a receipt lowers the cash on hand, so when it
+ * would leave the session float negative the first call returns a soft warning
+ * (`negativeBalanceWarning`); the caller repeats with `confirmNegative = true` to delete anyway.
+ * @param id receipt to delete
+ * @param confirmNegative true once the user has accepted the negative-float warning
+ */
+export async function deleteReceipt(id: number, confirmNegative = false): Promise<ActionResult> {
   const session = await auth()
   if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("pettyCash")
@@ -471,12 +471,21 @@ export async function deleteReceipt(id: number): Promise<ActionResult> {
         select: { amount: true, accountId: true, sessionId: true, transaction: { select: { id: true, reconciled: true } } },
       })
       if (!row) throw new SessionClosedError("Receipt not found")
+      // Negative-float soft confirm, read on this tx so it matches the delete that follows.
+      if (confirmNegative !== true) {
+        const snap = await readFloatSnapshotTx(tx, row.sessionId)
+        if (snap && snap.balanceCents - toCents(row.amount) < 0)
+          throw new NegativeFloatError(
+            `Deleting this receipt would make the float negative (running balance ${((snap.balanceCents - toCents(row.amount)) / 100).toFixed(2)}). Delete again to remove it anyway.`,
+          )
+      }
       // Locked re-check: a reconcile must not commit between this check and the cascade delete.
       await assertMirrorNotReconciledTx(tx, row.transaction?.id)
       await tx.pettyCashReceipt.delete({ where: { id } })
       await logPettyCashEntryDeletedAuditTx(tx, userId, "Receipt", id, row)
     })
   } catch (e) {
+    if (e instanceof NegativeFloatError) return { error: e.message, negativeBalanceWarning: true }
     if (e instanceof SessionClosedError) return { error: e.message }
     if (e instanceof AuditWriteError) return auditFailed(e, "deleteReceipt")
     // Plain (non-retrying) tx: a write conflict/deadlock (P2034, which logAuditGuardedTx

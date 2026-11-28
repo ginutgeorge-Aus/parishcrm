@@ -28,7 +28,7 @@ A near-identical repeat entry (same date/amount/category/donor or payee) is flag
 
 **Closing a session** (ADMIN/PASTOR) locks it — no further receipts/expenses/transfers. Optionally enter the counted physical cash; if it differs from the system-calculated balance, a note explaining the variance is required before the close is accepted. Once closed, the count and variance are frozen permanently. Close notes written from this release on are stored encrypted (older notes stay as saved).
 
-**Editing an entry** that would push the session's cash balance below zero (raising an expense, or lowering a receipt) shows the same "Record anyway" warning as adding a new expense.
+**Editing an entry** that would push the session's cash balance below zero (raising an expense, or lowering a receipt) shows the same "Record anyway" warning as adding a new expense. **Deleting a receipt** that would do the same shows the warning in the delete dialog; click Delete again to remove it anyway. (Deleting an expense or transfer only raises the balance, and a transfer that exceeds the balance is refused outright.)
 
 **Bulk CSV import** (`/accounting/petty-cash/import`, ADMIN only) lets a backlog of receipts/expenses be loaded from a spreadsheet in one pass — rows are grouped into (and auto-create) the correct weekly sessions, donors are matched by name/banking-name with an override picker for anything ambiguous, and rows matching an already-imported entry are skipped.
 

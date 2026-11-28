@@ -2174,3 +2174,62 @@ describe("petty-cash account check runs in the Serializable write", () => {
     })
   })
 })
+
+// --- negative-float soft confirm, ledger read inside the write tx (#934) ---
+describe("negative-float soft confirm (#934)", () => {
+  const mockBalance = calcRunningBalance as jest.Mock
+  const sessionRow = { id: 5, status: "OPEN", title: "11-MAY-2026" }
+
+  /** Ledger snapshot served to the in-tx float read (the tx client is `prisma`). */
+  function ledger(receipts: { id: number; amount: string }[], expenses: { id: number; amount: string }[], balance: number) {
+    mockFindSession.mockResolvedValue({ status: "OPEN", openingBalance: "0.00", receipts, expenses, transfers: [] })
+    mockBalance.mockReturnValue(balance)
+  }
+
+  describe("deleteReceipt", () => {
+    beforeEach(() => {
+      mockSession.mockResolvedValue({ user: { role: "ADMIN", id: "7" } })
+      mockFindReceipt.mockResolvedValue({ id: 1, sessionId: 5, amount: "25.00", accountId: 2, session: sessionRow, transaction: null })
+    })
+
+    it("warns and deletes nothing when removing it would leave the float negative", async () => {
+      ledger([{ id: 1, amount: "25.00" }], [], 10)
+      const result = await deleteReceipt(1)
+      expect(result).toEqual({ error: expect.stringContaining("negative"), negativeBalanceWarning: true })
+      expect(mockDeleteReceipt).not.toHaveBeenCalled()
+    })
+
+    it("deletes anyway once confirmNegative is passed", async () => {
+      ledger([{ id: 1, amount: "25.00" }], [], 10)
+      expect(await deleteReceipt(1, true)).toBeUndefined()
+      expect(mockDeleteReceipt).toHaveBeenCalledWith({ where: { id: 1 } })
+    })
+
+    it("deletes without a warning when the float stays non-negative", async () => {
+      ledger([{ id: 1, amount: "25.00" }], [], 100)
+      expect(await deleteReceipt(1)).toBeUndefined()
+      expect(mockDeleteReceipt).toHaveBeenCalled()
+    })
+  })
+
+  it("updateReceipt: the ledger is read on the tx and a reduction that overdraws warns before any write", async () => {
+    mockSession.mockResolvedValue({ user: { role: "ADMIN", id: "7" } })
+    mockFindReceipt.mockResolvedValue({ id: 1, sessionId: 5, amount: "80.00", serviceTypeId: null, session: sessionRow })
+    mockFindAccount.mockResolvedValue({ type: "INCOME", isActive: true, name: "Tithe" })
+    ledger([{ id: 1, amount: "80.00" }], [], 20) // 20 - 80 + 5 = -55
+    const result = await updateReceipt(1, undefined, fd({ date: "2026-05-12", accountId: "3", amount: "5.00" }))
+    expect(result).toEqual({ error: expect.stringContaining("negative"), negativeBalanceWarning: true })
+    expect(mockFindSession).toHaveBeenCalled()
+    expect(mockUpdateReceipt).not.toHaveBeenCalled()
+  })
+
+  it("updateExpense: an increase that overdraws warns from the in-tx read, before any write", async () => {
+    mockSession.mockResolvedValue({ user: { role: "ADMIN", id: "7" } })
+    mockFindExpense.mockResolvedValue({ id: 3, sessionId: 5, amount: "10.00", session: sessionRow })
+    mockFindAccount.mockResolvedValue({ type: "EXPENSE", isActive: true, name: "Stationery" })
+    ledger([], [{ id: 3, amount: "10.00" }], 5) // available = 5 + 10 = 15 < 30
+    const result = await updateExpense(3, undefined, fd({ date: "2026-05-12", payee: "Kmart", accountId: "4", amount: "30.00", description: "Paper" }))
+    expect(result).toEqual({ error: expect.stringContaining("negative"), negativeBalanceWarning: true })
+    expect(mockUpdateExpense).not.toHaveBeenCalled()
+  })
+})
