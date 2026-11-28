@@ -21,6 +21,7 @@ jest.mock("@/lib/fundraiserFamilyLink", () => ({
   ...jest.requireActual("@/lib/fundraiserFamilyLink"),
   reassignFundraiserEntriesTx: jest.fn().mockResolvedValue({ moved: 0, folded: 0, unlinked: 0, foldedEntryIds: [] }),
 }))
+jest.mock("@/lib/familySubmissionLock", () => ({ lockMergeSubmissions: jest.fn().mockResolvedValue(0) }))
 jest.mock("@/lib/fundraiserCheckout", () => ({ expireOpenFundraiserCheckouts: jest.fn() }))
 
 const mockAuth = auth as jest.Mock
@@ -42,6 +43,7 @@ const mockLogAuditManyTx = logAuditManyTx as jest.Mock
 
 import { previewMerge, mergeFamilies } from "@/lib/actions/family"
 import { revalidatePath } from "next/cache"
+import { lockMergeSubmissions } from "@/lib/familySubmissionLock"
 
 const adminSession = { user: { role: "ADMIN", id: "1" } }
 
@@ -250,5 +252,23 @@ describe("mergeFamilies", () => {
     expect(await mergeFamilies(1, 2)).toEqual({ success: true, fundraiser: { moved: 0, folded: 0, unlinked: 0 } })
     expect(revalidatePath).toHaveBeenCalledWith("/families/2")
     expect(revalidatePath).toHaveBeenCalledWith("/families/1")
+  })
+
+  it("refuses the merge when a self-update was submitted after the preview, taking the submission lock first", async () => {
+    mockFamilyFindUnique
+      .mockResolvedValueOnce({ id: 1, name: "Source", memberNo: "C1" })
+      .mockResolvedValueOnce({ id: 2, name: "Target", memberNo: "C2" })
+    mockPersonFindMany.mockResolvedValue([])
+    mockTransactionCount.mockResolvedValue(0)
+    const familyUpdateMany = jest.fn().mockResolvedValue({ count: 2 })
+    mockPrismaTransaction.mockImplementation(async (fn: Function) =>
+      fn({ family: { updateMany: familyUpdateMany, delete: mockFamilyDelete } })
+    )
+    ;(lockMergeSubmissions as jest.Mock).mockResolvedValueOnce(1)
+    const r = await mergeFamilies(1, 2)
+    expect(r.error).toMatch(/self-update was submitted/i)
+    expect(lockMergeSubmissions).toHaveBeenCalledWith(expect.anything(), 1, 2)
+    expect(familyUpdateMany).not.toHaveBeenCalled()
+    expect(mockFamilyDelete).not.toHaveBeenCalled()
   })
 })

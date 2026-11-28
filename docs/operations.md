@@ -83,6 +83,16 @@ Migration status:
 safety and key check; `__tests__/scripts/legacy-bankref.test.ts` covers the shared legacy-ref
 detection the audit uses.
 
+## Upgrading: raw-token fallbacks removed (breaking)
+
+The crew and venue-calendar link lookups no longer fall back to raw (unhashed) tokens, and `CheckoutSession` gains an `expiredAt` column. Links issued before the hash backfill stop working (404) if the backfill has not run. **Before upgrading**, run it on the old version:
+
+```bash
+npx tsx scripts/encrypt-audit-phase1-fields.ts --apply --yes
+```
+
+Re-run it without `--apply` afterwards: it should report nothing left to change. Then upgrade. If you upgraded first, run the script now; the old links start working again, nothing is lost.
+
 ## Upgrading: case-insensitive unique User email
 
 Migration `20261028000000_user_email_lower_unique` adds a unique index on `lower("User".email)`. It aborts with a clear error if case-variant duplicates exist (e.g. `Admin@x.com` and `admin@x.com`). Before upgrading, run:

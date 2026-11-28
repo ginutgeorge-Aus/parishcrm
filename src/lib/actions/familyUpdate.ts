@@ -2,6 +2,7 @@
 
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
+import { lockFamilySubmissions } from "@/lib/familySubmissionLock"
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
@@ -116,6 +117,19 @@ type SubmitInput = {
 
 class InviteNoLongerValid extends Error {}
 
+// Thrown inside the submit transaction when the family already has a PENDING submission.
+// Rolls back the SENT→SUBMITTED invite claim so the link stays usable once staff review.
+
+class SubmissionAlreadyPending extends Error {}
+
+// Thrown when a merge reparented the invite to another family after it was read; the submit
+// retries holding the new family's lock.
+class InviteFamilyMoved extends Error {
+  constructor(readonly familyId: number) { super("invite family moved") }
+}
+
+/** Retries after an invite is reparented by a merge (each retry needs another merge to land). */
+const MAX_FAMILY_MOVES = 3
 /**
  * Applies a family's self-service update submitted through an invite link: validates the invite
  * and payload, throttles per client IP and records the change for staff review.
@@ -163,39 +177,60 @@ export async function submitFamilyUpdate(input: SubmitInput): Promise<ActionResu
   const parsed = FamilyUpdatePayloadSchema.safeParse(input.payload)
   if (!parsed.success) return { error: "Please check the form — some required fields are missing." }
 
-  // Status check moved inside the transaction — concurrent requests with the
-  // same token both pass a pre-check, but only the first atomically flips
-  // status from SENT→SUBMITTED. Second request gets count=0 → error.
-  let submitted: boolean
+  // Lock order everywhere: family submission advisory lock FIRST, then row locks (the invite
+  // claim below; a merge's invite reparent). The advisory lock is taken on the family the invite
+  // pointed at when read; a merge may have reparented it since, so re-read under the lock and
+  // retry on the new family. Plain reads take no row lock, so this cannot deadlock a merge.
+  let submitted = false
+  let lockFamilyId = invite.familyId
   try {
-    submitted = await prisma.$transaction(async (tx) => {
-      const updated = await tx.familyUpdateInvite.updateMany({
-        where: { id: invite.id, status: "SENT" },
-        data: { status: "SUBMITTED", submittedAt: new Date() },
-      })
-      if (updated.count === 0) return false
-      // a merge may have reparented this invite (and deleted its source
-      // family) since the pre-check read. The claim above waits on any in-flight
-      // merge's row lock, so this re-read sees the invite's current family.
-      // Throw (not return) so the SENT→SUBMITTED claim rolls back.
-      const current = await tx.familyUpdateInvite.findUnique({
-        where: { id: invite.id },
-        select: { familyId: true, family: { select: { archivedAt: true } } },
-      })
-      if (!current || current.family?.archivedAt) throw new InviteNoLongerValid()
-      await tx.familyUpdateSubmission.create({
-        data: {
-          familyId: current.familyId,
-          inviteId: invite.id,
-          // Encrypt the PII-bearing payload at rest — stored as a JSON
-          // string scalar; readers decrypt via readSubmissionPayload().
-          payload: encrypt(JSON.stringify(parsed.data)),
-          status: "PENDING",
-        },
-      })
-      return true
-    })
+    for (let attempt = 0; attempt < MAX_FAMILY_MOVES; attempt++) {
+      try {
+        submitted = await prisma.$transaction(async (tx) => {
+          await lockFamilySubmissions(tx, lockFamilyId)
+          // A merge may have reparented this invite (and deleted its source family) since the
+          // pre-check read; a merge of this family needs the lock we now hold, so what we read
+          // here stays true until we commit.
+          const current = await tx.familyUpdateInvite.findUnique({
+            where: { id: invite.id },
+            select: { familyId: true, family: { select: { archivedAt: true } } },
+          })
+          if (!current || current.family?.archivedAt) throw new InviteNoLongerValid()
+          if (current.familyId !== lockFamilyId) throw new InviteFamilyMoved(current.familyId)
+          // Status check inside the transaction — concurrent requests with the same token both
+          // pass the pre-check, but only the first atomically flips SENT→SUBMITTED.
+          const updated = await tx.familyUpdateInvite.updateMany({
+            where: { id: invite.id, status: "SENT" },
+            data: { status: "SUBMITTED", submittedAt: new Date() },
+          })
+          if (updated.count === 0) return false
+          // One PENDING submission per family: check under the lock, so two links used in the
+          // invite-resend window can't both insert (stale data could be approved out of order).
+          const pending = await tx.familyUpdateSubmission.findFirst({
+            where: { familyId: lockFamilyId, status: "PENDING" }, select: { id: true },
+          })
+          if (pending) throw new SubmissionAlreadyPending()
+          await tx.familyUpdateSubmission.create({
+            data: {
+              familyId: lockFamilyId,
+              inviteId: invite.id,
+              // Encrypt the PII-bearing payload at rest — stored as a JSON
+              // string scalar; readers decrypt via readSubmissionPayload().
+              payload: encrypt(JSON.stringify(parsed.data)),
+              status: "PENDING",
+            },
+          })
+          return true
+        })
+        break
+      } catch (e) {
+        if (!(e instanceof InviteFamilyMoved)) throw e
+        lockFamilyId = e.familyId
+      }
+    }
   } catch (e) {
+    if (e instanceof SubmissionAlreadyPending)
+      return { error: "An update for this family is already awaiting review. Please try again after the office has reviewed it." }
     if (!(e instanceof InviteNoLongerValid)) throw e
     submitted = false
   }
