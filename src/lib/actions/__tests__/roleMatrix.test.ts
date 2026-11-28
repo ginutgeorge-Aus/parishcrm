@@ -583,6 +583,7 @@ fund.deleteFund:isAdmin
 fund.validateFund:canAccessAccounting
 fund.getActiveFunds:canViewAccounting
 fundraiser.getReminderPlan:canManageFundraiser
+fundraiser.updateEntryPrice:canManageFundraiser
 givingStatement.listGivingStatements:canViewAccounting
 givingStatement.sendGivingStatements:canAccessAccounting
 givingStatement.listStatementSendLog:canViewAccounting
