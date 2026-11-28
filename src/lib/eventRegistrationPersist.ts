@@ -380,14 +380,15 @@ export async function persistRegistration(
   // as a spam relay / mail bomb against a chosen victim. Over the cap → skip the
   // send; the registration still succeeds. (The per-IP cap in the route bounds the POST.)
   const emailKey = `regmail:${priced.emailHash}`
-  if (rateLimit(emailKey, 5, 3_600_000)) {
+  const chargedAt = Date.now()
+  if (rateLimit(emailKey, 5, 3_600_000, chargedAt)) {
     if (await withinMailBudgets(event.id, payment)) {
       const sent = await sendRegistrationConfirmation(event, priced, payment, publicToken)
       return sent ? { ok: true, ref: publicToken } : { ok: true, ref: publicToken, mailSkipped: true }
     }
     // The event/global budget denied: no mail goes out, so give the per-recipient
     // slot back rather than count a send that never happened.
-    rateLimitRefund(emailKey)
+    rateLimitRefund(emailKey, chargedAt)
   }
 
   // Throttled or over budget: the registration stands but no email went out.

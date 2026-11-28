@@ -914,9 +914,28 @@ describe("sendDgrReceipt", () => {
     expect(mockSendEmail).not.toHaveBeenCalled()
   })
 
+  it("refuses a legacy stale SENDING row without an issuer snapshot, never claiming or emailing", async () => {
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue({ ...draftReceipt, status: "SENDING", sentAt: new Date(Date.now() - 20 * 60_000), issuer: null })
+    const res = await sendDgrReceipt(5)
+    expect(res).toEqual({ error: expect.stringMatching(/cannot be resent safely/i) })
+    expect(prisma.dgrReceipt.updateMany).not.toHaveBeenCalled()
+    expect(mockSendEmail).not.toHaveBeenCalled()
+  })
+
   it("resends a stale SENDING receipt, claiming on its claim time", async () => {
     const staleAt = new Date(Date.now() - 20 * 60_000)
-    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue({ ...draftReceipt, status: "SENDING", sentAt: staleAt })
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue({ ...draftReceipt, status: "SENDING", sentAt: staleAt, frozenPdf: null,
+      issuer: {
+        churchName: "Old Church",
+        churchAbn: "11111111111",
+        churchAddress: "Old addr",
+        churchEmail: "old@example.com",
+        documentTitle: "OLD TITLE",
+        totalDonationsLabel: "OLD TOTAL",
+        legalLines: ["Old legal"],
+        coveredPeriod: "old period",
+        issueDate: "21 November 2026",
+      }, })
     mockRenderPdf.mockResolvedValue(Buffer.from("pdf"))
     mockSendEmail.mockResolvedValue(undefined)
     await sendDgrReceipt(5)
@@ -935,7 +954,18 @@ describe("sendDgrReceipt", () => {
   })
 
   it("a definite failure on a stale SENDING resend stays UNKNOWN, never editable FAILED", async () => {
-    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue({ ...draftReceipt, status: "SENDING", sentAt: null })
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue({ ...draftReceipt, status: "SENDING", sentAt: null, frozenPdf: null,
+      issuer: {
+        churchName: "Old Church",
+        churchAbn: "11111111111",
+        churchAddress: "Old addr",
+        churchEmail: "old@example.com",
+        documentTitle: "OLD TITLE",
+        totalDonationsLabel: "OLD TOTAL",
+        legalLines: ["Old legal"],
+        coveredPeriod: "old period",
+        issueDate: "21 November 2026",
+      }, })
     mockRenderPdf.mockResolvedValue(Buffer.from("pdf"))
     mockSendEmail.mockRejectedValue(new Error("550 rejected"))
     await sendDgrReceipt(5)
@@ -991,7 +1021,7 @@ describe("sendDgrReceipt", () => {
       .mockResolvedValueOnce({ status: "SENT" })
     ;(prisma.dgrReceipt.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
     const res = await sendDgrReceipt(5)
-    expect(res).toEqual({ error: "This receipt is already being sent or has already been sent." })
+    expect(res).toEqual({ error: "This receipt has already been sent." })
     expect(mockSendEmail).not.toHaveBeenCalled()
   })
 

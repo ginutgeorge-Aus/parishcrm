@@ -103,7 +103,8 @@ it("keeps the payload through the sweep and an unpaid completed, then builds the
     data: { object: { id: "cs_becs", payment_intent: "pi_b", amount_total: 2000, payment_status: "paid" } } })
   expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
   expect(row.status).toBe("COMPLETED")
-  expect(persistRegistration).toHaveBeenCalledWith(expect.anything(), expect.anything(),
+  expect(persistRegistration).toHaveBeenCalledWith(expect.anything(),
+    expect.objectContaining({ firstName: "A", totalAmount: 20, items: [], capacityChecks: [] }),
     { paymentStatus: "PAID", paymentRef: "pi_b" })
   expect(notifyStripeAlert).not.toHaveBeenCalled()
 })
