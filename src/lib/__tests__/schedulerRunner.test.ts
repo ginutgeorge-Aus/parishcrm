@@ -180,6 +180,22 @@ describe("startScheduler", () => {
     await jest.advanceTimersByTimeAsync(TICK_MS * 6) // 30 min later → due again
     expect(j.reminders).toHaveBeenCalledTimes(2)
   })
+
+  it("registers a one-shot SIGTERM listener that stops further ticks", async () => {
+    const once = jest.spyOn(process, "once").mockImplementation((() => process) as unknown as typeof process.once)
+    try {
+      const j = jobs()
+      startScheduler(j)
+      const call = once.mock.calls.find((c) => c[0] === "SIGTERM")
+      expect(call).toBeDefined()
+      ;(call![1] as () => void)()
+      await jest.advanceTimersByTimeAsync(FIRST_TICK_MS)
+      expect(j.reminders).not.toHaveBeenCalled()
+    } finally {
+      once.mockRestore()
+      resetShutdownForTests()
+    }
+  })
 })
 
 describe("venue invoice job", () => {
@@ -352,6 +368,25 @@ describe("holdExitForJobs (#1002)", () => {
     } finally {
       jest.useRealTimers()
     }
+  })
+
+  it("forwards a second exit call straight through while the first is deferred", async () => {
+    let finish!: () => void
+    const slow = new Promise<void>((r) => { finish = r })
+    const exit = jest.fn()
+    const proc = { exit } as unknown as { exit: (code?: number) => never }
+    const t = tick(initialState(), jobs({ reminders: jest.fn(async () => { await slow; return {} }) }), NOW)
+    await Promise.resolve()
+    const down = holdExitForJobs(async () => {}, 5_000, proc)
+    proc.exit(143)
+    expect(exit).not.toHaveBeenCalled()
+    proc.exit(1)
+    expect(exit).toHaveBeenCalledTimes(1)
+    expect(exit).toHaveBeenCalledWith(1)
+    finish()
+    await Promise.all([t, down])
+    await new Promise((r) => setImmediate(r))
+    expect(exit).toHaveBeenCalledWith(143)
   })
 
   it("leaves process.exit alone when no job is running", async () => {
