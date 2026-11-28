@@ -808,6 +808,9 @@ model Registration {
   // Set by the retention purge when this row's PII has been scrubbed.
   // Doubles as the idempotency marker — already-anonymised rows are skipped.
   anonymizedAt     DateTime?
+  // Per-registration event-reminder marker (AUD-6-07): set after that person's reminder email is delivered, so a
+  // restart or partial failure only re-sends to people not yet emailed.
+  reminderSentAt   DateTime?
   items            RegistrationItem[]
   paymentReminders PaymentReminderSend[]
   checkoutSessions CheckoutSession[]
