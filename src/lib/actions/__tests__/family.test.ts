@@ -38,6 +38,7 @@ jest.mock("@/lib/fundraiserFamilyLink", () => ({
   reassignFundraiserEntriesTx: jest.fn(),
   unlinkFundraiserEntriesTx: jest.fn(),
 }))
+jest.mock("@/lib/familySubmissionLock", () => ({ lockMergeSubmissions: jest.fn().mockResolvedValue(0) }))
 jest.mock("@/lib/fundraiserCheckout", () => ({ expireOpenFundraiserCheckouts: jest.fn().mockResolvedValue(0) }))
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }))
 jest.mock("next/navigation", () => ({
