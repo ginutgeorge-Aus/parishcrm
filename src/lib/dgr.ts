@@ -52,6 +52,24 @@ export function isDgrPossiblyDelivered(status: string, sentAt: Date | null | und
 }
 
 /**
+ * Which send action the row offers, decided on the server clock so a skewed or
+ * long-open browser cannot show or hide Resend wrongly.
+ * SENT is frozen; a live SENDING has no action (the server refuses a second claim);
+ * UNKNOWN and a stale SENDING are resends.
+ * @param status receipt status
+ * @param sentAt claim time while SENDING
+ * @param now current time
+ */
+export function dgrSendAction(
+  status: string,
+  sentAt: Date | null | undefined,
+  now: Date = new Date(),
+): { canSend: boolean; sendVerb: "Send" | "Resend" } {
+  const canSend = status !== DGR_STATUS.SENT && (status !== DGR_STATUS.SENDING || isDgrSendStale(status, sentAt, now))
+  return { canSend, sendVerb: isDgrPossiblyDelivered(status, sentAt, now) ? "Resend" : "Send" }
+}
+
+/**
  * Whether a receipt may be edited: only DRAFT or FAILED (definite failure).
  * SENDING (live or stale) and UNKNOWN may have reached the donor, so editing
  * could leave two different documents under one number.

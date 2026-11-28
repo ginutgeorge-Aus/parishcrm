@@ -159,6 +159,7 @@ describe("AUD-2-03 — confirmation mail budgets", () => {
     expect(dbRateLimitRefund).toHaveBeenCalledWith("regmail:event:1")
     // The in-memory per-recipient slot is refunded too: no mail was sent.
     expect(rateLimitRefund).toHaveBeenCalledTimes(1)
+    expect(rateLimitRefund).toHaveBeenCalledWith("regmail:hash:jane@example.com", expect.any(Number))
   })
 
   it("flags mailSkipped when the send itself fails", async () => {
