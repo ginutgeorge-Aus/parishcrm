@@ -1,6 +1,6 @@
 "use server"
 
-import { LATE_CLAIMABLE_WHERE } from "@/lib/checkoutSweep"
+import { LATE_CLAIMABLE_WHERE, payNowLateClaimableWhere } from "@/lib/checkoutSweep"
 import { z } from "zod"
 import { auth } from "@/auth"
 import { paymentMethodOf } from "@/lib/paymentMethod"
@@ -8,7 +8,8 @@ import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
 import { canEdit, isAdmin, canViewPeople, canEditOrOrganise } from "@/lib/roleGuard"
 import { canManageEvent } from "@/lib/eventManager"
-import { isValidPgId, isValidEmail } from "@/lib/validation"
+import { isValidPgId, isValidEmail, isP2034 } from "@/lib/validation"
+import { Prisma } from "@/lib/generated/prisma/client"
 import { logAudit } from "@/lib/audit"
 import { actorId } from "@/lib/actor"
 import { safeDecrypt, encrypt } from "@/lib/crypto"
@@ -126,6 +127,46 @@ export async function toggleAttendeeCheckIn(
   revalidatePath(`/my-events/${eventId}/check-in`)
 }
 
+// Caller-facing message per guard sentinel thrown by assertResetAllowed.
+const RESET_BLOCK_MESSAGES: Record<string, string> = {
+  RESET_REGISTRATIONS: "This event has registrations — cancel them individually before resetting.",
+  RESET_PAYMENT_IN_PROGRESS: "A payment is in progress — wait for it to finish before resetting.",
+  RESET_PAYMENT_RECORDS: "This event has card payment records, so its registrations cannot be reset.",
+}
+
+/**
+ * Reset guards, run inside resetEventRegistrations' Serializable transaction.
+ * Refuses on registration HISTORY (not publish state: isPublished is a
+ * reversible toggle, so a published event with PAID registrations could be
+ * unpublished then reset, losing paid records under the no-refund policy), on
+ * a card checkout still in flight (OPEN, a late-claimable ticket row, or a
+ * pay-now EXPIRED row inside its 72h grace; the delete would strand the paid
+ * webhook with no staging row), and on records of money taken. Fundraiser
+ * checkouts are excluded: the reset keeps their staging rows.
+ * @param tx the reset transaction client
+ * @param eventId Event.id
+ * @throws Error with a RESET_BLOCK_MESSAGES key when a guard trips
+ */
+async function assertResetAllowed(tx: Prisma.TransactionClient, eventId: number): Promise<void> {
+  const activeRegistrations = await tx.registration.count({
+    where: { eventId, paymentStatus: { not: "CANCELLED" } },
+  })
+  if (activeRegistrations > 0) throw new Error("RESET_REGISTRATIONS")
+  const openCheckouts = await tx.checkoutSession.count({
+    where: {
+      eventId,
+      fundraiserEntryId: null,
+      OR: [{ status: "OPEN" }, LATE_CLAIMABLE_WHERE, payNowLateClaimableWhere()],
+    },
+  })
+  if (openCheckouts > 0) throw new Error("RESET_PAYMENT_IN_PROGRESS")
+  const paymentRecords =
+    (await tx.checkoutSession.count({
+      where: { eventId, fundraiserEntryId: null, status: { in: ["COMPLETED", "UNFULFILLED"] } },
+    })) + (await tx.registration.count({ where: { eventId, paymentRef: { not: null } } }))
+  if (paymentRecords > 0) throw new Error("RESET_PAYMENT_RECORDS")
+}
+
 /**
  * Hard-delete all registrations for a DRAFT event, giving admins a clean slate after they test the
  * public links + payment flow before sharing. Two guards (ADMIN-only + unpublished-only) make it
@@ -148,53 +189,46 @@ export async function resetEventRegistrations(eventId: number): Promise<ActionRe
   // could have been published between page render and click.
   if (event.isPublished) return { error: "This event is published — reset is disabled." }
 
-  // Guard on registration HISTORY, not publish state: isPublished alone
-  // is a reversible one-click toggle, so a published event that already took
-  // PAID Stripe registrations could be unpublished then reset — an irreversible
-  // loss of paid records under the no-refund policy. Refuse (and delete nothing)
-  // if any non-CANCELLED registration exists — that covers PENDING and PAID —
-  // regardless of the event's current publish state.
-  const activeRegistrations = await prisma.registration.count({
-    where: { eventId, paymentStatus: { not: "CANCELLED" } },
-  })
-  if (activeRegistrations > 0) {
-    return { error: "This event has registrations — cancel them individually before resetting." }
+  // Every guard count and the delete run in ONE Serializable transaction so a
+  // checkout created between a standalone count and the delete cannot be wiped
+  // (count-then-delete was not atomic). A concurrent writer produces P2034,
+  // retried below on fresh data. Mirrors deleteEvent.
+  const MAX_TX_ATTEMPTS = 3
+  let counts: { regs: number; waitlist: number; checkouts: number }
+  for (let attempt = 1; ; attempt++) {
+    try {
+      counts = await prisma.$transaction(
+        async (tx) => {
+          await assertResetAllowed(tx, eventId)
+          // Fundraiser staging rows (fundraiserEntryId set) are not registrations: keep them.
+          // RegistrationItem + Attendee cascade via schema onDelete: Cascade.
+          const regs = await tx.registration.deleteMany({ where: { eventId } })
+          const waitlist = await tx.waitlist.deleteMany({ where: { eventId } })
+          const checkouts = await tx.checkoutSession.deleteMany({
+            where: { eventId, fundraiserEntryId: null, status: "EXPIRED" },
+          })
+          return { regs: regs.count, waitlist: waitlist.count, checkouts: checkouts.count }
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      )
+      break
+    } catch (e: unknown) {
+      if (isP2034(e)) {
+        if (attempt < MAX_TX_ATTEMPTS) continue
+        return { error: "Someone is registering for this event right now — reload the page and try again." }
+      }
+      const msg = e instanceof Error ? e.message : String(e)
+      const blocked = RESET_BLOCK_MESSAGES[msg]
+      if (blocked) return { error: blocked }
+      logger.error("[resetEventRegistrations] reset failed", { error: msg })
+      return { error: "Could not reset this event. Please try again." }
+    }
   }
-  // Also refuse while a card checkout is in flight — the delete below
-  // cascades CheckoutSession rows, so resetting while a customer is on Stripe
-  // Checkout would strand the paid webhook with no staging row. Mirrors
-  // deleteEvent's OPEN-checkout guard. Fundraiser checkouts are excluded: the
-  // reset keeps their staging rows, so they cannot be stranded by it.
-  const openCheckouts = await prisma.checkoutSession.count({
-    where: { eventId, fundraiserEntryId: null, OR: [{ status: "OPEN" }, LATE_CLAIMABLE_WHERE] },
-  })
-  if (openCheckouts > 0) {
-    return { error: "A payment is in progress — wait for it to finish before resetting." }
-  }
-
-  // Same for records of money taken: a charged-but-unbooked or completed
-  // checkout, or a cancelled registration that still carries its Stripe ref.
-  const paymentRecords =
-    (await prisma.checkoutSession.count({
-      where: { eventId, fundraiserEntryId: null, status: { in: ["COMPLETED", "UNFULFILLED"] } },
-    })) + (await prisma.registration.count({ where: { eventId, paymentRef: { not: null } } }))
-  if (paymentRecords > 0) {
-    return { error: "This event has card payment records, so its registrations cannot be reset." }
-  }
-
-  // Fundraiser staging rows (fundraiserEntryId set) are not registrations: keep them.
-  // RegistrationItem + Attendee cascade via schema onDelete: Cascade. One
-  // transaction so a mid-way failure leaves nothing half-deleted.
-  const [regs, waitlist, checkouts] = await prisma.$transaction([
-    prisma.registration.deleteMany({ where: { eventId } }),
-    prisma.waitlist.deleteMany({ where: { eventId } }),
-    prisma.checkoutSession.deleteMany({ where: { eventId, fundraiserEntryId: null, status: "EXPIRED" } }),
-  ])
 
   await logAudit(actorId(session), "EVENT_REGISTRATIONS_RESET", "Event", eventId, {
-    deletedRegistrations: regs.count,
-    deletedWaitlist: waitlist.count,
-    deletedCheckouts: checkouts.count,
+    deletedRegistrations: counts.regs,
+    deletedWaitlist: counts.waitlist,
+    deletedCheckouts: counts.checkouts,
   })
   revalidatePath(`/events/${eventId}/registrations`)
 }

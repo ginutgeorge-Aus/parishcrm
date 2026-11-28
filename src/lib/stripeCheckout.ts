@@ -20,7 +20,8 @@ import {
   isLateClaimable,
   isPayNowLateClaimable,
   LATE_CLAIMABLE_WHERE,
-  PAY_NOW_LATE_CLAIMABLE_WHERE,
+  PAYLOAD_GRACE_MS,
+  payNowLateClaimableWhere,
 } from "@/lib/checkoutSweep"
 import type { Prisma } from "@/lib/generated/prisma/client"
 
@@ -411,7 +412,7 @@ export async function handleStripeWebhook(
         // before settlement.
         const expiresAt = new Date(Date.now() + DELAYED_SETTLEMENT_EXPIRY_MS)
         await prisma.checkoutSession.updateMany({
-          where: { stripeSessionId: session.id, OR: [{ status: "OPEN" }, LATE_CLAIMABLE_WHERE] },
+          where: { stripeSessionId: session.id, OR: [{ status: "OPEN" }, LATE_CLAIMABLE_WHERE, payNowLateClaimableWhere()] },
           data: { expiresAt },
         })
         return { status: 200 }
@@ -815,7 +816,7 @@ async function completePaidCheckout(
   // still be there, so a concurrent sweep scrub makes it lose.
   const claim = await prisma.checkoutSession.updateMany({
     where: payNowLate
-      ? { id: staging.id, ...PAY_NOW_LATE_CLAIMABLE_WHERE }
+      ? { id: staging.id, ...payNowLateClaimableWhere() }
       : lateClaim
         ? { id: staging.id, ...LATE_CLAIMABLE_WHERE }
         : { id: staging.id, status: "OPEN" },
@@ -928,7 +929,7 @@ async function completeExistingRegistrationPayment(
     where: { id: staging.registrationId! },
     // paymentRef distinguishes a benign same-session redelivery from a genuine
     // second charge in the already-settled branch below ( parity).
-    select: { id: true, publicToken: true, totalAmount: true, paymentRef: true },
+    select: { id: true, publicToken: true, totalAmount: true, paymentRef: true, paymentStatus: true },
   })
   const paymentIntent = piOf(session.payment_intent)
   if (!reg) {
@@ -941,6 +942,22 @@ async function completeExistingRegistrationPayment(
       "card pay-now: registration missing after payment",
       `Session ${session.id}: settled but the target registration no longer exists. Money retained; resolve manually.`,
     )
+    return { status: 200 }
+  }
+
+  // A CANCELLED registration is not payable: the flip below would match
+  // nothing and the "already settled" alert would mislead ops. Keep the money
+  // (no-refund policy), record the checkout as UNFULFILLED, alert accurately,
+  // and do not write the registration's publicToken onto the checkout row.
+  if (reg.paymentStatus === "CANCELLED") {
+    console.error(
+      `Stripe webhook: pay-now settled for CANCELLED registration ${reg.id} (session ${session.id}); money retained, manual review needed`,
+    )
+    await notifyStripeAlert(
+      "card pay-now: registration cancelled — payment retained",
+      `Session ${session.id}: pay-now payment settled but registration ${reg.id} is CANCELLED. Not marked paid. Money retained; refund or reinstate manually.`,
+    )
+    await prisma.checkoutSession.update({ where: { id: staging.id }, data: { status: "UNFULFILLED" } })
     return { status: 200 }
   }
 
@@ -1094,7 +1111,14 @@ async function checkoutInFlight(pi: string): Promise<boolean> {
   // Count with the shared filter instead of selecting the encrypted payload.
   return (
     (await prisma.checkoutSession.count({
-      where: { stripeSessionId: data[0].id, OR: [LATE_CLAIMABLE_WHERE, PAY_NOW_LATE_CLAIMABLE_WHERE] },
+      where: {
+        stripeSessionId: data[0].id,
+        // Bounded: past the grace window no completion can still arrive (Stripe
+        // stops retrying ~3 days out), so a reversal must not be deferred (500)
+        // until the scrub. expiresAt is when the sweep marked the row EXPIRED.
+        expiresAt: { gte: new Date(Date.now() - PAYLOAD_GRACE_MS) },
+        OR: [LATE_CLAIMABLE_WHERE, payNowLateClaimableWhere()],
+      },
     })) > 0
   )
 }

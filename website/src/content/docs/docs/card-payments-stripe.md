@@ -95,7 +95,14 @@ Checkout) doesn't leave registrant data sitting around indefinitely. The 72-hour
 Stripe's webhook retry window: if a paid confirmation arrives late (for example the app was down
 when Stripe first called), the webhook still claims the `EXPIRED` row and creates the
 registration instead of only alerting ops. A paid confirmation that arrives after the payload was
-scrubbed still raises the "charged but no registration" ops alert. A misconfigured/missing `CRON_SECRET` makes the sweep refuse every call
+scrubbed still raises the "charged but no registration" ops alert. The same 72-hour window bounds
+a late **pay-now** confirmation (it holds no payload, so the window runs from when the row was
+marked `EXPIRED`): within it, the registration is still marked paid; after it, ops is alerted
+instead. A pay-now payment that settles for a registration that has since been cancelled keeps the
+money, raises a "registration cancelled" alert (not "already settled") and marks the checkout
+`UNFULFILLED`. During the window, deleting the event or resetting its registrations is blocked, and
+a refund or dispute that arrives before its completion is deferred for redelivery only inside the
+same window. A misconfigured/missing `CRON_SECRET` makes the sweep refuse every call
 (HTTP 503) rather than silently no-op, so the failure is visible in logs.
 
 ### Security
