@@ -10,7 +10,7 @@ jest.mock("@/lib/churchSettings", () => ({
   getChurchSettings: jest.fn(async () => ({ name: "Test Church", address: "", abn: "", email: "", website: "" })),
 }))
 
-import { sendDueReminders, runReminderSweep } from "@/lib/reminderSweep"
+import { sendDueReminders, runReminderSweep, REMINDER_MAX_FAILURES } from "@/lib/reminderSweep"
 import { prisma } from "@/lib/prisma"
 import { sendEventReminderEmail } from "@/lib/email"
 
@@ -209,9 +209,8 @@ it("releases the lease (not a durable marker, since none was set) for retry when
   const res = await sendDueReminders("Bearer s3cret", now)
   // Nothing delivered → not counted as reminded.
   expect(res.body).toEqual({ eventsReminded: 0, emailsSent: 0, emailsFailed: 2 })
-  // No delivered stamp; only the failure counter is bumped (#1029).
-  expect(prisma.registration.updateMany).toHaveBeenCalledTimes(1)
-  expect(prisma.registration.updateMany).toHaveBeenCalledWith({ where: { id: { in: [11, 12] } }, data: { reminderFailures: { increment: 1 } } })
+  // An all-fail run (outage) records nothing against the per-person cap (#1029).
+  expect(prisma.registration.updateMany).not.toHaveBeenCalled()
   // Two updateMany calls: the claim, then the lease release (reminderSentAt
   // is never touched — it was never set before delivery, matching).
   expect(updateMany).toHaveBeenCalledTimes(2)
@@ -382,7 +381,7 @@ it("sweep only selects registrations under the failure cap (#1029)", async () =>
   await runReminderSweep(now)
   expect(findMany).toHaveBeenCalledWith(
     expect.objectContaining({
-      include: { registrations: expect.objectContaining({ where: expect.objectContaining({ reminderFailures: { lt: 3 } }) }) },
+      include: { registrations: expect.objectContaining({ where: expect.objectContaining({ reminderFailures: { lt: REMINDER_MAX_FAILURES } }) }) },
     })
   )
 })
@@ -397,4 +396,29 @@ it("a recipient failing for the final allowed time no longer blocks the event ma
   expect(res).toEqual({ eventsReminded: 1, emailsSent: 1, emailsFailed: 1 })
   expect(updateMany).toHaveBeenLastCalledWith({ where: { id: 1, reminderClaimedAt: now }, data: { reminderSentAt: now, reminderClaimedAt: null } })
   expect(err).toHaveBeenCalledWith(expect.stringContaining("gave up"))
+})
+
+it("an all-fail outage neither increments nor gives up on recipients already at cap-1 (#1029)", async () => {
+  const atEdge = { ...dueEvent, registrations: dueEvent.registrations.map((r) => ({ ...r, reminderFailures: REMINDER_MAX_FAILURES - 1 })) }
+  findMany.mockResolvedValue([atEdge])
+  updateMany.mockResolvedValue({ count: 1 })
+  send.mockRejectedValue(new Error("smtp down"))
+  jest.spyOn(console, "error").mockImplementation(() => {})
+  const res = await runReminderSweep(now)
+  expect(res.eventsReminded).toBe(0)
+  expect(prisma.registration.updateMany).not.toHaveBeenCalled()
+  expect(updateMany).toHaveBeenLastCalledWith({ where: { id: 1, reminderClaimedAt: now }, data: { reminderClaimedAt: null } })
+})
+
+it("a failing failure-counter write is logged, not thrown (#1029)", async () => {
+  findMany.mockResolvedValue([dueEvent])
+  updateMany.mockResolvedValue({ count: 1 })
+  send.mockRejectedValueOnce(new Error("bounce")).mockResolvedValueOnce(undefined)
+  ;(prisma.registration.updateMany as jest.Mock).mockImplementation(async (arg: { data: Record<string, unknown> }) => {
+    if ("reminderFailures" in arg.data) throw new Error("db blip")
+    return { count: 1 }
+  })
+  const err = jest.spyOn(console, "error").mockImplementation(() => {})
+  await expect(runReminderSweep(now)).resolves.toBeDefined()
+  expect(err).toHaveBeenCalledWith(expect.stringContaining("failed to persist 1 reminder failure count"))
 })
