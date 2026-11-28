@@ -86,11 +86,35 @@ To correct a mistake, delete the manual payment and record it again.
   recorded automatically when Stripe confirms it, and the row's status updates (for example to
   **Paid**).
 
-Card payments are marked **Online**. **Online payments cannot be deleted or adjusted in the
+Card payments are marked **Online**. **Online payments cannot be deleted or adjusted by hand in the
 app.** A refund must be made in the Stripe dashboard. The parish's no-refund policy still applies;
-see [Card Payments Stripe](/parishcrm/docs/card-payments-stripe/). After a refund or dispute, the
-payment still counts as paid in the app. The app sends ops an alert, and whoever runs the server
-must correct the fundraiser payment directly in the database.
+see [Card Payments Stripe](/parishcrm/docs/card-payments-stripe/).
+
+- **Full refund**: when Stripe reports a full refund, the app removes the card payment from the
+  order automatically, writes an audit entry (no user, system action) and emails ops an alert. The
+  buyer then shows as owing again and the fundraiser totals drop accordingly.
+  If Stripe reports the refund before the payment itself (Stripe does not deliver events in order)
+  and the card checkout had already timed out, the app closes that checkout instead, so the late
+  payment confirmation records nothing.
+- **Partial refund**: the payment is left unchanged and ops get an alert (see below).
+- **Dispute (chargeback)**: the payment is left unchanged and ops get an alert. If the dispute is
+  lost, reconcile it as below.
+
+### Reconciling a partial refund or a lost dispute
+
+The app cannot reduce or remove an Online payment, and a row cannot be repriced or deleted while
+it has payments. After a partial refund or a lost dispute the row therefore still shows the full
+card amount as paid. To reconcile:
+
+1. Use the ops alert (it names the Stripe charge or PaymentIntent and the fundraiser entry) to find the payment in
+   the Stripe dashboard, and note how much went back to the buyer or was lost in the dispute.
+2. Tell the treasurer that the fundraiser's **Collected** total is overstated by that amount, so
+   the totals handed over are corrected outside the app.
+3. If the buyer pays that difference again, keep a note of it outside the app. The app refuses a
+   cash or bank payment larger than the row's remaining balance, and the row already shows as paid.
+4. If the parish decides to refund the rest of the card payment instead, do it in Stripe. Once the
+   charge is fully refunded, the app removes the payment automatically (see **Full refund** above)
+   and the row shows as owing again, so any new cash or bank payment can be recorded normally.
 
 ## Sending reminders
 
