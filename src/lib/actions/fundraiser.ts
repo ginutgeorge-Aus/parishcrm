@@ -32,6 +32,8 @@ import { stripeConfigured } from "@/lib/stripe"
 import { loadRecentlyRemindedIds, loadReminderCandidates, orderLeastRecentlyReminded, partitionReminders, planReminders, REMINDER_DEDUPE_MS, REMINDER_MAX_PER_RUN } from "@/lib/fundraiserReminders"
 import { formatSydneyDate } from "@/lib/dates"
 import { logger } from "@/lib/logger"
+import { z } from "zod"
+import { guardedAction } from "@/lib/guardedAction"
 import type { ActionResult } from "./types"
 
 const MAX_NAME = 120
@@ -414,6 +416,11 @@ export async function updateEntryQuantity(entryId: number, quantity: string): Pr
   return undefined
 }
 
+/** Entry id argument for `updateEntryPrice`; refused with "Invalid entry". */
+const entryIdArg = z.custom<number>((v) => typeof v === "number" && isValidPgId(v), { error: "Invalid entry" })
+/** Price argument for `updateEntryPrice` (format checked in the handler). */
+const priceArg = z.string({ error: "Invalid price" })
+
 /**
  * Change an entry's unit price (a per-entry override of the snapshot taken when
  * the entry was added; the fundraiser's own price is untouched). Uses the same
@@ -431,41 +438,49 @@ export async function updateEntryQuantity(entryId: number, quantity: string): Pr
  * @returns `{ error }` on failure, `undefined` on success.
  */
 export async function updateEntryPrice(entryId: number, price: string): Promise<ActionResult> {
-  const g = await guardManage()
-  if ("error" in g) return g
-  if (!isValidPgId(entryId)) return { error: "Invalid entry" }
-  const next = (typeof price === "string" ? price : "").trim()
-  if (!MONEY_DECIMAL_RE.test(next)) return { error: "Price must be a positive amount with at most 2 decimals" }
-  // Length check before toCents: a huge digit string would lose precision there.
-  if (next.length > 12 || toCents(next) > MAX_OWED_CENTS) return { error: "Price is too large (max $999,999.99)" }
-  if (toCents(next) <= 0) return { error: "Price must be a positive amount with at most 2 decimals" }
+  return guardedAction(
+    {
+      guard: canManageFundraiser,
+      feature: "events",
+      blockInDemo: true,
+      args: z.tuple([entryIdArg, priceArg]),
+    },
+    [entryId, price],
+    async ({ session }, [entryId, price]) => {
+      const next = price.trim()
+      if (!MONEY_DECIMAL_RE.test(next)) return { error: "Price must be a positive amount with at most 2 decimals" }
+      // Length check before toCents: a huge digit string would lose precision there.
+      if (next.length > 12 || toCents(next) > MAX_OWED_CENTS) return { error: "Price is too large (max $999,999.99)" }
+      if (toCents(next) <= 0) return { error: "Price must be a positive amount with at most 2 decimals" }
 
-  const res = await serializableWrite<{ error: string } | { eventId: number }>(async (tx) => {
-    if (!(await lockEntry(tx, entryId))) return { error: "Entry not found" }
-    const entry = await tx.fundraiserEntry.findUnique({
-      where: { id: entryId },
-      select: { id: true, quantity: true, unitPrice: true, fundraiser: { select: { eventId: true } }, payments: { select: { amount: true } } },
-    })
-    if (!entry) return { error: "Entry not found" }
-    const eventId = entry.fundraiser.eventId
-    if (toCents(next) === toCents(entry.unitPrice)) return { eventId }
-    if (entry.payments.length > 0) {
-      return { error: "Cannot change the price of an entry that has payments. Delete the payments first." }
-    }
-    if ((await tx.checkoutSession.count({ where: { fundraiserEntryId: entryId, status: CheckoutStatus.OPEN } })) > 0) {
-      return { error: "Payment in progress" }
-    }
-    const newOwed = entryTotals({ quantity: entry.quantity, unitPrice: next }, []).owedCents
-    if (newOwed > MAX_OWED_CENTS) return OWED_TOO_LARGE
-    await tx.fundraiserEntry.update({ where: { id: entryId }, data: { unitPrice: (toCents(next) / 100).toFixed(2) } })
-    await logAuditGuardedTx(tx, actorId(g.session), "FUNDRAISER_ENTRY_PRICE", "FundraiserEntry", entryId, {
-      from: (toCents(entry.unitPrice) / 100).toFixed(2), to: (toCents(next) / 100).toFixed(2), quantity: entry.quantity,
-    })
-    return { eventId }
-  }, BUSY).catch(auditFailedOrThrow)
-  if ("error" in res) return res
-  revalidateFundraiser(res.eventId)
-  return undefined
+      const res = await serializableWrite<{ error: string } | { eventId: number }>(async (tx) => {
+        if (!(await lockEntry(tx, entryId))) return { error: "Entry not found" }
+        const entry = await tx.fundraiserEntry.findUnique({
+          where: { id: entryId },
+          select: { id: true, quantity: true, unitPrice: true, fundraiser: { select: { eventId: true } }, payments: { select: { amount: true } } },
+        })
+        if (!entry) return { error: "Entry not found" }
+        const eventId = entry.fundraiser.eventId
+        if (toCents(next) === toCents(entry.unitPrice)) return { eventId }
+        if (entry.payments.length > 0) {
+          return { error: "Cannot change the price of an entry that has payments. Delete the payments first." }
+        }
+        if ((await tx.checkoutSession.count({ where: { fundraiserEntryId: entryId, status: CheckoutStatus.OPEN } })) > 0) {
+          return { error: "Payment in progress" }
+        }
+        const newOwed = entryTotals({ quantity: entry.quantity, unitPrice: next }, []).owedCents
+        if (newOwed > MAX_OWED_CENTS) return OWED_TOO_LARGE
+        await tx.fundraiserEntry.update({ where: { id: entryId }, data: { unitPrice: (toCents(next) / 100).toFixed(2) } })
+        await logAuditGuardedTx(tx, actorId(session), "FUNDRAISER_ENTRY_PRICE", "FundraiserEntry", entryId, {
+          from: (toCents(entry.unitPrice) / 100).toFixed(2), to: (toCents(next) / 100).toFixed(2), quantity: entry.quantity,
+        })
+        return { eventId }
+      }, BUSY).catch(auditFailedOrThrow)
+      if ("error" in res) return res
+      revalidateFundraiser(res.eventId)
+      return undefined
+    },
+  )
 }
 
 /**
