@@ -61,6 +61,14 @@ They see names, families, roles and titles, never contact details, and cannot pr
 the list. Opening any other group's page shows "not found". Unlinking the login, archiving the
 group or changing the login's role away from Event organiser removes the access.
 
+### Volunteer roster
+
+If a roster role (for example Readers) is tied to a group, a linked login also sees **Roster** in the
+organiser portal (`/my-roster`). It lists upcoming services that have a slot for a role of their
+group, and on each service they can roster and remove people for those roles only. A role tied to a
+group they do not lead is not shown, and the assign and remove actions refuse it. A person who has
+declined a service can only be cleared by staff.
+
 ## Who can do what
 
 | | ADMIN / PASTOR / OFFICE_ADMIN | VIEWER | EVENT_ORGANISER | AUDITOR |
@@ -75,7 +83,17 @@ group or changing the login's role away from Event organiser removes the access.
 Every change (group created, edited, archived, restored; member added, updated, removed; leader
 login linked or unlinked) writes an audit-log row in the same database transaction as the change.
 
+## Roster confirm and decline links
+
+A volunteer can confirm or decline a rostered role without logging in, from a signed link of the
+form `/roster/respond/<token>`. The page shows only the role and service date, then one button
+(confirming or declining, as the link was issued). The change happens when the button is pressed, so
+email scanners that only open the link change nothing. Links expire, work only for the one
+assignment and action they were issued for, and repeat taps are harmless. Repeated bad links from
+one network are rate limited, and every real change writes an audit-log row. Sending these links by
+email is not part of this version.
+
 ## Not in this version
 
-Custom role lists, SMS, attachments, rich-text email, group attendance
-and volunteer rosters are out of scope for now.
+Custom role lists, SMS, attachments, rich-text email and group attendance
+are out of scope for now.

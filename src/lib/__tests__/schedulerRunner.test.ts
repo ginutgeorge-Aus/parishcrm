@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { initialState } from "@/lib/scheduler"
-import { tick, startScheduler, FIRST_TICK_MS, TICK_MS, JOB_TIMEOUT_MS, type Jobs } from "@/lib/schedulerRunner"
+import { tick, startScheduler, shutdownScheduler, holdExitForJobs, resetShutdownForTests, FIRST_TICK_MS, TICK_MS, JOB_TIMEOUT_MS, type Jobs } from "@/lib/schedulerRunner"
 
 const NOW = new Date("2026-07-01T17:00:00Z") // Thu 03:00 AEST — only reminders/checkouts due
 
@@ -13,6 +13,7 @@ function jobs(overrides: Partial<Jobs> = {}): Jobs {
     clearanceDigest: jest.fn(async () => ({})),
     venueInvoice: jest.fn(async () => ({})),
     groupMessages: jest.fn(async () => ({})),
+    telemetryPurge: jest.fn(async () => ({})),
     ...overrides,
   }
 }
@@ -179,6 +180,22 @@ describe("startScheduler", () => {
     await jest.advanceTimersByTimeAsync(TICK_MS * 6) // 30 min later → due again
     expect(j.reminders).toHaveBeenCalledTimes(2)
   })
+
+  it("registers a one-shot SIGTERM listener that stops further ticks", async () => {
+    const once = jest.spyOn(process, "once").mockImplementation((() => process) as unknown as typeof process.once)
+    try {
+      const j = jobs()
+      startScheduler(j)
+      const call = once.mock.calls.find((c) => c[0] === "SIGTERM")
+      expect(call).toBeDefined()
+      ;(call![1] as () => void)()
+      await jest.advanceTimersByTimeAsync(FIRST_TICK_MS)
+      expect(j.reminders).not.toHaveBeenCalled()
+    } finally {
+      once.mockRestore()
+      resetShutdownForTests()
+    }
+  })
 })
 
 describe("venue invoice job", () => {
@@ -268,5 +285,115 @@ describe("DEFAULT_JOBS feature gating", () => {
     const { DEFAULT_JOBS, sweeps } = await loadOff()
     await DEFAULT_JOBS.groupMessages(NOW)
     expect(sweeps.runGroupMessageSweep).toHaveBeenCalledWith(NOW)
+  })
+})
+
+describe("shutdownScheduler (AUD-6-08)", () => {
+  beforeEach(() => { jest.useRealTimers(); resetShutdownForTests() })
+  afterEach(() => resetShutdownForTests())
+
+  it("waits for a running job, then disconnects; later ticks start nothing", async () => {
+    let finish!: () => void
+    const slow = new Promise<void>((r) => { finish = r })
+    const order: string[] = []
+    const j = jobs({ reminders: jest.fn(async () => { await slow; order.push("job done"); return {} }) })
+    const t = tick(initialState(), j, NOW)
+    await Promise.resolve()
+    const down = shutdownScheduler(async () => { order.push("disconnect") }, 5_000)
+    finish()
+    await Promise.all([t, down])
+    expect(order).toEqual(["job done", "disconnect"])
+    const j2 = jobs()
+    await tick(initialState(), j2, NOW)
+    expect(j2.reminders).not.toHaveBeenCalled()
+  })
+
+  it("gives up waiting after the grace period and still disconnects", async () => {
+    jest.useFakeTimers({ now: NOW })
+    try {
+      const never = jobs({ reminders: jest.fn(() => new Promise<never>(() => {})) })
+      void tick(initialState(), never, NOW)
+      await Promise.resolve()
+      const disconnect = jest.fn(async () => {})
+      const down = shutdownScheduler(disconnect, 1_000)
+      await jest.advanceTimersByTimeAsync(1_000)
+      await down
+      expect(disconnect).toHaveBeenCalledTimes(1)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it("logs and survives a failing disconnect", async () => {
+    await expect(shutdownScheduler(async () => { throw new Error("boom") }, 10)).resolves.toBeUndefined()
+    expect((console.error as jest.Mock).mock.calls.map((c) => String(c[0])).some((l) => l.includes("disconnect failed"))).toBe(true)
+  })
+})
+
+describe("holdExitForJobs (#1002)", () => {
+  beforeEach(() => { jest.useRealTimers(); resetShutdownForTests() })
+  afterEach(() => resetShutdownForTests())
+
+  it("defers process.exit until the running job settles", async () => {
+    let finish!: () => void
+    const slow = new Promise<void>((r) => { finish = r })
+    const exit = jest.fn()
+    const proc = { exit } as unknown as { exit: (code?: number) => never }
+    const t = tick(initialState(), jobs({ reminders: jest.fn(async () => { await slow; return {} }) }), NOW)
+    await Promise.resolve()
+    const down = holdExitForJobs(async () => {}, 5_000, proc)
+    proc.exit(143)
+    await Promise.resolve()
+    expect(exit).not.toHaveBeenCalled()
+    finish()
+    await Promise.all([t, down])
+    await new Promise((r) => setImmediate(r))
+    expect(exit).toHaveBeenCalledWith(143)
+  })
+
+  it("lets exit through after the grace period when a job hangs", async () => {
+    jest.useFakeTimers({ now: NOW })
+    try {
+      const exit = jest.fn()
+      const proc = { exit } as unknown as { exit: (code?: number) => never }
+      void tick(initialState(), jobs({ reminders: jest.fn(() => new Promise<never>(() => {})) }), NOW)
+      await Promise.resolve()
+      const down = holdExitForJobs(async () => {}, 1_000, proc)
+      proc.exit(143)
+      expect(exit).not.toHaveBeenCalled()
+      await jest.advanceTimersByTimeAsync(1_000)
+      await down
+      await jest.advanceTimersByTimeAsync(0)
+      expect(exit).toHaveBeenCalledWith(143)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it("forwards a second exit call straight through while the first is deferred", async () => {
+    let finish!: () => void
+    const slow = new Promise<void>((r) => { finish = r })
+    const exit = jest.fn()
+    const proc = { exit } as unknown as { exit: (code?: number) => never }
+    const t = tick(initialState(), jobs({ reminders: jest.fn(async () => { await slow; return {} }) }), NOW)
+    await Promise.resolve()
+    const down = holdExitForJobs(async () => {}, 5_000, proc)
+    proc.exit(143)
+    expect(exit).not.toHaveBeenCalled()
+    proc.exit(1)
+    expect(exit).toHaveBeenCalledTimes(1)
+    expect(exit).toHaveBeenCalledWith(1)
+    finish()
+    await Promise.all([t, down])
+    await new Promise((r) => setImmediate(r))
+    expect(exit).toHaveBeenCalledWith(143)
+  })
+
+  it("leaves process.exit alone when no job is running", async () => {
+    const exit = jest.fn()
+    const proc = { exit } as unknown as { exit: (code?: number) => never }
+    await holdExitForJobs(async () => {}, 10, proc)
+    proc.exit(143)
+    expect(exit).toHaveBeenCalledWith(143)
   })
 })

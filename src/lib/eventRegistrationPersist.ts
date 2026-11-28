@@ -6,6 +6,7 @@ import { APP_TIMEZONE, APP_LOCALE } from "@/lib/appConfig"
 import { encrypt } from "@/lib/crypto"
 import { rateLimit, rateLimitRefund } from "@/lib/rateLimit"
 import { dbRateLimit, dbRateLimitRefund } from "@/lib/dbRateLimit"
+import { logAudit } from "@/lib/audit"
 import { sendRegistrationConfirmationEmail } from "@/lib/email"
 import { buildIcs, googleCalendarUrl } from "@/lib/ics"
 import type { Organizer } from "@/lib/eventOrganizers"
@@ -313,7 +314,7 @@ async function withinMailBudgets(eventId: number, payment: PaymentFields): Promi
   try {
     const eventOk = await dbRateLimit(`regmail:event:${eventId}`, MAIL_BUDGET_EVENT.limit, MAIL_BUDGET_EVENT.windowMs)
     if (!eventOk) {
-      warnMailBudgetOnce(`event:${eventId}`)
+      warnMailBudgetOnce(`event:${eventId}`, eventId)
       return false
     }
     const globalOk = await dbRateLimit("regmail:global", MAIL_BUDGET_GLOBAL.limit, MAIL_BUDGET_GLOBAL.windowMs)
@@ -333,14 +334,21 @@ async function withinMailBudgets(eventId: number, payment: PaymentFields): Promi
 const warnedBudgets = new Map<string, number>()
 
 /**
- * Logs a mail-budget-exhausted warning at most once per hour per scope.
+ * Records a mail-budget-exhausted event at most once per hour per scope: a
+ * console warning plus a system audit row (`EVENT_MAIL_BUDGET_EXHAUSTED`) so
+ * staff can see in the audit log that confirmation mail was skipped (#809/#805).
+ * Audit write is best-effort, never blocks the registration, and is retried on the next skip if it fails. Dedupe is per process.
  * @param scope `global` or `event:<id>`; carries no personal data
+ * @param eventId event id for an event-scoped denial; omitted for the global budget
  */
-function warnMailBudgetOnce(scope: string): void {
+function warnMailBudgetOnce(scope: string, eventId?: number): void {
   const now = Date.now()
   if (now - (warnedBudgets.get(scope) ?? 0) < 3_600_000) return
   warnedBudgets.set(scope, now)
   console.warn(`Registration confirmation mail budget exhausted (${scope}); sends skipped until the window resets`)
+  // A failed audit write must not silence the alert for the hour: clear the stamp so the next skip retries.
+  void logAudit(null, "EVENT_MAIL_BUDGET_EXHAUSTED", eventId === undefined ? "System" : "Event", eventId, { scope })
+    .then((ok) => { if (!ok) warnedBudgets.delete(scope) })
 }
 
 // Runs the Serializable txn (idempotency dedupe + authoritative capacity
@@ -372,14 +380,15 @@ export async function persistRegistration(
   // as a spam relay / mail bomb against a chosen victim. Over the cap → skip the
   // send; the registration still succeeds. (The per-IP cap in the route bounds the POST.)
   const emailKey = `regmail:${priced.emailHash}`
-  if (rateLimit(emailKey, 5, 3_600_000)) {
+  const chargedAt = Date.now()
+  if (rateLimit(emailKey, 5, 3_600_000, chargedAt)) {
     if (await withinMailBudgets(event.id, payment)) {
       const sent = await sendRegistrationConfirmation(event, priced, payment, publicToken)
       return sent ? { ok: true, ref: publicToken } : { ok: true, ref: publicToken, mailSkipped: true }
     }
     // The event/global budget denied: no mail goes out, so give the per-recipient
     // slot back rather than count a send that never happened.
-    rateLimitRefund(emailKey)
+    rateLimitRefund(emailKey, chargedAt)
   }
 
   // Throttled or over budget: the registration stands but no email went out.
