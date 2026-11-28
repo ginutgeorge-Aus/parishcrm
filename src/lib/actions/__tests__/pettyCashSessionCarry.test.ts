@@ -29,7 +29,7 @@ jest.mock("@/lib/prisma", () => {
       updateMany: jest.fn(),
     },
     person: { findFirst: jest.fn() },
-    auditLog: { findFirst: jest.fn() },
+    auditLog: { findFirst: jest.fn(), findMany: jest.fn() },
     $transaction: jest.fn(),
   }
   db.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn(db))
@@ -45,6 +45,7 @@ import { getPettyCashDefaultCustodianId } from "@/lib/actions/settings"
 const mockAuth = auth as jest.Mock
 const s = prisma.pettyCashSession as unknown as Record<string, jest.Mock>
 const mockAuditFind = (prisma as unknown as { auditLog: { findFirst: jest.Mock } }).auditLog.findFirst
+const mockAuditMany = (prisma as unknown as { auditLog: { findMany: jest.Mock } }).auditLog.findMany
 const mockAudit = logAuditTx as jest.Mock
 const mockCustodian = getPettyCashDefaultCustodianId as jest.Mock
 const mockPerson = (prisma as unknown as { person: { findFirst: jest.Mock } }).person.findFirst
@@ -62,6 +63,7 @@ beforeEach(() => {
   s.updateMany.mockResolvedValue({ count: 1 })
   s.findMany.mockResolvedValue([])
   mockAuditFind.mockResolvedValue(null)
+  mockAuditMany.mockResolvedValue([])
 })
 
 describe("ensureWeeklySession opening balance", () => {
@@ -117,6 +119,19 @@ describe("ensureWeeklySession opening balance", () => {
       expect.anything(), 1, "PETTY_CASH_SESSION_AUTO_OPENED", "PettyCashSession", 99,
       expect.objectContaining({ openingBalance: 80, carriedFromSessionId: 7, provisional: true }),
     )
+  })
+
+  test("every attempt conflicting (P2034) renders without the session, status exists", async () => {
+    s.findUnique.mockResolvedValue(null)
+    s.create.mockRejectedValue({ code: "P2034" })
+    expect(await ensureWeeklySession()).toEqual({ status: "exists" })
+    expect(s.create).toHaveBeenCalledTimes(3)
+  })
+
+  test("a vanished custodian (repeat P2003) is skipped-missing-custodian, not folded into busy", async () => {
+    s.findUnique.mockResolvedValue(null)
+    s.create.mockRejectedValue({ code: "P2003" })
+    expect(await ensureWeeklySession()).toEqual({ status: "skipped-missing-custodian" })
   })
 
   const auditFor = (carriedFromSessionId: number) => ({ metadata: { carriedFromSessionId } })
@@ -186,7 +201,8 @@ describe("closeSession roll-forward", () => {
       { id: 1, title: "05-JAN-2020", openedAt: new Date("2020-01-06T00:00:00Z") },
       { id: 2, title: "12-JAN-2020", openedAt: new Date("2020-01-13T00:00:00Z") },
     ])
-    mockAuditFind.mockResolvedValue({ resourceId: 2 }) // AUTO_OPENED row for session 2 says: carried from session 1
+    // AUTO_OPENED row for session 2 says: carried from session 1
+    mockAuditMany.mockResolvedValue([{ resourceId: 2, metadata: { carriedFromSessionId: 1 } }])
   })
 
   test("closing a session rolls the corrected balance into the next session and audits it", async () => {
@@ -198,12 +214,14 @@ describe("closeSession roll-forward", () => {
       expect.objectContaining({ fromSessionId: 1, oldOpeningBalance: "100.00", newOpeningBalance: "75.00", basis: "counted" }),
     )
     // Only auto-opened sessions carried from THIS session qualify.
-    expect(mockAuditFind).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({
-        action: "PETTY_CASH_SESSION_AUTO_OPENED",
-        metadata: { path: ["carriedFromSessionId"], equals: 1 },
-      }),
-    }))
+    // Indexed lookup (resourceType + resourceId), never a metadata JSON-path query in the Serializable tx.
+    const where = mockAuditMany.mock.calls[0][0].where
+    expect(where).toEqual({
+      action: "PETTY_CASH_SESSION_AUTO_OPENED",
+      resourceType: "PettyCashSession",
+      resourceId: { in: [1, 2] },
+    })
+    expect(where).not.toHaveProperty("metadata")
   })
 
   test("count-less close rolls the system balance forward", async () => {
@@ -216,14 +234,20 @@ describe("closeSession roll-forward", () => {
   })
 
   test("a manually opened next session (no auto-open carry from this one) is left alone", async () => {
-    mockAuditFind.mockResolvedValue(null)
+    mockAuditMany.mockResolvedValue([])
+    await closeSession(1, undefined, fd({ notes: "handover" }))
+    expect(s.update).not.toHaveBeenCalled()
+  })
+
+  test("an auto-opened session carried from a DIFFERENT session is not rolled", async () => {
+    mockAuditMany.mockResolvedValue([{ resourceId: 2, metadata: { carriedFromSessionId: 9 } }])
     await closeSession(1, undefined, fd({ notes: "handover" }))
     expect(s.update).not.toHaveBeenCalled()
   })
 
   test("a manual session backfilled between the weeks does not hide the auto-opened successor", async () => {
     // Session 3 (19-JAN) was auto-opened from session 1; manual session 2 (12-JAN) sits between.
-    mockAuditFind.mockResolvedValue({ resourceId: 3 })
+    mockAuditMany.mockResolvedValue([{ resourceId: 3, metadata: { carriedFromSessionId: 1 } }])
     s.findUnique.mockImplementation(async ({ where }: { where: { id: number } }) =>
       where.id === 1 ? closing : where.id === 3 ? { id: 3, status: "OPEN", openingBalance: "100.00" } : next)
     await closeSession(1, undefined, fd({ notes: "handover" }))

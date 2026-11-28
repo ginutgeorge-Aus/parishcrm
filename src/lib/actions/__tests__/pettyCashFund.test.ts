@@ -128,7 +128,8 @@ test("updateExpense rejects an invalid fundId, passing allowInactive", async () 
 // pass both account checks (pre-tx and in-tx); create keeps rejecting inactive ones.
 describe("update paths accept a deactivated account (allowInactive)", () => {
   const tx = {
-    pettyCashSession: { updateMany: jest.fn(async () => ({ count: 1 })) },
+    // findUnique feeds the in-tx float snapshot (read on every edit, so the direction check uses in-tx amounts).
+    pettyCashSession: { updateMany: jest.fn(async () => ({ count: 1 })), findUnique: jest.fn(async () => openSession) },
     pettyCashReceipt: { update: jest.fn() },
     pettyCashExpense: { update: jest.fn() },
     person: { findUnique: jest.fn() },
