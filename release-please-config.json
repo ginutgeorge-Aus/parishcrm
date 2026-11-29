@@ -3,6 +3,7 @@
   "packages": {
     ".": {
       "release-type": "node",
+      "release-as": "1.19.0",
       "include-component-in-tag": false,
       "changelog-sections": [
         { "type": "feat", "section": "Added" },
