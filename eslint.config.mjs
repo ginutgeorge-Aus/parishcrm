@@ -22,7 +22,9 @@ const eslintConfig = [
   {
     // Every exported Server Action goes through guardedAction (role guard + zod
     // argument check). Pre-wrapper actions sit on a shrink-only allowlist; see
-    // eslint-rules/serverActionWrapper.cjs.
+    // eslint-rules/serverActionWrapper.cjs. Scope is src/lib/actions only: inline
+    // "use server" functions in pages/components are not covered (decision: keep the
+    // rule scoped to the action modules until those inline actions are migrated).
     files: ["src/lib/actions/**/*.ts"],
     ignores: ["src/lib/actions/**/__tests__/**"],
     plugins: { crm: { rules: { "server-action-wrapper": serverActionWrapperRule } } },
