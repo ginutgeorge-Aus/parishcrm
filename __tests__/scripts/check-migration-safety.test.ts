@@ -143,6 +143,57 @@ describe("findDestructiveStatements", () => {
       expect(rules(`${drop}\n${handler}`)).toEqual(["DROP"])
     })
 
+    it("matches rules when a quoted identifier holds a newline", () => {
+      expect(rules('ALTER TABLE "T" ADD COLUMN "c\n" TEXT NOT NULL;')).toEqual(["ADD COLUMN NOT NULL without DEFAULT"])
+      expect(rules('ALTER TABLE "T" ALTER COLUMN "c\n" SET NOT NULL;')).toEqual(["SET NOT NULL without DEFAULT"])
+      expect(rules('ALTER TABLE "T\n" ALTER COLUMN "c" TYPE INTEGER;')).toEqual(["column TYPE change"])
+    })
+
+    it("sees the inheritance marker without a following space", () => {
+      expect(rules('ALTER TABLE "T" *ADD COLUMN "c" TEXT NOT NULL;')).toEqual(["ADD COLUMN NOT NULL without DEFAULT"])
+      expect(rules('ALTER TABLE "T"*ADD COLUMN "c" TEXT NOT NULL;')).toEqual(["ADD COLUMN NOT NULL without DEFAULT"])
+    })
+
+    it("treats non-ASCII dollar tags like any other tag in DO blocks", () => {
+      const doAdd = `DO $é$ BEGIN IF true THEN ${fk}; END IF; END $é$;`
+      expect(rules(`${drop}\n${doAdd}`)).toEqual(["DROP"])
+      expect(rules('DO $é$ BEGIN ALTER TABLE "T" ALTER COLUMN "c" SET NOT NULL; END $é$;')).toEqual(["SET NOT NULL without DEFAULT"])
+    })
+
+    it("does not let an add inside a function body restore a drop", () => {
+      const fn = `CREATE FUNCTION f() RETURNS void AS $$ BEGIN ${fk}; END $$ LANGUAGE plpgsql;`
+      expect(rules(`${drop}\n${fn}`)).toEqual(["DROP"])
+    })
+
+    it.each([
+      ["CASE", `CASE WHEN true THEN ${"${fk}"}; END CASE;`],
+      ["FOR loop", `FOR i IN 1..2 LOOP ${"${fk}"}; END LOOP;`],
+      ["WHILE loop", `WHILE false LOOP ${"${fk}"}; END LOOP;`],
+      ["after RETURN", `RETURN; ${"${fk}"};`],
+      ["after EXIT", `LOOP EXIT; ${"${fk}"}; END LOOP;`],
+      ["nested BEGIN", `BEGIN ${"${fk}"}; END;`],
+    ])("treats an add in %s as conditional", (_name, body) => {
+      const sql = `${drop}\nDO $$ BEGIN ${body.replace("${fk}", fk).replace("${fk}", fk)} END $$;`
+      expect(rules(sql)).toEqual(["DROP"])
+    })
+
+    it("clears the handler flag after a nested BEGIN..END with EXCEPTION", () => {
+      const sql = `${drop}\nDO $$ BEGIN BEGIN SELECT 1; EXCEPTION WHEN others THEN SELECT 2; END; ${fk}; END $$;`
+      expect(rules(sql)).toEqual([])
+    })
+
+    it("terminates on unterminated tokens", () => {
+      expect(rules("SELECT 'abc")).toEqual([])
+      expect(rules('DROP TABLE "X"; /* never closed')).toEqual(["DROP"])
+      expect(rules('DROP TABLE "X"; SELECT $tag$ never closed')).toEqual(["DROP"])
+    })
+
+    it("handles E-strings in DO bodies, nested dollar tags and $n params", () => {
+      expect(rules("DO $$ BEGIN RAISE NOTICE E'it\\'s'; ALTER TABLE \"T\" DROP COLUMN \"c\"; END $$;")).toEqual(["DROP"])
+      expect(rules('SELECT $$ x $a$ y $$; DROP TABLE "X";')).toEqual(["DROP"])
+      expect(rules('SELECT $1, $2; DROP TABLE "X";')).toEqual(["DROP"])
+    })
+
     it("still lets an unconditional add inside a DO block restore a drop", () => {
       expect(rules(`${drop}\nDO $$ BEGIN ${fk}; END $$;`)).toEqual([])
     })

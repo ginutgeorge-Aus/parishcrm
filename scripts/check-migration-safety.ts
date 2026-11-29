@@ -23,8 +23,11 @@ const QUOTED = String.raw`"(?:[^"]|"")+"`
 const IDENT_SRC = String.raw`(?:${QUOTED}|[A-Za-z_][\w$]*)`
 const IDENT = `(${IDENT_SRC})`
 
-/** Opening tag of a dollar-quoted string (`$$` or `$tag$`). */
-const DOLLAR_TAG = /\$(?:[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$/y
+/** Source of a dollar-quote tag (`$$` or `$tag$`); one definition shared by every matcher. */
+const TAG_SRC = String.raw`\$(?:[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$`
+/** Sticky matcher for a dollar-quote tag at a given position. */
+const DOLLAR_TAG = new RegExp(TAG_SRC, "y")
+/** Sticky matcher for a double-quoted identifier at a given position. */
 const QUOTED_STICKY = new RegExp(QUOTED, "y")
 
 /**
@@ -167,7 +170,7 @@ type AlterTable = { table: string; clauses: string[] }
  * @returns the canonical table name and its clauses, or null for any other statement
  */
 function parseAlterTable(statement: string): AlterTable | null {
-  const m = new RegExp(String.raw`(?:^|\$\w*\$\s*(?:BEGIN\s+)?|\b(?:BEGIN|THEN|ELSE)\s+)ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${IDENT_SRC}(?:\.${IDENT_SRC})?)(?:\s*\*)? (.*)$`, "i").exec(statement)
+  const m = new RegExp(String.raw`(?:^|${TAG_SRC}\s*(?:BEGIN\s+)?|\b(?:BEGIN|THEN|ELSE)\s+)ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${IDENT_SRC}(?:\.${IDENT_SRC})?)(?:\s*\*)?\s*(.*)$`, "is").exec(statement)
   if (!m) return null
   const table = m[1]
     .split(new RegExp(String.raw`\.(?=${IDENT_SRC}$)`))
@@ -180,37 +183,50 @@ function parseAlterTable(statement: string): AlterTable | null {
 type ConstraintEvent = { id: string; type: "add" | "drop"; key: string }
 
 /**
- * Marks which statements are fragments of a `DO $$ ... $$` block that may not
- * run: inside an open `IF` (a DDL `IF [NOT] EXISTS` modifier is not one, but
- * `IF [NOT] EXISTS (SELECT ...)` is), or after `EXCEPTION WHEN`. Statements are split on
- * `;`, so the block spans several consecutive fragments.
+ * Marks which statements hold code that may not run, so an `ADD CONSTRAINT`
+ * there cannot be trusted to restore a drop. Any dollar-quoted body other than
+ * `DO` (a function body, which only runs when called) is wholly conditional.
+ * Inside a `DO` body only the top level of the outermost `BEGIN` block, before
+ * any `RETURN`/`EXIT` and outside an `EXCEPTION` handler, is unconditional;
+ * `IF`, `CASE`, loops and nested blocks all count as conditional. Statements
+ * are split on `;`, so a block spans several consecutive fragments.
  * @param statements normalised statements
  * @returns one flag per statement, true when it is conditional
  */
 function conditionalStatements(statements: string[]): boolean[] {
+  const tokens = new RegExp(
+    String.raw`\b(BEGIN|CASE|LOOP|RETURN|EXIT|EXCEPTION\s+WHEN|END(?:\s+(?:IF|CASE|LOOP)\b)?|IF\b(?!\s+(?:NOT\s+)?EXISTS\b(?!\s*\()))`,
+    "gi",
+  )
   let tag: string | null = null
-  let depth = 0
-  let handler = false
+  let isDo = false
+  let stack: { handler: boolean }[] = []
+  let returned = false
   return statements.map((statement) => {
-    let body = statement
+    const probe = blankQuoted(statement)
+    let body = probe
     if (tag === null) {
-      const open = /^DO\b[^$]*?(\$\w*\$)/i.exec(statement)
+      const open = new RegExp(TAG_SRC).exec(probe)
       if (!open) return false
-      tag = open[1]
-      depth = 0
-      handler = false
-      body = statement.slice(open[0].length)
+      isDo = /^DO\b[^$]*$/i.test(probe.slice(0, open.index))
+      tag = open[0]
+      stack = []
+      returned = false
+      body = probe.slice(open.index + tag.length)
     }
     const close = body.indexOf(tag)
-    const inside = blankQuoted(close < 0 ? body : body.slice(0, close))
-    if (/\bEXCEPTION\s+WHEN\b/i.test(inside)) handler = true
-    const ends = (inside.match(/\bEND\s+IF\b/gi) ?? []).length
-    const ifs = (inside.match(/\bIF\b(?!\s+(?:NOT\s+)?EXISTS\b(?!\s*\())/gi) ?? []).length - ends
-    depth += ifs
-    const conditional = depth > 0 || handler
-    depth -= ends
+    const inside = close < 0 ? body : body.slice(0, close)
     if (close >= 0) tag = null
-    return conditional
+    if (!isDo) return true
+    for (const m of inside.matchAll(tokens)) {
+      const t = m[1].toUpperCase()
+      if (t === "RETURN" || t === "EXIT") returned = true
+      else if (t.startsWith("EXCEPTION")) {
+        if (stack.length > 0) stack[stack.length - 1].handler = true
+      } else if (t.startsWith("END")) stack.pop()
+      else stack.push({ handler: false }) // BEGIN, IF, CASE, LOOP
+    }
+    return returned || stack.length > 1 || (stack.length === 1 && stack[0].handler)
   })
 }
 
@@ -285,7 +301,7 @@ function alterTableRules(alter: AlterTable, si: number, exempt: Set<string>): st
     if (new RegExp(String.raw`^ALTER (?:COLUMN )?${IDENT} (?:SET DATA )?TYPE\b`, "i").test(c)) rules.push("column TYPE change")
     const setNotNull = new RegExp(String.raw`^ALTER (?:COLUMN )?${IDENT} SET NOT NULL\b`, "i").exec(c)
     if (setNotNull && !defaults.has(canon(setNotNull[1]))) rules.push("SET NOT NULL without DEFAULT")
-    const add = new RegExp(String.raw`^ADD (?:COLUMN )?(?:IF NOT EXISTS )?${IDENT} (.*)$`, "i").exec(c)
+    const add = new RegExp(String.raw`^ADD (?:COLUMN )?(?:IF NOT EXISTS )?${IDENT} (.*)$`, "is").exec(c)
     const isAddColumn = add && !/^ADD (?:CONSTRAINT|CHECK|UNIQUE|PRIMARY|FOREIGN|EXCLUDE)\b/i.test(c)
     if (isAddColumn) {
       // Judge only the type and constraints after the column name, quoted names blanked.
