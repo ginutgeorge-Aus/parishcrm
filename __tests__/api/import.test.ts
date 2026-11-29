@@ -2,13 +2,16 @@
  * @jest-environment node
  */
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
-jest.mock("@/lib/prisma", () => ({
-  prisma: {
+jest.mock("@/lib/prisma", () => {
+  const client: Record<string, unknown> = {
     family: { upsert: jest.fn() },
     person: { findMany: jest.fn(), createMany: jest.fn() },
     auditLog: { create: jest.fn() },
-  },
-}))
+  }
+  // Import is per-family atomic: the transaction client is the same mocked client, callbacks run inline.
+  client.$transaction = jest.fn((fn: (tx: unknown) => unknown) => fn(client))
+  return { prisma: client }
+})
 jest.mock("@/lib/crypto", () => ({
   encrypt: jest.fn((v: string) => `enc:${v}`),
   hmacSuburb: jest.fn((v: string) => `shash:${v.trim().toLowerCase()}`),
