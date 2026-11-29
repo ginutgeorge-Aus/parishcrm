@@ -435,7 +435,7 @@ describe("updateTransaction", () => {
     ;(prisma.auditLog.findFirst as jest.Mock).mockResolvedValueOnce({ id: 99 })
     const result = await updateTransaction(1, undefined, fd(validTx))
     expect(result).toEqual({ error: "This transaction is part of an invoice reversal and cannot be edited or deleted." })
-    expect(mockUpdate).not.toHaveBeenCalled()
+    expect(mockUpdateMany).not.toHaveBeenCalled()
   })
 
   it("blocks VIEWER", async () => {
