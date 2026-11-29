@@ -438,16 +438,20 @@ const ACTION_FEATURE = /[fF]eatureGuard\w*\(|assertFeature\(/
 
 /**
  * Why `body` breaks demo → auth → role check → feature, or null when it doesn't.
+ * The demo-before-auth check runs even when there is no feature check; the
+ * feature-dependent checks only apply to bodies that contain one.
  * @param body function source containing a feature check
  * @param authCall regex for the auth call (auth(), or a route's auth helper)
  * @param featureCall regex for the feature check
  */
 function orderViolation(body: string, authCall: RegExp, featureCall: RegExp): string | null {
-  const feature = indexFrom(body, featureCall)
-  if (feature === Infinity) return null
   // A missing demo check is fine (-1); a missing auth or role check is not (Infinity).
   const demo = body.includes("assertNotDemo(") ? indexFrom(body, /assertNotDemo\(/) : -1
   const auth = indexFrom(body, authCall)
+  // Demo-before-auth holds for every function, with or without a feature check.
+  if (demo !== -1 && auth !== Infinity && auth < demo) return "auth before demo"
+  const feature = indexFrom(body, featureCall)
+  if (feature === Infinity) return null
   const role = indexFrom(body, ROLE_CHECK, auth)
   const late = ([["demo", demo], ["auth", auth], ["role check", role]] as const).find(([, at]) => at > feature)
   return late ? `feature before ${late[0]}` : null
@@ -497,6 +501,15 @@ describe("orderViolation (fixtures)", () => {
   it("rejects feature → auth", () => {
     expect(orderViolation(fn('await featureGuard("events")', "const session = await auth()",
       "if (!canEdit(session?.user?.role)) return x"), ACTION_AUTH, ACTION_FEATURE)).toBe("feature before auth")
+  })
+  it("rejects auth → demo → feature", () => {
+    expect(orderViolation(fn("const session = await auth()", "assertNotDemo()",
+      "if (!canEdit(session?.user?.role)) return x", 'await featureGuard("events")'), ACTION_AUTH, ACTION_FEATURE))
+      .toBe("auth before demo")
+  })
+  it("rejects auth → demo with no feature check", () => {
+    expect(orderViolation(fn("const session = await auth()", "assertNotDemo()"), ACTION_AUTH, ACTION_FEATURE))
+      .toBe("auth before demo")
   })
   it("rejects feature → demo", () => {
     expect(orderViolation(fn('await featureGuard("events")', "assertNotDemo()"), ACTION_AUTH, ACTION_FEATURE))

@@ -78,11 +78,20 @@ type Handler<A extends ArgsSchema, C, R> = (ctx: C, args: z.output<A>) => Promis
  *
  * Order: demo block → auth + role → feature → argument parse → handler. A
  * refusal returns `{ error }` (or `denied` for readers) and runs no handler code.
- * The demo block deliberately runs first: it is a cheap, session-free check, and on the
- * public demo a signed-out caller of an action that returns `ActionError` is told the action
- * is disabled rather than "Unauthorized" (a reader declared with `denied` gets its `denied`
- * value back instead, with no message). The action would be refused for everyone there, so
- * nothing is leaked about auth state.
+ * The demo block deliberately runs before `auth()`, matching the hand-written
+ * guards: a blocked action never touches the session, so a signed-out caller
+ * on the demo sees the demo message, not "Unauthorized". The demo is a public
+ * showcase and the demo message leaks nothing. `featureGuards.test.ts`
+ * (`orderViolation`) enforces it for hand-written actions: auth before
+ * `assertNotDemo()` is rejected in every scanned function, and demo, auth and
+ * role must precede the feature check where one exists. It does not scan
+ * `guardedAction` call sites; this function's own order is covered by its unit
+ * tests. A reader spec with
+ * `blockInDemo` returns its `denied` value instead of the demo message.
+ * `featureGuards.test.ts` (`orderViolation`) enforces the same order for hand-written
+ * actions: auth before `assertNotDemo()` is rejected in every scanned function, and demo,
+ * auth and role must precede the feature check where one exists. It does not scan
+ * `guardedAction` call sites; this function's own order is covered by its unit tests.
  * @param spec guard, argument schema and optional feature / demo block / denied value
  * @param input the action's raw parameters, in declaration order
  * @param handler the action body; gets the session and the parsed arguments
