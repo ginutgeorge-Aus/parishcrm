@@ -23,25 +23,83 @@ const QUOTED = String.raw`"(?:[^"]|"")+"`
 const IDENT_SRC = String.raw`(?:${QUOTED}|[A-Za-z_][\w$]*)`
 const IDENT = `(${IDENT_SRC})`
 
+/** Opening tag of a dollar-quoted string (`$$` or `$tag$`). */
+const DOLLAR_TAG = /\$(?:[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$/y
+const QUOTED_STICKY = new RegExp(QUOTED, "y")
+
 /**
  * Removes SQL comments and string literals so prose such as `-- DropIndex`
  * headers or `'... rename the extras'` messages never match. One
  * left-to-right pass, so an apostrophe inside a comment (`-- don't`), a quote
  * inside a quoted identifier, or `--` inside a string cannot open a fake token
- * that hides real SQL. `E'...'` strings honour backslash escapes (`\'`);
- * plain strings only the doubled `''`.
+ * that hides real SQL. Block comments nest, as in PostgreSQL. `E'...'` strings
+ * honour backslash escapes (`\'`); plain strings only the doubled `''`. A
+ * dollar-quoted body is lexed on its own and bounded by its closing tag, so an
+ * apostrophe inside it cannot swallow the SQL that follows (the body is kept,
+ * stripped, because `DO $$ ... $$` blocks hold real statements).
  * @param sql raw migration SQL
  * @returns SQL with comments removed and string literals emptied to `''`
  */
 export function stripCommentsAndStrings(sql: string): string {
-  const token = new RegExp(
-    String.raw`\/\*[\s\S]*?\*\/|--[^\n]*|${QUOTED}|(?<![\w$])[eE]'(?:[^'\\]|\\[\s\S]|'')*'|'(?:[^']|'')*'`,
-    "g",
-  )
-  return sql.replace(token, (m) => {
-    if (m.startsWith('"')) return m
-    return m.startsWith("/*") || m.startsWith("--") ? " " : "''"
-  })
+  let out = ""
+  let i = 0
+  const n = sql.length
+  while (i < n) {
+    const c = sql[i]
+    if (sql.startsWith("--", i)) {
+      while (i < n && sql[i] !== "\n") i++
+      out += " "
+    } else if (sql.startsWith("/*", i)) {
+      let depth = 1
+      i += 2
+      while (i < n && depth > 0) {
+        if (sql.startsWith("/*", i)) {
+          depth++
+          i += 2
+        } else if (sql.startsWith("*/", i)) {
+          depth--
+          i += 2
+        } else i++
+      }
+      out += " "
+    } else if (c === '"') {
+      QUOTED_STICKY.lastIndex = i
+      const m = QUOTED_STICKY.exec(sql)
+      out += m ? m[0] : c
+      i += m ? m[0].length : 1
+    } else if (c === "'" || ((c === "e" || c === "E") && sql[i + 1] === "'" && !/[\w$]/.test(sql[i - 1] ?? ""))) {
+      const escapes = c !== "'"
+      let j = i + (escapes ? 2 : 1)
+      while (j < n) {
+        if (sql[j] === "'") {
+          if (sql[j + 1] === "'") j += 2
+          else {
+            j++
+            break
+          }
+        } else j += escapes && sql[j] === "\\" ? 2 : 1
+      }
+      out += "''"
+      i = j
+    } else if (c === "$" && !/[\w$]/.test(sql[i - 1] ?? "")) {
+      DOLLAR_TAG.lastIndex = i
+      const m = DOLLAR_TAG.exec(sql)
+      if (!m) {
+        out += c
+        i++
+        continue
+      }
+      const tag = m[0]
+      const end = sql.indexOf(tag, i + tag.length)
+      const body = sql.slice(i + tag.length, end < 0 ? n : end)
+      out += tag + stripCommentsAndStrings(body) + (end < 0 ? "" : tag)
+      i = end < 0 ? n : end + tag.length
+    } else {
+      out += c
+      i++
+    }
+  }
+  return out
 }
 
 /**
@@ -66,13 +124,16 @@ function splitOutsideQuotes(text: string, isSeparator: (rest: string) => boolean
 }
 
 /**
- * Splits SQL into whitespace-normalised statements on `;` outside quoted identifiers.
+ * Splits SQL into whitespace-normalised statements on `;` outside quoted
+ * identifiers. Whitespace inside a quoted identifier is kept verbatim, since
+ * `"a  b"` and `"a b"` are different names.
  * @param sql SQL already passed through stripCommentsAndStrings
  * @returns non-empty statements, each on one line
  */
 function splitStatements(sql: string): string[] {
+  const collapse = new RegExp(`(${QUOTED})|\\s+`, "g")
   return splitOutsideQuotes(sql, (r) => r[0] === ";")
-    .map((s) => s.replace(/\s+/g, " ").trim())
+    .map((s) => s.replace(collapse, (m, q) => q ?? " ").trim())
     .filter((s) => s.length > 0)
 }
 
@@ -100,12 +161,13 @@ type AlterTable = { table: string; clauses: string[] }
 
 /**
  * Parses an `ALTER TABLE [IF EXISTS] [ONLY] <name> <clause>, <clause>...`
- * statement, also when it sits inside a `DO $$ ... $$` block fragment.
+ * statement (an optional `*` inheritance marker after the name is skipped),
+ * also when it sits inside a `DO $$ ... $$` block fragment.
  * @param statement one normalised statement
  * @returns the canonical table name and its clauses, or null for any other statement
  */
 function parseAlterTable(statement: string): AlterTable | null {
-  const m = new RegExp(String.raw`(?:^|\$\w*\$\s*(?:BEGIN\s+)?|\b(?:BEGIN|THEN|ELSE)\s+)ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${IDENT_SRC}(?:\.${IDENT_SRC})?) (.*)$`, "i").exec(statement)
+  const m = new RegExp(String.raw`(?:^|\$\w*\$\s*(?:BEGIN\s+)?|\b(?:BEGIN|THEN|ELSE)\s+)ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${IDENT_SRC}(?:\.${IDENT_SRC})?)(?:\s*\*)? (.*)$`, "i").exec(statement)
   if (!m) return null
   const table = m[1]
     .split(new RegExp(String.raw`\.(?=${IDENT_SRC}$)`))
@@ -118,18 +180,66 @@ function parseAlterTable(statement: string): AlterTable | null {
 type ConstraintEvent = { id: string; type: "add" | "drop"; key: string }
 
 /**
- * Lists, in file order, every foreign key added and every constraint dropped.
+ * Marks which statements are fragments of a `DO $$ ... $$` block that may not
+ * run: inside an open `IF` (a DDL `IF [NOT] EXISTS` modifier is not one, but
+ * `IF [NOT] EXISTS (SELECT ...)` is), or after `EXCEPTION WHEN`. Statements are split on
+ * `;`, so the block spans several consecutive fragments.
+ * @param statements normalised statements
+ * @returns one flag per statement, true when it is conditional
+ */
+function conditionalStatements(statements: string[]): boolean[] {
+  let tag: string | null = null
+  let depth = 0
+  let handler = false
+  return statements.map((statement) => {
+    let body = statement
+    if (tag === null) {
+      const open = /^DO\b[^$]*?(\$\w*\$)/i.exec(statement)
+      if (!open) return false
+      tag = open[1]
+      depth = 0
+      handler = false
+      body = statement.slice(open[0].length)
+    }
+    const close = body.indexOf(tag)
+    const inside = blankQuoted(close < 0 ? body : body.slice(0, close))
+    if (/\bEXCEPTION\s+WHEN\b/i.test(inside)) handler = true
+    const ends = (inside.match(/\bEND\s+IF\b/gi) ?? []).length
+    const ifs = (inside.match(/\bIF\b(?!\s+(?:NOT\s+)?EXISTS\b(?!\s*\())/gi) ?? []).length - ends
+    depth += ifs
+    const conditional = depth > 0 || handler
+    depth -= ends
+    if (close >= 0) tag = null
+    return conditional
+  })
+}
+
+/**
+ * Builds a collision-free `table + constraint name` key.
+ * @param table canonical table name
+ * @param name canonical constraint name
+ * @returns a key unique per pair, even if either contains `|`
+ */
+function constraintKey(table: string, name: string): string {
+  return JSON.stringify([table, name])
+}
+
+/**
+ * Lists, in file order, every unconditional foreign key added and every
+ * constraint dropped. An add inside a conditional DO-block branch is skipped:
+ * it may not run, so it cannot be relied on to restore a drop.
  * @param alters parsed ALTER TABLE statements (null for other statements)
+ * @param conditional conditionalStatements output
  * @returns events with a stable `statement:clause` id
  */
-function constraintEvents(alters: (AlterTable | null)[]): ConstraintEvent[] {
+function constraintEvents(alters: (AlterTable | null)[], conditional: boolean[]): ConstraintEvent[] {
   const events: ConstraintEvent[] = []
   alters.forEach((alter, si) => {
     alter?.clauses.forEach((c, ci) => {
       const add = new RegExp(String.raw`^ADD CONSTRAINT ${IDENT} FOREIGN KEY\b`, "i").exec(c)
-      if (add) events.push({ id: `${si}:${ci}`, type: "add", key: `${alter.table}|${canon(add[1])}` })
+      if (add && !conditional[si]) events.push({ id: `${si}:${ci}`, type: "add", key: constraintKey(alter.table, canon(add[1])) })
       const drop = new RegExp(String.raw`^DROP CONSTRAINT (?:IF EXISTS )?${IDENT}`, "i").exec(c)
-      if (drop) events.push({ id: `${si}:${ci}`, type: "drop", key: `${alter.table}|${canon(drop[1])}` })
+      if (drop) events.push({ id: `${si}:${ci}`, type: "drop", key: constraintKey(alter.table, canon(drop[1])) })
     })
   })
   return events
@@ -195,7 +305,7 @@ function alterTableRules(alter: AlterTable, si: number, exempt: Set<string>): st
 export function findDestructiveStatements(sql: string): Finding[] {
   const statements = splitStatements(stripCommentsAndStrings(sql))
   const alters = statements.map(parseAlterTable)
-  const exempt = restoredDrops(constraintEvents(alters))
+  const exempt = restoredDrops(constraintEvents(alters, conditionalStatements(statements)))
   const findings: Finding[] = []
   statements.forEach((statement, si) => {
     const alter = alters[si]

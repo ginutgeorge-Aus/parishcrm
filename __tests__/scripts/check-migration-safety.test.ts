@@ -102,6 +102,52 @@ describe("findDestructiveStatements", () => {
     expect(rules(sql)).toEqual(["DROP"])
   })
 
+  describe("lexer evasions (#1030)", () => {
+    const fk = 'ALTER TABLE "C" ADD CONSTRAINT "C_fk" FOREIGN KEY ("a") REFERENCES "B"("id")'
+    const drop = 'ALTER TABLE "C" DROP CONSTRAINT "C_fk";'
+
+    it("honours nested block comments", () => {
+      // PostgreSQL nests /* */: the whole thing is one comment, so nothing to flag
+      expect(rules('/* a /* b */ DROP TABLE "X"; */ SELECT 1;')).toEqual([])
+      // a stray apostrophe after the inner close must not open a fake string over the real DROP
+      expect(rules("/* /* */ ' */ DROP TABLE \"X\"; SELECT 'x")).toEqual(["DROP"])
+    })
+
+    it("bounds an apostrophe inside a dollar-quoted literal", () => {
+      expect(rules("SELECT $$don't$$; DROP TABLE \"X\"; SELECT 'a';")).toEqual(["DROP"])
+      expect(rules("SELECT $q$it's$q$; DROP TABLE \"X\"; SELECT 'a';")).toEqual(["DROP"])
+    })
+
+    it("keeps whitespace inside quoted identifiers distinct", () => {
+      const sql = 'ALTER TABLE "C" DROP CONSTRAINT "C_fk  a";\n' + fk.replace("C_fk", "C_fk a") + ";"
+      expect(rules(sql)).toEqual(["DROP"])
+    })
+
+    it("sees through the ALTER TABLE inheritance marker", () => {
+      expect(rules('ALTER TABLE "T" * ADD COLUMN "c" TEXT NOT NULL;')).toEqual(["ADD COLUMN NOT NULL without DEFAULT"])
+      expect(rules('ALTER TABLE ONLY "T" * ALTER COLUMN "c" SET NOT NULL;')).toEqual(["SET NOT NULL without DEFAULT"])
+      expect(rules('ALTER TABLE "T"* ALTER COLUMN "c" TYPE INTEGER;')).toEqual(["column TYPE change"])
+    })
+
+    it("does not collide constraint keys when identifiers contain |", () => {
+      const sql =
+        'ALTER TABLE "a|b" DROP CONSTRAINT "c";\n' +
+        'ALTER TABLE "a" ADD CONSTRAINT "b|c" FOREIGN KEY ("x") REFERENCES "B"("id");'
+      expect(rules(sql)).toEqual(["DROP"])
+    })
+
+    it("does not let a conditional add inside a DO block restore a drop", () => {
+      const cond = `DO $$ BEGIN IF NOT EXISTS (SELECT 1) THEN ${fk}; END IF; END $$;`
+      expect(rules(`${drop}\n${cond}`)).toEqual(["DROP"])
+      const handler = `DO $$ BEGIN SELECT 1; EXCEPTION WHEN others THEN ${fk}; END $$;`
+      expect(rules(`${drop}\n${handler}`)).toEqual(["DROP"])
+    })
+
+    it("still lets an unconditional add inside a DO block restore a drop", () => {
+      expect(rules(`${drop}\nDO $$ BEGIN ${fk}; END $$;`)).toEqual([])
+    })
+  })
+
   it("judges each added column on its own DEFAULT", () => {
     expect(rules('ALTER TABLE "E" ADD COLUMN "a" TEXT NOT NULL, ADD COLUMN "b" INTEGER DEFAULT 0;')).toEqual([
       "ADD COLUMN NOT NULL without DEFAULT",
