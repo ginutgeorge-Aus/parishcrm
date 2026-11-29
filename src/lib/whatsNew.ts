@@ -20,6 +20,16 @@ export type WhatsNewEntry = {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: "v1.19.0",
+    date: "2026-11-30",
+    highlights: [
+      "Roster: group leaders get their own portal to edit roster roles, and volunteers get assignment and reminder emails.",
+      "Roster: volunteers can confirm or decline an assignment from a link in the email.",
+      "Fundraisers: edit an entry's unit price after it is created.",
+      "Many reliability fixes for payments, reminders and bank import.",
+    ],
+  },
+  {
     version: "v1.18.0",
     date: "2026-11-27",
     highlights: [
