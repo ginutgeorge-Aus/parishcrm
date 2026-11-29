@@ -21,6 +21,7 @@ jest.mock("@/lib/prisma", () => {
 jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn() }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
+jest.mock("@/lib/rosterEmail", () => ({ sendRosterAssignedEmail: jest.fn() }))
 
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"

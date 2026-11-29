@@ -263,6 +263,7 @@ describe("DEFAULT_JOBS feature gating", () => {
   async function loadOff() {
     const sweeps = {
       runReminderSweep: jest.fn(),
+      runRosterReminderSweep: jest.fn(async () => ({ rosterEmailsSent: 0, rosterEmailsFailed: 0 })),
       runCelebrationSweep: jest.fn(),
       runClearanceDigest: jest.fn(),
       sweepExpiredCheckouts: jest.fn(async () => ({ expired: 0 })),
@@ -273,6 +274,7 @@ describe("DEFAULT_JOBS feature gating", () => {
       skipIfFeatureOff: jest.fn(async (key: string) => ({ skipped: "feature off", key })),
     }))
     jest.doMock("@/lib/reminderSweep", () => ({ runReminderSweep: sweeps.runReminderSweep }))
+    jest.doMock("@/lib/rosterEmail", () => ({ runRosterReminderSweep: sweeps.runRosterReminderSweep }))
     jest.doMock("@/lib/celebrationSweep", () => ({ runCelebrationSweep: sweeps.runCelebrationSweep }))
     jest.doMock("@/lib/clearanceDigest", () => ({ runClearanceDigest: sweeps.runClearanceDigest }))
     jest.doMock("@/lib/checkoutSweep", () => ({ sweepExpiredCheckouts: sweeps.sweepExpiredCheckouts }))
@@ -281,8 +283,27 @@ describe("DEFAULT_JOBS feature gating", () => {
     return { DEFAULT_JOBS, sweeps }
   }
 
+  it("reminders always run the roster sweep and gate only the event sweep on the events feature", async () => {
+    const { DEFAULT_JOBS, sweeps } = await loadOff()
+    expect(await DEFAULT_JOBS.reminders(NOW)).toEqual({
+      roster: { rosterEmailsSent: 0, rosterEmailsFailed: 0 },
+      events: { skipped: "feature off", key: "events" },
+    })
+    expect(sweeps.runRosterReminderSweep).toHaveBeenCalledWith(NOW)
+    expect(sweeps.runReminderSweep).not.toHaveBeenCalled()
+  })
+
+  it("a roster sweep failure does not stop event reminders and is reported as failed", async () => {
+    const { DEFAULT_JOBS, sweeps } = await loadOff()
+    sweeps.runRosterReminderSweep.mockRejectedValueOnce(new Error("db down"))
+    const spy = jest.spyOn(console, "error").mockImplementation(() => {})
+    const out = (await DEFAULT_JOBS.reminders(NOW)) as { roster: { rosterEmailsFailed: number }; events: unknown }
+    expect(out.roster.rosterEmailsFailed).toBe(1)
+    expect(out.events).toEqual({ skipped: "feature off", key: "events" })
+    spy.mockRestore()
+  })
+
   it.each([
-    ["reminders", "events"],
     ["celebrations", "celebrations"],
     ["clearanceDigest", "clearances"],
   ] as const)("%s skips while the %s feature is off", async (name, key) => {

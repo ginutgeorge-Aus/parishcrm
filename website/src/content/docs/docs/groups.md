@@ -90,8 +90,18 @@ form `/roster/respond/<token>`. The page shows only the role and service date, t
 (confirming or declining, as the link was issued). The change happens when the button is pressed, so
 email scanners that only open the link change nothing. Links expire, work only for the one
 assignment and action they were issued for, and repeat taps are harmless. Repeated bad links from
-one network are rate limited, and every real change writes an audit-log row. Sending these links by
-email is not part of this version.
+one network are rate limited, and every real change writes an audit-log row.
+
+### Roster emails
+
+Rostering a person emails them straight away with the role, service, time and Confirm / Decline
+links. A reminder with fresh links goes out once, three days before the service starts (the
+scheduler checks every 30 minutes). Declined entries, archived people, people without an email
+address and people who have opted out of email are skipped. A failed assignment email never undoes the
+rostering. Someone rostered inside the three-day window gets just the one email. Each reminder is
+recorded on the assignment, so it is never sent twice; a failed send is retried about every six hours
+until the service. Links are built
+from the `AUTH_URL` setting, so it must be set to the public address of your site.
 
 ## Not in this version
 
