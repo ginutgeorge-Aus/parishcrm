@@ -8,7 +8,7 @@ import { PrismaClient } from "../src/lib/generated/prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { encrypt, keyIdOf } from "../src/lib/cryptoCore"
 import { canonicalStoredToken } from "../src/lib/tokenHash"
-import { dbHost, parseScriptArgs, requireConfirmation } from "./lib/script-helpers"
+import { backfillWhere, dbHost, parseScriptArgs, requireConfirmation } from "./lib/script-helpers"
 
 // One-time backfill for audit 2026-11 phase 1 (AUD-1-17): these free-text columns are now
 // encrypted on every write path, but historical rows are still plaintext at rest:
@@ -29,18 +29,19 @@ type Delegate = {
 }
 
 /**
- * Encrypts one nullable text column on every row still holding plaintext.
+ * Encrypts one text column on every row still holding plaintext.
  * @param label - log label, `model.field`
  * @param delegate - Prisma model delegate
  * @param field - column name
+ * @param nullable - whether the column is nullable (a `not: null` filter is invalid on required columns)
  * @returns number of rows changed (or that would change in a dry run)
  */
-async function backfill(label: string, delegate: Delegate, field: string): Promise<number> {
+async function backfill(label: string, delegate: Delegate, field: string, nullable = true): Promise<number> {
   let cursor = 0
   let changed = 0
   for (;;) {
     const rows = await delegate.findMany({
-      where: { id: { gt: cursor }, [field]: { not: null } },
+      where: backfillWhere(cursor, field, nullable),
       orderBy: { id: "asc" }, take: BATCH, select: { id: true, [field]: true },
     })
     if (rows.length === 0) break
@@ -90,7 +91,7 @@ async function main() {
 
   await backfill("person.maritalStatus", prisma.person as unknown as Delegate, "maritalStatus")
   await backfill("person.profession", prisma.person as unknown as Delegate, "profession")
-  await backfill("groupMessage.body", prisma.groupMessage as unknown as Delegate, "body")
+  await backfill("groupMessage.body", prisma.groupMessage as unknown as Delegate, "body", false)
   await backfill("familyUpdateSubmission.reviewNote", prisma.familyUpdateSubmission as unknown as Delegate, "reviewNote")
   await backfill("membershipApplication.reviewNote", prisma.membershipApplication as unknown as Delegate, "reviewNote")
   await backfill("transaction.reference", prisma.transaction as unknown as Delegate, "reference")

@@ -44,3 +44,15 @@ describe("script-helpers wrong-database guard", () => {
     expect(exit).not.toHaveBeenCalled()
   })
 })
+
+describe("backfillWhere", () => {
+  // Imported lazily to keep the existing import block untouched.
+  it("adds the not-null filter for nullable columns", async () => {
+    const { backfillWhere } = await import("../../scripts/lib/script-helpers")
+    expect(backfillWhere(5, "reviewNote", true)).toEqual({ id: { gt: 5 }, reviewNote: { not: null } })
+  })
+  it("omits the not-null filter for required columns (GroupMessage.body)", async () => {
+    const { backfillWhere } = await import("../../scripts/lib/script-helpers")
+    expect(backfillWhere(0, "body", false)).toEqual({ id: { gt: 0 } })
+  })
+})
