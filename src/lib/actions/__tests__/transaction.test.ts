@@ -23,6 +23,7 @@ jest.mock("@/lib/prisma", () => {
     family: { findUnique: jest.fn() },
     person: { findUnique: jest.fn() },
     paymentAccount: { findUnique: jest.fn() },
+    auditLog: { findFirst: jest.fn().mockResolvedValue(null) },
     transaction: { findMany: jest.fn(), create: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn(), update: jest.fn() },
   }
   // Interactive transaction: run the callback against the same mocked client.

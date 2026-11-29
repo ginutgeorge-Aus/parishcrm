@@ -429,6 +429,15 @@ describe("createTransaction duplicate detection", () => {
 
 // --- updateTransaction ---
 describe("updateTransaction", () => {
+  it("refuses to edit a row in an invoice reversal pair", async () => {
+    mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
+    mockFindUnique.mockResolvedValue({ id: 1, reconciled: false, invoiceId: null, pettyCashReceiptId: null, pettyCashExpenseId: null, pettyCashTransferId: null })
+    ;(prisma.auditLog.findFirst as jest.Mock).mockResolvedValueOnce({ id: 99 })
+    const result = await updateTransaction(1, undefined, fd(validTx))
+    expect(result).toEqual({ error: "This transaction is part of an invoice reversal and cannot be edited or deleted." })
+    expect(mockUpdateMany).not.toHaveBeenCalled()
+  })
+
   it("blocks VIEWER", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "VIEWER" } })
     const result = await updateTransaction(1, undefined, fd(validTx))
@@ -738,6 +747,15 @@ describe("updateTransaction", () => {
 
 // --- deleteTransaction ---
 describe("deleteTransaction", () => {
+  it("refuses to delete a row in an invoice reversal pair", async () => {
+    mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
+    mockFindUnique.mockResolvedValue({ id: 1, reconciled: false, invoiceId: null, pettyCashReceiptId: null, pettyCashExpenseId: null, pettyCashTransferId: null })
+    ;(prisma.auditLog.findFirst as jest.Mock).mockResolvedValueOnce({ id: 99 })
+    const result = await deleteTransaction(1)
+    expect(result).toEqual({ error: "This transaction is part of an invoice reversal and cannot be edited or deleted." })
+    expect(mockDelete).not.toHaveBeenCalled()
+  })
+
   it("blocks PASTOR (isAdmin gate)", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "PASTOR" } })
     const result = await deleteTransaction(1)
