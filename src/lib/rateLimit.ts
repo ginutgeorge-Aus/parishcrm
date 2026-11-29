@@ -15,7 +15,7 @@ import "server-only"
 // next (~2x burst in a sub-second span). Accepted at church scale — the guarded
 // paths (event register/waitlist) also have per-account/CAPTCHA backstops; a
 // sliding-window/token-bucket rewrite isn't warranted.
-const buckets = new Map<string, { count: number; reset: number }>()
+const buckets = new Map<string, { count: number; reset: number; start: number }>()
 
 export function rateLimit(key: string, limit: number, windowMs: number, now: number = Date.now()): boolean {
   // Prune expired entries to bound memory, but only on a small fraction of calls
@@ -30,12 +30,27 @@ export function rateLimit(key: string, limit: number, windowMs: number, now: num
   }
   const entry = buckets.get(key)
   if (!entry || now > entry.reset) {
-    buckets.set(key, { count: 1, reset: now + windowMs })
+    buckets.set(key, { count: 1, reset: now + windowMs, start: now })
     return true
   }
   if (entry.count >= limit) return false
   entry.count++
   return true
+}
+
+/**
+ * Gives back one slot taken by a successful `rateLimit` call on the same key,
+ * for callers that charge several budgets and must not burn this one when a
+ * later budget denies. Only refunds when the charge was made in the bucket's
+ * current window: if that window has since expired and a new one opened, the
+ * refund is a no-op (it must never decrement a different window's count).
+ * Also a no-op when the count is already 0.
+ * @param key rate-limit key previously charged
+ * @param chargedAt ms timestamp of the `rateLimit` call being refunded
+ */
+export function rateLimitRefund(key: string, chargedAt: number): void {
+  const entry = buckets.get(key)
+  if (entry && chargedAt >= entry.start && chargedAt <= entry.reset && entry.count > 0) entry.count--
 }
 
 // Test-only: clears all buckets so cases start from a clean slate.

@@ -68,6 +68,9 @@ describe("approveMembershipApplication — create", () => {
     expect(fam.address).toBe("enc:1 Example St") // encrypted
     expect(fam.notes).toContain("enc:") // notes block encrypted
     expect(fam.monthlyDues).toBe("80")
+    expect(fam.joinedDate).toBeInstanceOf(Date) // approval date = membership start
+    // Sydney calendar date at UTC midnight (storage convention), not the raw instant
+    expect(fam.joinedDate.getTime() % 86_400_000).toBe(0)
 
     expect(tx.person.createMany).toHaveBeenCalledTimes(1)   // one batched insert
     const persons = tx.person.createMany.mock.calls[0][0].data

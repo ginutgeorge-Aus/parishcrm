@@ -7,12 +7,12 @@ import { z } from "zod"
 import { prisma } from "@/lib/prisma"
 import { canAccessAccounting, isAdmin } from "@/lib/roleGuard"
 import { toCents, sessionDateFromTitle } from "@/lib/formatting"
-import { calcRunningBalance } from "@/lib/pettyCashLedger"
+import { readFloatSnapshotTx, NegativeFloatError } from "./pettyCashFloat"
 import { encrypt, safeDecrypt } from "@/lib/crypto"
 import { logPettyCashEntryAuditTx, logPettyCashEntryDeletedAuditTx } from "@/lib/pettyCashAuditTx"
-import { assertUnlocked } from "@/lib/accountingLock"
+import { assertUnlocked, assertUnlockedTx, holdAccountingLock } from "@/lib/accountingLock"
 import { retentionFloor, retentionError } from "@/lib/retention"
-import { MONEY_DECIMAL_RE, isP2034 } from "@/lib/validation"
+import { MONEY_DECIMAL_RE, isOversizeMoney, isP2034, isValidPgId } from "@/lib/validation"
 import type { Prisma } from "@/lib/generated/prisma/client"
 import { validateAccount } from "./transaction"
 import { accountMatches } from "@/lib/accountMatches"
@@ -23,21 +23,14 @@ import { createReceiptEntry, revalidatePettyCashPaths, PETTY_CASH_BUSY, PETTY_CA
 import { makeReplayDone, makeOrReplay, resolveCreateWriteError, AuditWriteError, auditFailed } from "./pettyCashWriteErrors"
 import type { ActionResult } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
+import { optionalPgIdFormField, pgIdFormField } from "@/lib/formFieldSchemas"
 
 // --- Receipts ---
 
 const ReceiptSchema = z.object({
-  accountId: z.string().min(1, "Select a category").transform((v) => Number.parseInt(v, 10)).refine((v) => v > 0, "Select a category"),
-  personId: z
-    .string()
-    .optional()
-    .transform((v) => (v && v !== "" ? Number.parseInt(v, 10) : undefined))
-    .refine((v) => v === undefined || (Number.isInteger(v) && v > 0), "Invalid donor"),
-  serviceTypeId: z
-    .string()
-    .optional()
-    .transform((v) => (v && v !== "" ? Number(v) : undefined))
-    .refine((v) => v === undefined || (Number.isInteger(v) && v > 0), "Invalid service type"),
+  accountId: pgIdFormField("Select a category"),
+  personId: optionalPgIdFormField("Invalid donor", undefined),
+  serviceTypeId: optionalPgIdFormField("Invalid service type", undefined),
   amount: z
     .string()
     .min(1, "Amount is required")
@@ -45,12 +38,13 @@ const ReceiptSchema = z.object({
     // mirrored to the Transaction ledger; silent truncation would corrupt
     // reconciliation (matches openingBalance).
     .refine((v) => MONEY_DECIMAL_RE.test(v), "Amount: max 2 decimal places")
+    .refine((v) => !isOversizeMoney(v), "Amount too large (max 99,999,999.99)")
     // Pass the validated string straight to Prisma's Decimal column — never
     // parseFloat into a JS number, which can lose precision on large amounts
     // before storage (matches transaction.ts policy).
     .refine((v) => toCents(v) > 0, "Amount must be positive"),
   notes: z.string().max(500).optional().transform((v) => v || undefined),
-  fundId: z.string().optional().transform((v) => (v && v !== "" ? Number(v) : null)),
+  fundId: optionalPgIdFormField("Invalid fund", null),
   // Likely-duplicate confirmation: set by the "Post anyway" resubmit
   // when createReceipt has already warned about a matching prior entry in this
   // session. Never persisted — receiptCreateData only reads named fields off
@@ -206,6 +200,9 @@ export async function createReceipt(
     // concurrent retype can't land between them, and the entry can never commit
     // without its "created" audit row (so a replay never needs to backfill one, #563).
     const result = await serializableWrite<{ error: string } | { id: number } | { replay: true }>(async (tx) => {
+      // Lock order: shared accounting advisory lock first, before any row lock or session-row write, so this
+      // write and setAccountingLockDate (exclusive) never wait on each other in a cycle (AUD-3-08).
+      await holdAccountingLock(tx, "shared")
       // Token re-check inside the tx: a twin submit may have committed since the
       // pre-check (serializableWrite's P2034 retry lands here and sees it).
       if (token) {
@@ -216,6 +213,9 @@ export async function createReceipt(
       // Re-assert OPEN inside the tx — a concurrent close between the check
       // above and this write must not post into a closed session.
       await assertSessionOpenTx(tx, sessionId)
+      // Period-lock re-check inside the write (AUD-3-08): a lock set after the pre-check must still block it.
+      const txLockError = await assertUnlockedTx(tx, sessionDate)
+      if (txLockError) return { error: txLockError }
       const fresh = await accountMatches(tx, parsed.data.accountId, "INCOME")
       if (!fresh) return { error: "Invalid account" }
       const id = await createReceiptEntry(tx, {
@@ -244,7 +244,7 @@ async function loadEditableReceipt(id: number) {
     where: { id },
     include: {
       session: { select: { id: true, status: true, title: true } },
-      transaction: { select: { reconciled: true } },
+      transaction: { select: { id: true, reconciled: true } },
     },
   })
   if (!receipt) return { error: "Receipt not found" }
@@ -311,6 +311,7 @@ export async function updateReceipt(
   if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("pettyCash")
   if (off) return off
+  if (!isValidPgId(id)) return { error: "Invalid ID" }
   const loaded = await loadEditableReceipt(id)
   if (loaded.error !== undefined) return { error: loaded.error }
   const { receipt, sessionDate } = loaded
@@ -318,32 +319,6 @@ export async function updateReceipt(
   if (!parsed.success) return { error: parsed.error.issues[0].message }
   const refError = await validateEditRefs(parsed.data)
   if (refError) return { error: refError }
-  // Negative-float warning on edit (AUD-3-04), the same soft confirm as an expense:
-  // only a reduction can newly overdraw, so a same-or-higher edit skips the read.
-  if (!parsed.data.confirmNegative && toCents(parsed.data.amount) < toCents(receipt.amount)) {
-    const ledger = await prisma.pettyCashSession.findUnique({
-      where: { id: receipt.sessionId },
-      select: {
-        openingBalance: true,
-        receipts: { select: { id: true, amount: true } },
-        expenses: { select: { amount: true } },
-        transfers: { select: { amount: true } },
-      },
-    })
-    // Subtract this receipt's amount from the SAME snapshot as the balance (see updateExpense).
-    const ledgerReceipt = ledger?.receipts.find((r) => r.id === id)
-    if (ledger && ledgerReceipt) {
-      const afterCents =
-        toCents(calcRunningBalance(ledger.openingBalance, ledger.receipts, ledger.expenses, ledger.transfers)) -
-        toCents(ledgerReceipt.amount) +
-        toCents(parsed.data.amount)
-      if (afterCents < 0)
-        return {
-          error: `Reducing this receipt to ${parsed.data.amount} would make the float negative (running balance ${(afterCents / 100).toFixed(2)}). Submit again to record it anyway.`,
-          negativeBalanceWarning: true,
-        }
-    }
-  }
   // confirmDuplicate/confirmNegative are form-only flags, not columns —
   // strip them before spreading, or Prisma rejects the whole update.
   const { confirmDuplicate: _confirmDuplicate, confirmNegative: _confirmNegative, ...receiptData } = parsed.data
@@ -351,12 +326,32 @@ export async function updateReceipt(
   const cashAccount = await getCashAccount()
   try {
     // Account re-check + write share one Serializable transaction (see createReceipt).
-    const result = await serializableWrite<{ error: string } | null>(async (tx) => {
+    const result = await serializableWrite<{ error: string; negativeBalanceWarning?: boolean } | null>(async (tx) => {
+      // Lock order: shared accounting advisory lock first, before any row lock or session-row write, so this
+      // write and setAccountingLockDate (exclusive) never wait on each other in a cycle (AUD-3-08).
+      await holdAccountingLock(tx, "shared")
       // Re-assert OPEN inside the tx — a concurrent close must not let an edit
       // land in a now-closed session.
       await assertSessionOpenTx(tx, receipt.sessionId, "Cannot edit in closed session")
+      // In-tx re-checks (AUD-3-08): a lock change or reconcile after the pre-checks must still block the edit.
+      // The mirror row lock (FOR UPDATE) holds off a reconcile until this edit commits.
+      const txLockError = await assertUnlockedTx(tx, sessionDate)
+      if (txLockError) return { error: txLockError }
+      await assertMirrorNotReconciledTx(tx, receipt.transaction?.id, RECONCILED_EDIT_ERROR)
       const fresh = await accountMatches(tx, parsed.data.accountId, "INCOME", { allowInactive: true })
       if (!fresh) return { error: "Invalid account" }
+      // Negative-float warning on edit (AUD-3-04), the same soft confirm as an expense. Read on THIS
+      // Serializable tx so the figure matches the write; only a reduction can newly overdraw.
+      if (!parsed.data.confirmNegative) {
+        const snap = await readFloatSnapshotTx(tx, receipt.sessionId)
+        const oldCents = snap?.receiptCents(id) ?? null
+        // Compare to the in-tx amount, not the stale pre-tx read: a concurrent edit may have changed it.
+        if (snap && oldCents !== null && toCents(parsed.data.amount) < oldCents) {
+          const afterCents = snap.balanceCents - oldCents + toCents(parsed.data.amount)
+          if (afterCents < 0)
+            return { error: reduceReceiptWarning(parsed.data.amount, afterCents), negativeBalanceWarning: true }
+        }
+      }
       await tx.pettyCashReceipt.update({
       where: { id },
       data: {
@@ -379,8 +374,9 @@ export async function updateReceipt(
       ? await tx.person.findUnique({ where: { id: parsed.data.personId }, select: { familyId: true } })
       : null
     // updateMany: pre- receipts have no mirrored ledger row — must not throw
-    await tx.transaction.updateMany({
-      where: { pettyCashReceiptId: id },
+    // reconciled: false — never rewrite a reconciled mirror; a mirror read above that now matches nothing rolls the edit back.
+    const mirror = await tx.transaction.updateMany({
+      where: { pettyCashReceiptId: id, reconciled: false },
       data: {
         date: sessionDate,
         amount: parsed.data.amount,
@@ -398,6 +394,7 @@ export async function updateReceipt(
         isGiving: !!family?.familyId,
       },
     })
+    if (receipt.transaction && mirror.count === 0) throw new SessionClosedError(RECONCILED_EDIT_ERROR)
     await logPettyCashEntryAuditTx(tx, actorId(session), "Receipt", "UPDATED", id, parsed.data, receipt.sessionId)
     return null
     }, PETTY_CASH_BUSY, PETTY_CASH_GONE)
@@ -411,12 +408,28 @@ export async function updateReceipt(
   redirect(`/accounting/petty-cash/sessions/${receipt.sessionId}`)
 }
 
-/** Delete a petty cash receipt. ADMIN only. */
-export async function deleteReceipt(id: number): Promise<ActionResult> {
+/**
+ * Soft-warning text when reducing a receipt would drive the float negative.
+ * @param amount the submitted (reduced) receipt amount
+ * @param afterCents running balance after the edit, in cents (negative)
+ */
+function reduceReceiptWarning(amount: string, afterCents: number): string {
+  return `Reducing this receipt to ${amount} would make the float negative (running balance ${(afterCents / 100).toFixed(2)}). Submit again to record it anyway.`
+}
+
+/**
+ * Delete a petty cash receipt. ADMIN only. Removing a receipt lowers the cash on hand, so when it
+ * would leave the session float negative the first call returns a soft warning
+ * (`negativeBalanceWarning`); the caller repeats with `confirmNegative = true` to delete anyway.
+ * @param id receipt to delete
+ * @param confirmNegative true once the user has accepted the negative-float warning
+ */
+export async function deleteReceipt(id: number, confirmNegative = false): Promise<ActionResult> {
   const session = await auth()
   if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("pettyCash")
   if (off) return off
+  if (!isValidPgId(id)) return { error: "Invalid ID" }
   const receipt = await prisma.pettyCashReceipt.findUnique({
     where: { id },
     include: { session: { select: { id: true, status: true, title: true } }, transaction: { select: { id: true, reconciled: true } } },
@@ -440,7 +453,13 @@ export async function deleteReceipt(id: number): Promise<ActionResult> {
   // closed for create/update, left open for delete.
   try {
     await prisma.$transaction(async (tx) => {
+      // Lock order: shared accounting advisory lock first, before any row lock or session-row write, so this
+      // write and setAccountingLockDate (exclusive) never wait on each other in a cycle (AUD-3-08).
+      await holdAccountingLock(tx, "shared")
       await assertSessionOpenTx(tx, receipt.session.id, "Cannot delete from closed session")
+      // Period-lock re-check inside the delete (AUD-3-08): a lock set after the pre-check must still block it.
+      const txLockError = await assertUnlockedTx(tx, receiptSessionDate)
+      if (txLockError) throw new SessionClosedError(txLockError)
       // Audit metadata comes from the row as read INSIDE the tx (not the pre-read), so a
       // concurrent edit between the two can't leave the DELETED row describing stale values.
       const row = await tx.pettyCashReceipt.findUnique({
@@ -448,12 +467,21 @@ export async function deleteReceipt(id: number): Promise<ActionResult> {
         select: { amount: true, accountId: true, sessionId: true, transaction: { select: { id: true, reconciled: true } } },
       })
       if (!row) throw new SessionClosedError("Receipt not found")
+      // Negative-float soft confirm, read on this tx so it matches the delete that follows.
+      if (confirmNegative !== true) {
+        const snap = await readFloatSnapshotTx(tx, row.sessionId)
+        if (snap && snap.balanceCents - toCents(row.amount) < 0)
+          throw new NegativeFloatError(
+            `Deleting this receipt would make the float negative (running balance ${((snap.balanceCents - toCents(row.amount)) / 100).toFixed(2)}). Delete again to remove it anyway.`,
+          )
+      }
       // Locked re-check: a reconcile must not commit between this check and the cascade delete.
       await assertMirrorNotReconciledTx(tx, row.transaction?.id)
       await tx.pettyCashReceipt.delete({ where: { id } })
       await logPettyCashEntryDeletedAuditTx(tx, userId, "Receipt", id, row)
     })
   } catch (e) {
+    if (e instanceof NegativeFloatError) return { error: e.message, negativeBalanceWarning: true }
     if (e instanceof SessionClosedError) return { error: e.message }
     if (e instanceof AuditWriteError) return auditFailed(e, "deleteReceipt")
     // Plain (non-retrying) tx: a write conflict/deadlock (P2034, which logAuditGuardedTx

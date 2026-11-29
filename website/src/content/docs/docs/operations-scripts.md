@@ -22,7 +22,6 @@ write.
 | `create-admin-user` | Create an account with a given role (default `ADMIN`) from `USER_EMAIL` / `USER_PASSWORD` / `USER_ROLE`. The normal way to bootstrap a real deployment — see [Installation](/parishcrm/docs/installation/). |
 | `set-church-name` | One-time/ad-hoc: set the church name directly from the CLI (`CHURCH_FULL_NAME="…"`), dry-run unless `--apply --yes`. |
 | `set-maintenance` | Turn [maintenance mode](/parishcrm/docs/operations-scripts/#maintenance-mode) on or off: `npx tsx scripts/set-maintenance.ts <on\|off> [--eta-minutes N]` (default 6 minutes). Also the manual escape hatch if the flag ever gets stuck on. |
-| `set-default-monthly-dues` | One-time backfill: sets `Family.monthlyDues` for member families that have no amount set. |
 | `backfill-petty-cash-sundays` | Backfill the weekly petty-cash session for past Sundays that never had one auto-opened. |
 | `check-pettycash-importkey-dups` | **Read-only** pre-migration safety check — reports duplicate import keys before a uniqueness constraint is added. |
 | `backfill-email-hash` | Populate the email blind-index (used for lookups without decryption) for rows that predate it. |
@@ -33,7 +32,11 @@ write.
 | `audit-data-integrity` | **Read-only** diagnostic — scans encrypted-at-rest fields for plaintext leaks, checks blind-index completeness, and verifies invariants the database schema can't enforce on its own. Exits non-zero on any finding. Safe to run against a restored backup. |
 | `purge-registration-pii` | Retention purge — anonymises event-registration personal data a set period after the event ends, while preserving financial aggregates (ticket counts, revenue). Idempotent. |
 | `purge-membership-application-pii` | Retention purge — anonymises decided (approved/declined) membership applications a set period after the decision, leaving pending applications untouched. Idempotent. |
-| `unlock-admins` | **Emergency only** — clears password and sign-in-code lockout on every `ADMIN` account. A single locked-out admin can be unlocked from the Users UI by another admin, or waits out the automatic cooldown; this script is for the rare case where every admin account is locked at once. |
+| `unlock-admins` | **Emergency only** — clears password and sign-in-code lockout on every `ADMIN` account. A single locked-out admin can be unlocked from the Users UI by another admin, or waits out the automatic cooldown; this script is for the rare case where every admin account is locked at once. Dry run by default; pass `--apply --yes` to write. |
+
+## Upgrading: raw-token links (breaking)
+
+Crew and venue-calendar links are now looked up by their hashed token only. Before upgrading, run `npx tsx scripts/encrypt-audit-phase1-fields.ts --apply --yes` on the old version so every existing link is hashed. Links that were never hashed return a 404 after the upgrade; if that happens, run the script and they work again.
 
 ## Health endpoint
 

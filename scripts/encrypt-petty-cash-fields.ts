@@ -30,6 +30,7 @@ async function backfillExpenses(): Promise<number> {
   const total = await prisma.pettyCashExpense.count()
   let done = 0
   let changed = 0
+  let written = 0
   while (done < total) {
     const rows = await prisma.pettyCashExpense.findMany({
       orderBy: { id: "asc" }, skip: done, take: BATCH,
@@ -42,17 +43,21 @@ async function backfillExpenses(): Promise<number> {
       if (payee !== null || description !== null) {
         changed++
         if (APPLY) {
-          ops.push(prisma.pettyCashExpense.update({
-            where: { id: row.id },
+          ops.push(prisma.pettyCashExpense.updateMany({
+            where: { id: row.id, payee: row.payee, description: row.description },
             data: { ...(payee !== null && { payee }), ...(description !== null && { description }) },
           }))
         }
       }
     }
-    if (ops.length) await prisma.$transaction(ops)
+    if (ops.length) written += (await prisma.$transaction(ops)).reduce((n, r) => n + r.count, 0)
     done += rows.length
   }
-  console.log(`pettyCashExpense.payee/description: ${changed} row(s) ${APPLY ? "encrypted" : "would be encrypted"} (of ${total})`)
+  if (APPLY) {
+    console.log(`pettyCashExpense.payee/description: ${written} row(s) encrypted, ${changed - written} skipped (edited since read; re-run) (of ${total})`)
+  } else {
+    console.log(`pettyCashExpense.payee/description: ${changed} row(s) would be encrypted (of ${total})`)
+  }
   return changed
 }
 
@@ -60,6 +65,7 @@ async function backfillReceipts(): Promise<number> {
   const total = await prisma.pettyCashReceipt.count({ where: { notes: { not: null } } })
   let done = 0
   let changed = 0
+  let written = 0
   while (done < total) {
     const rows = await prisma.pettyCashReceipt.findMany({
       where: { notes: { not: null } },
@@ -71,13 +77,17 @@ async function backfillReceipts(): Promise<number> {
       const notes = maybeEncrypt(row.notes)
       if (notes !== null) {
         changed++
-        if (APPLY) ops.push(prisma.pettyCashReceipt.update({ where: { id: row.id }, data: { notes } }))
+        if (APPLY) ops.push(prisma.pettyCashReceipt.updateMany({ where: { id: row.id, notes: row.notes }, data: { notes } }))
       }
     }
-    if (ops.length) await prisma.$transaction(ops)
+    if (ops.length) written += (await prisma.$transaction(ops)).reduce((n, r) => n + r.count, 0)
     done += rows.length
   }
-  console.log(`pettyCashReceipt.notes: ${changed} row(s) ${APPLY ? "encrypted" : "would be encrypted"} (of ${total} with notes)`)
+  if (APPLY) {
+    console.log(`pettyCashReceipt.notes: ${written} row(s) encrypted, ${changed - written} skipped (edited since read; re-run) (of ${total} with notes)`)
+  } else {
+    console.log(`pettyCashReceipt.notes: ${changed} row(s) would be encrypted (of ${total} with notes)`)
+  }
   return changed
 }
 

@@ -4,12 +4,14 @@ import Link from "next/link"
 import { prisma } from "@/lib/prisma"
 import { canEdit } from "@/lib/roleGuard"
 import { decrypt } from "@/lib/crypto"
+import { readReviewNote } from "@/lib/reviewNote"
 import { readPayload, buildNotesBlock, overseasFieldLabels } from "@/lib/membership"
 import { getMembershipSettings } from "@/lib/membershipSettings"
 import { findMembershipMatches } from "@/lib/actions/membership"
-import { MEMBERSHIP_STATUS_LABELS } from "@/lib/membershipLabels"
+import { MEMBERSHIP_STATUS_LABELS, sexLabel, maritalLabel, formatPayloadDate, formatMonthlyDues } from "@/lib/membershipLabels"
 import { ReviewPanel } from "./ReviewPanel"
 import { APP_LOCALE } from "@/lib/appConfig"
+import { formatSydneyDate } from "@/lib/dates"
 import { parseRouteId } from "@/lib/validation"
 
 function Field({ label, value }: Readonly<{ label: string; value: string | null | undefined }>) {
@@ -31,8 +33,33 @@ export default async function MembershipDetailPage({ params }: Readonly<{ params
   const id = parseRouteId(idStr)
   if (id === null) notFound()
 
-  const app = await prisma.membershipApplication.findUnique({ where: { id } })
+  const app = await prisma.membershipApplication.findUnique({
+    where: { id },
+    include: { reviewedBy: { select: { name: true } }, linkedFamily: { select: { id: true, name: true } } },
+  })
   if (!app) notFound()
+
+  // Review outcome survives anonymisation (the decision is retained for the audit trail),
+  // so it is rendered by both the redacted and the full view.
+  const reviewOutcome =
+    app.status !== "PENDING" && app.reviewedAt ? (
+      <section className="rounded-md border p-4 text-sm" aria-label="Review outcome">
+        <p>
+          {app.status === "APPROVED" ? "Approved" : "Rejected"}
+          {app.status === "APPROVED" && app.linkedFamily && (
+            <>
+              {" into "}
+              <Link href={`/families/${app.linkedFamily.id}`} className="inline-flex min-h-11 items-center text-primary underline">
+                {app.linkedFamily.name}
+              </Link>
+            </>
+          )}
+          {app.reviewedBy?.name ? ` by ${app.reviewedBy.name}` : ""}
+          {` on ${formatSydneyDate(app.reviewedAt)}`}
+        </p>
+        {app.reviewNote && <p className="mt-1 text-muted-foreground">Note: {readReviewNote(app.reviewNote)}</p>}
+      </section>
+    ) : null
 
   // Retention purge: the PII purge sets payload/signature to "" and
   // stamps anonymizedAt, keeping the decision row for the audit trail. readPayload
@@ -48,6 +75,7 @@ export default async function MembershipDetailPage({ params }: Readonly<{ params
           The personal details of this application were removed under the data-retention policy
           on {app.anonymizedAt.toLocaleDateString(APP_LOCALE)}. The decision is retained for the audit trail.
         </section>
+        {reviewOutcome}
       </div>
     )
   }
@@ -61,6 +89,7 @@ export default async function MembershipDetailPage({ params }: Readonly<{ params
   const { parishFields } = membershipSettings
   const ol = overseasFieldLabels(p, membershipSettings)
   const pe = p.personal
+  const notesBlock = buildNotesBlock(p, membershipSettings)
   // Names only (already shown on this page): lets the merge confirm list who will be added.
   const incoming = [
     { name: pe.name, role: "Head" },
@@ -84,16 +113,16 @@ export default async function MembershipDetailPage({ params }: Readonly<{ params
       <section className="rounded-md border p-4">
         <h3 className="font-semibold mb-2">Personal</h3>
         <div className="grid gap-x-6 sm:grid-cols-2">
-          <Field label="Sex" value={pe.gender} />
-          <Field label="Date of birth" value={pe.dateOfBirth} />
+          <Field label="Sex" value={sexLabel(pe.gender)} />
+          <Field label="Date of birth" value={formatPayloadDate(pe.dateOfBirth)} />
           <Field label="Email" value={pe.email} />
           <Field label="Mobile" value={pe.mobile} />
           <Field label="Address" value={[pe.address, pe.suburb, pe.state, pe.postcode].filter(Boolean).join(", ")} />
           <Field label="Qualification & profession" value={pe.qualificationProfession} />
           {(parishFields || pe.motherParish) && <Field label="Previous church" value={pe.motherParish} />}
-          <Field label="Marital status" value={pe.maritalStatus} />
+          <Field label="Marital status" value={maritalLabel(pe.maritalStatus)} />
           <Field label={ol.homeAddress} value={pe.addressInIndia} />
-          <Field label={ol.arrivalDate} value={pe.dateOfArrivalNsw} />
+          <Field label={ol.arrivalDate} value={formatPayloadDate(pe.dateOfArrivalNsw)} />
         </div>
       </section>
 
@@ -102,8 +131,8 @@ export default async function MembershipDetailPage({ params }: Readonly<{ params
           <h3 className="font-semibold mb-2">Spouse</h3>
           <div className="grid gap-x-6 sm:grid-cols-2">
             <Field label="Name" value={p.spouse.name} />
-            <Field label="Date of birth" value={p.spouse.dateOfBirth} />
-            <Field label="Date of marriage" value={p.spouse.dateOfMarriage} />
+            <Field label="Date of birth" value={formatPayloadDate(p.spouse.dateOfBirth)} />
+            <Field label="Date of marriage" value={formatPayloadDate(p.spouse.dateOfMarriage)} />
             <Field label="Email" value={p.spouse.email} />
             {(parishFields || p.spouse.parish) && <Field label="Spouse's church" value={p.spouse.parish} />}
           </div>
@@ -115,7 +144,7 @@ export default async function MembershipDetailPage({ params }: Readonly<{ params
           <h3 className="font-semibold mb-2">Children</h3>
           <ul className="text-sm list-disc pl-5">
             {p.children.map((c, i) => (
-              <li key={i}>{[c.name, c.sex, c.dateOfBirth].filter(Boolean).join(" · ")}</li>
+              <li key={i}>{[c.name, sexLabel(c.sex), formatPayloadDate(c.dateOfBirth)].filter(Boolean).join(" · ")}</li>
             ))}
           </ul>
         </section>
@@ -126,7 +155,7 @@ export default async function MembershipDetailPage({ params }: Readonly<{ params
           <h3 className="font-semibold mb-2">Other dependents</h3>
           <ul className="text-sm list-disc pl-5">
             {p.dependents.map((d, i) => (
-              <li key={i}>{[d.name, d.sex, d.dateOfBirth, d.relationship].filter(Boolean).join(" · ")}</li>
+              <li key={i}>{[d.name, sexLabel(d.sex), formatPayloadDate(d.dateOfBirth), d.relationship].filter(Boolean).join(" · ")}</li>
             ))}
           </ul>
         </section>
@@ -134,7 +163,7 @@ export default async function MembershipDetailPage({ params }: Readonly<{ params
 
       <section className="rounded-md border p-4">
         <h3 className="font-semibold mb-2">Subscription & declaration</h3>
-        <Field label="Monthly subscription" value={app.monthlyDues ? `$${app.monthlyDues.toString()}` : null} />
+        <Field label="Monthly subscription" value={formatMonthlyDues(app.monthlyDues)} />
         <Field label="Signed at" value={[app.placeSigned, app.signedDate?.toLocaleDateString(APP_LOCALE)].filter(Boolean).join(" · ")} />
         <div className="mt-2">
           <span className="text-xs text-muted-foreground">Signature</span>
@@ -143,10 +172,14 @@ export default async function MembershipDetailPage({ params }: Readonly<{ params
         </div>
       </section>
 
-      <section className="rounded-md border p-4">
-        <h3 className="font-semibold mb-2">Other details</h3>
-        <pre className="whitespace-pre-wrap text-sm text-muted-foreground">{buildNotesBlock(p, membershipSettings)}</pre>
-      </section>
+      {notesBlock && (
+        <section className="rounded-md border p-4">
+          <h3 className="font-semibold mb-2">Other details</h3>
+          <pre className="whitespace-pre-wrap text-sm text-muted-foreground">{notesBlock}</pre>
+        </section>
+      )}
+
+      {reviewOutcome}
 
       <ReviewPanel applicationId={id} matches={matches} incoming={incoming} status={app.status} />
     </div>

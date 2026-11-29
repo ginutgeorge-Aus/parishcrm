@@ -26,6 +26,9 @@ const config: KnipConfig = {
     // Runtime dep of the Prisma-generated client (src/lib/generated/prisma,
     // gitignored so knip never scans it) — not imported by app code directly.
     "@prisma/client",
+    // The TS parser eslint-config-next configures for `npm run lint`; declared in devDependencies
+    // so the server-action wrapper rule test and lint pin one version. Only referenced by name.
+    "@typescript-eslint/parser",
   ],
   ignore: [
     // shadcn/ui generated components — intentional re-export surface, not consumed internally

@@ -12,7 +12,6 @@ Run via `npx tsx scripts/<name>.ts`. Backfills are **idempotent + dry-run by def
 | `create-admin-user` | Create an ADMIN account |
 | `encrypt-person-email`, `encrypt-family-location`, `encrypt-registration-contact`, `encrypt-family-update-payload`, `encrypt-petty-cash-fields`, `encrypt-petty-cash-transfer`, `encrypt-registration-customanswers`, `encrypt-transaction-notes`, `encrypt-person-notes`, `encrypt-audit-phase1-fields` | Encryption backfills (idempotent, dry-run default). `encrypt-transaction-notes` encrypts historical plaintext `Transaction.notes` at rest; `encrypt-person-notes` does the same for `Person.notes`; `encrypt-audit-phase1-fields` encrypts `Person.maritalStatus`/`profession`, `GroupMessage.body`, both `reviewNote` columns and `Transaction.reference`, and hashes the venue calendar + volunteer tokens (run once after deploy: `npx tsx scripts/encrypt-audit-phase1-fields.ts --apply --yes`) |
 | `rotate-encryption-key` | Re-encrypt all fields under a new key (usage in the script header). Safe with the app running: each write is conditional on the ciphertext it read, so a concurrent edit is never reverted. A changed row is re-read and retried (3x); rows that keep changing are reported as conflicts and the run exits non-zero — re-run to finish |
-| `set-default-monthly-dues` | One-time backfill: `Family.monthlyDues` for member families with no amount |
 | `backfill-petty-cash-sundays` | Backfill the weekly petty-cash session for past Sundays that never had one auto-opened |
 | `backfill-petty-cash-xfer-legs` | Backfill (#487): set `paymentAccountId` to the cash account on legacy `XFER_OUT_` petty-cash legs where it is null. Always prints the count; writes only with `--apply --yes` and exactly one active CASH account. Idempotent, dry-run default |
 | `hash-bankref-account` | Backfill (#459): rewrite legacy `Transaction.bankRef` values that embed the bank account number to the hashed at-rest format. Idempotent, dry-run default, conflict-safe; see [Bank import: `bankRef` at rest](#bank-import-bankref-at-rest) |
@@ -20,12 +19,12 @@ Run via `npx tsx scripts/<name>.ts`. Backfills are **idempotent + dry-run by def
 | `backfill-email-hash` | Populate `Person.emailHash` / `Registration.emailHash` blind index for pre-existing rows |
 | `backfill-mobile-hash` | Populate `Person.mobileHash` / `MembershipApplication.mobileHash` blind index; also encrypts pre-existing plaintext `MembershipApplication.mobile` rows |
 | `backfill-suburb-hash` | Populate the `Family.suburbHash` blind index (OSS-39) for families written before it existed; see [Upgrading: suburb search index](#upgrading-suburb-search-index) |
-| `rehash-mobile` | Unconditionally recompute the mobile blind index after `hmacMobile` gained prefix normalisation |
+| `rehash-mobile` | Recompute the mobile blind index for every row. Each write is conditional on the mobile it read, so a concurrent edit is never given a stale hash (the row is skipped and reported; re-run to finish). Run it on every deployed DB after a release that changes `hmacMobile` (latest: `+61 0412...` / `0061...` forms, AUD-1-12); the operator needs PO approval before running it on prod |
 | `audit-data-integrity` | **Read-only** diagnostic — scans encrypted-at-rest fields for plaintext leaks (incl. bank account numbers left in `Transaction.bankRef`), checks `emailHash` completeness, verifies invariants FKs can't enforce. Exits non-zero on any finding; run against prod / a restored dump |
 | `purge-registration-pii` | Retention purge — anonymises event-registration PII 6 months after the event ends, preserving financial aggregates. Also covers `Waitlist` and `CheckoutSession.payload`. Idempotent via each table's `anonymizedAt`; runs monthly via CI |
 | `purge-membership-application-pii` | Retention purge — anonymises DECIDED `MembershipApplication` payload/signature/email/mobile/applicantName reviewed >24 months ago; PENDING untouched. Idempotent via `anonymizedAt`; runs monthly via CI |
 | `set-church-name` | One-time/ad-hoc: set the `churchName` `AppSetting` row directly from the CLI (`CHURCH_FULL_NAME="…"`, dry-run unless `--apply --yes`) |
-| `unlock-admins` | **Emergency** — clears password + OTP lockout on all ADMIN accounts. Only needed if a brute-force/DAST locks out *every* admin at once (a single lock auto-expires in 15 min; a non-locked admin can also unlock via the Users UI). Run `DATABASE_URL=<prod> npx tsx scripts/unlock-admins.ts` |
+| `unlock-admins` | **Emergency** — clears password + OTP lockout on all ADMIN accounts. Only needed if a brute-force/DAST locks out *every* admin at once (a single lock auto-expires in 15 min; a non-locked admin can also unlock via the Users UI). Dry run by default; run `DATABASE_URL=<prod> npx tsx scripts/unlock-admins.ts --apply --yes` to write |
 | `prep-release` | CI/release tooling — mechanical release prep (`CHANGELOG.md` rename, `whatsNew.ts` entry, test bump). Not a data script. It does not write `/verify` checkpoints — add those by hand to `src/lib/testCheckpoints.ts` on the release PR (a test gates it) |
 | `codebase-review` / `file-findings` | CI tooling — optional weekly full-codebase AI review that files findings as `weekly-review`-labelled issues. Not data scripts |
 
@@ -83,6 +82,16 @@ Migration status:
 `__tests__/scripts/hash-bankref-account.test.ts` covers the backfill's idempotency, conflict
 safety and key check; `__tests__/scripts/legacy-bankref.test.ts` covers the shared legacy-ref
 detection the audit uses.
+
+## Upgrading: raw-token fallbacks removed (breaking)
+
+The crew and venue-calendar link lookups no longer fall back to raw (unhashed) tokens, and `CheckoutSession` gains an `expiredAt` column. Links issued before the hash backfill stop working (404) if the backfill has not run. **Before upgrading**, run it on the old version:
+
+```bash
+npx tsx scripts/encrypt-audit-phase1-fields.ts --apply --yes
+```
+
+Re-run it without `--apply` afterwards: it should report nothing left to change. Then upgrade. If you upgraded first, run the script now; the old links start working again, nothing is lost.
 
 ## Upgrading: case-insensitive unique User email
 
@@ -157,7 +166,7 @@ and goes blind in exactly the outage it exists to catch.
 | Monitor type | HTTP(s) |
 | URL | `<APP_URL>/api/health` |
 | Interval | 5 min |
-| Keyword monitoring | Keyword **exists**, keyword `"status":"ok"` — catches a 200 with a broken body |
+| Keyword monitoring | Keyword **exists**, keyword `"status":"ok"` — catches a 200 with a broken body. Add a second keyword monitor where the in-app scheduler is on: keyword `"scheduler":"stale"` must **not** exist (`off` and `unknown` are normal states) |
 | Timeout | 30 s |
 | Alert contacts | your on-call email / push |
 | Alert threshold | Alert after **2** consecutive failures (≈10 min) — absorbs a single transient blip |

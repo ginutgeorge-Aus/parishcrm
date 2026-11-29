@@ -15,7 +15,7 @@ jest.mock("@/lib/crypto", () => ({
   decrypt: jest.fn((v: string) => v.replace(/^enc:/, "")),
   safeDecrypt: jest.fn((v: string) => v.replace(/^enc:/, "")),
 }))
-jest.mock("@/lib/accountingLock", () => ({ assertUnlocked: jest.fn().mockResolvedValue(null) }))
+jest.mock("@/lib/accountingLock", () => ({ assertUnlockedTx: jest.fn(async () => null), holdAccountingLock: jest.fn(async () => undefined), assertUnlocked: jest.fn().mockResolvedValue(null) }))
 jest.mock("@/lib/retention", () => ({ retentionFloor: jest.fn(), retentionError: jest.fn() }))
 jest.mock("next/navigation", () => ({ redirect: jest.fn() }))
 jest.mock("@/lib/actions/transaction", () => ({ validateAccount: jest.fn() }))
@@ -38,7 +38,9 @@ jest.mock("@/lib/prisma", () => ({
   prisma: {
     pettyCashSession: { findUnique: jest.fn() },
     pettyCashExpense: { findMany: jest.fn() },
-    $transaction: jest.fn(async (cb: (tx: unknown) => unknown) => cb({})),
+    // The negative-float ledger read happens on the tx client, so expose the same session mock.
+    $transaction: jest.fn(async (cb: (tx: unknown) => unknown) =>
+      cb({ pettyCashSession: jest.requireMock("@/lib/prisma").prisma.pettyCashSession })),
   },
 }))
 

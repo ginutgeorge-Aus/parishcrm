@@ -57,12 +57,17 @@ mid-send). For each candidate event:
 3. Emails are sent in small batches, renewing the lease between batches so a slow run for one
    large event can't be mistaken for a crashed one.
 4. The durable "already reminded" marker is written only **after** delivery work has actually
-   completed (at least one send succeeded) — never before — so a crash before that point is
-   always recoverable by a later sweep, and never results in a false "sent" state with nothing
-   delivered.
+   completed — never before — so a crash before that point is always recoverable by a later
+   sweep, and never results in a false "sent" state with nothing delivered.
 5. A total failure (every send for an event failed, e.g. mail delivery was down) releases the
-   claim for retry rather than marking the event done; a partial failure still marks it done
-   (each successful recipient was genuinely emailed) but logs the shortfall for ops visibility.
+   claim for retry rather than marking the event done, and is not counted against any
+   recipient. A partial failure also releases the claim: delivered people are stamped per
+   registration, so the next sweep retries only the failed ones.
+6. Each failed send in a run where at least one email was delivered counts against that
+   registration. After 3 failed attempts the sweep gives up on that person (for example a
+   bounced or malformed address) and logs it. The event is marked done once every remaining
+   recipient was delivered or given up on, so one bad address cannot keep the event retrying
+   until its date.
 
 ### Manual payment reminders (`sendPaymentReminders`, `src/lib/actions/registration.ts`)
 

@@ -12,17 +12,18 @@ import { toCents } from "@/lib/formatting"
 import { encrypt, decrypt } from "@/lib/crypto"
 import { splitDecryptionPlaceholders } from "@/lib/cryptoCore"
 import { logAuditTx } from "@/lib/audit"
-import { assertUnlocked, getAccountingLockDate, isDateLocked } from "@/lib/accountingLock"
+import { assertUnlocked, assertUnlockedTx, getAccountingLockDate, holdAccountingLock, isDateLocked } from "@/lib/accountingLock"
 import { retentionFloor, retentionError } from "@/lib/retention"
 import { ADOPTION_ERRORS, adoptionProblem, legsByDepositRef } from "@/lib/pettyCashAdoption"
 import { xferOutRef, XFER_OUT_PREFIX, XFER_WINDOW_MS, WINDOW_GUARD_TAG } from "@/lib/xferRefs"
-import { MONEY_DECIMAL_RE, isP2002, isP2034, isValidPgId, parseRouteId } from "@/lib/validation"
+import { MONEY_DECIMAL_RE, isOversizeMoney, isP2002, isP2034, isValidPgId, parseRouteId } from "@/lib/validation"
 import { getXferAccountId } from "@/lib/xferAccount"
 import { getCashAccount } from "@/lib/paymentAccounts"
 import type { ActionResult } from "./types"
-import { revalidatePettyCashPaths, RECONCILED_DELETE_ERROR, RECONCILED_EDIT_ERROR, assertSessionOpenTx, SessionClosedError } from "./pettyCashEntry"
+import { revalidatePettyCashPaths, RECONCILED_DELETE_ERROR, RECONCILED_EDIT_ERROR, assertSessionOpenTx, assertMirrorNotReconciledTx, SessionClosedError } from "./pettyCashEntry"
 import { makeReplayDone } from "./pettyCashWriteErrors"
 import { featureGuard } from "@/lib/featureFlags"
+import { dateOnlyFormField } from "@/lib/formFieldSchemas"
 import { serializableWrite } from "@/lib/serializableWrite"
 import { AuditWriteError, auditWriteFailedResult, logAuditGuardedTx } from "@/lib/auditGuard"
 import { utcDayRange, utcYmd } from "@/lib/dates"
@@ -44,6 +45,22 @@ function legacyMirrorError(transferId: number | null): string {
 /** Rejection for a manual transfer that would double-count an unlinked imported cash-out. */
 const DUPLICATE_LEG_ERROR =
   "An imported cash-out for this amount and date already exists. If it is already reconciled, un-reconcile it first, then pick the imported deposit in the form instead of entering it manually. If the deposit is not in the list (it shows only the newest deposits), use the \"Look up deposits for the date and amount entered\" link under the picker; if it still cannot be picked, ask an admin."
+
+/**
+ * Edit-mode rejection for a transfer correction that would now match an unlinked imported cash-out. The edit
+ * form has no deposit picker, so the next step is to keep the old values or ask an admin (#856).
+ */
+const EDIT_DUPLICATE_LEG_ERROR =
+  "An imported cash-out for this amount and date already exists, so this correction would count it twice. The edit form cannot link imported deposits: keep the amount and date as they were, or use different values. If this transfer is that deposit, ask an admin."
+
+/**
+ * Edit-mode rejection for a correction within the import mirror window of an unlinked imported cash-out on another day (#856).
+ * @param depositDay the imported deposit's UTC day (YYYY-MM-DD)
+ * @returns the user-facing message naming that day
+ */
+function editWindowLegError(depositDay: string): string {
+  return `An imported deposit for this amount on ${depositDay} ${WINDOW_GUARD_TAG} already booked its petty cash cash-out, so this correction would count it twice. The edit form cannot link imported deposits: keep the amount and date as they were, or ask an admin to apply this correction anyway.`
+}
 
 /**
  * Rejection for a manual transfer when an unlinked imported cash-out matches but its deposit was re-dated to a
@@ -145,11 +162,11 @@ async function tokenState(
  * shared by createTransfer and updateTransfer. Throws `TransferError` with the user-facing reason,
  * or returns whether the ADMIN-only cross-day window override was applied.
  * @param tx the caller's Serializable transaction (the leg reads are what SSI orders against imports)
- * @param args the transfer's amount/date, the XFER + cash account ids, and whether an admin asked to override
+ * @param args the transfer's amount/date, the XFER + cash account ids, whether an admin asked to override, and `edit` for edit-mode wording (the edit form has no deposit picker)
  */
 async function assertNoImportedLegConflict(
   tx: Prisma.TransactionClient,
-  args: { amount: string; date: Date; xferAccountId: number; cashAccountId: number | null; windowOverride: boolean },
+  args: { amount: string; date: Date; xferAccountId: number; cashAccountId: number | null; windowOverride: boolean; edit?: boolean },
 ): Promise<boolean> {
   let windowOverridden = false
   // Manual transfer: an unlinked bank-import XFER_OUT leg for the same amount and
@@ -215,13 +232,17 @@ async function assertNoImportedLegConflict(
     })
     // Same-day unlinked first: the picker resolves it with the date as entered. Then a
     // different-day unlinked leg (re-date + pick), then a same-day adopted one (#492).
-    if (kinds.some((k) => k.sameDay && !k.linked && k.adoptable)) throw new TransferError(DUPLICATE_LEG_ERROR)
+    if (kinds.some((k) => k.sameDay && !k.linked && k.adoptable)) throw new TransferError(args.edit ? EDIT_DUPLICATE_LEG_ERROR : DUPLICATE_LEG_ERROR)
     // Prefer an adoptable entry so the message never depends on DB row order.
     const other = kinds.find((k) => !k.linked && k.adoptable) ?? kinds.find((k) => !k.linked)
     // The window guard alone is admin-overridable (e.g. fixed recurring weekly deposits). A re-dated
     // deposit (not adoptable even on the same day) gets the same override instead of a dead end.
     if (other && !args.windowOverride)
-      throw new TransferError(other.adoptable ? windowLegError(other.depositDay) : redatedDepositError(other.day, other.depositDay))
+      throw new TransferError(
+        other.adoptable
+          ? (args.edit ? editWindowLegError : windowLegError)(other.depositDay)
+          : redatedDepositError(other.day, other.depositDay),
+      )
     if (other) windowOverridden = true
     if (kinds.some((k) => k.linked)) throw new TransferError(DUPLICATE_ADOPTED_LEG_ERROR)
   }
@@ -233,13 +254,8 @@ async function assertNoImportedLegConflict(
 // Transfers keep a user-entered date (unlike receipts/expenses, which are forced
 // to the session date) — a bank deposit can happen days after the session.
 const TransferSchema = z.object({
-  date: z
-    .string()
-    .min(1, "Date is required")
-    .transform((v) => new Date(v))
-    // Zod does not validate transform output — a malformed string yields an
-    // Invalid Date (NaN) that Postgres rejects with an unhandled 500.
-    .refine((d) => !Number.isNaN(d.getTime()), "Invalid date"),
+  // Real YYYY-MM-DD within MIN_YEAR..MAX_YEAR (AUD-3-19); malformed values would 500 at Postgres.
+  date: dateOnlyFormField("Invalid date"),
   amount: z
     .string()
     .min(1, "Amount is required")
@@ -247,6 +263,7 @@ const TransferSchema = z.object({
     // mirrored to the Transaction ledger; silent truncation would corrupt
     // reconciliation (matches openingBalance).
     .refine((v) => MONEY_DECIMAL_RE.test(v), "Amount: max 2 decimal places")
+    .refine((v) => !isOversizeMoney(v), "Amount too large (max 99,999,999.99)")
     // Pass the validated string straight to Prisma's Decimal column — never
     // parseFloat into a JS number, which can lose precision on large amounts
     // before storage (matches transaction.ts policy).
@@ -349,6 +366,9 @@ export async function createTransfer(
       })
       if (!existing) throw new TransferError("Session not found")
       if (existing.status === "CLOSED") throw new TransferError("Session is closed")
+      // Period-lock re-check inside the write (AUD-3-08): a lock set after the pre-check must still block it.
+      const txLockError = await assertUnlockedTx(tx, parsed.data.date)
+      if (txLockError) throw new TransferError(txLockError)
       const balance = calcRunningBalance(
         existing.openingBalance,
         existing.receipts,
@@ -527,6 +547,9 @@ export async function updateTransfer(
   let result: { error: string } | { sessionId: number }
   try {
     result = await serializableWrite<{ error: string } | { sessionId: number }>(async (tx) => {
+      // Lock order: shared accounting advisory lock first, before any row lock or session-row write, so this
+      // write and setAccountingLockDate (exclusive) never wait on each other in a cycle (AUD-3-08).
+      await holdAccountingLock(tx, "shared")
       const transfer = await tx.pettyCashTransfer.findUnique({
         where: { id },
         select: {
@@ -545,11 +568,11 @@ export async function updateTransfer(
       if (transfer.transaction?.reconciled) return { error: RECONCILED_EDIT_ERROR }
       if (transfer.transaction?.bankRef?.startsWith(XFER_OUT_PREFIX)) return { error: ADOPTED_EDIT_ERROR }
       // Both dates: moving a transfer out of, or into, a locked period would change closed books.
-      const lockDate = await getAccountingLockDate(tx)
-      for (const d of [transfer.date, date]) {
-        if (isDateLocked(d, lockDate))
-          return { error: `This date is in a locked accounting period (on or before ${lockDate!.toISOString().slice(0, 10)}).` }
-      }
+      // assertUnlockedTx holds the shared accounting lock, so a lock change can't commit before this edit (AUD-3-08).
+      const txLockError = await assertUnlockedTx(tx, transfer.date) ?? await assertUnlockedTx(tx, date)
+      if (txLockError) return { error: txLockError }
+      // Row-locked re-check: a reconcile committed after the read above must still block the edit.
+      await assertMirrorNotReconciledTx(tx, transfer.transaction?.id, RECONCILED_EDIT_ERROR)
       // Delete is blocked for a transfer dated on/after the retention floor: a correction must not
       // move it before the floor and so make it deletable early.
       const floor = retentionFloor()
@@ -573,7 +596,7 @@ export async function updateTransfer(
       // A new amount or day could now match an imported cash-out: same guard as a manual create.
       const changed = toCents(amount) !== toCents(transfer.amount) || utcYmd(date) !== utcYmd(transfer.date)
       const windowOverridden = changed
-        ? await assertNoImportedLegConflict(tx, { amount, date, xferAccountId, cashAccountId: cashAccount?.id ?? null, windowOverride })
+        ? await assertNoImportedLegConflict(tx, { amount, date, xferAccountId, cashAccountId: cashAccount?.id ?? null, windowOverride, edit: true })
         : false
 
       await tx.pettyCashTransfer.update({
@@ -581,10 +604,12 @@ export async function updateTransfer(
         data: { amount, date, ...(keepNotes ? {} : { notes: notes ? encrypt(notes) : null }) },
       })
       // updateMany: a transfer recorded before mirroring existed has no ledger row.
+      // reconciled: false — never rewrite a reconciled mirror; a mirror read above that now matches nothing rolls the edit back.
       const { count } = await tx.transaction.updateMany({
-        where: { pettyCashTransferId: id },
+        where: { pettyCashTransferId: id, reconciled: false },
         data: { amount, date },
       })
+      if (transfer.transaction && count === 0) throw new SessionClosedError(RECONCILED_EDIT_ERROR)
       await logAuditGuardedTx(tx, userId, "PETTY_CASH_TRANSFER_UPDATED", "PettyCashTransfer", id, {
         sessionId: transfer.sessionId,
         oldAmount: (toCents(transfer.amount) / 100).toFixed(2),
@@ -615,6 +640,7 @@ export async function deleteTransfer(id: number): Promise<ActionResult> {
   if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("pettyCash")
   if (off) return off
+  if (!isValidPgId(id)) return { error: "Invalid ID" }
   const transfer = await prisma.pettyCashTransfer.findUnique({
     where: { id },
     include: { session: { select: { id: true, status: true } }, transaction: { select: { id: true, reconciled: true } } },
@@ -631,10 +657,16 @@ export async function deleteTransfer(id: number): Promise<ActionResult> {
   // deleteReceipt; closes the concurrent close/reconcile race left open by.
   try {
     await prisma.$transaction(async (tx) => {
+      // Lock order: shared accounting advisory lock first, before any row lock or session-row write, so this
+      // write and setAccountingLockDate (exclusive) never wait on each other in a cycle (AUD-3-08).
+      await holdAccountingLock(tx, "shared")
       await assertSessionOpenTx(tx, transfer.session.id, "Cannot delete from closed session")
       // Concurrent delete: return a clean error instead of a P2025 from the delete below.
-      if (!(await tx.pettyCashTransfer.findUnique({ where: { id }, select: { id: true } })))
-        throw new TransferError("Transfer not found")
+      const current = await tx.pettyCashTransfer.findUnique({ where: { id }, select: { id: true, date: true } })
+      if (!current) throw new TransferError("Transfer not found")
+      // Period-lock re-check inside the delete (AUD-3-08), on the date as read in this tx.
+      const txLockError = await assertUnlockedTx(tx, current.date)
+      if (txLockError) throw new TransferError(txLockError)
       // Derived inside the tx (not from the pre-read) so a concurrent change to the
       // mirror can't leave `adopted` stale.
       let isAdopted = false

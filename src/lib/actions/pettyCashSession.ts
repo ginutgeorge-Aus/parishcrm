@@ -10,11 +10,12 @@ import { canAccessAccounting, isAdmin } from "@/lib/roleGuard"
 import { calcRunningBalance } from "@/lib/pettyCashLedger"
 import { toCents, centsToNumber, pettyCashTitle, sessionDateFromTitle } from "@/lib/formatting"
 import { AuditWriteError, auditWriteFailedResult, logAuditGuardedTx } from "@/lib/auditGuard"
-import { MONEY_DECIMAL_RE, isP2002, isP2034, isValidPgId, isRealCalendarDate } from "@/lib/validation"
+import { MONEY_DECIMAL_RE, isOversizeMoney, isP2002, isP2034, isValidPgId, isRealCalendarDate } from "@/lib/validation"
 import type { ActionResult, ActionResultWithSuccess } from "./types"
 import { mostRecentSundayYMD } from "@/lib/dates"
 import { getPettyCashDefaultCustodianId } from "./settings"
 import { assertFeature, featureGuard } from "@/lib/featureFlags"
+import { pgIdFormField } from "@/lib/formFieldSchemas"
 import { encrypt } from "@/lib/crypto"
 import { serializableWrite } from "@/lib/serializableWrite"
 import type { Prisma } from "@/lib/generated/prisma/client"
@@ -29,13 +30,14 @@ const CreateSessionSchema = z.object({
     // The title is built from these digits, so 2025-02-31 would become an
     // impossible "31-FEB-2025" session.
     .refine(isRealCalendarDate, "Invalid date"),
-  custodianId: z.string().min(1, "Custodian is required").transform(Number),
+  custodianId: pgIdFormField("Custodian is required"),
   openingBalance: z
     .string()
     .optional()
     // Validate format before parse — the column is Decimal(10,2); 3+ decimals
     // would otherwise reach Postgres and throw at runtime.
     .refine((v) => !v || MONEY_DECIMAL_RE.test(v), "Opening balance: max 2 decimal places")
+    .refine((v) => !v || !isOversizeMoney(v), "Opening balance too large (max 99,999,999.99)")
     // Keep the validated string — Prisma writes it to Decimal exactly; a
     // parseFloat round-trip through binary float is avoidable drift.
     .transform((v) => v || "0")
@@ -95,7 +97,7 @@ export async function createSession(
 }
 
 const UpdateCustodianSchema = z.object({
-  custodianId: z.string().min(1, "Custodian is required").transform(Number),
+  custodianId: pgIdFormField("Custodian is required"),
 })
 
 /**
@@ -111,6 +113,7 @@ export async function updateSessionCustodian(
   if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("pettyCash")
   if (off) return off
+  if (!isValidPgId(id)) return { error: "Invalid ID" }
 
   const parsed = UpdateCustodianSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { error: parsed.error.issues[0].message }
@@ -178,6 +181,11 @@ function findPriorSessionId(
 function isUniqueViolation(e: unknown): boolean {
   return isP2002(e)
 }
+
+/** `serializableWrite` outcome when every attempt of the weekly auto-open hit a conflict. */
+const ENSURE_BUSY = { error: "busy" }
+/** `serializableWrite` outcome when a row the auto-open references (the custodian) is gone. */
+const ENSURE_GONE = { error: "gone" }
 
 export type EnsureWeeklyResult = {
   status: "created" | "exists" | "skipped-no-custodian" | "skipped-missing-custodian" | "not-editor"
@@ -304,15 +312,18 @@ export async function ensureWeeklySession(): Promise<EnsureWeeklyResult> {
         ...(provisional ? { provisional: true } : {}),
       })
       return { ok: true }
-    }, { error: "busy" })
-    // Every attempt conflicted: the session rolled back; render without it, the next load retries.
-    if ("error" in outcome) return { status: "exists" }
+    }, ENSURE_BUSY, ENSURE_GONE)
+    // Every attempt conflicted (serializableWrite already retried P2034): the session rolled
+    // back; render without it, the next load retries.
+    if ("error" in outcome && outcome.error === ENSURE_BUSY.error) return { status: "exists" }
+    // A referenced row (the custodian) vanished mid-write — not a retryable conflict. Fail
+    // closed exactly like the up-front missing-custodian check.
+    if ("error" in outcome) return { status: "skipped-missing-custodian" }
   } catch (e) {
     if (isUniqueViolation(e)) return { status: "exists" }
     // This runs during the page's server render: a failing audit insert (rolled the
     // session back) must not make every visit throw. Log it and render without the
     // auto-opened session; the next load retries.
-    if (isP2034(e)) return { status: "exists" }
     if (e instanceof AuditWriteError) {
       auditWriteFailedResult(e, "ensureWeeklySession")
       return { status: "exists" }
@@ -333,6 +344,7 @@ const CloseSessionSchema = z.object({
     .optional()
     .transform((v) => (v && v.trim() !== "" ? v.trim() : undefined))
     .refine((v) => v === undefined || MONEY_DECIMAL_RE.test(v), "Counted cash: max 2 decimal places")
+    .refine((v) => v === undefined || !isOversizeMoney(v), "Counted cash too large (max 99,999,999.99)")
     .refine((v) => v === undefined || toCents(v) >= 0, "Counted cash must be zero or more"),
 })
 
@@ -356,15 +368,20 @@ async function rollOpeningForward(
 ): Promise<number | null> {
   // Find the recipient through its recorded provenance, not by date: a manual session
   // backfilled between the two weeks must not hide the auto-opened successor.
-  const carried = await tx.auditLog.findFirst({
-    where: {
-      action: "PETTY_CASH_SESSION_AUTO_OPENED",
-      resourceType: "PettyCashSession",
-      metadata: { path: ["carriedFromSessionId"], equals: closing.id },
-    },
-    orderBy: { id: "desc" },
-    select: { resourceId: true },
-  })
+  // Look up by the indexed (resourceType, resourceId) pair and match the source id in memory:
+  // a metadata JSON-path scan inside this Serializable tx widens its read footprint and causes
+  // spurious P2034 retries. Only OPEN sessions can still receive a roll-forward, so the set is small.
+  const openIds = (await tx.pettyCashSession.findMany({ where: { status: "OPEN" }, select: { id: true } })).map((r) => r.id)
+  const provenance = openIds.length
+    ? await tx.auditLog.findMany({
+        where: { action: "PETTY_CASH_SESSION_AUTO_OPENED", resourceType: "PettyCashSession", resourceId: { in: openIds } },
+        orderBy: { id: "desc" },
+        select: { resourceId: true, metadata: true },
+      })
+    : []
+  const carried = provenance.find(
+    (r) => (r.metadata as { carriedFromSessionId?: unknown } | null)?.carriedFromSessionId === closing.id,
+  )
   const nextId = carried?.resourceId
   if (nextId == null) return null
   const next = await tx.pettyCashSession.findUnique({
@@ -395,6 +412,7 @@ export async function closeSession(
   if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("pettyCash")
   if (off) return off
+  if (!isValidPgId(id)) return { error: "Invalid ID" }
   // Fast-path checks only; the figures are re-read inside the close transaction.
   const existing = await prisma.pettyCashSession.findUnique({ where: { id }, select: { status: true } })
   if (!existing) return { error: "Session not found" }

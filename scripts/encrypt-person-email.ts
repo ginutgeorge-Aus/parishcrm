@@ -27,6 +27,7 @@ async function main() {
   const total = await prisma.person.count({ where: { email: { not: null } } })
   let done = 0
   let changed = 0
+  let written = 0
   while (done < total) {
     const rows = await prisma.person.findMany({
       where: { email: { not: null } },
@@ -44,15 +45,20 @@ async function main() {
       if (typeof row.email === "string" && keyIdOf(row.email) === null) {
         changed++
         if (APPLY) {
-          ops.push(prisma.person.update({ where: { id: row.id }, data: { email: encrypt(row.email) } }))
+          // Guarded: only if the email is still the value we read (AUD-7-11).
+          ops.push(prisma.person.updateMany({ where: { id: row.id, email: row.email }, data: { email: encrypt(row.email) } }))
         }
       }
     }
-    if (ops.length) await prisma.$transaction(ops)
+    if (ops.length) written += (await prisma.$transaction(ops)).reduce((n, r) => n + r.count, 0)
     done += rows.length
   }
 
-  console.log(`person.email: ${changed} row(s) ${APPLY ? "encrypted" : "would be encrypted"} (of ${total} with an email)`)
+  if (APPLY) {
+    console.log(`person.email: ${written} row(s) encrypted, ${changed - written} skipped (edited since read; re-run) (of ${total} with an email)`)
+  } else {
+    console.log(`person.email: ${changed} row(s) would be encrypted (of ${total} with an email)`)
+  }
   console.log(APPLY ? "Done." : "Dry run complete. Re-run with --apply --yes to write.")
   await prisma.$disconnect()
 }

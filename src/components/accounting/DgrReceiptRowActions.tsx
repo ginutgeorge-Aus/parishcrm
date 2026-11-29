@@ -5,11 +5,7 @@ import Link from "next/link";
 import { sendDgrReceipt, deleteDgrReceipt } from "@/lib/actions/dgrReceipt";
 import { Button } from "@/components/ui/button";
 import { DeleteConfirmButton } from "@/components/shared/DeleteConfirmButton";
-import {
-  DGR_STATUS,
-  isDgrReceiptEditable,
-  isDgrReceiptDeletable,
-} from "@/lib/dgr";
+import { isDgrReceiptEditable, isDgrReceiptDeletable } from "@/lib/dgr";
 
 type Props = {
   id: number;
@@ -18,8 +14,9 @@ type Props = {
   donorName?: string;
   donorEmail?: string | null;
   status: string;
-  /** Claim time while SENDING (sent time once SENT); decides when a stuck send is editable. */
-  sentAt?: Date | null;
+  /** Computed on the server (dgrSendAction) so a skewed browser clock cannot show or hide Send/Resend. */
+  canSend: boolean;
+  sendVerb: "Send" | "Resend";
   canManage: boolean;
 };
 
@@ -29,7 +26,8 @@ export function DgrReceiptRowActions({
   donorName,
   donorEmail,
   status,
-  sentAt = null,
+  canSend,
+  sendVerb,
   canManage,
 }: Readonly<Props>) {
   const [error, setError] = useState<string | null>(null);
@@ -41,10 +39,6 @@ export function DgrReceiptRowActions({
     if (res && "error" in res) return { error: res.error };
   }
 
-  // SENT is frozen (the server refuses a duplicate delivery), so no send action;
-  // UNKNOWN (possibly delivered) is the only resend.
-  const canSend = status !== DGR_STATUS.SENT;
-  const sendVerb = status === DGR_STATUS.UNKNOWN ? "Resend" : "Send";
   const toDonor = donorName ? ` to ${donorName}` : "";
   const atEmail = donorEmail ? ` (${donorEmail})` : "";
 
@@ -61,10 +55,9 @@ export function DgrReceiptRowActions({
       </Button>
       {canManage && (
         <>
-          {/* DRAFT/FAILED are editable — a SENT or UNKNOWN (possibly delivered)
-              one is frozen; a SENDING one becomes editable once its claim is
-              stale (a stuck send). Matches updateDgrReceipt's guard. */}
-          {isDgrReceiptEditable(status, sentAt) && (
+          {/* Only DRAFT/FAILED are editable — SENT, UNKNOWN and SENDING (live or
+              stale, possibly delivered) are frozen. Matches updateDgrReceipt's guard. */}
+          {isDgrReceiptEditable(status) && (
             <Button asChild variant="outline" size="sm">
               <Link href={`/accounting/dgr-receipts/${id}/edit`}>Edit</Link>
             </Button>

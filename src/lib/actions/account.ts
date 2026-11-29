@@ -6,6 +6,8 @@ import { redirect } from "next/navigation"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
 import { isAdmin } from "@/lib/roleGuard"
+import { logAudit } from "@/lib/audit"
+import { actorId } from "@/lib/actor"
 import { Prisma } from "@/lib/generated/prisma/client"
 import { isValidPgId, isP2002, isP2003, isP2034 } from "@/lib/validation"
 import { XFER_CODE } from "@/lib/xferAccount"
@@ -73,7 +75,8 @@ export async function createAccount(
   // @unique code both pass it, so catch the P2002 and surface the same friendly
   // error instead of a raw 500 (matches createSession/ensureWeeklySession).
   try {
-    await prisma.account.create({ data: { ...parsed.data, code, isActive: true } })
+    const created = await prisma.account.create({ data: { ...parsed.data, code, isActive: true } })
+    await logAudit(actorId(session), "ACCOUNT_CREATED", "Account", created?.id, { code, type: parsed.data.type, groupId: parsed.data.groupId })
   } catch (e) {
     if (isP2002(e)) return { error: "Account code already exists" }
     throw e
@@ -127,12 +130,15 @@ export async function updateAccount(
   // reads what the other writes (this one reads invoices and writes the account; the invoice write reads the account
   // and inserts an invoice), so Postgres aborts one with P2034. The retype loses safely ("invoices use it").
   let guardError: string | null
+  // Prior values for the audit row, captured from the in-transaction read (not the stale pre-tx `target`).
+  let auditBefore: { code: string; name: string; type: string; isActive: boolean; groupId: number | null } | null = null
   try {
     guardError = await prisma.$transaction(async (tx) => {
-      // Re-read the type inside the transaction: `target` was read before it, so a concurrent retype in between
-      // would make the stale comparison skip the guards below.
-      const current = await tx.account.findUnique({ where: { id }, select: { type: true } })
+      // Re-read the account inside the transaction: `target` was read before it, so a concurrent edit in between
+      // would make the stale comparison skip the guards below and the audit "before" values wrong.
+      const current = await tx.account.findUnique({ where: { id }, select: { code: true, name: true, type: true, isActive: true, groupId: true } })
       if (!current) return "Account not found"
+      auditBefore = current
       if (parsed.data.type !== current.type) {
         const txCount = await tx.transaction.count({ where: { accountId: id } })
         if (txCount > 0) return "Cannot change account type while transactions exist"
@@ -152,6 +158,10 @@ export async function updateAccount(
   }
   if (guardError) return { error: guardError }
 
+  await logAudit(actorId(session), "ACCOUNT_UPDATED", "Account", id, {
+    before: auditBefore,
+    after: { code: parsed.data.code, name: parsed.data.name, type: parsed.data.type, isActive: parsed.data.isActive, groupId: parsed.data.groupId },
+  })
   revalidatePath("/accounting/accounts")
   redirect("/accounting/accounts")
 }
@@ -201,5 +211,6 @@ export async function deleteAccount(id: number): Promise<ActionResult> {
     throw e
   }
   if (blocked) return blocked
+  await logAudit(actorId(session), "ACCOUNT_DELETED", "Account", id)
   revalidatePath("/accounting/accounts")
 }

@@ -272,7 +272,7 @@ describe("createDgrReceipt", () => {
       Object.assign(new Error("serialization failure"), { code: "P2034" })
     )
     const res = await createDgrReceipt(undefined, formDataWithLines())
-    expect(res).toEqual({ error: expect.stringMatching(/receipt for this donor and year was just created/i) })
+    expect(res).toEqual({ error: expect.stringMatching(/another receipt was being saved at the same moment/i) })
     expect(mockLogAudit).not.toHaveBeenCalled()
   })
 
@@ -392,16 +392,14 @@ describe("updateDgrReceipt", () => {
     expect(mockLogAudit).not.toHaveBeenCalled()
   })
 
-  it("edit of a SENDING receipt whose send went stale recovers it to DRAFT", async () => {
+  it("edit of a SENDING receipt whose send went stale is refused (possibly delivered, resend only)", async () => {
     ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue({
       id: 1, status: "SENDING", fyEndYear: 2025, personId: 7, sentAt: new Date(Date.now() - 20 * 60_000),
     })
     ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ id: 7, firstName: "Alex", lastName: "Sample" })
     const res = await updateDgrReceipt(1, undefined, formDataWithLines())
-    expect(res).toBeUndefined()
-    expect(prisma.dgrReceipt.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ status: "DRAFT", sentAt: null }) })
-    )
+    expect(res).toEqual({ error: expect.stringMatching(/may have been delivered.*Resend/i) })
+    expect(prisma.dgrReceipt.updateMany).not.toHaveBeenCalled()
   })
 
   it("edit that loses a race to a send is refused (status predicate matches no row)", async () => {
@@ -411,14 +409,8 @@ describe("updateDgrReceipt", () => {
     const res = await updateDgrReceipt(1, undefined, formDataWithLines())
     expect(res).toEqual({ error: "This receipt is being sent or was sent" })
     const call = (prisma.dgrReceipt.updateMany as jest.Mock).mock.calls[0][0]
-    // Only DRAFT/FAILED, or a stale SENDING, may be overwritten.
-    expect(call.where).toEqual({
-      id: 1,
-      OR: [
-        { status: { in: ["DRAFT", "FAILED"] } },
-        { status: "SENDING", OR: [{ sentAt: null }, { sentAt: { lt: expect.any(Date) } }] },
-      ],
-    })
+    // Only DRAFT/FAILED may be overwritten.
+    expect(call.where).toEqual({ id: 1, status: { in: ["DRAFT", "FAILED"] } })
     expect(prisma.dgrReceipt.update).not.toHaveBeenCalled()
     expect(mockLogAudit).not.toHaveBeenCalled()
   })
@@ -647,7 +639,8 @@ describe("sendDgrReceipt", () => {
     // Claimed the row (DRAFT/FAILED → SENDING) before rendering…
     expect(prisma.dgrReceipt.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 5, status: "DRAFT" },
+        // Matches the content as read too (#914): the ciphertext changes on every edit.
+        where: { id: 5, status: "DRAFT", donorEmail: "enc:g@x.com", donorName: "Alex Sample", totalAmount: "100.00" },
         data: expect.objectContaining({ status: "SENDING", sentAt: expect.any(Date) }),
       })
     )
@@ -915,10 +908,70 @@ describe("sendDgrReceipt", () => {
   })
 
   it("claims only the status its document was built from, and refuses a row already SENDING", async () => {
-    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue({ ...draftReceipt, status: "SENDING" })
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue({ ...draftReceipt, status: "SENDING", sentAt: new Date() })
     expect(await sendDgrReceipt(5)).toEqual({ error: expect.stringMatching(/already being sent/i) })
     expect(prisma.dgrReceipt.updateMany).not.toHaveBeenCalled()
     expect(mockSendEmail).not.toHaveBeenCalled()
+  })
+
+  it("refuses a legacy stale SENDING row without an issuer snapshot, never claiming or emailing", async () => {
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue({ ...draftReceipt, status: "SENDING", sentAt: new Date(Date.now() - 20 * 60_000), issuer: null })
+    const res = await sendDgrReceipt(5)
+    expect(res).toEqual({ error: expect.stringMatching(/cannot be resent safely/i) })
+    expect(prisma.dgrReceipt.updateMany).not.toHaveBeenCalled()
+    expect(mockSendEmail).not.toHaveBeenCalled()
+  })
+
+  it("resends a stale SENDING receipt, claiming on its claim time", async () => {
+    const staleAt = new Date(Date.now() - 20 * 60_000)
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue({ ...draftReceipt, status: "SENDING", sentAt: staleAt, frozenPdf: null,
+      issuer: {
+        churchName: "Old Church",
+        churchAbn: "11111111111",
+        churchAddress: "Old addr",
+        churchEmail: "old@example.com",
+        documentTitle: "OLD TITLE",
+        totalDonationsLabel: "OLD TOTAL",
+        legalLines: ["Old legal"],
+        coveredPeriod: "old period",
+        issueDate: "21 November 2026",
+      }, })
+    mockRenderPdf.mockResolvedValue(Buffer.from("pdf"))
+    mockSendEmail.mockResolvedValue(undefined)
+    await sendDgrReceipt(5)
+    const claim = (prisma.dgrReceipt.updateMany as jest.Mock).mock.calls[0][0]
+    expect(claim.where).toEqual(expect.objectContaining({ status: "SENDING", sentAt: staleAt }))
+    expect(mockSendEmail).toHaveBeenCalled()
+  })
+
+  it("a first send stores the issuer snapshot with the claim so a crash leaves the document behind", async () => {
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue(draftReceipt)
+    mockRenderPdf.mockResolvedValue(Buffer.from("pdf"))
+    mockSendEmail.mockResolvedValue(undefined)
+    await sendDgrReceipt(5)
+    const claim = (prisma.dgrReceipt.updateMany as jest.Mock).mock.calls[0][0]
+    expect(claim.data.issuer).toEqual(expect.objectContaining({ issueDate: expect.any(String) }))
+  })
+
+  it("a definite failure on a stale SENDING resend stays UNKNOWN, never editable FAILED", async () => {
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue({ ...draftReceipt, status: "SENDING", sentAt: null, frozenPdf: null,
+      issuer: {
+        churchName: "Old Church",
+        churchAbn: "11111111111",
+        churchAddress: "Old addr",
+        churchEmail: "old@example.com",
+        documentTitle: "OLD TITLE",
+        totalDonationsLabel: "OLD TOTAL",
+        legalLines: ["Old legal"],
+        coveredPeriod: "old period",
+        issueDate: "21 November 2026",
+      }, })
+    mockRenderPdf.mockResolvedValue(Buffer.from("pdf"))
+    mockSendEmail.mockRejectedValue(new Error("550 rejected"))
+    await sendDgrReceipt(5)
+    expect(prisma.dgrReceipt.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "UNKNOWN" }) })
+    )
   })
 
   it("does not report success when the SENT write matches no row", async () => {
@@ -933,13 +986,43 @@ describe("sendDgrReceipt", () => {
   })
 
   it("rejects a concurrent send whose claim loses the race, without emailing", async () => {
-    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue(draftReceipt)
+    ;(prisma.dgrReceipt.findUnique as jest.Mock)
+      .mockResolvedValueOnce(draftReceipt) // initial read
+      .mockResolvedValueOnce({ status: "SENDING" }) // re-read after the lost claim: another sender holds it
     ;(prisma.dgrReceipt.updateMany as jest.Mock).mockResolvedValue({ count: 0 }) // no claimable row
     const res = await sendDgrReceipt(5)
     expect(res).toEqual({ error: expect.stringMatching(/already being sent|already been sent/i) })
     expect(mockRenderPdf).not.toHaveBeenCalled()
     expect(mockSendEmail).not.toHaveBeenCalled()
     expect(mockLogAudit).not.toHaveBeenCalled()
+  })
+
+  // #914: a DRAFT edited between the read and the claim keeps its status but gets a new
+  // donorEmail ciphertext, so the content-matched claim misses and the stale copy is never sent.
+  it("rejects the send when the DRAFT was edited between the read and the claim", async () => {
+    ;(prisma.dgrReceipt.findUnique as jest.Mock)
+      .mockResolvedValueOnce(draftReceipt)
+      .mockResolvedValueOnce({ status: "DRAFT" }) // still DRAFT: only the content moved
+    ;(prisma.dgrReceipt.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
+    const res = await sendDgrReceipt(5)
+    expect(res).toEqual({ error: expect.stringMatching(/edited while it was being prepared/i) })
+    expect(prisma.dgrReceipt.updateMany).toHaveBeenCalledTimes(1)
+    expect(prisma.dgrReceipt.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ donorEmail: "enc:g@x.com" }) })
+    )
+    expect(mockRenderPdf).not.toHaveBeenCalled()
+    expect(mockSendEmail).not.toHaveBeenCalled()
+    expect(mockLogAudit).not.toHaveBeenCalled()
+  })
+
+  it("reports the claim lost to another sender, not a stale edit, when the status moved", async () => {
+    ;(prisma.dgrReceipt.findUnique as jest.Mock)
+      .mockResolvedValueOnce(draftReceipt)
+      .mockResolvedValueOnce({ status: "SENT" })
+    ;(prisma.dgrReceipt.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
+    const res = await sendDgrReceipt(5)
+    expect(res).toEqual({ error: "This receipt has already been sent." })
+    expect(mockSendEmail).not.toHaveBeenCalled()
   })
 
   it("returns not-found for a missing receipt", async () => {

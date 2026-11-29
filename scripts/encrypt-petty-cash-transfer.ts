@@ -30,6 +30,7 @@ async function backfillTransfers(): Promise<number> {
   const total = await prisma.pettyCashTransfer.count()
   let done = 0
   let changed = 0
+  let written = 0
   while (done < total) {
     const rows = await prisma.pettyCashTransfer.findMany({
       orderBy: { id: "asc" }, skip: done, take: BATCH,
@@ -42,8 +43,8 @@ async function backfillTransfers(): Promise<number> {
       if (depositedByName !== null || notes !== null) {
         changed++
         if (APPLY) {
-          ops.push(prisma.pettyCashTransfer.update({
-            where: { id: row.id },
+          ops.push(prisma.pettyCashTransfer.updateMany({
+            where: { id: row.id, depositedByName: row.depositedByName, notes: row.notes },
             data: {
               ...(depositedByName !== null && { depositedByName }),
               ...(notes !== null && { notes }),
@@ -52,10 +53,14 @@ async function backfillTransfers(): Promise<number> {
         }
       }
     }
-    if (ops.length) await prisma.$transaction(ops)
+    if (ops.length) written += (await prisma.$transaction(ops)).reduce((n, r) => n + r.count, 0)
     done += rows.length
   }
-  console.log(`pettyCashTransfer.depositedByName/notes: ${changed} row(s) ${APPLY ? "encrypted" : "would be encrypted"} (of ${total})`)
+  if (APPLY) {
+    console.log(`pettyCashTransfer.depositedByName/notes: ${written} row(s) encrypted, ${changed - written} skipped (edited since read; re-run) (of ${total})`)
+  } else {
+    console.log(`pettyCashTransfer.depositedByName/notes: ${changed} row(s) would be encrypted (of ${total})`)
+  }
   return changed
 }
 

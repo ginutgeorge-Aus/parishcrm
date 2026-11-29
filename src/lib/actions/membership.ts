@@ -18,6 +18,7 @@ import { renderMembershipPdf } from "@/lib/pdf/MembershipPdf"
 import { logAudit } from "@/lib/audit"
 import { encryptFamilyFields } from "@/lib/familyFields"
 import { isP2002 } from "@/lib/validation"
+import { sydneyToday } from "@/lib/dates"
 import { Prisma } from "@/lib/generated/prisma/client"
 import { membershipSubmitSchema, firstIssueMessage, encryptPayload, readPayload, buildNotesBlock, deriveFamilyName, type MembershipPayload } from "@/lib/membership"
 import { getChurchSettings } from "@/lib/churchSettings"
@@ -92,9 +93,10 @@ export async function submitMembershipApplication(input: SubmitMembershipInput):
 
   // Two independent windows: per-IP (blocks a single host flooding many
   // emails) and per-email (blocks resubmitting the same identity).
+  // Keyed on the blind index so the applicant's address is not stored in plain text in RateLimit (AUD-2-06).
   const email = parsed.data.personal.email.toLowerCase()
   if (!(await dbRateLimit(`membership:ip:${rateKey}`, 10, 60 * 60 * 1000))) return { error: "Too many submissions. Please try again later." }
-  if (!(await dbRateLimit(`membership:email:${email}`, 3, 60 * 60 * 1000))) return { error: "Too many submissions. Please try again later." }
+  if (!(await dbRateLimit(`membership:email:${hmacEmail(email)}`, 3, 60 * 60 * 1000))) return { error: "Too many submissions. Please try again later." }
 
   const p: MembershipPayload = {
     ...parsed.data,
@@ -303,8 +305,11 @@ function buildFamilyPatch(
   // concatenating, then re-encrypt the whole block — concatenating raw
   // ciphertext with the plaintext note (and storing it unencrypted) both
   // corrupts the existing note and leaks the new PII in cleartext.
-  const existingNotes = fam.notes ? safeDecrypt(fam.notes) : ""
-  patch.notes = encrypt(existingNotes ? `${existingNotes}\n\n${notes}` : notes)
+  // An empty intake block (no note-worthy fields) leaves the existing note untouched.
+  if (notes) {
+    const existingNotes = fam.notes ? safeDecrypt(fam.notes) : ""
+    patch.notes = encrypt(existingNotes ? `${existingNotes}\n\n${notes}` : notes)
+  }
   return patch
 }
 
@@ -340,7 +345,9 @@ async function createApprovedFamily(
   const name = await uniqueFamilyName(tx as never, deriveFamilyName(p), seeds[0].firstName)
   const famData: Record<string, unknown> = {
     name, address: p.personal.address, suburb: p.personal.suburb, state: p.personal.state, postcode: p.personal.postcode,
-    marriageDate, monthlyDues: dues, notes,
+    marriageDate, monthlyDues: dues, notes: notes || null,
+    // Approval date is the membership start (AUD-9-17).
+    joinedDate: sydneyToday(),
   }
   encryptFamilyFields(famData as never)
   const fam = await tx.family.create({ data: famData as never })

@@ -41,8 +41,9 @@ had when it was added.
 When a delivery price is set, each row is either **Pickup** or **Delivery**. Pick one when adding
 a row, and change it later from the row's Pickup/Delivery menu. Switching reprices the row at the
 fundraiser's current price for the new choice, and is refused once the row has any recorded
-payment (delete the row's payments first). The app tries to cancel any open card payment for the old amount; this is best-effort, so if Stripe
-fails to expire one, that old checkout may stay payable until it times out. You cannot clear
+payment (delete the row's payments first). The app tries to cancel any open card payment for the old amount. If Stripe
+fails to expire one, the failure is written to the audit log and the hourly checkout sweep tries again;
+if the old checkout is still paid, the payment is recorded and the office is alerted when the row still owes money. You cannot clear
 the delivery price while any row is a delivery. The buyer's payment page shows "(pickup)" or
 "(delivery)" next to the price. Without a delivery price none of this appears.
 
@@ -57,7 +58,12 @@ Click **Add** and choose one of:
   contact details are encrypted at rest. Without an email the buyer cannot be sent reminders.
 
 Quantity is a whole number from 1 to 9999. You can change a row's quantity later, but not below
-what it has already paid. A row can be deleted only while it has no payments.
+what it has already paid. You can also change a row's price from the row's Price box (a positive
+amount with at most 2 decimals, up to $999,999.99, and the row's total must stay within the owed
+limit). This changes only that row, not the fundraiser's price. It is refused once the row has any
+recorded payment, or while a card payment is in progress for it; the change is recorded in the
+audit log with the old and new price. Switching a row between Pickup and Delivery afterwards
+resets its price to the fundraiser's current price for that choice. A row can be deleted only while it has no payments.
 
 The totals strip at the top shows expected, collected and outstanding amounts. Each row shows a
 status: **Unpaid**, **Part paid**, **Paid** or **Overpaid**.
@@ -66,7 +72,8 @@ status: **Unpaid**, **Part paid**, **Paid** or **Overpaid**.
 
 Open a row's payments panel and add a **cash** or **bank** payment with an amount, a date and an
 optional note. A row can take several part payments. A payment cannot exceed the remaining
-balance. A double-click does not create a second payment.
+balance. A double-click does not create a second payment. Recording or deleting a payment also
+closes any card payment page the buyer still has open, because it was priced for the old balance.
 
 To correct a mistake, delete the manual payment and record it again.
 
@@ -80,11 +87,35 @@ To correct a mistake, delete the manual payment and record it again.
   recorded automatically when Stripe confirms it, and the row's status updates (for example to
   **Paid**).
 
-Card payments are marked **Online**. **Online payments cannot be deleted or adjusted in the
+Card payments are marked **Online**. **Online payments cannot be deleted or adjusted by hand in the
 app.** A refund must be made in the Stripe dashboard. The parish's no-refund policy still applies;
-see [Card Payments Stripe](/parishcrm/docs/card-payments-stripe/). After a refund or dispute, the
-payment still counts as paid in the app. The app sends ops an alert, and whoever runs the server
-must correct the fundraiser payment directly in the database.
+see [Card Payments Stripe](/parishcrm/docs/card-payments-stripe/).
+
+- **Full refund**: when Stripe reports a full refund, the app removes the card payment from the
+  order automatically, writes an audit entry (no user, system action) and emails ops an alert. The
+  buyer then shows as owing again and the fundraiser totals drop accordingly.
+  If Stripe reports the refund before the payment itself (Stripe does not deliver events in order)
+  and the card checkout had already timed out, the app closes that checkout instead, so the late
+  payment confirmation records nothing.
+- **Partial refund**: the payment is left unchanged and ops get an alert (see below).
+- **Dispute (chargeback)**: the payment is left unchanged and ops get an alert. If the dispute is
+  lost, reconcile it as below.
+
+### Reconciling a partial refund or a lost dispute
+
+The app cannot reduce or remove an Online payment, and a row cannot be repriced or deleted while
+it has payments. After a partial refund or a lost dispute the row therefore still shows the full
+card amount as paid. To reconcile:
+
+1. Use the ops alert (it names the Stripe charge or PaymentIntent and the fundraiser entry) to find the payment in
+   the Stripe dashboard, and note how much went back to the buyer or was lost in the dispute.
+2. Tell the treasurer that the fundraiser's **Collected** total is overstated by that amount, so
+   the totals handed over are corrected outside the app.
+3. If the buyer pays that difference again, keep a note of it outside the app. The app refuses a
+   cash or bank payment larger than the row's remaining balance, and the row already shows as paid.
+4. If the parish decides to refund the rest of the card payment instead, do it in Stripe. Once the
+   charge is fully refunded, the app removes the payment automatically (see **Full refund** above)
+   and the row shows as owing again, so any new cash or bank payment can be recorded normally.
 
 ## Sending reminders
 
@@ -106,8 +137,8 @@ You can send again at any time. Every attempt is logged with its status.
   kept. If that family already has a row in the same fundraiser at the same price and the same Pickup/Delivery choice, and the
   combined row stays within the per-entry limits ($999,999.99 owed, quantity 9999), the two rows
   are combined: quantities are added and the payments move across. The app then tries to cancel
-  any open card checkout so it cannot be paid at the old amount; this is best-effort, so if Stripe
-  fails to expire one, that old checkout may stay payable until it times out. The merged-away
+  any open card checkout so it cannot be paid at the old amount. If Stripe fails to expire one, the
+  failure is written to the audit log and the hourly checkout sweep tries again. The merged-away
   row's pay link and bank reference stop working, so use the kept row's (send a new reminder). The
   old bank reference is kept in the audit log, so a late transfer that quotes it can still be
   traced. If the prices or the Pickup/Delivery choices differ, or the combined row would exceed either limit, the row is kept as

@@ -171,24 +171,39 @@ export async function addTeacher(classId: number, personId: number): Promise<Act
     if (!r.live) return { error: r.error }
   } catch (e) {
     if (e instanceof Error && e.message === NOT_TEACHER) return { error: NOT_TEACHER }
-    // Already assigned (unique classId_personId) — idempotent.
+    // Already assigned (unique classId_personId) — idempotent, nothing changed so no audit row (AUD-5-35).
     if (!isP2002(e)) throw e
+    return
   }
   await logAudit(actorId(g.session), "SS_TEACHER_ADDED", ENTITY, classId, { personId })
   revalidatePath(`/sunday-school/${classId}`)
   revalidatePath("/sunday-school")
 }
 
-/** Remove a teacher from a class (missing link = success). canManageSundaySchool-gated. */
+/** Remove a teacher from a class (missing link = success, no audit row). canManageSundaySchool-gated. */
 export async function removeTeacher(classId: number, personId: number): Promise<ActionResult> {
   const g = await editableClass(classId)
   if ("error" in g) return { error: g.error }
   if (!isValidPgId(personId)) return { error: "Invalid person" }
   const r = await withLiveClass(classId, (tx) => tx.sundaySchoolTeacher.deleteMany({ where: { classId, personId } }))
   if (!r.live) return { error: r.error }
+  // Nothing removed (no such link): no audit row (AUD-5-35).
+  if (r.value.count === 0) return
   await logAudit(actorId(g.session), "SS_TEACHER_REMOVED", ENTITY, classId, { personId })
   revalidatePath(`/sunday-school/${classId}`)
   revalidatePath("/sunday-school")
+}
+
+/**
+ * Single-bigint advisory-lock key for one child's enrolment in one year
+ * (`year * 2^31 + personId`; personId is an int4, so keys never collide).
+ * Postgres keeps single-bigint keys apart from the two-int4 keys used by
+ * accountingLock/sundaySchoolYearLock, so those namespaces can't clash.
+ * @param personId int4 person id
+ * @param year class year
+ */
+function enrolmentLockKey(personId: number, year: number): string {
+  return String(year * 2147483648 + personId)
 }
 
 /**
@@ -237,6 +252,12 @@ export async function enrolChildren(classId: number, personIds: number[]): Promi
       if (Object.keys(scope).length > 0) {
         const stillEligible = await tx.person.count({ where: { id: { in: ids }, archivedAt: null, ...scope } })
         if (stillEligible !== ids.length) throw new Error(PERSON_GONE)
+      }
+      // Row locks can't serialise a FIRST enrolment (no row yet), so also take a
+      // per-(person, year) advisory lock, in sorted order to avoid deadlocks.
+      for (const personId of [...ids].sort((a, b) => a - b)) {
+        // nosemgrep: crm-no-raw-sql — advisory lock; Prisma has no locking API
+        await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(${enrolmentLockKey(personId, year)}::bigint)` // nosemgrep: crm-no-raw-sql
       }
       // Lock the existing enrolment rows so a concurrent move can't change them
       // between this read and our write (stale movedFrom in audit/revalidation).

@@ -7,7 +7,7 @@
 
 jest.mock("@/lib/crypto", () => ({ encrypt: jest.fn((v: string) => `enc:${v}`) }))
 jest.mock("@/lib/xferAccount", () => ({ getXferAccountId: jest.fn(), XFER_OUT_PREFIX: "XFER_OUT_" }))
-jest.mock("@/lib/accountingLock", () => ({
+jest.mock("@/lib/accountingLock", () => ({ assertUnlockedTx: jest.fn(async () => null),
   getAccountingLockDate: jest.fn().mockResolvedValue(null),
   isDateLocked: jest.fn(() => false),
 }))
@@ -28,6 +28,8 @@ jest.mock("@/lib/prisma", () => ({
       findMany: jest.fn().mockResolvedValue([{ id: 1, name: "ANZ Church", kind: "BANK", isActive: true }]),
     },
     transaction: { findMany: jest.fn(), findFirst: jest.fn(), createMany: jest.fn(), create: jest.fn() },
+    // update links a matched session transfer to its deposit (AUD-3-12).
+    pettyCashTransfer: { update: jest.fn() },
     $transaction: jest.fn(),
   },
 }))
@@ -35,6 +37,8 @@ jest.mock("@/lib/prisma", () => ({
 import { prisma } from "@/lib/prisma"
 import { getXferAccountId } from "@/lib/xferAccount"
 import { confirmBankImport } from "@/lib/bankImportConfirm"
+import { XFER_WINDOW_MS } from "@/lib/xferRefs"
+import { assertUnlockedTx } from "@/lib/accountingLock"
 
 const mockAccountFindMany = prisma.account.findMany as jest.Mock
 const mockFamilyFindMany = prisma.family.findMany as jest.Mock
@@ -138,6 +142,15 @@ describe("confirmBankImport — createMany insert count", () => {
 })
 
 describe("confirmBankImport — member link backfill", () => {
+  it("looks up only non-archived families and people (AUD-3-09)", async () => {
+    mockAccountFindMany.mockResolvedValue([{ id: 5, type: "INCOME", isActive: true }])
+    mockFamilyFindMany.mockResolvedValue([{ id: 42 }])
+    mockPersonFindMany.mockResolvedValue([{ id: 7, familyId: 42 }])
+    await confirmBankImport([{ ...baseRow, accountId: 5, familyId: 42, personId: 7 }])
+    expect(mockFamilyFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [42] }, archivedAt: null } }))
+    expect(mockPersonFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [7] }, archivedAt: null } }))
+  })
+
   it("fills familyId from the person's own family when a member is picked without one", async () => {
     mockAccountFindMany.mockResolvedValue([{ id: 5, type: "INCOME", isActive: true }])
     mockFamilyFindMany.mockResolvedValue([{ id: 42 }])
@@ -346,6 +359,127 @@ describe("confirmBankImport — session-transfer mirror lookup", () => {
   })
 })
 
+describe("confirmBankImport — transfer match persists across imports (AUD-3-12)", () => {
+  const pcRow = { ...baseRow, accountId: null, fromPettyCash: true, paymentAccountId: 1 }
+  const mockLinkUpdate = prisma.pettyCashTransfer.update as jest.Mock
+  /** Session-transfer CASH mirror row as the mirror read selects it. */
+  const mirror = (id: number, transferId: number, linked: string | null) => ({
+    id,
+    amount: "100.00",
+    date: new Date("2026-05-10"),
+    pettyCashTransferId: transferId,
+    pettyCashTransfer: { linkedDepositBankRef: linked },
+  })
+  // What the DB returns for the mirror read, per call; the SQL filter itself is
+  // asserted via the exact `where` below, not re-implemented here.
+  let mirrorRows: ReturnType<typeof mirror>[]
+
+  /** The exact mirror-read `where` for a deposit dated `date` whose bankRef forms are `refs`. */
+  const expectedMirrorWhere = (date: string, refs: string[]) => {
+    const t = new Date(date).getTime()
+    return {
+      pettyCashTransferId: { not: null },
+      pettyCashTransfer: { is: { OR: [{ linkedDepositBankRef: null }, { linkedDepositBankRef: { in: refs } }] } },
+      OR: [{ bankRef: null }, { NOT: { bankRef: { startsWith: "XFER_OUT_" } } }],
+      paymentAccountId: 2,
+      date: { gte: new Date(t - XFER_WINDOW_MS), lte: new Date(t + XFER_WINDOW_MS) },
+    }
+  }
+  /** `where` of every mirror read (the findMany calls filtered on pettyCashTransferId). */
+  const mirrorWheres = () =>
+    mockTxFindMany.mock.calls.filter((c) => c[0]?.where?.pettyCashTransferId).map((c) => c[0].where)
+
+  /** Stored (hashed) bankRef of `bankRef` as the deposit insert writes it. */
+  const storedRef = async (bankRef: string) => {
+    mirrorRows = []
+    await confirmBankImport([{ ...pcRow, bankRef }])
+    const ref = mockCreate.mock.calls[0][0].data.bankRef as string
+    jest.clearAllMocks()
+    return ref
+  }
+
+  beforeEach(() => {
+    mirrorRows = []
+    mockGetXferAccountId.mockResolvedValue(99)
+    mockTxFindMany.mockImplementation(async (args: { where?: { pettyCashTransferId?: unknown } }) =>
+      args?.where?.pettyCashTransferId ? mirrorRows : []
+    )
+    mockLinkUpdate.mockResolvedValue({})
+  })
+
+  it("reads only unlinked or own-linked mirrors and links the match inside the pair transaction", async () => {
+    mirrorRows = [mirror(50, 42, null)]
+    const result = await confirmBankImport([pcRow])
+    expect(result).toEqual(expect.objectContaining({ ok: true, imported: 1 }))
+    const depositRef = mockCreate.mock.calls[0][0].data.bankRef
+    expect(mirrorWheres()).toEqual([expectedMirrorWhere(pcRow.date, [depositRef])])
+    expect(mockLinkUpdate).toHaveBeenCalledWith({ where: { id: 42 }, data: { linkedDepositBankRef: depositRef } })
+    // Deposit only — the transfer already booked the cash-out.
+    expect(mockCreate).toHaveBeenCalledTimes(1)
+  })
+
+  it("a later import's different same-amount deposit cannot re-match a linked transfer", async () => {
+    const ref2 = await storedRef("REF-2")
+    // Transfer 42 is linked to REF-1's deposit; the second import's read asks only
+    // for unlinked or REF-2-linked transfers, so the DB returns nothing.
+    const row2 = { ...pcRow, bankRef: "REF-2", date: "2026-05-13" }
+    const result = await confirmBankImport([row2])
+    expect(result).toEqual(expect.objectContaining({ ok: true, imported: 1 }))
+    expect(mirrorWheres()).toEqual([expectedMirrorWhere(row2.date, [ref2])])
+    // Deposit AND its own XFER_OUT cash-out: the linked transfer is not reused.
+    expect(mockCreate).toHaveBeenCalledTimes(2)
+    expect(mockCreate.mock.calls[1][0].data).toEqual(
+      expect.objectContaining({ type: "EXPENSE", bankRef: expect.stringMatching(/^XFER_OUT_/) })
+    )
+    expect(mockLinkUpdate).not.toHaveBeenCalled()
+  })
+
+  it("prefers the transfer already linked to this deposit over another unlinked candidate", async () => {
+    const ref1 = await storedRef("REF-1")
+    // Re-import after the deposit was deleted: an unlinked same-amount transfer (43)
+    // comes back first, but 42 is already linked to this deposit's bankRef.
+    mirrorRows = [mirror(51, 43, null), mirror(50, 42, ref1)]
+    const result = await confirmBankImport([pcRow])
+    expect(result).toEqual(expect.objectContaining({ ok: true, imported: 1, duplicates: 0 }))
+    expect(mockLinkUpdate).toHaveBeenCalledTimes(1)
+    expect(mockLinkUpdate).toHaveBeenCalledWith({ where: { id: 42 }, data: { linkedDepositBankRef: ref1 } })
+    expect(mockCreate).toHaveBeenCalledTimes(1)
+    expect(mockCreate.mock.calls[0][0].data.type).toBe("INCOME")
+  })
+
+  it("reports a unique clash on the transfer link as a DB fault, not a duplicate", async () => {
+    mirrorRows = [mirror(50, 42, null)]
+    mockLinkUpdate.mockRejectedValue(
+      Object.assign(new Error("Unique constraint failed on the fields: (`linkedDepositBankRef`)"), { code: "P2002" })
+    )
+    const spy = jest.spyOn(console, "error").mockImplementation(() => {})
+    const result = await confirmBankImport([pcRow])
+    spy.mockRestore()
+    expect(result).toEqual(expect.objectContaining({ ok: false, status: 500, code: "DB_ERROR" }))
+  })
+
+  it("retries a P2034 and then books its own leg when the retry reads the transfer as linked", async () => {
+    let attempt = 0
+    ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: unknown) => unknown) => {
+      attempt++
+      // First attempt: SSI aborts us because a concurrent import linked transfer 42.
+      if (attempt === 1) throw Object.assign(new Error("conflict"), { code: "P2034" })
+      // Retry: 42 is now linked to the other deposit, so the read excludes it.
+      mirrorRows = []
+      return fn(prisma)
+    })
+    mirrorRows = [mirror(50, 42, null)]
+    const result = await confirmBankImport([pcRow])
+    expect(result).toEqual(expect.objectContaining({ ok: true, imported: 1 }))
+    expect(attempt).toBe(2)
+    expect(mockLinkUpdate).not.toHaveBeenCalled()
+    expect(mockCreate).toHaveBeenCalledTimes(2)
+    expect(mockCreate.mock.calls[1][0].data).toEqual(
+      expect.objectContaining({ type: "EXPENSE", bankRef: expect.stringMatching(/^XFER_OUT_/) })
+    )
+  })
+})
+
 describe("confirmBankImport — concurrent manual transfer (#493)", () => {
   const pcRow = { ...baseRow, accountId: null, fromPettyCash: true, paymentAccountId: 1 }
   const mirror = { id: 50, amount: "100.00", date: new Date("2026-05-10"), pettyCashTransferId: 42 }
@@ -407,6 +541,18 @@ describe("confirmBankImport — concurrent manual transfer (#493)", () => {
     expect(result).toEqual(expect.objectContaining({ ok: false, status: 500 }))
     expect(prisma.$transaction).toHaveBeenCalledTimes(3)
   })
+
+  it("a lock set after the pre-check rejects the pair with PERIOD_LOCKED and is not retried (AUD-3-08)", async () => {
+    mockGetXferAccountId.mockResolvedValue(99)
+    ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: unknown) => unknown) => fn(prisma))
+    const LOCKED = "One or more transactions fall in a locked accounting period (on or before 2026-12-31). Adjust the lock date or exclude those rows."
+    ;(assertUnlockedTx as jest.Mock).mockResolvedValueOnce(LOCKED)
+    const result = await confirmBankImport([pcRow])
+    expect(result).toEqual(expect.objectContaining({ ok: false, status: 400, code: "PERIOD_LOCKED", error: LOCKED, imported: 0 }))
+    // ImportPeriodLockedError is not a P2034: the retry loop rethrows it on the first attempt.
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+    expect(mockCreate).not.toHaveBeenCalled()
+  })
 })
 
 describe("confirmBankImport — partial write on mid-batch DB fault", () => {
@@ -417,7 +563,10 @@ describe("confirmBankImport — partial write on mid-batch DB fault", () => {
       { id: 5, type: "INCOME", isActive: true },
       { id: 6, type: "INCOME", isActive: true },
     ])
-    ;(prisma.$transaction as jest.Mock).mockRejectedValue(new Error("connection reset by peer"))
+    // The plain-row batch's transaction commits; the split row's then fails.
+    ;(prisma.$transaction as jest.Mock)
+      .mockImplementationOnce((fn: (tx: unknown) => unknown) => fn(prisma))
+      .mockRejectedValueOnce(new Error("connection reset by peer"))
 
     const result = await confirmBankImport([
       { ...baseRow, bankRef: "REF-plain", accountId: 5 },
@@ -434,6 +583,38 @@ describe("confirmBankImport — partial write on mid-batch DB fault", () => {
     expect(result.status).toBe(500)
     expect(result.imported).toBe(1) // the plain row really committed
     expect(result.error).toContain("already saved")
+  })
+})
+
+// AUD-3-08: the period lock is re-checked inside each write transaction, so a lock
+// date set after the pre-check still keeps the rows out of the locked period.
+describe("confirmBankImport — lock re-checked inside the write transaction", () => {
+  const LOCKED = "One or more transactions fall in a locked accounting period (on or before 2026-12-31). Adjust the lock date or exclude those rows."
+
+  it("rejects the plain-row batch with PERIOD_LOCKED and inserts nothing", async () => {
+    mockAccountFindMany.mockResolvedValue([{ id: 5, type: "INCOME", isActive: true }])
+    ;(assertUnlockedTx as jest.Mock).mockResolvedValueOnce(LOCKED)
+    const result = await confirmBankImport([{ ...baseRow, bankRef: "REF-plain", accountId: 5 }])
+    expect(result).toEqual(expect.objectContaining({ ok: false, status: 400, code: "PERIOD_LOCKED", error: LOCKED, imported: 0 }))
+    expect(assertUnlockedTx).toHaveBeenCalledWith(prisma, new Date(baseRow.date), expect.any(Function))
+    expect(mockCreateMany).not.toHaveBeenCalled()
+  })
+
+  it("reports rows already saved when a later write hits the new lock", async () => {
+    mockAccountFindMany.mockResolvedValue([
+      { id: 5, type: "INCOME", isActive: true },
+      { id: 6, type: "INCOME", isActive: true },
+    ])
+    // Plain batch passes; the split row's transaction sees the new lock.
+    ;(assertUnlockedTx as jest.Mock).mockResolvedValueOnce(null).mockResolvedValueOnce(LOCKED)
+    const result = await confirmBankImport([
+      { ...baseRow, bankRef: "REF-plain", accountId: 5 },
+      { ...baseRow, bankRef: "REF-split", accountId: null, splits: [{ accountId: 6, amount: "100.00" }] },
+    ])
+    expect(result).toEqual(expect.objectContaining({ ok: false, status: 400, code: "PERIOD_LOCKED", imported: 1 }))
+    if (result.ok) throw new Error("expected failure")
+    expect(result.error).toContain("1 transaction was saved before the lock date changed")
+    expect(mockCreate).not.toHaveBeenCalled()
   })
 })
 
@@ -486,6 +667,87 @@ describe("confirmBankImport — direction-aware cross-format dedup", () => {
     if (!result.ok) throw new Error(result.error)
     expect(result.imported).toBe(1)
     expect(result.duplicates).toBe(0)
+  })
+})
+
+// AUD-3-14: two genuine identical payments on one day share a content key, so the
+// second is auto-skipped as a duplicate; "import anyway" must be able to force it.
+describe("confirmBankImport — import anyway (AUD-3-14)", () => {
+  const dupRow = {
+    date: "2026-06-08",
+    description: "PAYMENT FROM BRUNO TAYLOR WILLIAMSON",
+    amount: "300.00",
+    type: "INCOME" as const,
+    bankRef: "ANZ_987654321_20260608_300.00_PAYMENTFROMBRUNOTAYL_1060000",
+    accountId: 5,
+    skip: false,
+    paymentAccountId: 1,
+  }
+  const existing = [{ bankRef: "ANZ_987654321_20260608_300.00_PAYMENTFROMBRUNOTAYL_1030000", type: "INCOME" }]
+
+  it("skips the row as a duplicate without the flag", async () => {
+    mockAccountFindMany.mockResolvedValue([{ id: 5, type: "INCOME", isActive: true }])
+    mockTxFindMany.mockResolvedValue(existing)
+    const result = await confirmBankImport([dupRow])
+    if (!result.ok) throw new Error(result.error)
+    expect(result.duplicates).toBe(1)
+    expect(mockCreateMany).not.toHaveBeenCalled()
+  })
+
+  it("imports the row with a suffixed bankRef when importAnyway is set", async () => {
+    mockAccountFindMany.mockResolvedValue([{ id: 5, type: "INCOME", isActive: true }])
+    mockTxFindMany.mockResolvedValue(existing)
+    const result = await confirmBankImport([{ ...dupRow, importAnyway: true }])
+    if (!result.ok) throw new Error(result.error)
+    expect(result.imported).toBe(1)
+    expect(result.duplicates).toBe(0)
+    const data = mockCreateMany.mock.calls[0][0].data as { bankRef: string }[]
+    expect(data[0].bankRef).toMatch(/#dup$/)
+    expect(data[0].bankRef).not.toBe(dupRow.bankRef)
+  })
+
+  it("imports two importAnyway rows with identical content but distinct refs, and drops a same-ref repeat as a duplicate", async () => {
+    mockAccountFindMany.mockResolvedValue([{ id: 5, type: "INCOME", isActive: true }])
+    mockTxFindMany.mockResolvedValue(existing)
+    const second = { ...dupRow, bankRef: "ANZ_987654321_20260608_300.00_PAYMENTFROMBRUNOTAYL_1090000" }
+    const result = await confirmBankImport([
+      { ...dupRow, importAnyway: true },
+      { ...second, importAnyway: true },
+      { ...second, importAnyway: true },
+    ])
+    if (!result.ok) throw new Error(result.error)
+    expect(result.imported).toBe(2)
+    expect(result.duplicates).toBe(1)
+  })
+
+  it("still dedupes a forced row against a legacy full-number stored ref", async () => {
+    mockAccountFindMany.mockResolvedValue([{ id: 5, type: "INCOME", isActive: true }])
+    mockTxFindMany.mockResolvedValue([...existing, { bankRef: `${dupRow.bankRef}#dup`, type: "INCOME" }])
+    const result = await confirmBankImport([{ ...dupRow, importAnyway: true }])
+    if (!result.ok) throw new Error(result.error)
+    expect(result.duplicates).toBe(1)
+    expect(mockCreateMany).not.toHaveBeenCalled()
+  })
+
+  it("ignores importAnyway on a skipped row", async () => {
+    mockAccountFindMany.mockResolvedValue([{ id: 5, type: "INCOME", isActive: true }])
+    const result = await confirmBankImport([{ ...dupRow, skip: true, importAnyway: true }])
+    if (!result.ok) throw new Error(result.error)
+    expect(result.skipped).toBe(1)
+    expect(mockCreateMany).not.toHaveBeenCalled()
+  })
+
+  it("treats a repeat of the same forced row as already imported", async () => {
+    mockAccountFindMany.mockResolvedValue([{ id: 5, type: "INCOME", isActive: true }])
+    mockTxFindMany.mockResolvedValue(existing)
+    await confirmBankImport([{ ...dupRow, importAnyway: true }])
+    const stored = (mockCreateMany.mock.calls[0][0].data as { bankRef: string }[])[0].bankRef
+    mockCreateMany.mockClear()
+    mockTxFindMany.mockResolvedValue([...existing, { bankRef: stored, type: "INCOME" }])
+    const result = await confirmBankImport([{ ...dupRow, importAnyway: true }])
+    if (!result.ok) throw new Error(result.error)
+    expect(result.duplicates).toBe(1)
+    expect(mockCreateMany).not.toHaveBeenCalled()
   })
 })
 

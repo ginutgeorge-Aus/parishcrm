@@ -5,6 +5,8 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { Prisma } from "@/lib/generated/prisma/client"
 import { isAdmin } from "@/lib/roleGuard"
+import { logAudit } from "@/lib/audit"
+import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { isValidPgId, isP2002, isP2034 } from "@/lib/validation"
@@ -40,7 +42,8 @@ export async function createAccountGroup(
   // name_type both pass it, so catch the P2002 and surface the same friendly
   // error instead of a raw 500.
   try {
-    await prisma.accountGroup.create({ data: parsed.data })
+    const created = await prisma.accountGroup.create({ data: parsed.data })
+    await logAudit(actorId(session), "ACCOUNT_GROUP_CREATED", "AccountGroup", created?.id, { name: parsed.data.name, type: parsed.data.type })
   } catch (e) {
     if (isP2002(e)) return { error: "A group with this name already exists for this type" }
     throw e
@@ -82,20 +85,30 @@ export async function updateAccountGroup(
   // account assigned between the check and the write can't slip past the guard.
   // Same TOCTOU-on-@unique catch as create — the concurrent-rename P2002.
   let guardError: string | null
+  // Prior values for the audit row, read inside the transaction (the pre-tx `existing` may be stale).
+  let auditBefore: { name: string; type: string; sortOrder: number } | null = null
   try {
     guardError = await prisma.$transaction(async (tx) => {
-      if (parsed.data.type !== existing.type) {
+      const current = await tx.accountGroup.findUnique({ where: { id }, select: { name: true, type: true, sortOrder: true } })
+      if (!current) return "Group not found"
+      auditBefore = current
+      if (parsed.data.type !== current.type) {
         const accountCount = await tx.account.count({ where: { groupId: id } })
         if (accountCount > 0) return "Cannot change group type while accounts are assigned to it"
       }
       await tx.accountGroup.update({ where: { id }, data: parsed.data })
       return null
-    })
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
   } catch (e) {
     if (isP2002(e)) return { error: "A group with this name already exists for this type" }
+    if (isP2034(e)) return { error: "This group was changed at the same time by someone else — try again." }
     throw e
   }
   if (guardError) return { error: guardError }
+  await logAudit(actorId(session), "ACCOUNT_GROUP_UPDATED", "AccountGroup", id, {
+    before: auditBefore,
+    after: { name: parsed.data.name, type: parsed.data.type, sortOrder: parsed.data.sortOrder },
+  })
   revalidatePath("/accounting/accounts/groups")
   revalidatePath("/accounting/accounts")
   // Reports render group names/order, so refresh them too.
@@ -135,6 +148,7 @@ export async function deleteAccountGroup(id: number): Promise<ActionResult> {
     throw e
   }
   if (blocked) return { error: "Reassign or delete accounts in this group first." }
+  await logAudit(actorId(session), "ACCOUNT_GROUP_DELETED", "AccountGroup", id)
 
   revalidatePath("/accounting/accounts/groups")
   revalidatePath("/accounting/accounts")

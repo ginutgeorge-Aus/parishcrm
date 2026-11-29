@@ -33,6 +33,7 @@ async function backfillNotes(): Promise<number> {
   const total = await prisma.person.count({ where: { notes: { not: null } } })
   let done = 0
   let changed = 0
+  let written = 0
   while (done < total) {
     const rows = await prisma.person.findMany({
       where: { notes: { not: null } },
@@ -44,13 +45,17 @@ async function backfillNotes(): Promise<number> {
       const notes = maybeEncrypt(row.notes)
       if (notes !== null) {
         changed++
-        if (APPLY) ops.push(prisma.person.update({ where: { id: row.id }, data: { notes } }))
+        if (APPLY) ops.push(prisma.person.updateMany({ where: { id: row.id, notes: row.notes }, data: { notes } }))
       }
     }
-    if (ops.length) await prisma.$transaction(ops)
+    if (ops.length) written += (await prisma.$transaction(ops)).reduce((n, r) => n + r.count, 0)
     done += rows.length
   }
-  console.log(`person.notes: ${changed} row(s) ${APPLY ? "encrypted" : "would be encrypted"} (of ${total} with notes)`)
+  if (APPLY) {
+    console.log(`person.notes: ${written} row(s) encrypted, ${changed - written} skipped (edited since read; re-run) (of ${total} with notes)`)
+  } else {
+    console.log(`person.notes: ${changed} row(s) would be encrypted (of ${total} with notes)`)
+  }
   return changed
 }
 

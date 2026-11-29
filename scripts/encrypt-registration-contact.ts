@@ -29,6 +29,8 @@ async function main() {
   let done = 0
   let changedEmail = 0
   let changedPhone = 0
+  let writtenEmail = 0
+  let writtenPhone = 0
   while (done < total) {
     const rows = await prisma.registration.findMany({
       orderBy: { id: "asc" },
@@ -40,6 +42,7 @@ async function main() {
     // page boundary (each page is all-or-nothing) and avoids one round-trip per
     // row. Re-running resumes safely since encrypted rows are skipped.
     const ops = []
+    const opFields: { email: boolean; phone: boolean }[] = []
     for (const row of rows) {
       // keyIdOf returns a key id for `enc:`-prefixed values, null for plaintext.
       const data: { email?: string; phone?: string } = {}
@@ -52,15 +55,28 @@ async function main() {
         changedPhone++
       }
       if (APPLY && (data.email || data.phone)) {
-        ops.push(prisma.registration.update({ where: { id: row.id }, data }))
+        ops.push(prisma.registration.updateMany({ where: { id: row.id, email: row.email, phone: row.phone }, data }))
+        opFields.push({ email: data.email !== undefined, phone: data.phone !== undefined })
       }
     }
-    if (ops.length) await prisma.$transaction(ops)
+    if (ops.length) {
+      // updateMany count is 0 when the row changed since it was read (guarded where).
+      const results = await prisma.$transaction(ops)
+      results.forEach((r, i) => {
+        if (opFields[i].email) writtenEmail += r.count
+        if (opFields[i].phone) writtenPhone += r.count
+      })
+    }
     done += rows.length
   }
 
-  console.log(`registration.email: ${changedEmail} row(s) ${APPLY ? "encrypted" : "would be encrypted"}`)
-  console.log(`registration.phone: ${changedPhone} row(s) ${APPLY ? "encrypted" : "would be encrypted"}`)
+  if (APPLY) {
+    console.log(`registration.email: ${writtenEmail} row(s) encrypted, ${changedEmail - writtenEmail} skipped (edited since read; re-run)`)
+    console.log(`registration.phone: ${writtenPhone} row(s) encrypted, ${changedPhone - writtenPhone} skipped (edited since read; re-run)`)
+  } else {
+    console.log(`registration.email: ${changedEmail} row(s) would be encrypted`)
+    console.log(`registration.phone: ${changedPhone} row(s) would be encrypted`)
+  }
   console.log(APPLY ? "Done." : "Dry run complete. Re-run with --apply --yes to write.")
   await prisma.$disconnect()
 }

@@ -24,6 +24,49 @@ const SEND_CHUNK_SIZE = 10
 // morning.
 const REMINDER_LEASE_MS = 10 * 60 * 1000
 
+// Failed sends tolerated per registration (#1029). Once a person reaches this, sweeps skip them and the event
+// can close, so one permanently bad address does not retry (and log) every sweep until the event date.
+export const REMINDER_MAX_FAILURES = 3
+
+/**
+ * Stamp the registrations whose reminder was just delivered, so no later sweep emails them again (AUD-6-07).
+ * Retries a transient write failure (3 attempts, like the event-level marker); if it still fails it logs
+ * instead of throwing, so one blip cannot abort the sweep (a stale-lease resend may then duplicate that chunk).
+ * @param ids - Registration ids whose send succeeded.
+ * @param now - Sweep time, stored as the sent timestamp.
+ * @param eventId - Event id, for the log line.
+ */
+async function markRegistrationsReminded(ids: number[], now: Date, eventId: number): Promise<void> {
+  if (ids.length === 0) return
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      await prisma.registration.updateMany({ where: { id: { in: ids } }, data: { reminderSentAt: now } })
+      return
+    } catch (err) {
+      if (attempt === 3) {
+        console.error(
+          `[reminderSweep] event ${eventId}: delivered ${ids.length} reminder(s) but failed to persist per-registration markers after ${attempt} attempts — a stale-lease resend may duplicate them; ${err instanceof Error ? err.message : String(err)}`
+        )
+      }
+    }
+  }
+}
+
+/**
+ * Record a failed reminder send for each registration (#1029). Best-effort: a write error is logged, not thrown,
+ * so one blip cannot abort the sweep (the worst case is one extra retry for that person).
+ * @param ids - Registration ids whose send failed.
+ * @param eventId - Event id, for the log line.
+ */
+async function markRegistrationsFailed(ids: number[], eventId: number): Promise<void> {
+  if (ids.length === 0) return
+  try {
+    await prisma.registration.updateMany({ where: { id: { in: ids } }, data: { reminderFailures: { increment: 1 } } })
+  } catch (err) {
+    console.error(`[reminderSweep] event ${eventId}: failed to persist ${ids.length} reminder failure count(s); ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
 // Cron sweep core. Kept out of the route module so unit tests don't import
 // next/server (which references the jsdom-absent Request global at load), and
 // separate from the pure isReminderDue helper so its DB/email deps don't leak
@@ -46,7 +89,17 @@ export async function sendDueReminders(
   return { status: 200, body: await runReminderSweep(now) }
 }
 
-// Auth-free core — called by the cron route (after auth) and the in-app scheduler.
+/**
+ * Auth-free reminder sweep, called by the cron route (after auth) and the in-app scheduler.
+ *
+ * Reminders are tracked per person: each delivered email stamps `Registration.reminderSentAt`, and a sweep only
+ * selects registrations without a stamp. A resend after a stale lease or a partial failure therefore reaches
+ * only people not yet emailed. `Event.reminderSentAt` is set once every selected registration was delivered.
+ * Note: rescheduling or clearing `Event.reminderSentAt` does NOT clear the per-registration stamps, so already
+ * stamped people are not re-reminded.
+ * @param now - Sweep time; also the stored sent timestamp.
+ * @returns Counts of events fully reminded, emails sent and emails failed this run.
+ */
 export async function runReminderSweep(
   now: Date
 ): Promise<{ eventsReminded: number; emailsSent: number; emailsFailed: number }> {
@@ -62,8 +115,9 @@ export async function runReminderSweep(
     },
     include: {
       registrations: {
-        where: { paymentStatus: { not: "CANCELLED" }, anonymizedAt: null },
-        select: { firstName: true, lastName: true, email: true },
+        // Only people not yet emailed (AUD-6-07) and still under the failure cap (#1029): a stale-lease resend or a retry skips the rest.
+        where: { paymentStatus: { not: "CANCELLED" }, anonymizedAt: null, reminderSentAt: null, reminderFailures: { lt: REMINDER_MAX_FAILURES } },
+        select: { id: true, firstName: true, lastName: true, email: true, reminderFailures: true },
       },
     },
   })
@@ -120,6 +174,8 @@ export async function runReminderSweep(
       : undefined
     let eventSent = 0
     let eventFailed = 0
+    // Failed recipients this run; counted against the cap only after the loop, and only if something was delivered.
+    const failedRegs: { id: number; failures: number }[] = []
     // Current lease value — the fence every later write keys on. Renewed before
     // each chunk after the first so a long/slow send loop can't outlive
     // REMINDER_LEASE_MS and let an overlapping sweep reclaim and re-deliver
@@ -154,12 +210,17 @@ export async function runReminderSweep(
           })
         )
       )
-      for (const r of results) {
+      const deliveredIds: number[] = []
+      results.forEach((r, idx) => {
         // One bad address must not abort the batch; sendEmail already retries
         // transient SMTP. Count and continue.
-        if (r.status === "fulfilled") eventSent++
-        else eventFailed++
-      }
+        if (r.status === "fulfilled") { eventSent++; deliveredIds.push(chunk[idx].id) }
+        else {
+          eventFailed++
+          failedRegs.push({ id: chunk[idx].id, failures: chunk[idx].reminderFailures })
+        }
+      })
+      await markRegistrationsReminded(deliveredIds, now, event.id)
     }
     emailsSent += eventSent
     emailsFailed += eventFailed
@@ -169,11 +230,12 @@ export async function runReminderSweep(
       )
       continue
     }
-    // If EVERY send for this event failed (e.g. SMTP fully down for the sweep),
-    // release the lease (not the durable marker, which was never set) so the
-    // next sweep retries, and surface the failure. Partial/full success below
-    // sets the durable reminderSentAt marker only now — AFTER delivery work
-    // has actually completed — and clears the lease.
+    // If EVERY send for this event failed (e.g. SMTP fully down), release the lease (the durable marker was never
+    // set) so the next sweep retries, and do NOT count it against anyone's cap: an outage must not burn retries
+    // (#1029). With at least one delivery the mail path works, so each failure is a per-recipient problem: bump
+    // its counter. Best-effort and not atomic with the send, so a concurrent sweep may double-increment (the
+    // cap is then reached a little early, never exceeded). Recipients now at the cap are given up on; the event
+    // closes below only when none remain retryable.
     if (event.registrations.length > 0 && eventSent === 0) {
       await prisma.event.updateMany({
         where: { id: event.id, reminderClaimedAt: lease },
@@ -184,21 +246,28 @@ export async function runReminderSweep(
       )
       continue
     }
-    // Partial failure (some delivered, some bounced): the durable marker is
-    // still set below (at-most-once for the addresses that received it), but
-    // a mass partial bounce would otherwise be invisible — the workflow
-    // checks HTTP status only and status stays 200. Surface a structured
-    // line so it reaches container logs / App Insights.
-    if (eventFailed > 0) {
+    await markRegistrationsFailed(failedRegs.map((f) => f.id), event.id)
+    const gaveUp = failedRegs.filter((f) => f.failures + 1 >= REMINDER_MAX_FAILURES).length
+    if (gaveUp > 0) {
       console.error(
-        `[reminderSweep] event ${event.id} "${event.title}": partial reminder delivery — ${eventSent} sent, ${eventFailed} failed`
+        `[reminderSweep] event ${event.id} "${event.title}": gave up on ${gaveUp} recipient(s) after ${REMINDER_MAX_FAILURES} failed attempts`
       )
+    }
+    if (failedRegs.length > gaveUp) {
+      await prisma.event.updateMany({
+        where: { id: event.id, reminderClaimedAt: lease },
+        data: { reminderClaimedAt: null },
+      })
+      console.error(
+        `[reminderSweep] event ${event.id} "${event.title}": partial reminder delivery — ${eventSent} sent, ${eventFailed} failed; released claim, a later sweep retries only the failed recipients`
+      )
+      continue
     }
     // Delivery work is done (or there was nothing to deliver) — only now is
     // the durable "sent" marker set, and the lease released. This
     // write is idempotency-critical: if it never lands, reminderSentAt
-    // stays null and a later stale-lease reclaim resends to everyone already
-    // emailed. Retry a transient blip (the WHERE keys on reminderClaimedAt=lease,
+    // stays null and a later stale-lease reclaim re-selects the event, but
+    // per-registration stamps keep already-emailed people from being re-sent. Retry a transient blip (the WHERE keys on reminderClaimedAt=lease,
     // so a retry after a silent success is a harmless no-op); if it still
     // fails, loud-log rather than abort the whole sweep. Keying on this run's
     // current `lease` keeps the retry safe even across an intervening reclaim.

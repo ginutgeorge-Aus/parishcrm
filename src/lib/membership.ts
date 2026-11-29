@@ -42,9 +42,9 @@ export const membershipPayloadSchema = z.object({
       dateOfMarriage: z.string().max(50).nullable().refine((v) => v === null || isRealCalendarDate(v), DATE_MSG),
       parish: z.string().max(200).nullable(), working: z.boolean().nullable(), email: emailRule.nullable() })
     .nullable(),
-  children: z.array(row.extend({ occupation: z.string().max(200).nullable(), phoneEmail: z.string().max(255).nullable() })).max(4),
-  dependents: z.array(row.extend({ relationship: z.string().max(200).nullable(), phoneEmail: z.string().max(255).nullable() })).max(4),
-  relativesInAustralia: z.array(z.object({ name: z.string().trim().min(1).max(200), place: z.string().max(200).nullable(), relationship: z.string().max(200).nullable(), phoneEmail: z.string().max(255).nullable() })).max(3),
+  children: z.array(row.extend({ occupation: z.string().max(200).nullable(), phoneEmail: z.string().max(255).nullable() })).max(8),
+  dependents: z.array(row.extend({ relationship: z.string().max(200).nullable(), phoneEmail: z.string().max(255).nullable() })).max(8),
+  relativesInAustralia: z.array(z.object({ name: z.string().trim().min(1).max(200), place: z.string().max(200).nullable(), relationship: z.string().max(200).nullable(), phoneEmail: z.string().max(255).nullable() })).max(6),
   // Bounded like family.ts's MAX_MONTHLY_DUES_DOLLARS — an unbounded number
   // (e.g. 1e20) passes Zod, then overflows the Decimal(10,2) column at write
   // and throws inside an un-try/catched create(), crashing the public submit
@@ -162,8 +162,15 @@ function formatRelativeLine(r: { name: string; place: string | null; relationshi
   return line
 }
 
+/**
+ * Build the intake notes block stored on the family and shown on the review page.
+ * Returns "" when the form supplied none of the note-worthy fields, so callers
+ * can skip the empty "--- Membership form (intake) ---" header.
+ * @param p validated membership payload
+ * @param labels configured overseas-field labels
+ */
 export function buildNotesBlock(p: MembershipPayload, labels: OverseasLabels): string {
-  const L: string[] = ["--- Membership form (intake) ---"]
+  const L: string[] = []
   const pe = p.personal
   const ol = overseasFieldLabels(p, labels)
   if (pe.qualificationProfession) L.push(`Qualification/Profession: ${pe.qualificationProfession}`)
@@ -175,7 +182,7 @@ export function buildNotesBlock(p: MembershipPayload, labels: OverseasLabels): s
     L.push("Relatives in Australia:")
     for (const r of p.relativesInAustralia) L.push(formatRelativeLine(r))
   }
-  return L.join("\n")
+  return L.length ? ["--- Membership form (intake) ---", ...L].join("\n") : ""
 }
 
 // Office-use signature line on the membership PDF + print page. Uses the

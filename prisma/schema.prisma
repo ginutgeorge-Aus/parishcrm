@@ -113,9 +113,9 @@ model Person {
   // a leading-wildcard ILIKE and can't use a b-tree, so no index helps there.
   @@index([lastName, firstName])
   // /people role filter always rides archivedAt:null; composite narrows before the
-  // (lastName,firstName) sort. mobile is exact-match lookup in membership import.
+  // (lastName,firstName) sort. No index on the encrypted mobile column: it is never
+  // looked up by equality (equality uses mobileHash).
   @@index([archivedAt, role])
-  @@index([mobile])
 }
 
 model User {
@@ -388,13 +388,9 @@ model Transaction {
 
   @@index([date])
   @@index([accountId])
-  @@index([familyId])
-  @@index([personId])
   @@index([type])
   @@index([fundId])
-  @@index([paymentAccountId])
   @@index([reconciled])
-  @@index([isGiving])
   @@index([paymentAccountId, reconciled, date])
   @@index([paymentAccountId, type, date])
   @@index([isGiving, type, date])
@@ -706,6 +702,10 @@ model CheckoutSession {
   surchargeCents  Int            @default(0)
   publicToken     String? // set by webhook on success → lets the success page resolve the created Registration
   expiresAt       DateTime
+  // When the sweep marked the row EXPIRED (#813). The payload scrub window runs from here (a
+  // delayed-settlement `completed` pushes it forward). Null on rows EXPIRED before this column
+  // existed: the sweep falls back to `expiresAt` for those.
+  expiredAt       DateTime?
   createdAt       DateTime       @default(now())
   completedAt     DateTime?
   // Set by the retention purge when `payload` has been scrubbed for an
@@ -730,6 +730,7 @@ model CheckoutSession {
   @@index([status, expiresAt])
   @@index([registrationId])
   @@index([fundraiserEntryId])
+  @@index([eventId])
 }
 
 model EventImage {
@@ -757,6 +758,8 @@ model TicketType {
   createdAt          DateTime           @default(now())
   registrationItems  RegistrationItem[]
   waitlist           Waitlist[]
+
+  @@index([eventId])
 }
 
 model Waitlist {
@@ -805,6 +808,12 @@ model Registration {
   // Set by the retention purge when this row's PII has been scrubbed.
   // Doubles as the idempotency marker — already-anonymised rows are skipped.
   anonymizedAt     DateTime?
+  // Per-registration event-reminder marker (AUD-6-07): set after that person's reminder email is delivered, so a
+  // restart or partial failure only re-sends to people not yet emailed.
+  reminderSentAt   DateTime?
+  // Failed event-reminder sends (#1029): after REMINDER_MAX_FAILURES the sweep stops retrying this person so a
+  // permanently bad address cannot keep the event's reminderSentAt unset forever.
+  reminderFailures Int                   @default(0)
   items            RegistrationItem[]
   paymentReminders PaymentReminderSend[]
   checkoutSessions CheckoutSession[]
@@ -813,8 +822,9 @@ model Registration {
   // FK + per-event filter indexes. Postgres does not auto-index FK
   // scalars; every per-event path filters by eventId, and CANCELLED-excluding
   // capacity checks filter (eventId, paymentStatus).
-  @@index([eventId])
   @@index([eventId, paymentStatus])
+  // Stripe webhook / refund lookups by payment reference (AUD-6-11). Not unique: legacy rows may repeat.
+  @@index([paymentRef])
   // settings page: findMany orderBy createdAt desc take 5 — index avoids full-table sort.
   @@index([createdAt])
 }
@@ -899,7 +909,6 @@ model ServiceHeadcount {
   updatedAt     DateTime    @updatedAt
 
   @@unique([serviceDate, serviceTypeId])
-  @@index([serviceDate])
 }
 
 model PettyCashSession {
@@ -930,7 +939,7 @@ model PettyCashReceipt {
   session         PettyCashSession @relation(fields: [sessionId], references: [id])
   date            DateTime
   serviceTypeId   Int?
-  serviceType     ServiceType?     @relation(fields: [serviceTypeId], references: [id])
+  serviceType     ServiceType?     @relation(fields: [serviceTypeId], references: [id], onDelete: Restrict)
   accountId       Int
   account         Account          @relation(fields: [accountId], references: [id])
   personId        Int?
@@ -955,6 +964,7 @@ model PettyCashReceipt {
   @@index([sessionId])
   @@index([accountId])
   @@index([fundId])
+  @@index([personId])
   // pettyCashImport.ts filters by date range — same index Transaction
   // already has for the equivalent bank-import date-range query.
   @@index([date])
@@ -993,25 +1003,30 @@ model PettyCashExpense {
 }
 
 model PettyCashTransfer {
-  id              Int              @id @default(autoincrement())
-  sessionId       Int
+  id                   Int              @id @default(autoincrement())
+  sessionId            Int
   // No onDelete: Cascade here (unlike Transaction.pettyCashTransfer) by design:
   // deleteSession blocks while entries > 0, so a session carrying transfers can
   // never be deleted — transfers must be removed first via deleteTransfer. No
   // orphan path exists, so the cascade would never fire.
-  session         PettyCashSession @relation(fields: [sessionId], references: [id])
-  date            DateTime
-  amount          Decimal          @db.Decimal(10, 2)
-  retainedFloat   Decimal          @default(0) @db.Decimal(10, 2)
-  depositSlipRef  String?
-  depositedByName String
-  notes           String?
-  createdAt       DateTime         @default(now())
+  session              PettyCashSession @relation(fields: [sessionId], references: [id])
+  date                 DateTime
+  amount               Decimal          @db.Decimal(10, 2)
+  retainedFloat        Decimal          @default(0) @db.Decimal(10, 2)
+  depositSlipRef       String?
+  depositedByName      String
+  notes                String?
+  createdAt            DateTime         @default(now())
   // Per-page-load form token (#491): a retried submit whose first attempt
   // committed but lost its response finds this row instead of booking twice.
   // Nullable — rows created before the column (and non-form callers) have none.
-  submissionToken String?          @unique
-  transaction     Transaction?
+  submissionToken      String?          @unique
+  // AUD-3-12: bankRef (hashed at-rest form, same as Transaction.bankRef) of the
+  // bank-import "from petty cash" deposit matched to this transfer. Set once a
+  // deposit claims the transfer, so a later import's different deposit of the
+  // same amount can't match it again. Nullable — unmatched and pre-column rows.
+  linkedDepositBankRef String?          @unique
+  transaction          Transaction?
 
   // FK index.
   @@index([sessionId])
@@ -1042,8 +1057,8 @@ model BrandingAsset {
   updatedAt DateTime     @updatedAt
 }
 
-// Append-only. A DB trigger (`audit_log_no_mutate`, migration
-// 20260613000000_audit_log_append_only) blocks UPDATE/DELETE at the
+// Append-only. A DB trigger (`audit_log_no_mutate`, in the baseline migration
+// 20260925000000_baseline) blocks UPDATE/DELETE at the
 // database layer — Prisma does not model triggers, so it lives only in the
 // migration SQL. Insert via logAudit() only; never update/delete from app code.
 model AuditLog {
@@ -1060,7 +1075,6 @@ model AuditLog {
   createdAt    DateTime @default(now())
 
   @@index([userId])
-  @@index([action])
   @@index([createdAt])
   @@index([resourceType, resourceId])
   // getFamilyLastUpdate filters resourceType+action then evaluates a metadata JSON path in

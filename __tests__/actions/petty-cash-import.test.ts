@@ -25,7 +25,7 @@ jest.mock("@/lib/crypto", () => ({
   decrypt: jest.fn((v: string) => v.replace(/^enc:/, "")),
   safeDecrypt: jest.fn((v: string) => v.replace(/^enc:/, "")),
 }))
-jest.mock("@/lib/accountingLock", () => ({
+jest.mock("@/lib/accountingLock", () => ({ assertUnlockedTx: jest.fn(async () => null),
   getAccountingLockDate: jest.fn().mockResolvedValue(null),
   isDateLocked: jest.requireActual("@/lib/accountingLock").isDateLocked,
 }))
@@ -35,7 +35,7 @@ jest.mock("@/lib/accountingLock", () => ({
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { previewImport, commitImport } from "@/lib/actions/pettyCashImport"
-import { getAccountingLockDate } from "@/lib/accountingLock"
+import { assertUnlockedTx, getAccountingLockDate } from "@/lib/accountingLock"
 import { dedupeKey } from "@/lib/pettyCashImport"
 import { decrypt, safeDecrypt } from "@/lib/crypto"
 import { logAuditTx } from "@/lib/audit"
@@ -216,6 +216,25 @@ describe("commitImport", () => {
     expect(mockTx).not.toHaveBeenCalled()
   })
 
+  it("re-checks the lock inside the transaction and writes nothing when it now covers a row (AUD-3-08)", async () => {
+    const fakeTx = {
+      pettyCashSession: { findMany: jest.fn(), upsert: jest.fn(), updateMany: jest.fn() },
+      pettyCashReceipt: { createManyAndReturn: jest.fn() },
+      pettyCashExpense: { createManyAndReturn: jest.fn() },
+      transaction: { createMany: jest.fn() },
+    }
+    mockTx.mockImplementation(async (cb: any) => cb(fakeTx))
+    ;(prisma.person.findFirst as jest.Mock).mockResolvedValue({ id: 5 })
+    const msg = "One or more rows fall in a locked accounting period (on or before 2026-06-30). Adjust the lock date or exclude those rows."
+    ;(assertUnlockedTx as jest.Mock).mockResolvedValueOnce(msg)
+    const res = await commitImport(commitFd(`${HEADER}\n2025-09-07,receipt,Sunday Offertory,,122,`))
+    expect(res).toEqual({ error: msg })
+    // Earliest row date, with the import's own message builder.
+    expect(assertUnlockedTx).toHaveBeenCalledWith(fakeTx, new Date("2025-09-07"), expect.any(Function))
+    expect(fakeTx.pettyCashSession.upsert).not.toHaveBeenCalled()
+    expect(fakeTx.pettyCashReceipt.createManyAndReturn).not.toHaveBeenCalled()
+  })
+
   it("rejects an archived person as custodian", async () => {
     // findFirst is scoped to archivedAt: null, so an archived custodian id
     // resolves to null — same as a non-existent person.
@@ -235,6 +254,39 @@ describe("commitImport", () => {
     const res = await commitImport(f)
     expect(res).toEqual({ error: expect.stringMatching(/invalid donor/i) })
     expect(mockTx).not.toHaveBeenCalled()
+  })
+
+  it("keeps identical lines in one file as separate entries and skips them all on re-import (AUD-3-15)", async () => {
+    const makeTx = () => ({
+      pettyCashSession: {
+        findMany: jest.fn().mockResolvedValue([]),
+        upsert: jest.fn(async ({ create }: any) => ({ id: 100, status: "OPEN", ...create })),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      pettyCashReceipt: { createManyAndReturn: jest.fn(async ({ data }: any) => data.map((d: any, i: number) => ({ id: i + 1, ...d }))) },
+      pettyCashExpense: { createManyAndReturn: jest.fn() },
+      transaction: { createMany: jest.fn(async (_args: any) => ({ count: 1 })) },
+    })
+    ;(prisma.person.findFirst as jest.Mock).mockResolvedValue({ id: 5 })
+    const line = "2025-09-07,receipt,Sunday Offertory,,5,Candles"
+    const csv = `${HEADER}\n${line}\n${line}\n${line}`
+
+    const first = makeTx()
+    mockTx.mockImplementation(async (cb: any) => cb(first))
+    await commitImport(commitFd(csv))
+    const data = first.pettyCashReceipt.createManyAndReturn.mock.calls[0][0].data
+    expect(data).toHaveLength(3)
+    const keys = data.map((d: any) => d.importKey)
+    expect(new Set(keys).size).toBe(3)
+    expect(keys[1]).toBe(`occurrence:2:${keys[0]}`)
+
+    // Re-import: all three keys already stored, so nothing is added.
+    mockRcptFind.mockResolvedValue(keys.map((k: string) => ({ date: new Date("2025-09-07T00:00:00.000Z"), accountId: 1, amount: 5, notes: "Candles", importKey: k })))
+    const second = makeTx()
+    mockTx.mockImplementation(async (cb: any) => cb(second))
+    const res = await commitImport(commitFd(csv))
+    expect(second.pettyCashReceipt.createManyAndReturn).not.toHaveBeenCalled()
+    expect(res).toMatchObject({ success: expect.stringMatching(/skipped 3 duplicate/) })
   })
 
   it("is idempotent: skips a re-imported donor receipt already on file", async () => {
