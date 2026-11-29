@@ -79,8 +79,10 @@ type Handler<A extends ArgsSchema, C, R> = (ctx: C, args: z.output<A>) => Promis
  * Order: demo block → auth + role → feature → argument parse → handler. A
  * refusal returns `{ error }` (or `denied` for readers) and runs no handler code.
  * The demo block deliberately runs first: it is a cheap, session-free check, and on the
- * public demo a signed-out caller is told the action is disabled rather than "Unauthorized"
- * (the action would be refused for everyone there, so nothing is leaked about auth state).
+ * public demo a signed-out caller of an action that returns `ActionError` is told the action
+ * is disabled rather than "Unauthorized" (a reader declared with `denied` gets its `denied`
+ * value back instead, with no message). The action would be refused for everyone there, so
+ * nothing is leaked about auth state.
  * @param spec guard, argument schema and optional feature / demo block / denied value
  * @param input the action's raw parameters, in declaration order
  * @param handler the action body; gets the session and the parsed arguments
