@@ -1,6 +1,6 @@
 /** @jest-environment node */
 // AUD-7-12: wrong-database guard prints host/dbname and honours an optional --host expectation.
-import { dbHost, dbTarget, requireConfirmation } from "../../scripts/lib/script-helpers"
+import { backfillWhere, dbHost, dbTarget, requireConfirmation } from "../../scripts/lib/script-helpers"
 
 describe("script-helpers wrong-database guard", () => {
   const prevArgv = process.argv
@@ -46,13 +46,10 @@ describe("script-helpers wrong-database guard", () => {
 })
 
 describe("backfillWhere", () => {
-  // Imported lazily to keep the existing import block untouched.
-  it("adds the not-null filter for nullable columns", async () => {
-    const { backfillWhere } = await import("../../scripts/lib/script-helpers")
+  it("adds the not-null filter for nullable columns", () => {
     expect(backfillWhere(5, "reviewNote", true)).toEqual({ id: { gt: 5 }, reviewNote: { not: null } })
   })
-  it("omits the not-null filter for required columns (GroupMessage.body)", async () => {
-    const { backfillWhere } = await import("../../scripts/lib/script-helpers")
+  it("omits the not-null filter for required columns (GroupMessage.body)", () => {
     expect(backfillWhere(0, "body", false)).toEqual({ id: { gt: 0 } })
   })
 })

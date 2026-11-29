@@ -36,7 +36,7 @@ type Delegate = {
  * @param nullable - whether the column is nullable (a `not: null` filter is invalid on required columns)
  * @returns number of rows changed (or that would change in a dry run)
  */
-async function backfill(label: string, delegate: Delegate, field: string, nullable = true): Promise<number> {
+async function backfill(label: string, delegate: Delegate, field: string, nullable: boolean): Promise<number> {
   let cursor = 0
   let changed = 0
   for (;;) {
@@ -89,12 +89,12 @@ async function main() {
   console.log(`Target DB host: ${dbHost(process.env.DATABASE_URL)}`)
   await requireConfirmation(APPLY, CONFIRMED, () => prisma.$disconnect())
 
-  await backfill("person.maritalStatus", prisma.person as unknown as Delegate, "maritalStatus")
-  await backfill("person.profession", prisma.person as unknown as Delegate, "profession")
+  await backfill("person.maritalStatus", prisma.person as unknown as Delegate, "maritalStatus", true)
+  await backfill("person.profession", prisma.person as unknown as Delegate, "profession", true)
   await backfill("groupMessage.body", prisma.groupMessage as unknown as Delegate, "body", false)
-  await backfill("familyUpdateSubmission.reviewNote", prisma.familyUpdateSubmission as unknown as Delegate, "reviewNote")
-  await backfill("membershipApplication.reviewNote", prisma.membershipApplication as unknown as Delegate, "reviewNote")
-  await backfill("transaction.reference", prisma.transaction as unknown as Delegate, "reference")
+  await backfill("familyUpdateSubmission.reviewNote", prisma.familyUpdateSubmission as unknown as Delegate, "reviewNote", true)
+  await backfill("membershipApplication.reviewNote", prisma.membershipApplication as unknown as Delegate, "reviewNote", true)
+  await backfill("transaction.reference", prisma.transaction as unknown as Delegate, "reference", true)
 
   await hashTokens()
 
