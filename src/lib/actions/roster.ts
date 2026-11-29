@@ -24,6 +24,7 @@ import {
   SlotNeededSchema, SundayRangeSchema, findConflict, isSundayYMD, openPlaces, serviceTimes, suggestAssignees,
   type RosterSuggestion, type UnavailableRange,
 } from "@/lib/roster"
+import { sendRosterAssignedEmail } from "@/lib/rosterEmail"
 import { isP2002, isP2003, isValidPgId } from "@/lib/validation"
 import type { ActionResultWithSuccess } from "./types"
 
@@ -523,7 +524,7 @@ export async function assignToRosterSlot(slotId: number, personId: number): Prom
   const userId = actorId(g.session)
 
   try {
-    const result = await prisma.$transaction(async (tx): Promise<{ error: string } | { ok: true }> => {
+    const result = await prisma.$transaction(async (tx): Promise<{ error: string } | { ok: true; id: number }> => {
       const locked = await lockSlot(tx, slotId)
       if (!locked) return { error: SLOT_GONE }
       // FOR SHARE on role+group and person: a concurrent archive waits for this
@@ -553,9 +554,12 @@ export async function assignToRosterSlot(slotId: number, personId: number): Prom
         select: { id: true },
       })
       await logAuditTx(tx, userId, "ROSTER_ASSIGNED", "RosterAssignment", row.id, { slotId, serviceId: slot.serviceId, personId })
-      return { ok: true }
+      return { ok: true, id: row.id }
     })
     if ("error" in result) return result
+    // After commit and best effort (never throws): a mail failure must not undo the rostering (#629).
+    // Not awaited: it never rejects, and a slow or down mail server must not stall the staff action.
+    void sendRosterAssignedEmail(result.id)
   } catch (e) {
     // A concurrent assign put the same person at this service first.
     if (isP2002(e)) return { error: ROSTER_CONFLICT_MESSAGES.ALREADY_ASSIGNED }

@@ -16,6 +16,7 @@ jest.mock("@/lib/prisma", () => ({
   },
 }))
 jest.mock("@/lib/reminderSweep", () => ({ runReminderSweep: jest.fn() }))
+jest.mock("@/lib/rosterEmail", () => ({ runRosterReminderSweep: jest.fn() }))
 jest.mock("@/lib/celebrationSweep", () => ({ runCelebrationSweep: jest.fn() }))
 jest.mock("@/lib/clearanceDigest", () => ({ runClearanceDigest: jest.fn() }))
 jest.mock("@/lib/venueInvoiceJob", () => ({ runVenueInvoiceJob: jest.fn() }))
@@ -30,6 +31,7 @@ import { NextRequest } from "next/server"
 import { GET as eventImage } from "@/app/api/events/[slug]/image/[kind]/route"
 import { DEFAULT_JOBS } from "@/lib/schedulerRunner"
 import { runReminderSweep } from "@/lib/reminderSweep"
+import { runRosterReminderSweep } from "@/lib/rosterEmail"
 
 const findUnique = prisma.appSetting.findUnique as jest.Mock
 
@@ -83,7 +85,13 @@ it("public API route returns a JSON 404 without its DB lookup while the feature 
   expect(prisma.eventImage.findFirst).not.toHaveBeenCalled()
 })
 
-it("scheduler job skips its sweep while the feature is off", async () => {
-  expect(await DEFAULT_JOBS.reminders(new Date("2026-10-18T00:00:00Z"))).toEqual({ skipped: "feature off" })
+it("scheduler job skips its event sweep while the feature is off, but still runs the ungated roster sweep", async () => {
+  const roster = { rosterEmailsSent: 0, rosterEmailsFailed: 0 }
+  ;(runRosterReminderSweep as jest.Mock).mockResolvedValue(roster)
+  expect(await DEFAULT_JOBS.reminders(new Date("2026-10-18T00:00:00Z"))).toEqual({
+    roster,
+    events: { skipped: "feature off" },
+  })
   expect(runReminderSweep).not.toHaveBeenCalled()
+  expect(runRosterReminderSweep).toHaveBeenCalledTimes(1)
 })
