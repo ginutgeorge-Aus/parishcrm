@@ -21,6 +21,30 @@ export type TestCheckpoint = {
 
 export const TEST_CHECKPOINTS: TestCheckpoint[] = [
   {
+    id: "v1.19.0-roster-organiser-portal",
+    version: "v1.19.0",
+    area: "Roster",
+    title: "Group leaders can edit their roster roles in the organiser portal",
+    steps:
+      "Sign in as a roster group leader → open the organiser portal → edit a role assignment → confirm it saves and the assignee gets an assignment email.",
+  },
+  {
+    id: "v1.19.0-roster-confirm-decline-link",
+    version: "v1.19.0",
+    area: "Roster",
+    title: "Volunteers can confirm or decline from the email link",
+    steps:
+      "Open the confirm link from a roster assignment email → confirm → check the roster shows Confirmed. Repeat with the decline link on another assignment.",
+  },
+  {
+    id: "v1.19.0-fundraiser-edit-unit-price",
+    version: "v1.19.0",
+    area: "Fundraisers",
+    title: "An entry's unit price can be edited",
+    steps:
+      "Open a fundraiser entry → change the unit price → save → confirm the new price and total show on the entry.",
+  },
+  {
     id: "v1.18.0-petty-cash-carry-forward",
     version: "v1.18.0",
     area: "Petty cash",
