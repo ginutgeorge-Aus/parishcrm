@@ -12,7 +12,7 @@ jest.mock("@/lib/crypto", () => ({
 
 jest.mock("@/lib/fundraiserCheckout", () => ({
   ...jest.requireActual("@/lib/fundraiserCheckout"),
-  expireOpenFundraiserCheckouts: jest.fn(async () => 0),
+  expireOpenFundraiserCheckouts: jest.fn(async () => ({ expired: 0, failed: false })),
 }))
 
 import { recordPayment, deletePayment } from "@/lib/actions/fundraiser"
@@ -89,7 +89,7 @@ describe("recordPayment", () => {
   })
 
   it("warns, without failing the write, when closing stale card checkouts failed", async () => {
-    ;(expireOpenFundraiserCheckouts as jest.Mock).mockResolvedValueOnce(null)
+    ;(expireOpenFundraiserCheckouts as jest.Mock).mockResolvedValueOnce({ expired: 0, failed: true })
     expect(await recordPayment(11, input)).toEqual({ success: "Payment recorded", warning: expect.stringContaining("could not be closed") })
     expect(revalidatePath).toHaveBeenCalledWith("/events/7/fundraiser")
   })
@@ -128,14 +128,14 @@ describe("recordPayment", () => {
   ])("same submissionKey with a different %s is an error, not a silent repeat", async (_n, change) => {
     expect(await recordPayment(11, input)).toBeUndefined()
     const res = await recordPayment(11, { ...input, ...change })
-    expect(res?.error).toMatch(/already recorded/)
+    expect(res).toEqual({ error: expect.stringMatching(/already recorded/) })
     expect(rows).toHaveLength(1)
   })
 
   it("P2002 twin with different details is an error", async () => {
     rows.push({ entryId: 11, stripePaymentRef: "manual:k-1", amount: "5.00", method: "CASH", paidAt: new Date("2026-11-01T00:00:00.000Z") })
     prismaMock.fundraiserPayment.findUnique.mockResolvedValueOnce(null)
-    expect((await recordPayment(11, { ...input, amount: "6.00" }))?.error).toMatch(/already recorded/)
+    expect(await recordPayment(11, { ...input, amount: "6.00" })).toEqual({ error: expect.stringMatching(/already recorded/) })
   })
 
   it("repeat lookups select only the fields repeatOf compares", async () => {
@@ -152,17 +152,17 @@ describe("recordPayment", () => {
   })
 
   it.each(["abc", "0", "0.00", "-5", "1.234", "", "1e3"])("rejects amount %p", async (amount) => {
-    expect((await recordPayment(11, { ...input, amount }))?.error).toBeTruthy()
+    expect(await recordPayment(11, { ...input, amount })).toHaveProperty("error", expect.any(String))
     expect(prismaMock.fundraiserPayment.create).not.toHaveBeenCalled()
   })
 
   it.each(["2026-02-30", "01/11/2026", ""])("rejects paidAt %p", async (paidAt) => {
-    expect((await recordPayment(11, { ...input, paidAt }))?.error).toBeTruthy()
+    expect(await recordPayment(11, { ...input, paidAt })).toHaveProperty("error", expect.any(String))
   })
 
   it("rejects ONLINE (webhook-only) and blank submission key", async () => {
-    expect((await recordPayment(11, { ...input, method: "ONLINE" as never }))?.error).toBeTruthy()
-    expect((await recordPayment(11, { ...input, submissionKey: "" }))?.error).toBeTruthy()
+    expect(await recordPayment(11, { ...input, method: "ONLINE" as never })).toHaveProperty("error", expect.any(String))
+    expect(await recordPayment(11, { ...input, submissionKey: "" })).toHaveProperty("error", expect.any(String))
     expect(prismaMock.fundraiserPayment.create).not.toHaveBeenCalled()
   })
 
@@ -198,7 +198,7 @@ describe("deletePayment", () => {
   })
 
   it("warns, without failing the delete, when closing stale card checkouts failed", async () => {
-    ;(expireOpenFundraiserCheckouts as jest.Mock).mockResolvedValueOnce(null)
+    ;(expireOpenFundraiserCheckouts as jest.Mock).mockResolvedValueOnce({ expired: 0, failed: true })
     expect(await deletePayment(4)).toEqual({ success: "Payment deleted", warning: expect.stringContaining("could not be closed") })
     expect(revalidatePath).toHaveBeenCalledWith("/events/7/fundraiser")
   })

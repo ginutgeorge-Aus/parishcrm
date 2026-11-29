@@ -67,8 +67,8 @@ export function PaymentsPanel({
   async function removePayment(id: number) {
     setWarning(null)
     const res = await deletePayment(id)
-    if (res && "warning" in res) setWarning(res.warning)
-    return res?.error ? { error: res.error } : undefined
+    if (res && "warning" in res) setWarning(res.warning ?? null)
+    return res && "error" in res ? res : undefined
   }
 
   /** Submit the record-payment form and show any server error (or a generic one if the call throws). */
@@ -84,12 +84,12 @@ export function PaymentsPanel({
         setError("Could not record the payment. Please try again.")
         return
       }
-      if (res?.error) {
+      if (res && "error" in res) {
         setError(res.error)
         // The key stays (rotating it would double-record); reload so the already-committed row shows.
         if (res.error === ALREADY_RECORDED_ERROR) router.refresh()
       } else {
-        if (res && "warning" in res) setWarning(res.warning)
+        if (res && "warning" in res) setWarning(res.warning ?? null)
         // A retried (idempotent) repeat skips the server revalidate, so reload to show the committed row.
         router.refresh()
         setKey(randomUuid())
