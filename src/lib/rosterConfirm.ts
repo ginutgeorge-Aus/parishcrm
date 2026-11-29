@@ -93,7 +93,7 @@ export async function previewRosterResponse(token: string, client: RosterClient,
  * a repeat tap changes nothing and writes no audit row. The status write and the
  * audit row commit together, with a null (system) actor since the caller is anonymous.
  * `nowMs` only gates token and pre-read checks; the write guard and `respondedAt` use a fresh
- * `Date.now()` taken inside the transaction, and the audit `from` is the status read in the transaction.
+ * `Date.now()` taken inside the transaction, and the audit `from` is whichever status-specific update matched in the transaction.
  * @param token the signed link token
  * @param client client IP (audit row) and rate-limit key
  * @param nowMs request-start time in ms (token verification and pre-read checks only)
@@ -108,21 +108,24 @@ export async function applyRosterResponse(token: string, client: RosterClient, n
   const changed = await prisma.$transaction(async (tx) => {
     // Write-time clock: the request-start nowMs may be stale by the time the tx runs.
     const writeMs = Date.now()
-    // Prior status is read inside the tx so the audit `from` reflects a concurrent change since resolve().
-    const prior = await tx.rosterAssignment.findUnique({ where: { id: r.id }, select: { status: true } })
-    const { count } = await tx.rosterAssignment.updateMany({
-      // Repeats resolve()'s guards so an archive or the service ending between read and write wins.
-      where: {
-        id: r.id,
-        status: { in: from },
-        person: { archivedAt: null },
-        slot: { service: { endsAt: { gt: new Date(writeMs) } } },
-      },
-      data: { status, respondedAt: new Date(writeMs) },
-    })
-    if (count === 0) return false
-    await logAuditTx(tx, null, `ROSTER_ASSIGNMENT_${status}`, "RosterAssignment", r.id, { via: "token", from: prior?.status ?? r.row.status }, client.ip)
-    return true
+    // One status-specific write per allowed prior status: the matched count itself says which status
+    // was replaced, so the audit `from` is exact even under a concurrent change (no separate read).
+    for (const prev of from) {
+      const { count } = await tx.rosterAssignment.updateMany({
+        // Repeats resolve()'s guards so an archive or the service ending between read and write wins.
+        where: {
+          id: r.id,
+          status: prev,
+          person: { archivedAt: null },
+          slot: { service: { endsAt: { gt: new Date(writeMs) } } },
+        },
+        data: { status, respondedAt: new Date(writeMs) },
+      })
+      if (count === 0) continue
+      await logAuditTx(tx, null, `ROSTER_ASSIGNMENT_${status}`, "RosterAssignment", r.id, { via: "token", from: prev }, client.ip)
+      return true
+    }
+    return false
   })
   return { ok: true, action: r.action, changed }
 }

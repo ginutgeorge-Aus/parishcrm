@@ -1,10 +1,13 @@
 /** @jest-environment node */
 jest.mock("@/lib/prisma", () => {
+  // Distinct tx object so tests prove writes happen on the transaction client, not the root client.
+  const txClient = { rosterAssignment: { updateMany: jest.fn() } }
   const m = {
     rosterAssignment: { findUnique: jest.fn(), updateMany: jest.fn() },
     $transaction: jest.fn(),
+    __tx: txClient,
   }
-  m.$transaction.mockImplementation((fn: (tx: typeof m) => unknown) => fn(m))
+  m.$transaction.mockImplementation((fn: (tx: typeof txClient) => unknown) => fn(txClient))
   return { prisma: m }
 })
 jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn() }))
@@ -16,9 +19,10 @@ import { rosterSecret, previewRosterResponse, applyRosterResponse } from "@/lib/
 import { __resetRateLimit } from "@/lib/rateLimit"
 
 const findUnique = (prisma as unknown as { rosterAssignment: { findUnique: jest.Mock } }).rosterAssignment.findUnique
-const updateMany = (prisma as unknown as { rosterAssignment: { updateMany: jest.Mock } }).rosterAssignment.updateMany
+const rootUpdateMany = (prisma as unknown as { rosterAssignment: { updateMany: jest.Mock } }).rosterAssignment.updateMany
+const tx = (prisma as unknown as { __tx: { rosterAssignment: { updateMany: jest.Mock } } }).__tx
+const updateMany = tx.rosterAssignment.updateMany
 const logAuditTx = logAuditTxFn as jest.Mock
-const tx = prisma
 
 const C = { ip: "1.1.1.1", key: "1.1.1.1" }
 const NOW = Date.UTC(2026, 10, 1)
@@ -95,8 +99,9 @@ describe("applyRosterResponse", () => {
     findUnique.mockResolvedValue(row())
     const r = await applyRosterResponse(tok("confirm"), C, NOW)
     expect(r).toEqual({ ok: true, action: "confirm", changed: true })
+    expect(rootUpdateMany).not.toHaveBeenCalled()
     expect(updateMany).toHaveBeenCalledWith({
-      where: { id: 7, status: { in: ["PENDING"] }, person: { archivedAt: null }, slot: { service: { endsAt: { gt: new Date(NOW) } } } },
+      where: { id: 7, status: "PENDING", person: { archivedAt: null }, slot: { service: { endsAt: { gt: new Date(NOW) } } } },
       data: { status: "CONFIRMED", respondedAt: new Date(NOW) },
     })
     expect(logAuditTx).toHaveBeenCalledWith(tx, null, "ROSTER_ASSIGNMENT_CONFIRMED", "RosterAssignment", 7, { via: "token", from: "PENDING" }, "1.1.1.1")
@@ -107,14 +112,15 @@ describe("applyRosterResponse", () => {
     updateMany.mockResolvedValue({ count: 0 })
     const r = await applyRosterResponse(tok("confirm"), C, NOW)
     expect(r).toEqual({ ok: true, action: "confirm", changed: false })
-    expect(updateMany.mock.calls[0][0]).toMatchObject({ where: { status: { in: ["PENDING"] } } })
+    expect(updateMany.mock.calls[0][0]).toMatchObject({ where: { status: "PENDING" } })
     expect(logAuditTx).not.toHaveBeenCalled()
   })
 
   it("allows declining a CONFIRMED row and records the previous status", async () => {
     findUnique.mockResolvedValue(row({ status: "CONFIRMED" }))
+    updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 })
     await applyRosterResponse(tok("decline"), C, NOW)
-    expect(updateMany.mock.calls[0][0]).toMatchObject({ where: { status: { in: ["PENDING", "CONFIRMED"] } } })
+    expect(updateMany.mock.calls.map((c) => c[0].where.status)).toEqual(["PENDING", "CONFIRMED"])
     expect(logAuditTx).toHaveBeenCalledWith(tx, null, "ROSTER_ASSIGNMENT_DECLINED", "RosterAssignment", 7, { via: "token", from: "CONFIRMED" }, "1.1.1.1")
   })
 
@@ -143,10 +149,25 @@ describe("applyRosterResponse", () => {
     })
   })
 
-  it("logs the in-tx prior status when it changed after resolve (PENDING -> CONFIRMED race)", async () => {
-    findUnique.mockResolvedValueOnce(row()).mockResolvedValueOnce({ status: "CONFIRMED" })
-    await applyRosterResponse(tok("decline"), C, NOW)
+  it("logs the real `from` when a concurrent PENDING -> CONFIRMED lands before the decline", async () => {
+    findUnique.mockResolvedValue(row()) // resolve() saw PENDING
+    updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 }) // PENDING write misses, CONFIRMED matches
+    const r = await applyRosterResponse(tok("decline"), C, NOW)
+    expect(r).toEqual({ ok: true, action: "decline", changed: true })
+    expect(rootUpdateMany).not.toHaveBeenCalled()
+    expect(logAuditTx).toHaveBeenCalledTimes(1)
     expect(logAuditTx).toHaveBeenCalledWith(tx, null, "ROSTER_ASSIGNMENT_DECLINED", "RosterAssignment", 7, { via: "token", from: "CONFIRMED" }, "1.1.1.1")
+  })
+
+  it("rejects a service that ends between request-start nowMs and the write-time clock", async () => {
+    const endsAt = new Date(NOW + 1_000)
+    findUnique.mockResolvedValue(row({ slot: { role: { name: "R" }, service: { title: "T", date: endsAt, endsAt } } }))
+    ;(Date.now as jest.Mock).mockReturnValue(NOW + 2_000)
+    // Emulate the DB: the guard `endsAt > write time` fails, so nothing matches.
+    updateMany.mockImplementation(async ({ where }) => ({ count: endsAt.getTime() > where.slot.service.endsAt.gt.getTime() ? 1 : 0 }))
+    const r = await applyRosterResponse(tok("confirm"), C, NOW)
+    expect(r).toEqual({ ok: true, action: "confirm", changed: false })
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 
   it("never writes for an invalid token", async () => {
