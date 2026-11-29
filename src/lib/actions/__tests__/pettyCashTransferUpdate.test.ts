@@ -195,6 +195,34 @@ describe("updateTransfer", () => {
     expect(tx.pettyCashTransfer.update).not.toHaveBeenCalled()
   })
 
+  it("refuses an edit matching a locked-period imported cash-out with the locked message (#856)", async () => {
+    ;(getAccountingLockDate as jest.Mock).mockResolvedValueOnce(new Date("2026-08-01T00:00:00.000Z"))
+    useTx(makeTx({
+      legs: [{ bankRef: "XFER_OUT_ANZ_1", pettyCashTransferId: null, date: new Date("2026-08-01T00:00:00.000Z") }],
+      deposits: [{ bankRef: "ANZ_1", date: new Date("2026-08-01T00:00:00.000Z") }],
+    }))
+    const res = await updateTransfer(5, undefined, form())
+    expect(res).toEqual({ error: expect.stringMatching(/locked accounting period/) })
+    expect(tx.pettyCashTransfer.update).not.toHaveBeenCalled()
+  })
+
+  it("gives edit-mode wording (no picker) for a re-dated deposit and a cross-day adoptable one (#856)", async () => {
+    useTx(makeTx({
+      legs: [{ bankRef: "XFER_OUT_ANZ_1", pettyCashTransferId: null, date: new Date("2026-08-01T00:00:00.000Z") }],
+      deposits: [{ bankRef: "ANZ_1", date: new Date("2026-06-01T00:00:00.000Z") }],
+    }))
+    const redated = await updateTransfer(5, undefined, form())
+    expect(redated).toEqual({ error: expect.stringMatching(/edit form cannot link imported deposits/) })
+    expect((redated as { error: string }).error).not.toMatch(/picked in the form|pick the imported/i)
+    useTx(makeTx({
+      legs: [{ bankRef: "XFER_OUT_ANZ_1", pettyCashTransferId: null, date: new Date("2026-08-03T00:00:00.000Z") }],
+      deposits: [{ bankRef: "ANZ_1", date: new Date("2026-08-03T00:00:00.000Z") }],
+    }))
+    const cross = await updateTransfer(5, undefined, form())
+    expect(cross).toEqual({ error: expect.stringMatching(/edit form cannot link imported deposits/) })
+    expect((cross as { error: string }).error).not.toMatch(/pick the imported/i)
+  })
+
   it("rejects a stale edit form whose loaded amount no longer matches", async () => {
     await expect(updateTransfer(5, undefined, form({ expectedAmount: "100.00" }))).resolves.toEqual({
       error: expect.stringMatching(/changed by someone else/),

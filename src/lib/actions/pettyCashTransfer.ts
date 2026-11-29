@@ -68,10 +68,28 @@ function editWindowLegError(depositDay: string): string {
  * day, so the deposit cannot be picked and setting the date would not help; the carrying tag lets an ADMIN override.
  * @param legDay the cash-out's UTC day (YYYY-MM-DD)
  * @param depositDay the re-dated deposit's UTC day (YYYY-MM-DD)
+ * @param edit true for a correction: the edit form has no picker, so the message names a supported next step instead (#856)
  * @returns the user-facing message naming both days
  */
-function redatedDepositError(legDay: string, depositDay: string): string {
+function redatedDepositError(legDay: string, depositDay: string, edit = false): string {
+  if (edit)
+    return `An imported cash-out for this amount ${WINDOW_GUARD_TAG} was found, but its dates do not line up: the cash-out is dated ${legDay} and its deposit is dated ${depositDay}. The edit form cannot link imported deposits: keep the amount and date as they were, or ask an admin to apply this correction anyway.`
   return `An imported cash-out for this amount ${WINDOW_GUARD_TAG} was found, but its dates do not line up: the cash-out is dated ${legDay} and its deposit is dated ${depositDay}, so the deposit cannot be picked in the form. If this transfer is that deposit, the cash-out and the deposit must have the same date, and this transfer must use that date too; otherwise ask an admin to record this transfer anyway.`
+}
+
+/**
+ * Rejection for a transfer (create or edit) that matches an unlinked imported cash-out sitting in a locked accounting period (#856).
+ * Such a leg can be neither un-reconciled nor re-dated, so the picker and adoption remedies are unavailable; the only way forward
+ * is a different amount/date or an admin moving the lock date.
+ * @param legDay the locked cash-out's UTC day (YYYY-MM-DD)
+ * @param overridable true for a different-day (window) leg: the message carries the guard tag so an ADMIN gets the "record anyway" override
+ * @returns the user-facing message naming that day
+ */
+function lockedLegError(legDay: string, overridable: boolean): string {
+  const base = `An imported cash-out for this amount dated ${legDay} ${overridable ? WINDOW_GUARD_TAG + " " : ""}already exists in a locked accounting period, so this transfer might count it twice. It cannot be un-reconciled or re-dated while the period is locked.`
+  return overridable
+    ? `${base} If this is a separate deposit, an admin can record it anyway; otherwise ask an admin to move the accounting lock date.`
+    : `${base} If this is a separate deposit, use a different amount or date; otherwise ask an admin to move the accounting lock date.`
 }
 
 /**
@@ -205,10 +223,10 @@ async function assertNoImportedLegConflict(
   // Read the lock inside this transaction so a retry or a concurrent lock change is never stale (#562).
   // Skipped when no leg matched (the common path): no extra round trip or SSI read.
   const lockDate = legs.length ? await getAccountingLockDate(tx) : null
-  // Legs in a locked period can't be un-reconciled or re-dated, so neither remedy in windowLegError
-  // would work: skip them rather than dead-end the user (the transfer date itself is unlocked).
-  // Deferred (#562): this skip leaves no audit trace / admin override flag.
-  const legByDepositRef = legsByDepositRef(legs.filter((l) => !isDateLocked(l.date, lockDate)), transferDay)
+  // Locked legs stay in conflict detection (#856): they still reduced the cash balance, so letting a
+  // manual transfer through would double-count. They get their own message below because neither
+  // remedy in windowLegError (un-reconcile, re-date) works inside a locked period.
+  const legByDepositRef = legsByDepositRef(legs, transferDay)
   const dups = legByDepositRef.size
     ? await tx.transaction.findMany({
         where: {
@@ -230,6 +248,11 @@ async function assertNoImportedLegConflict(
       const depositDay = utcYmd(d.date)
       return { ...leg, depositDay, adoptable: depositDay === leg.day }
     })
+    // A same-day unlinked leg in a locked period cannot be un-reconciled or re-dated and no override
+    // applies (the same-day check is never overridable): reject first (#856). A different-day locked
+    // leg is a window case below: an ADMIN can still record a separate deposit.
+    const lockedSameDay = kinds.find((k) => k.sameDay && !k.linked && isDateLocked(new Date(k.day), lockDate))
+    if (lockedSameDay) throw new TransferError(lockedLegError(lockedSameDay.day, false))
     // Same-day unlinked first: the picker resolves it with the date as entered. Then a
     // different-day unlinked leg (re-date + pick), then a same-day adopted one (#492).
     if (kinds.some((k) => k.sameDay && !k.linked && k.adoptable)) throw new TransferError(args.edit ? EDIT_DUPLICATE_LEG_ERROR : DUPLICATE_LEG_ERROR)
@@ -239,9 +262,11 @@ async function assertNoImportedLegConflict(
     // deposit (not adoptable even on the same day) gets the same override instead of a dead end.
     if (other && !args.windowOverride)
       throw new TransferError(
-        other.adoptable
+        isDateLocked(new Date(other.day), lockDate)
+          ? lockedLegError(other.day, true)
+          : other.adoptable
           ? (args.edit ? editWindowLegError : windowLegError)(other.depositDay)
-          : redatedDepositError(other.day, other.depositDay),
+          : redatedDepositError(other.day, other.depositDay, args.edit),
       )
     if (other) windowOverridden = true
     if (kinds.some((k) => k.linked)) throw new TransferError(DUPLICATE_ADOPTED_LEG_ERROR)
