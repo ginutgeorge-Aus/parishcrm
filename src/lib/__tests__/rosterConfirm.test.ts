@@ -39,7 +39,10 @@ beforeEach(() => {
   jest.clearAllMocks()
   __resetRateLimit()
   updateMany.mockResolvedValue({ count: 1 })
+  jest.spyOn(Date, "now").mockReturnValue(NOW)
 })
+
+afterEach(() => jest.restoreAllMocks())
 
 describe("previewRosterResponse", () => {
   it("returns only role, service and date for a valid token", async () => {
@@ -128,6 +131,22 @@ describe("applyRosterResponse", () => {
     const r = await applyRosterResponse(tok("confirm"), C, NOW)
     expect(r).toEqual({ ok: true, action: "confirm", changed: false })
     expect(logAuditTx).not.toHaveBeenCalled()
+  })
+
+  it("uses a write-time clock, not request-start nowMs, for the end guard and respondedAt", async () => {
+    findUnique.mockResolvedValue(row())
+    ;(Date.now as jest.Mock).mockReturnValue(NOW + 5_000)
+    await applyRosterResponse(tok("confirm"), C, NOW)
+    expect(updateMany.mock.calls[0][0]).toMatchObject({
+      where: { slot: { service: { endsAt: { gt: new Date(NOW + 5_000) } } } },
+      data: { respondedAt: new Date(NOW + 5_000) },
+    })
+  })
+
+  it("logs the in-tx prior status when it changed after resolve (PENDING -> CONFIRMED race)", async () => {
+    findUnique.mockResolvedValueOnce(row()).mockResolvedValueOnce({ status: "CONFIRMED" })
+    await applyRosterResponse(tok("decline"), C, NOW)
+    expect(logAuditTx).toHaveBeenCalledWith(tx, null, "ROSTER_ASSIGNMENT_DECLINED", "RosterAssignment", 7, { via: "token", from: "CONFIRMED" }, "1.1.1.1")
   })
 
   it("never writes for an invalid token", async () => {
