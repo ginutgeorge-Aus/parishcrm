@@ -81,9 +81,12 @@ type Handler<A extends ArgsSchema, C, R> = (ctx: C, args: z.output<A>) => Promis
  * The demo block deliberately runs before `auth()`, matching the hand-written
  * guards: a blocked action never touches the session, so a signed-out caller
  * on the demo sees the demo message, not "Unauthorized". The demo is a public
- * showcase and the demo message leaks nothing. This order is a convention only:
- * `featureGuards.test.ts` checks that demo, auth and role all precede the
- * feature check, not that demo precedes `auth()`. A reader spec with
+ * showcase and the demo message leaks nothing. `featureGuards.test.ts`
+ * (`orderViolation`) enforces it for hand-written actions: auth before
+ * `assertNotDemo()` is rejected in every scanned function, and demo, auth and
+ * role must precede the feature check where one exists. It does not scan
+ * `guardedAction` call sites; this function's own order is covered by its unit
+ * tests. A reader spec with
  * `blockInDemo` returns its `denied` value instead of the demo message.
  * @param spec guard, argument schema and optional feature / demo block / denied value
  * @param input the action's raw parameters, in declaration order
