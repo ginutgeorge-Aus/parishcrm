@@ -12,6 +12,12 @@
 // CI's `static` job fails a PR that adds any entry the base branch lacks
 // (newAllowlistEntries below).
 //
+// Scope: eslint.config.mjs applies the rule to src/lib/actions/** only. Inline
+// "use server" functions inside pages (people/new, families/archived,
+// events/[id]/edit, events/[id]/registrations) are not covered on purpose: they
+// are page-local form handlers that are not exported, so widening would need a
+// separate allowlist for no new guarantee. Revisit if a page exports an action.
+//
 // CommonJS for the same reason as rawPalette.cjs: eslint.config.mjs imports it
 // and Jest require()s it directly.
 "use strict"
