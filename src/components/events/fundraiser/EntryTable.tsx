@@ -44,6 +44,7 @@ function RowActions({ row, payments, hasDelivery }: Readonly<{ row: FundraiserRo
   const priceStr = (toCents(row.unitPrice) / 100).toFixed(2)
   const [price, setPrice] = useState(priceStr)
   const [error, setError] = useState<string | null>(null)
+  const [warning, setWarning] = useState<string | null>(null)
   const [pending, start] = useTransition()
 
   // Resync the draft when the server quantity changes (revalidation, other editor).
@@ -63,10 +64,12 @@ function RowActions({ row, payments, hasDelivery }: Readonly<{ row: FundraiserRo
   function saveQty() {
     if (qty === String(row.quantity)) return
     setError(null)
+    setWarning(null)
     start(async () => {
       try {
         const res = await updateEntryQuantity(row.id, qty)
-        if (res?.error) { setError(res.error); setQty(String(row.quantity)) }
+        if (res && "error" in res) { setError(res.error); setQty(String(row.quantity)) }
+        else if (res && "warning" in res) setWarning(res.warning ?? null)
       } catch {
         setError("Could not save the quantity. Please try again.")
         setQty(String(row.quantity))
@@ -80,6 +83,7 @@ function RowActions({ row, payments, hasDelivery }: Readonly<{ row: FundraiserRo
     const next = price.trim()
     if (next === original) return
     setError(null)
+    setWarning(null)
     start(async () => {
       try {
         const res = await updateEntryPrice(row.id, next)
@@ -100,10 +104,12 @@ function RowActions({ row, payments, hasDelivery }: Readonly<{ row: FundraiserRo
     const next = value === "delivery"
     if (next === row.delivery) return
     setError(null)
+    setWarning(null)
     start(async () => {
       try {
         const res = await updateEntryDelivery(row.id, next)
-        if (res?.error) setError(res.error)
+        if (res && "error" in res) setError(res.error)
+        else if (res && "warning" in res) setWarning(res.warning ?? null)
       } catch {
         setError("Could not change pickup/delivery. Please try again.")
       }
@@ -155,7 +161,7 @@ function RowActions({ row, payments, hasDelivery }: Readonly<{ row: FundraiserRo
         triggerLabel={<>Delete<span className="sr-only"> {row.name}</span></>}
         triggerSize="xs"
       />
-      <FormFeedback state={{ error }} className="basis-full" />
+      <FormFeedback state={{ error, warning }} className="basis-full" />
     </div>
   )
 }

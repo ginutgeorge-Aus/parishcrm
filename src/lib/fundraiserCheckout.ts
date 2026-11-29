@@ -111,6 +111,9 @@ async function retrievePrior(stripe: Stripe, id: string): Promise<LivePrior> {
   }
 }
 
+/** Outcome of `expireOpenFundraiserCheckouts`. */
+export type ExpiryResult = { expired: number; failed: boolean }
+
 /**
  * Best-effort: expire every OPEN card checkout staged for an entry, in Stripe
  * and in the staging table. Used when the amount owed changes (quantity edit),
@@ -121,20 +124,23 @@ async function retrievePrior(stripe: Stripe, id: string): Promise<LivePrior> {
  * (audit row + error log, which the weekly error digest files as an issue); a
  * DB outage can drop that alert too, leaving only the stdout log line.
  * @param entryId FundraiserEntry id
- * @returns number of staging rows marked EXPIRED
+ * @returns `expired`: staging rows marked EXPIRED (accurate even on partial
+ *   success); `failed`: invalidation errored or a session could not be confirmed
+ *   dead (it may still be payable), so a caller can warn staff
  */
-export async function expireOpenFundraiserCheckouts(entryId: number): Promise<number> {
+export async function expireOpenFundraiserCheckouts(entryId: number): Promise<ExpiryResult> {
   // Set once every Stripe call is done: a later DB failure leaves only stale rows, not payable sessions.
   let stripeDone = false
+  let expiredCount = 0
+  let unconfirmed = 0
   try {
     const open = await prisma.checkoutSession.findMany({
       where: { fundraiserEntryId: entryId, status: "OPEN" },
       select: { stripeSessionId: true },
     })
-    if (open.length === 0) return 0
+    if (open.length === 0) return { expired: 0, failed: false }
     const stripe = getStripe()
     const dead: string[] = []
-    let unconfirmed = 0
     for (const { stripeSessionId: id } of open) {
       try {
         await stripe.checkout.sessions.expire(id)
@@ -153,16 +159,18 @@ export async function expireOpenFundraiserCheckouts(entryId: number): Promise<nu
     }
     stripeDone = true
     if (unconfirmed > 0) await alertExpiryFailure(entryId, "unconfirmed", unconfirmed)
-    if (dead.length === 0) return 0
-    const r = await prisma.checkoutSession.updateMany({
-      where: { stripeSessionId: { in: dead }, status: "OPEN" },
-      data: { status: "EXPIRED", payload: "" },
-    })
-    return r.count
+    if (dead.length > 0) {
+      const r = await prisma.checkoutSession.updateMany({
+        where: { stripeSessionId: { in: dead }, status: "OPEN" },
+        data: { status: "EXPIRED", payload: "" },
+      })
+      expiredCount = r.count
+    }
+    return { expired: expiredCount, failed: unconfirmed > 0 }
   } catch (e) {
     console.warn("Fundraiser checkout: expiring open sessions for entry %s failed: %s", String(entryId), e instanceof Error ? e.message : String(e))
     if (!stripeDone) await alertExpiryFailure(entryId, "error")
-    return 0
+    return { expired: expiredCount, failed: !stripeDone || unconfirmed > 0 }
   }
 }
 
@@ -224,7 +232,7 @@ export async function expireStaleFundraiserCheckouts(): Promise<number> {
     if (toCents(r.totalAmount) !== remainingCents) stale.add(r.fundraiserEntryId)
   }
   let expired = 0
-  for (const entryId of stale) expired += await expireOpenFundraiserCheckouts(entryId)
+  for (const entryId of stale) expired += (await expireOpenFundraiserCheckouts(entryId)).expired
   return expired
 }
 
