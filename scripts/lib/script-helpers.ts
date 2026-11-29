@@ -90,3 +90,15 @@ export async function requireConfirmation(
     }
   }
 }
+
+/**
+ * Build the keyset-paged `where` for a text-column backfill. The `{ not: null }` filter is only valid
+ * on nullable columns: Prisma rejects it on a required `String` (e.g. GroupMessage.body).
+ * @param cursor - last seen row id (exclusive)
+ * @param field - column name
+ * @param nullable - whether the column is nullable in schema.prisma
+ * @returns Prisma `where` object
+ */
+export function backfillWhere(cursor: number, field: string, nullable: boolean): Record<string, unknown> {
+  return nullable ? { id: { gt: cursor }, [field]: { not: null } } : { id: { gt: cursor } }
+}
