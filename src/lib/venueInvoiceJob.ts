@@ -203,7 +203,7 @@ async function markMonthDone(month: string, claimAt: Date): Promise<boolean> {
  */
 async function work(month: string, claimAt: Date): Promise<VenueJobResult> {
   const request = await prisma.venueUsageRequest.findUnique({
-    where: { month }, select: { id: true, status: true, approvedAt: true, autoSent: true, staleAt: true, sentAt: true, sentRowCount: true, sentHours: true },
+    where: { month }, select: { id: true, status: true, approvedAt: true, autoSent: true, sentUnrecordedAt: true, staleAt: true, sentAt: true, sentRowCount: true, sentHours: true },
   })
   const churchName = await getChurchName()
   let sent = 0
@@ -231,6 +231,12 @@ async function work(month: string, claimAt: Date): Promise<VenueJobResult> {
       }))
       mail = autoSentNotice(churchName, month, { rowCount: current.length, hours: totalHours(current) }, stale)
     }
+  } else if (request?.sentUnrecordedAt) {
+    // A manual send was accepted by the mail server but its outcome never landed (#857): the venue has the email, so
+    // never send again. Close the month for the job; staff were told on the manual send to check the venue's inbox.
+    logger.warn(`[venueInvoiceJob] ${month} has a sent-but-unrecorded invoice request; not sending again`)
+    if (!(await markMonthDone(month, claimAt))) await releaseClaim(month, claimAt)
+    return ZERO
   } else {
     const { start, end } = monthRange(month)
     const rows = await prisma.venueUsage.findMany({
@@ -270,8 +276,8 @@ async function work(month: string, claimAt: Date): Promise<VenueJobResult> {
   // A reminder is stale if the month was sent by hand (or closed) while it was being built: re-read just before
   // mailing so staff get no "still incomplete" reminder for a month that is already done.
   if (!isInvoiceNotice) {
-    const latest = await prisma.venueUsageRequest.findUnique({ where: { month }, select: { status: true, reminderSentAt: true } })
-    if (latest?.reminderSentAt || latest?.status === "SUCCESS") {
+    const latest = await prisma.venueUsageRequest.findUnique({ where: { month }, select: { status: true, reminderSentAt: true, sentUnrecordedAt: true } })
+    if (latest?.reminderSentAt || latest?.status === "SUCCESS" || latest?.sentUnrecordedAt) {
       if (!(await markMonthDone(month, claimAt))) await releaseClaim(month, claimAt)
       return ZERO
     }

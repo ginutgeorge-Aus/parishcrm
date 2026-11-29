@@ -85,20 +85,20 @@ const SENT_LOOKUP_ANY = expect.objectContaining({ select: expect.objectContainin
  * @param months "YYYY-MM" values looked up
  */
 const sentLookup = (months: string[]) => ({
-  where: { month: { in: months }, OR: [{ status: "SUCCESS" }, { sendingAt: { gte: expect.any(Date) } }] },
-  select: { month: true, status: true, sendingAt: true },
+  where: { month: { in: months }, OR: [{ status: "SUCCESS" }, { sentUnrecordedAt: { not: null } }, { sendingAt: { gte: expect.any(Date) } }] },
+  select: { month: true, status: true, sendingAt: true, sentUnrecordedAt: true },
 })
 
 /** Make the sent-month lookup return these months as sent (SUCCESS); the approval-clear findMany still gets []. */
 function sentMonths(...months: string[]) {
   ;(prisma.venueUsageRequest.findMany as jest.Mock).mockImplementation(async (a: FindManyArgs) =>
-    isSentLookup(a) ? months.map((month, i) => ({ id: i + 1, month, status: "SUCCESS", sendingAt: null })) : [])
+    isSentLookup(a) ? months.map((month, i) => ({ id: i + 1, month, status: "SUCCESS", sendingAt: null, sentUnrecordedAt: null })) : [])
 }
 
 /** Make the sent-month lookup return these months as being sent right now (in flight, not yet recorded). */
 function sendingMonths(...months: string[]) {
   ;(prisma.venueUsageRequest.findMany as jest.Mock).mockImplementation(async (a: FindManyArgs) =>
-    isSentLookup(a) ? months.map((month, i) => ({ id: i + 1, month, status: null, sendingAt: new Date() })) : [])
+    isSentLookup(a) ? months.map((month, i) => ({ id: i + 1, month, status: null, sendingAt: new Date(), sentUnrecordedAt: null })) : [])
 }
 
 describe("usage row CRUD", () => {
@@ -534,6 +534,13 @@ describe("sendVenueUsageRequest", () => {
     expect(sendVenueUsageRequestEmail).toHaveBeenCalledTimes(1)
   })
 
+  it("resend guard: a sent-but-unrecorded marker also needs resend=true (#857)", async () => {
+    asRole("ADMIN")
+    ;(prisma.venueUsageRequest.findUnique as jest.Mock).mockResolvedValue({ status: null, sentAt: null, errorMessage: null, sentUnrecordedAt: new Date() })
+    expect(await sendVenueUsageRequest("2026-09")).toEqual({ error: "A request for this month was already sent. Confirm to send it again." })
+    expect(sendVenueUsageRequestEmail).not.toHaveBeenCalled()
+  })
+
   it("a prior FAILED request can be retried without the resend flag", async () => {
     asRole("ADMIN")
     ;(prisma.venueUsageRequest.findUnique as jest.Mock).mockResolvedValue({ status: "FAILED", sentAt: new Date(), errorMessage: "x" })
@@ -712,6 +719,12 @@ describe("sent / in-flight month warning on every booking change (#510 #513 #509
     expect(await createVenueUsage(validInput)).toEqual({ success: "Booking added", warning: expect.stringContaining("September 2026 was already sent") })
     expect(prisma.venueUsageRequest.findMany).toHaveBeenCalledWith(sentLookup(["2026-09"]))
   })
+  it("create in a month with a sent-but-unrecorded request warns it was already sent (#857)", async () => {
+    asRole("PASTOR")
+    ;(prisma.venueUsageRequest.findMany as jest.Mock).mockImplementation(async (a: FindManyArgs) =>
+      isSentLookup(a) ? [{ id: 1, month: "2026-09", status: null, sendingAt: null, sentUnrecordedAt: new Date() }] : [])
+    expect(await createVenueUsage(validInput)).toEqual({ success: "Booking added", warning: expect.stringContaining("September 2026 was already sent") })
+  })
   it("create of a REQUESTED row does not look the month up (not invoiced)", async () => {
     asRole("PASTOR")
     sentMonths("2026-09")
@@ -729,7 +742,7 @@ describe("sent / in-flight month warning on every booking change (#510 #513 #509
     const before = Date.now()
     await createVenueUsage(validInput)
     const call = (prisma.venueUsageRequest.findMany as jest.Mock).mock.calls.find(([a]) => isSentLookup(a))![0]
-    const cutoff = call.where.OR[1].sendingAt.gte.getTime()
+    const cutoff = call.where.OR[2].sendingAt.gte.getTime()
     expect(before - cutoff).toBeGreaterThanOrEqual(VENUE_SENDING_WARNING_TTL_MS - 5)
     expect(before - cutoff).toBeLessThan(VENUE_SENDING_WARNING_TTL_MS + 5_000)
   })

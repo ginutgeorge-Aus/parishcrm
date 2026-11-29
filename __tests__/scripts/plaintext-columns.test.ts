@@ -64,7 +64,7 @@ const PLAIN_ON_PURPOSE: Record<string, string[]> = {
   transactionAttachment: ["contentType"],
   trustedDevice: ["label"],
   user: ["name", "passwordHash", "otpCode"],
-  venueUsage: ["startTime", "endTime", "purpose", "notes"],
+  venueUsage: ["startTime", "endTime", "purpose", "notes", "bookingClaimId"],
   venueUsageRequest: ["status", "errorMessage"],
   waitlist: ["name", "emailHash"],
   webAuthnChallenge: ["challenge", "purpose"],

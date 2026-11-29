@@ -258,7 +258,7 @@ export async function updateVenueUsage(id: number, input: VenueUsageInput): Prom
     try {
       await tx.venueUsage.update({
         where: { id, ...(guardUnclaimed ? { bookingRequestedAt: null, venueNotifiedAt: null } : {}) },
-        data: { ...rest, date: ymdToUtcDate(date), ...(reopened ? { bookingRequestedAt: null } : {}) },
+        data: { ...rest, date: ymdToUtcDate(date), ...(reopened ? { bookingRequestedAt: null, bookingClaimId: null } : {}) },
         select: { id: true },
       })
     } catch (e) {
@@ -582,13 +582,14 @@ export async function getVenueRequestPreview(month: string): Promise<VenueReques
     rowCount: p.rows.length,
     totalHours: totalHours(p.rows),
     blockedReason,
+    // A send the mail server accepted but whose record was lost reads as Sent, so the panel offers "Send again" (confirm) not a plain send.
     last: p.last
-      ? { status: p.last.status, sentAt: p.last.sentAt?.toISOString() ?? null, errorMessage: p.last.errorMessage }
+      ? { status: p.last.sentUnrecordedAt && p.last.status !== "SUCCESS" ? "SUCCESS" : p.last.status, sentAt: p.last.sentAt?.toISOString() ?? null, errorMessage: p.last.errorMessage }
       : null,
     isCurrentMonth,
     autoSendLabel: autoSendLabel(month),
     approval: p.last?.approvedAt ? { approvedAt: p.last.approvedAt.toISOString(), approvedBy: p.last.approvedByName } : null,
-    canApprove: isCurrentMonth && p.completeness.complete && !!p.to && p.last?.status !== "SUCCESS",
+    canApprove: isCurrentMonth && p.completeness.complete && !!p.to && p.last?.status !== "SUCCESS" && !p.last?.sentUnrecordedAt,
     warnings: describeIncomplete(p.completeness),
     autoSent: p.last?.autoSent ?? false,
   }
@@ -616,7 +617,7 @@ export async function sendVenueUsageRequest(month: string, resend = false): Prom
   if (!p.settings.enabled) return { error: "Venue usage is not enabled" }
   if (!p.to) return { error: "Set the venue contact email in Settings first" }
   if (p.rows.length === 0) return { error: "No confirmed bookings in this month" }
-  if (p.last?.status === "SUCCESS" && !resend) {
+  if ((p.last?.status === "SUCCESS" || p.last?.sentUnrecordedAt) && !resend) {
     return { error: "A request for this month was already sent. Confirm to send it again." }
   }
 

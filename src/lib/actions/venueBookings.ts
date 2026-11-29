@@ -1,5 +1,6 @@
 "use server"
 
+import { randomUUID } from "node:crypto"
 import { revalidatePath } from "next/cache"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
@@ -117,12 +118,13 @@ export async function getBookingRequestPreview(ids?: number[]): Promise<BookingR
 }
 
 /**
- * Put claimed rows back to "not yet asked" (only rows still stamped with this run's claim time).
+ * Put claimed rows back to "not yet asked" (only rows still carrying this run's claim id: a timestamp alone can
+ * collide with a second request that claimed in the same millisecond).
  * @param ids claimed row ids
- * @param claimAt the claim timestamp this run wrote
+ * @param claimId the unique fence value this run wrote
  */
-async function releaseClaim(ids: number[], claimAt: Date): Promise<void> {
-  await prisma.venueUsage.updateMany({ where: { id: { in: ids }, bookingRequestedAt: claimAt }, data: { bookingRequestedAt: null } })
+async function releaseClaim(ids: number[], claimId: string): Promise<void> {
+  await prisma.venueUsage.updateMany({ where: { id: { in: ids }, bookingClaimId: claimId }, data: { bookingRequestedAt: null, bookingClaimId: null } })
 }
 
 /**
@@ -161,7 +163,7 @@ async function auditBookingRequest(userId: number, action: string, ids: number[]
  * Email the venue a booking request for the ticked dates (`canEdit`; blocked in demo mode).
  * Claims the rows first (conditional `updateMany`) so a double-click cannot email twice, then re-reads the
  * claimed rows and builds the email from them (so a concurrent edit is never emailed with stale values), and
- * releases only its own claim if the send fails. On success it stamps `venueNotifiedAt` (first time only).
+ * releases only its own claim (matched on a unique per-request id) if the send fails. On success it stamps `venueNotifiedAt` (first time only).
  * @param ids ticked VenueUsage ids (1 to 200)
  */
 export async function sendBookingRequest(ids: number[]): Promise<{ success: string } | { error: string }> {
@@ -184,19 +186,20 @@ export async function sendBookingRequest(ids: number[]): Promise<{ success: stri
   if (candidates.length === 0) return { error: "Those dates were already requested. Refresh the page." }
   const claimedIds = candidates.map((c) => c.id)
   const claimAt = new Date()
+  const claimId = randomUUID()
   const claim = await prisma.venueUsage.updateMany({
     where: { id: { in: claimedIds }, status: "REQUESTED", bookingRequestedAt: null },
-    data: { bookingRequestedAt: claimAt },
+    data: { bookingRequestedAt: claimAt, bookingClaimId: claimId },
   })
   if (claim.count !== claimedIds.length) {
-    if (claim.count > 0) await releaseClaim(claimedIds, claimAt)
+    if (claim.count > 0) await releaseClaim(claimedIds, claimId)
     return { error: "Those dates were already requested. Refresh the page." }
   }
   try {
     // Build the email from the rows as they are NOW the claim is held: an edit that committed between the first
     // read and the claim (before the venue-known lock applied) is otherwise emailed with its old date or times.
     const claimed = await prisma.venueUsage.findMany({
-      where: { id: { in: claimedIds }, bookingRequestedAt: claimAt, status: "REQUESTED" },
+      where: { id: { in: claimedIds }, bookingClaimId: claimId, status: "REQUESTED" },
       orderBy: [{ date: "asc" }, { startTime: "asc" }],
       select: { id: true, date: true, startTime: true, endTime: true, status: true },
     })
@@ -210,7 +213,7 @@ export async function sendBookingRequest(ids: number[]): Promise<{ success: stri
     })
     await sendVenueUsageRequestEmail({ to, cc: cc.length ? cc.join(", ") : undefined, replyTo: replyTo || undefined, ...mail })
   } catch {
-    await releaseClaim(claimedIds, claimAt)
+    await releaseClaim(claimedIds, claimId)
     await auditBookingRequest(g.userId, "VENUE_BOOKING_REQUEST_FAILED", claimedIds)
     return { error: "Could not send the email. Check email settings and try again." }
   }
