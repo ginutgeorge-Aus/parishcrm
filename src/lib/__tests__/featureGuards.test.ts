@@ -449,6 +449,7 @@ function orderViolation(body: string, authCall: RegExp, featureCall: RegExp): st
   const demo = body.includes("assertNotDemo(") ? indexFrom(body, /assertNotDemo\(/) : -1
   const auth = indexFrom(body, authCall)
   const role = indexFrom(body, ROLE_CHECK, auth)
+  if (demo !== -1 && auth !== Infinity && auth < demo) return "auth before demo"
   const late = ([["demo", demo], ["auth", auth], ["role check", role]] as const).find(([, at]) => at > feature)
   return late ? `feature before ${late[0]}` : null
 }
@@ -497,6 +498,11 @@ describe("orderViolation (fixtures)", () => {
   it("rejects feature → auth", () => {
     expect(orderViolation(fn('await featureGuard("events")', "const session = await auth()",
       "if (!canEdit(session?.user?.role)) return x"), ACTION_AUTH, ACTION_FEATURE)).toBe("feature before auth")
+  })
+  it("rejects auth → demo → feature", () => {
+    expect(orderViolation(fn("const session = await auth()", "assertNotDemo()",
+      "if (!canEdit(session?.user?.role)) return x", 'await featureGuard("events")'), ACTION_AUTH, ACTION_FEATURE))
+      .toBe("auth before demo")
   })
   it("rejects feature → demo", () => {
     expect(orderViolation(fn('await featureGuard("events")', "assertNotDemo()"), ACTION_AUTH, ACTION_FEATURE))
