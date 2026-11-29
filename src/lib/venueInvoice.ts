@@ -148,6 +148,8 @@ export type InvoicePrep = {
   last: {
     status: string | null; sentAt: Date | null; errorMessage: string | null
     approvedAt: Date | null; approvedByName: string | null; autoSent: boolean
+    /** Set when an earlier send was accepted by the mail server but its outcome was never recorded. */
+    sentUnrecordedAt: Date | null
   } | null
 }
 
@@ -251,12 +253,13 @@ async function claimSending(p: InvoicePrep, month: string, resend: boolean): Pro
   const cutoff = new Date(stamp.getTime() - VENUE_SENDING_WARNING_TTL_MS)
   try {
     const r = await serializableWrite(async (tx): Promise<SendClaim> => {
-      const row = await tx.venueUsageRequest.findUnique({ where: { month }, select: { sendingAt: true, status: true, sentAt: true } })
+      const row = await tx.venueUsageRequest.findUnique({ where: { month }, select: { sendingAt: true, status: true, sentAt: true, sentUnrecordedAt: true } })
       if (row?.sendingAt && row.sendingAt >= cutoff) return { refused: INVOICE_SEND_BUSY_ERROR }
       // Checked here, not only against `p.last`: a manual send can finish between the job's status read and its
       // prepare, so `p.last` already says SUCCESS and only `resend` tells a deliberate resend from a duplicate.
       const alreadySent = row?.status === "SUCCESS" && (!resend || row.sentAt?.getTime() !== p.last?.sentAt?.getTime())
-      if (alreadySent) return { refused: INVOICE_ALREADY_SENT_ERROR }
+      // A send the mail server accepted but whose outcome was never written counts as sent too (#857): only an explicit resend passes.
+      if (alreadySent || (row?.sentUnrecordedAt && !resend)) return { refused: INVOICE_ALREADY_SENT_ERROR }
       const { start, end } = monthRange(month)
       if (!sameVersion(await readMonthVersion(start, end, tx), p.version)) return { refused: INVOICE_ROWS_CHANGED_ERROR }
       await tx.venueUsageRequest.upsert({ where: { month }, create: { month, sendingAt: stamp }, update: { sendingAt: stamp } })
@@ -301,7 +304,7 @@ export async function prepareInvoiceRequest(month: string, actor: ActorInfo | nu
     prisma.venueUsageRequest.findUnique({
       where: { month },
       select: {
-        status: true, sentAt: true, errorMessage: true, approvedAt: true, autoSent: true,
+        status: true, sentAt: true, errorMessage: true, approvedAt: true, autoSent: true, sentUnrecordedAt: true,
         approvedBy: { select: { name: true } },
       },
     }),
@@ -319,6 +322,7 @@ export async function prepareInvoiceRequest(month: string, actor: ActorInfo | nu
       ? {
           status: last.status, sentAt: last.sentAt, errorMessage: last.errorMessage,
           approvedAt: last.approvedAt, approvedByName: last.approvedBy?.name ?? null, autoSent: last.autoSent,
+          sentUnrecordedAt: last.sentUnrecordedAt,
         }
       : null,
   }
@@ -385,7 +389,7 @@ export async function deliverInvoiceRequest(
   const data = {
     sentAt: new Date(), sentTo: encrypt(p.to), status, errorMessage, sentById: ctx.userId, autoSent: ctx.autoSent, sendingAt: null,
     // A SUCCESS send replaces the stale flag and the sent snapshot; a FAILED one leaves them alone.
-    ...(status === "SUCCESS" ? { staleAt: null, sentRowCount: snapshot.rowCount, sentHours: snapshot.hours } : {}),
+    ...(status === "SUCCESS" ? { staleAt: null, sentUnrecordedAt: null, sentRowCount: snapshot.rowCount, sentHours: snapshot.hours } : {}),
     // A month sent by hand is closed for the monthly job too, so it stops re-claiming it on days 1-7.
     ...(status === "SUCCESS" && !ctx.autoSent ? { reminderSentAt: new Date() } : {}),
   }
@@ -405,6 +409,17 @@ export async function deliverInvoiceRequest(
   } finally {
     // The outcome write also cleared the stamp; when it did not land, clear our own stamp so edits stop warning.
     if (!recorded) await clearSending(ctx.month, claim.stamp)
+  }
+  // The email went out but the outcome did not land: leave a durable marker (a small separate write, retried) so the job
+  // and a non-resend send see the month as sent and cannot email the venue again (#857). Best-effort: if the database is
+  // down for this write too, the manual-send message and the job's own unrecorded handling remain the guard.
+  if (status === "SUCCESS" && !recorded) {
+    // Fenced so a later send's clean SUCCESS is never marked: only a row that is not SUCCESS, or still holds the earlier SUCCESS this send read.
+    const unrecordedFence: Prisma.VenueUsageRequestWhereInput[] = [{ status: null }, { status: { not: "SUCCESS" } }]
+    if (p.last?.status === "SUCCESS" && p.last.sentAt) unrecordedFence.push({ sentAt: p.last.sentAt })
+    await afterSendWrite("could not write the sent-but-unrecorded marker", ctx.month, () => prisma.venueUsageRequest.updateMany({
+      where: { month: ctx.month, OR: unrecordedFence }, data: { sentUnrecordedAt: new Date() },
+    }), 2)
   }
   // Re-check only after the outcome is recorded, so no read sits between the send and its record.
   const checked = status === "SUCCESS" ? await changedDuringSend(p, ctx.month) : false

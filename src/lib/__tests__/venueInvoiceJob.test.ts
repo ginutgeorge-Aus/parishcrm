@@ -96,6 +96,14 @@ it("two concurrent runs: only the claim winner works", async () => {
   expect([a, b].filter((r) => (r as { inFlight: number }).inFlight === 1)).toHaveLength(1)
 })
 
+it("a month with a sent-but-unrecorded manual send is closed, never emailed again (#857)", async () => {
+  findUnique().mockResolvedValue({ id: 3, status: null, approvedAt: new Date(), sentUnrecordedAt: new Date() })
+  expect(await runVenueInvoiceJob(OPEN)).toEqual(ZERO)
+  expect(deliverInvoiceRequest).not.toHaveBeenCalled()
+  expect(sendEmail).not.toHaveBeenCalled()
+  expect(updateMany().mock.calls.some((c) => c[0].data.reminderSentAt instanceof Date)).toBe(true)
+})
+
 it("approved + complete: sends with autoSent, notifies staff, then sets reminderSentAt", async () => {
   findUnique().mockResolvedValue({ id: 3, status: null, approvedAt: new Date() })
   const r = await runVenueInvoiceJob(OPEN)

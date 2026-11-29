@@ -35,11 +35,11 @@ export async function sentOrSendingMonthsTx(tx: Prisma.TransactionClient, months
   if (unique.length === 0) return { sent: [], sending: [] }
   const cutoff = new Date(now.getTime() - VENUE_SENDING_WARNING_TTL_MS)
   const rows = await tx.venueUsageRequest.findMany({
-    where: { month: { in: unique }, OR: [{ status: "SUCCESS" }, { sendingAt: { gte: cutoff } }] },
-    select: { month: true, status: true, sendingAt: true },
+    where: { month: { in: unique }, OR: [{ status: "SUCCESS" }, { sentUnrecordedAt: { not: null } }, { sendingAt: { gte: cutoff } }] },
+    select: { month: true, status: true, sendingAt: true, sentUnrecordedAt: true },
   })
   const sending = rows.filter((r) => r.sendingAt !== null && r.sendingAt >= cutoff)
-  const sent = rows.filter((r) => !sending.includes(r) && r.status === "SUCCESS")
+  const sent = rows.filter((r) => !sending.includes(r) && (r.status === "SUCCESS" || !!r.sentUnrecordedAt))
   return { sent: sent.map((r) => r.month).sort(), sending: sending.map((r) => r.month).sort() }
 }
 

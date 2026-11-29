@@ -179,6 +179,19 @@ describe("deliverInvoiceRequest after the email has gone", () => {
     expect(JSON.stringify((logger.error as jest.Mock).mock.calls)).not.toContain("venue@example.com")
   })
 
+  it("writes a sent-but-unrecorded marker when the success write fails, and none when it lands (#857)", async () => {
+    const um = () => prisma.venueUsageRequest.updateMany as jest.Mock
+    upsert().mockResolvedValueOnce({}).mockRejectedValue(new Error("db down"))
+    await deliverInvoiceRequest(await prepare(), ctx)
+    expect(um().mock.calls.some((c) => c[0].data.sentUnrecordedAt instanceof Date && c[0].where.month === "2026-09")).toBe(true)
+    um().mockClear()
+    upsert().mockReset().mockResolvedValue({})
+    await deliverInvoiceRequest(await prepare(), ctx)
+    expect(um().mock.calls.some((c) => "sentUnrecordedAt" in c[0].data)).toBe(false)
+    // A recorded SUCCESS clears any earlier marker.
+    expect(upsert().mock.calls.at(-1)[0].update).toMatchObject({ status: "SUCCESS", sentUnrecordedAt: null })
+  })
+
   it("an audit failure never propagates (SUCCESS or FAILED)", async () => {
     ;(logAudit as jest.Mock).mockRejectedValue(new Error("audit down"))
     expect((await deliverInvoiceRequest(await prepare(), ctx)).status).toBe("SUCCESS")
@@ -398,6 +411,15 @@ describe("deliverInvoiceRequest send claim (#528 #509 #512)", () => {
     expect(upsert()).not.toHaveBeenCalled()
     expect(prisma.venueUsageRequest.updateMany).not.toHaveBeenCalled()
     expect(logAudit).not.toHaveBeenCalled()
+  })
+
+  it("refuses a non-resend send when an earlier send is marked sent-but-unrecorded, allows an explicit resend (#857)", async () => {
+    const p = await prepare()
+    findUnique().mockResolvedValueOnce({ sendingAt: null, status: null, sentAt: null, sentUnrecordedAt: new Date() })
+    expect(await deliverInvoiceRequest(p, ctx)).toEqual(refused(INVOICE_ALREADY_SENT_ERROR))
+    expect(sendVenueUsageRequestEmail).not.toHaveBeenCalled()
+    findUnique().mockResolvedValueOnce({ sendingAt: null, status: null, sentAt: null, sentUnrecordedAt: new Date() })
+    expect((await deliverInvoiceRequest(p, { ...ctx, resend: true })).status).toBe("SUCCESS")
   })
 
   it("takes over a stamp older than the in-flight TTL (a send that died mid-way)", async () => {
