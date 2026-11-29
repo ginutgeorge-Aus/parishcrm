@@ -177,6 +177,25 @@ describe("findDestructiveStatements", () => {
       expect(rules(sql)).toEqual(["DROP"])
     })
 
+    it("does not read an identifier that starts with a control word as that word", () => {
+      const sql = `${drop}\nDO $$ BEGIN IF false THEN PERFORM 1 AS end_marker; ${fk}; END IF; END $$;`
+      expect(rules(sql)).toEqual(["DROP"])
+    })
+
+    it("does not open a dollar body inside an unquoted identifier", () => {
+      expect(rules(`${drop}\nSELECT 1 AS col$tag$; ${fk};`)).toEqual([])
+    })
+
+    it("limits a bare EXIT to its loop, but a labelled EXIT stays conservative", () => {
+      expect(rules(`${drop}\nDO $$ BEGIN LOOP EXIT; END LOOP; ${fk}; END $$;`)).toEqual([])
+      expect(rules(`${drop}\nDO $$ BEGIN LOOP EXIT lbl; END LOOP; ${fk}; END $$;`)).toEqual(["DROP"])
+    })
+
+    it("treats dollar-quoted data as inert", () => {
+      const sql = `${drop}\nSELECT $$'$$;\nSELECT $$; ${fk}; $$;\nSELECT 'tail';`
+      expect(rules(sql)).toEqual(["DROP"])
+    })
+
     it("clears the handler flag after a nested BEGIN..END with EXCEPTION", () => {
       const sql = `${drop}\nDO $$ BEGIN BEGIN SELECT 1; EXCEPTION WHEN others THEN SELECT 2; END; ${fk}; END $$;`
       expect(rules(sql)).toEqual([])

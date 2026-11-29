@@ -195,18 +195,18 @@ type ConstraintEvent = { id: string; type: "add" | "drop"; key: string }
  */
 function conditionalStatements(statements: string[]): boolean[] {
   const tokens = new RegExp(
-    String.raw`\b(BEGIN|CASE|LOOP|RETURN|EXIT|EXCEPTION\s+WHEN|END(?:\s+(?:IF|CASE|LOOP)\b)?|IF\b(?!\s+(?:NOT\s+)?EXISTS\b(?!\s*\()))`,
+    String.raw`(?<![\w$])(BEGIN|CASE|LOOP|RETURN|EXIT|EXCEPTION\s+WHEN|END(?:\s+(?:IF|CASE|LOOP)(?![\w$]))?|IF(?!\s+(?:NOT\s+)?EXISTS\b(?!\s*\()))(?![\w$])`,
     "gi",
   )
   let tag: string | null = null
   let isDo = false
-  let stack: { handler: boolean }[] = []
+  let stack: { handler: boolean; loop: boolean }[] = []
   let returned = false
   return statements.map((statement) => {
     const probe = blankQuoted(statement)
     let body = probe
     if (tag === null) {
-      const open = new RegExp(TAG_SRC).exec(probe)
+      const open = new RegExp(String.raw`(?<![\w$])${TAG_SRC}`).exec(probe)
       if (!open) return false
       isDo = /^DO\b[^$]*$/i.test(probe.slice(0, open.index))
       tag = open[0]
@@ -220,11 +220,18 @@ function conditionalStatements(statements: string[]): boolean[] {
     if (!isDo) return true
     for (const m of inside.matchAll(tokens)) {
       const t = m[1].toUpperCase()
-      if (t === "RETURN" || t === "EXIT") returned = true
+      if (t === "RETURN") returned = true
+      else if (t === "EXIT") {
+        // A bare EXIT/EXIT WHEN leaves only its loop: the frame is already conditional and
+        // pops at END LOOP. EXIT <label> can leave an outer block, so stay conservative.
+        const next = /^\s*([A-Za-z_][\w$]*)/.exec(inside.slice(m.index + 4))?.[1]
+        if (next !== undefined && next.toUpperCase() !== "WHEN") returned = true
+        else if (!stack.some((f) => f.loop)) returned = true
+      }
       else if (t.startsWith("EXCEPTION")) {
         if (stack.length > 0) stack[stack.length - 1].handler = true
       } else if (t.startsWith("END")) stack.pop()
-      else stack.push({ handler: false }) // BEGIN, IF, CASE, LOOP
+      else stack.push({ handler: false, loop: t === "LOOP" }) // BEGIN, IF, CASE, LOOP
     }
     return returned || stack.length > 1 || (stack.length === 1 && stack[0].handler)
   })
