@@ -375,15 +375,47 @@ describe("createTransfer — manual path duplicate guard", () => {
     })
   })
 
-  // #555 item 1: a window leg in a locked period can be neither un-reconciled nor re-dated, so it is skipped.
-  it("skips an unlinked window leg on or before the accounting lock date", async () => {
+  // #856: a window leg in a locked period can be neither un-reconciled nor re-dated, but it still counts: reject with the locked message.
+  it("rejects an unlinked window leg on or before the accounting lock date with a locked-period message", async () => {
     ;(getAccountingLockDate as jest.Mock).mockResolvedValue(new Date("2026-07-28"))
     const legDay = new Date("2026-07-28")
     const tx = txMock({ id: 11 }, [{ bankRef: "XFER_OUT_B1", pettyCashTransferId: null, date: legDay }], legDay)
     mock$tx.mockImplementation((fn: (t: unknown) => unknown) => fn(tx))
     const res = await createTransfer(1, undefined, form())
-    expect(res).toBeUndefined()
-    expect(tx.pettyCashTransfer.create).toHaveBeenCalled()
+    expect(res).toEqual({ error: expect.stringContaining("locked accounting period") })
+    expect(res).toEqual({ error: expect.stringContaining("2026-07-28") })
+    expect(tx.pettyCashTransfer.create).not.toHaveBeenCalled()
+  })
+
+  it("carries the override tag on a different-day locked leg and lets an admin record a separate deposit", async () => {
+    ;(getAccountingLockDate as jest.Mock).mockResolvedValue(new Date("2026-07-28"))
+    const legDay = new Date("2026-07-28")
+    const mk = () => {
+      const tx = txMock({ id: 11 }, [{ bankRef: "XFER_OUT_B1", pettyCashTransferId: null, date: legDay }], legDay)
+      mock$tx.mockImplementation((fn: (t: unknown) => unknown) => fn(tx))
+      return tx
+    }
+    ;(auth as jest.Mock).mockResolvedValue({ user: { role: "PASTOR", id: "2" } })
+    const blocked = mk()
+    expect(await createTransfer(1, undefined, form())).toEqual({ error: expect.stringContaining("(within 7 days of this transfer)") })
+    expect(blocked.pettyCashTransfer.create).not.toHaveBeenCalled()
+    ;(auth as jest.Mock).mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
+    const ok = mk()
+    const fd = form()
+    fd.set("overrideWindowGuard", "true")
+    await createTransfer(1, undefined, fd)
+    expect(ok.pettyCashTransfer.create).toHaveBeenCalled()
+  })
+
+  it("hard-rejects a same-day locked leg even for an admin override", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
+    ;(getAccountingLockDate as jest.Mock).mockResolvedValue(new Date("2026-07-31"))
+    const tx = txMock({ id: 11 }, [{ bankRef: "XFER_OUT_B1", pettyCashTransferId: null, date: day }], day)
+    mock$tx.mockImplementation((fn: (t: unknown) => unknown) => fn(tx))
+    const fd = form()
+    fd.set("overrideWindowGuard", "true")
+    expect(await createTransfer(1, undefined, fd)).toEqual({ error: expect.stringContaining("locked accounting period") })
+    expect(tx.pettyCashTransfer.create).not.toHaveBeenCalled()
   })
 
   it("still blocks an unlinked window leg after the lock date", async () => {
@@ -428,22 +460,23 @@ describe("createTransfer — manual path duplicate guard", () => {
     expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), expect.anything(), "PETTY_CASH_TRANSFER_CREATED", "PettyCashTransfer", 3, expect.objectContaining({ windowGuardOverridden: true }))
   })
 
-  // #562: locked-period legs are skipped whatever the deposit's date.
-  it("skips a locked unlinked leg even when its deposit was re-dated", async () => {
+  // #856: a locked leg counts whatever the deposit's date.
+  it("rejects a locked unlinked leg even when its deposit was re-dated", async () => {
     ;(getAccountingLockDate as jest.Mock).mockResolvedValue(new Date("2026-07-28"))
     const legDay = new Date("2026-07-28")
     const tx = txMock({ id: 11 }, [{ bankRef: "XFER_OUT_B1", pettyCashTransferId: null, date: legDay }], new Date("2026-08-02"))
     mock$tx.mockImplementation((fn: (t: unknown) => unknown) => fn(tx))
-    expect(await createTransfer(1, undefined, form())).toBeUndefined()
-    expect(tx.pettyCashTransfer.create).toHaveBeenCalled()
+    expect(await createTransfer(1, undefined, form())).toEqual({ error: expect.stringContaining("locked accounting period") })
+    expect(tx.pettyCashTransfer.create).not.toHaveBeenCalled()
   })
 
-  it("ignores a locked leg that is linked to another transfer", async () => {
-    ;(getAccountingLockDate as jest.Mock).mockResolvedValue(new Date("2026-07-28"))
-    const tx = txMock({ id: 11 }, [{ bankRef: "XFER_OUT_B1", pettyCashTransferId: 7, date: new Date("2026-07-28") }])
+  it("keeps a locked leg linked to another transfer in detection (same-day adopted-leg message)", async () => {
+    ;(getAccountingLockDate as jest.Mock).mockResolvedValue(new Date("2026-07-31"))
+    const tx = txMock({ id: 11 }, [{ bankRef: "XFER_OUT_B1", pettyCashTransferId: 7, date: day }], day)
     mock$tx.mockImplementation((fn: (t: unknown) => unknown) => fn(tx))
-    expect(await createTransfer(1, undefined, form())).toBeUndefined()
-    expect(tx.pettyCashTransfer.create).toHaveBeenCalled()
+    const res = await createTransfer(1, undefined, form())
+    expect(res).toEqual({ error: expect.stringContaining("already recorded as a petty cash transfer") })
+    expect(tx.pettyCashTransfer.create).not.toHaveBeenCalled()
   })
 
   // #562: the lock is read through the transaction client, not outside it.

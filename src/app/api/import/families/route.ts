@@ -20,6 +20,97 @@ import { isDemoMode, DEMO_ERROR } from "@/lib/demoMode"
 // timeout / partial import. Reject oversized files up front.
 const MAX_IMPORT_ROWS = 5000
 
+type ParsedRows = ReturnType<typeof parseCsv>["rows"]
+
+/**
+ * Save one family and its new members atomically: if the member insert fails,
+ * the family upsert rolls back too, so a family is never saved without its people.
+ * Re-import never overwrites an existing person, so a match is a skip.
+ * @param rows every parsed row of one family (first row carries the family fields)
+ * @param rowIdxs indexes of those rows in the original CSV
+ * @returns counts of members imported and skipped
+ */
+async function importFamilyGroup(rows: ParsedRows, rowIdxs: number[]): Promise<{ imported: number; skipped: number }> {
+  const { family } = rows[rowIdxs[0]]
+  return prisma.$transaction(async (tx) => {
+    const upserted = await tx.family.upsert({
+      // exclude archived families from the match — Family.name is
+      // globally unique, so scoping the lookup to archivedAt: null means an
+      // archived "Smith" no longer matches. If an archived family already
+      // holds the name, the create() below hits the unique constraint and
+      // falls into the existing "duplicate record" row-error path instead
+      // of silently resurrecting new members under a frozen, invisible family.
+      where: { name: family.name, archivedAt: null },
+      create: {
+        name: family.name,
+        memberNo: family.memberNo,
+        address: family.address ? encrypt(family.address) : undefined,
+        // Whitespace-only suburb counts as absent, so value and index agree.
+        suburb: family.suburb?.trim() ? encrypt(family.suburb) : undefined,
+        suburbHash: family.suburb?.trim() ? hmacSuburb(family.suburb) : undefined,
+        state: family.state ? encrypt(family.state) : undefined,
+        postcode: family.postcode ? encrypt(family.postcode) : undefined,
+      },
+      update: {},
+    })
+    const familyId = upserted.id
+
+    const existing = await tx.person.findMany({
+      where: {
+        OR: rowIdxs.map((i) => ({
+          familyId,
+          firstName: rows[i].person.firstName,
+          lastName: rows[i].person.lastName,
+        })),
+      },
+      select: { familyId: true, firstName: true, lastName: true },
+    })
+    const seen = new Set(existing.map((p) => `${p.firstName}|${p.lastName}`))
+
+    let skipped = 0
+    const createData: Prisma.PersonCreateManyInput[] = []
+    for (const i of rowIdxs) {
+      const { person } = rows[i]
+      const key = `${person.firstName}|${person.lastName}`
+      if (seen.has(key)) {
+        skipped++
+        continue
+      }
+      seen.add(key)
+      const personData: Prisma.PersonCreateManyInput = {
+        familyId,
+        firstName: person.firstName,
+        lastName: person.lastName,
+        dateOfBirth: person.dateOfBirth ? person.dateOfBirth.toISOString().slice(0, 10) : undefined,
+        gender: person.gender,
+        role: person.role,
+        classification: person.classification,
+        email: person.email || undefined,
+        mobile: person.mobile || undefined,
+        consentUpdatedAt: new Date(), // match the normal create path
+      }
+      // shared helper encrypts + sets the blind indexes (same as the form path)
+      encryptPersonFields(personData)
+      createData.push(personData)
+    }
+
+    let imported = 0
+    if (createData.length > 0) {
+      const result = await tx.person.createMany({ data: createData, skipDuplicates: true })
+      imported = result.count
+      // skipDuplicates silently drops any row that still collided on a unique
+      // constraint (e.g. a concurrent import) — count those as skipped too.
+      skipped += createData.length - result.count
+    }
+    return { imported, skipped }
+  })
+}
+
+/**
+ * POST /api/import/families — admin-only CSV import. Each family (with its
+ * members) is saved in its own transaction; failures are reported per row.
+ * @param req multipart request with a `file` field
+ */
 export async function POST(req: NextRequest) {
   // Live demo: preview works, committing rows does not.
   if (isDemoMode()) return NextResponse.json({ error: DEMO_ERROR }, { status: 403 })
@@ -45,9 +136,11 @@ export async function POST(req: NextRequest) {
 
   const content = await file.text()
   const { rows, errors } = parseCsv(content)
+  const ip = auditIpFromRequest(req)
 
   if (rows.length > MAX_IMPORT_ROWS) {
     logger.warn("CSV import rejected: row cap exceeded", { rows: rows.length, max: MAX_IMPORT_ROWS })
+    await logAudit(actorId(session), "IMPORT_CSV_REJECTED", "Family", undefined, { reason: "row cap exceeded", rows: rows.length }, ip)
     return NextResponse.json(
       { error: `File has too many rows (max ${MAX_IMPORT_ROWS}). Split it into smaller files.` },
       { status: 413 }
@@ -56,11 +149,12 @@ export async function POST(req: NextRequest) {
 
   let imported = 0
   let skipped = 0
+  let familiesProcessed = 0
   const importErrors = [...errors]
 
   // Group rows by family name — parseCsv already inherits family fields across
   // a group, so the first row's family object is representative of the whole
-  // group. Upsert each distinct family once instead of once per member.
+  // group. Each distinct family is upserted once instead of once per member.
   const familyRowIndexes = new Map<string, number[]>()
   for (let i = 0; i < rows.length; i++) {
     const name = rows[i].family.name
@@ -69,39 +163,19 @@ export async function POST(req: NextRequest) {
     else familyRowIndexes.set(name, [i])
   }
 
-  const familyIdByName = new Map<string, number>()
-  for (const [name, rowIdxs] of familyRowIndexes) {
-    const { family } = rows[rowIdxs[0]]
+  for (const rowIdxs of familyRowIndexes.values()) {
     try {
-      const upserted = await prisma.family.upsert({
-        // exclude archived families from the match — Family.name is
-        // globally unique, so scoping the lookup to archivedAt: null means an
-        // archived "Smith" no longer matches. If an archived family already
-        // holds the name, the create() below hits the unique constraint and
-        // falls into the existing "duplicate record" row-error path instead
-        // of silently resurrecting new members under a frozen, invisible family.
-        where: { name: family.name, archivedAt: null },
-        create: {
-          name: family.name,
-          memberNo: family.memberNo,
-          address: family.address ? encrypt(family.address) : undefined,
-          // Whitespace-only suburb counts as absent, so value and index agree.
-          suburb: family.suburb?.trim() ? encrypt(family.suburb) : undefined,
-          suburbHash: family.suburb?.trim() ? hmacSuburb(family.suburb) : undefined,
-          state: family.state ? encrypt(family.state) : undefined,
-          postcode: family.postcode ? encrypt(family.postcode) : undefined,
-        },
-        update: {},
-      })
-      familyIdByName.set(name, upserted.id)
+      const result = await importFamilyGroup(rows, rowIdxs)
+      imported += result.imported
+      skipped += result.skipped
+      familiesProcessed++
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Unknown error"
       // Log the full error server-side for diagnosis; return a friendly,
       // PII-free reason to the client. Admin-only route, but raw Prisma
-      // messages echo field values, so don't surface them.: the family
+      // messages echo field values, so don't surface them. The family
       // surname is PII too — log the CSV row range (enough to find the row),
-      // never the name itself (matches's PERSON_* audit metadata, which
-      // omits member PII for the same reason).
+      // never the name itself.
       logger.error("CSV import DB error (family)", { rows: rowIdxs.map((i) => i + 2), error: msg })
       let detail = "record could not be saved"
       if (msg.includes("Unique constraint") && msg.includes("memberNo")) detail = "member number already in use"
@@ -113,77 +187,14 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Rows whose family failed to upsert already got a row error above and are
-  // dropped here (no familyId to attach a person to).
-  const resolvedRows = rows
-    .map((row, idx) => ({ row, idx, familyId: familyIdByName.get(row.family.name) }))
-    .filter((r): r is { row: (typeof rows)[number]; idx: number; familyId: number } => r.familyId !== undefined)
-
-  // Batch existence check across every (familyId, firstName, lastName) tuple —
-  // replaces the old per-row findUnique. Re-import never overwrites an
-  // existing person, so a match is a skip, not an import.
-  const existingKeys = new Set<string>()
-  if (resolvedRows.length > 0) {
-    const existing = await prisma.person.findMany({
-      where: {
-        OR: resolvedRows.map((r) => ({
-          familyId: r.familyId,
-          firstName: r.row.person.firstName,
-          lastName: r.row.person.lastName,
-        })),
-      },
-      select: { familyId: true, firstName: true, lastName: true },
-    })
-    for (const p of existing) existingKeys.add(`${p.familyId}|${p.firstName}|${p.lastName}`)
-  }
-
-  const createData: Prisma.PersonCreateManyInput[] = []
-  const createMeta: Array<{ rowNum: number; firstName: string; lastName: string }> = []
-  const seenInBatch = new Set<string>()
-  for (const { row, idx, familyId } of resolvedRows) {
-    const { person } = row
-    const key = `${familyId}|${person.firstName}|${person.lastName}`
-    if (existingKeys.has(key) || seenInBatch.has(key)) {
-      skipped++
-      continue
-    }
-    seenInBatch.add(key)
-    const personData: Prisma.PersonCreateManyInput = {
-      familyId,
-      firstName: person.firstName,
-      lastName: person.lastName,
-      dateOfBirth: person.dateOfBirth ? person.dateOfBirth.toISOString().slice(0, 10) : undefined,
-      gender: person.gender,
-      role: person.role,
-      classification: person.classification,
-      email: person.email || undefined,
-      mobile: person.mobile || undefined,
-      consentUpdatedAt: new Date(), // match the normal create path
-    }
-    // shared helper encrypts + sets the blind indexes (same as the form path)
-    encryptPersonFields(personData)
-    createData.push(personData)
-    createMeta.push({ rowNum: idx + 2, firstName: person.firstName, lastName: person.lastName })
-  }
-
-  if (createData.length > 0) {
-    try {
-      const result = await prisma.person.createMany({ data: createData, skipDuplicates: true })
-      imported = result.count
-      // skipDuplicates silently drops any row that still collided on a unique
-      // constraint (e.g. a concurrent import) — count those as skipped too.
-      skipped += createData.length - result.count
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : "Unknown error"
-      logger.error("CSV import DB error (person batch)", { error: msg })
-      for (const meta of createMeta) {
-        importErrors.push({ row: meta.rowNum, message: `${meta.firstName} ${meta.lastName}: record could not be saved` })
-      }
-    }
-  }
-
-  const ip = auditIpFromRequest(req)
-  await logAudit(actorId(session), "IMPORT_CSV", "Family", undefined, { imported, skipped }, ip)
+  await logAudit(
+    actorId(session),
+    "IMPORT_CSV",
+    "Family",
+    undefined,
+    { imported, skipped, familiesProcessed, errorCount: importErrors.length },
+    ip
+  )
 
   return NextResponse.json({ imported, skipped, errors: importErrors })
 }

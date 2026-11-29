@@ -88,6 +88,10 @@ type Handler<A extends ArgsSchema, C, R> = (ctx: C, args: z.output<A>) => Promis
  * `guardedAction` call sites; this function's own order is covered by its unit
  * tests. A reader spec with
  * `blockInDemo` returns its `denied` value instead of the demo message.
+ * `featureGuards.test.ts` (`orderViolation`) enforces the same order for hand-written
+ * actions: auth before `assertNotDemo()` is rejected in every scanned function, and demo,
+ * auth and role must precede the feature check where one exists. It does not scan
+ * `guardedAction` call sites; this function's own order is covered by its unit tests.
  * @param spec guard, argument schema and optional feature / demo block / denied value
  * @param input the action's raw parameters, in declaration order
  * @param handler the action body; gets the session and the parsed arguments

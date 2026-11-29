@@ -34,7 +34,7 @@ import { formatSydneyDate } from "@/lib/dates"
 import { logger } from "@/lib/logger"
 import { z } from "zod"
 import { guardedAction } from "@/lib/guardedAction"
-import type { ActionResult } from "./types"
+import type { ActionResult, ActionResultWithSuccess } from "./types"
 
 const MAX_NAME = 120
 const MAX_LABEL = 40
@@ -385,9 +385,9 @@ export async function searchFundraiserFamilies(
  *
  * @param entryId - Entry id.
  * @param quantity - 1-4 digit positive integer string.
- * @returns `{ error }` on failure, `undefined` on success.
+ * @returns `{ error }` on failure; `undefined` on success; `{ success, warning }` when saved but stale card checkouts could not be closed.
  */
-export async function updateEntryQuantity(entryId: number, quantity: string): Promise<ActionResult> {
+export async function updateEntryQuantity(entryId: number, quantity: string): Promise<ActionResultWithSuccess> {
   const g = await guardManage()
   if ("error" in g) return g
   if (!isValidPgId(entryId)) return { error: "Invalid entry" }
@@ -411,9 +411,9 @@ export async function updateEntryQuantity(entryId: number, quantity: string): Pr
     return { from: entry.quantity, eventId: entry.fundraiser.eventId }
   }, BUSY).catch(auditFailedOrThrow)
   if ("error" in res) return res
-  if (res.from !== next) await expireOpenFundraiserCheckouts(entryId)
+  const failed = res.from !== next && (await expireOpenFundraiserCheckouts(entryId)).failed
   revalidateFundraiser(res.eventId)
-  return undefined
+  return failed ? { success: "Quantity saved", warning: EXPIRY_WARNING } : undefined
 }
 
 /** Entry id argument for `updateEntryPrice`; refused with "Invalid entry". */
@@ -496,9 +496,9 @@ export async function updateEntryPrice(entryId: number, price: string): Promise<
  *
  * @param entryId - Entry id.
  * @param delivery - true for delivery, false for pickup.
- * @returns `{ error }` on failure, `undefined` on success.
+ * @returns `{ error }` on failure; `undefined` on success; `{ success, warning }` when saved but stale card checkouts could not be closed.
  */
-export async function updateEntryDelivery(entryId: number, delivery: boolean): Promise<ActionResult> {
+export async function updateEntryDelivery(entryId: number, delivery: boolean): Promise<ActionResultWithSuccess> {
   const g = await guardManage()
   if ("error" in g) return g
   if (!isValidPgId(entryId)) return { error: "Invalid entry" }
@@ -533,9 +533,9 @@ export async function updateEntryDelivery(entryId: number, delivery: boolean): P
   }, BUSY).catch(auditFailedOrThrow)
   if ("error" in res) return res
   if (res.from === delivery) return undefined
-  if (res.priceChanged) await expireOpenFundraiserCheckouts(entryId)
+  const failed = res.priceChanged && (await expireOpenFundraiserCheckouts(entryId)).failed
   revalidateFundraiser(res.eventId)
-  return undefined
+  return failed ? { success: "Delivery saved", warning: EXPIRY_WARNING } : undefined
 }
 
 /**
@@ -577,6 +577,9 @@ export async function deleteEntry(entryId: number): Promise<ActionResult> {
   return undefined
 }
 
+/** Non-blocking caveat when closing stale card checkouts failed after a payment change (already audited and logged). */
+const EXPIRY_WARNING = "Saved, but open card payment links could not be closed and may still be payable at the old amount. Check Stripe or retry."
+
 /**
  * Record a manual (cash or bank) part payment against an entry. ONLINE
  * payments are written only by the Stripe webhook.
@@ -591,12 +594,13 @@ export async function deleteEntry(entryId: number): Promise<ActionResult> {
  *
  * @param entryId - Entry id.
  * @param input - `amount` 2-dp decimal string > 0 and <= remaining; `paidAt` YYYY-MM-DD.
- * @returns `{ error }` on failure, `undefined` on success (including a repeat).
+ * @returns `{ error }` on failure; `undefined` on success (including a repeat);
+ *   `{ success, warning }` when saved but stale card checkouts could not be closed.
  */
 export async function recordPayment(
   entryId: number,
   input: { amount: string; method: "CASH" | "BANK"; paidAt: string; note?: string; submissionKey: string },
-): Promise<ActionResult> {
+): Promise<ActionResultWithSuccess> {
   const g = await guardManage()
   if ("error" in g) return g
   if (!isValidPgId(entryId)) return { error: "Invalid entry" }
@@ -674,9 +678,9 @@ export async function recordPayment(
   if ("error" in res) return res
   if ("repeat" in res) return undefined
   // AUD-4-20: a card page priced for the old balance must not stay payable.
-  await expireOpenFundraiserCheckouts(entryId)
+  const { failed } = await expireOpenFundraiserCheckouts(entryId)
   revalidateFundraiser(res.eventId)
-  return undefined
+  return failed ? { success: "Payment recorded", warning: EXPIRY_WARNING } : undefined
 }
 
 /**
@@ -685,9 +689,10 @@ export async function recordPayment(
  * of the removed money, so an audit failure rolls the delete back.
  *
  * @param paymentId - Payment id.
- * @returns `{ error }` on failure, `undefined` on success.
+ * @returns `{ error }` on failure; `undefined` on success; `{ success, warning }`
+ *   when deleted but stale card checkouts could not be closed.
  */
-export async function deletePayment(paymentId: number): Promise<ActionResult> {
+export async function deletePayment(paymentId: number): Promise<ActionResultWithSuccess> {
   const g = await guardManage()
   if ("error" in g) return g
   if (!isValidPgId(paymentId)) return { error: "Invalid payment" }
@@ -715,9 +720,9 @@ export async function deletePayment(paymentId: number): Promise<ActionResult> {
   if (typeof deleted === "object") return deleted
   if (!deleted) return { error: "Payment not found" }
   // AUD-4-20: balance changed, so close any open card page priced for the old one.
-  await expireOpenFundraiserCheckouts(payment.entryId)
+  const { failed } = await expireOpenFundraiserCheckouts(payment.entryId)
   revalidateFundraiser(payment.entry.fundraiser.eventId)
-  return undefined
+  return failed ? { success: "Payment deleted", warning: EXPIRY_WARNING } : undefined
 }
 
 /** Counts for the send-reminders confirm dialog, or an error. */

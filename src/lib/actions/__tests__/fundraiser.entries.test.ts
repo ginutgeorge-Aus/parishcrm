@@ -12,7 +12,7 @@ jest.mock("@/lib/crypto", () => ({
 }))
 jest.mock("@/lib/fundraiserCheckout", () => ({
   ...jest.requireActual("@/lib/fundraiserCheckout"),
-  expireOpenFundraiserCheckouts: jest.fn(async () => 0),
+  expireOpenFundraiserCheckouts: jest.fn(async () => ({ expired: 0, failed: false })),
 }))
 
 import { addEntry, updateEntryQuantity, updateEntryPrice, updateEntryDelivery, deleteEntry, searchFundraiserFamilies } from "@/lib/actions/fundraiser"
@@ -379,6 +379,11 @@ describe("updateEntryDelivery", () => {
   })
   beforeEach(() => prismaMock.fundraiserEntry.findUnique.mockResolvedValue(entryRow()))
 
+  it("warns, without failing the save, when closing stale card checkouts failed (delivery)", async () => {
+    ;(expireOpenFundraiserCheckouts as jest.Mock).mockResolvedValueOnce({ expired: 0, failed: true })
+    expect(await updateEntryDelivery(11, true)).toEqual({ success: "Delivery saved", warning: expect.stringContaining("could not be closed") })
+  })
+
   it("reprices to the delivery price, expires checkouts, audits", async () => {
     expect(await updateEntryDelivery(11, true)).toBeUndefined()
     expect(prismaMock.$queryRaw).toHaveBeenCalled()
@@ -504,6 +509,11 @@ describe("updateEntryQuantity", () => {
     expect(prismaMock.fundraiserEntry.update).not.toHaveBeenCalled()
   })
 
+  it("warns, without failing the save, when closing stale card checkouts failed (quantity)", async () => {
+    ;(expireOpenFundraiserCheckouts as jest.Mock).mockResolvedValueOnce({ expired: 0, failed: true })
+    expect(await updateEntryQuantity(11, "3")).toEqual({ success: "Quantity saved", warning: expect.stringContaining("could not be closed") })
+  })
+
   it("updates when quantity covers paid; locks the row first", async () => {
     expect(await updateEntryQuantity(11, "3")).toBeUndefined()
     expect(prismaMock.$queryRaw).toHaveBeenCalled()
@@ -523,7 +533,7 @@ describe("updateEntryQuantity", () => {
   })
 
   it("rejects bad quantity and missing entry", async () => {
-    expect((await updateEntryQuantity(11, "0"))?.error).toBeTruthy()
+    expect(await updateEntryQuantity(11, "0")).toHaveProperty("error", expect.any(String))
     prismaMock.$queryRaw.mockResolvedValue([])
     expect(await updateEntryQuantity(11, "3")).toEqual({ error: "Entry not found" })
   })

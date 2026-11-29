@@ -21,6 +21,21 @@ export function lookupImageSlot(param: string): BrandingSlot | undefined {
 
 const DEFAULT_LETTERHEAD_ASPECT = 5.8333
 
+/**
+ * Cheap ETag lookup: selects only `updatedAt`, so a conditional request that
+ * matches never loads the image bytes.
+ * @param slot branding slot
+ * @returns the ETag the full asset would carry
+ */
+export async function getBrandingEtag(slot: BrandingSlot): Promise<string> {
+  const row = await prisma.brandingAsset.findUnique({ where: { slot }, select: { updatedAt: true } })
+  return row ? `"${slot}-${row.updatedAt.getTime()}"` : `"${slot}-default"`
+}
+
+/**
+ * Load a branding asset (bytes, mime type, ETag) or its neutral placeholder.
+ * @param slot branding slot
+ */
 export async function getBrandingAsset(
   slot: BrandingSlot,
 ): Promise<{ bytes: Buffer; mimeType: string; etag: string; fromDb: boolean }> {

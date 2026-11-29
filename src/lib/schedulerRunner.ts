@@ -21,7 +21,18 @@ const gated = (key: FeatureKey, fn: Jobs[JobName]): Jobs[JobName] => async (now)
 // `checkouts` is never gated: it settles or expires checkouts that already exist,
 // which must finish even after Events is turned off.
 export const DEFAULT_JOBS: Jobs = {
-  reminders: gated("events", async (now) => (await import("@/lib/reminderSweep")).runReminderSweep(now)),
+  // One 30-min job covers both reminder kinds: event registrants (gated by the Events feature) and rostered
+  // volunteers (#629, own `reminderSentAt` markers, so independent of the event sweep).
+  reminders: async (now) => {
+    // Isolated: a roster failure must not stop event reminders. It is reported as a failed count so the
+    // job is retried on a later tick.
+    const roster = await (await import("@/lib/rosterEmail")).runRosterReminderSweep(now).catch((err: unknown) => {
+      log("error", { job: "reminders", message: `roster sweep failed: ${err instanceof Error ? err.message : String(err)}` })
+      return { rosterEmailsSent: 0, rosterEmailsFailed: 1 }
+    })
+    const events = await gated("events", async (n) => (await import("@/lib/reminderSweep")).runReminderSweep(n))(now)
+    return { roster, events }
+  },
   checkouts: async () => (await import("@/lib/checkoutSweep")).sweepExpiredCheckouts(),
   celebrations: gated("celebrations", async (now) => (await import("@/lib/celebrationSweep")).runCelebrationSweep(now)),
   errorDigest: async (now) => (await import("@/lib/errorDigest")).runErrorDigestOncePerWeek(now),

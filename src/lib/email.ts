@@ -14,6 +14,8 @@ import { RegistrationConfirmationEmail } from "@/lib/emails/RegistrationConfirma
 import type { RegistrationConfirmationData } from "@/lib/emails/RegistrationConfirmationEmail"
 import { EventReminderEmail } from "@/lib/emails/EventReminderEmail"
 import type { EventReminderData } from "@/lib/emails/EventReminderEmail"
+import { RosterAssignmentEmail, rosterEmailSubject } from "@/lib/emails/RosterAssignmentEmail"
+import type { RosterAssignmentData } from "@/lib/emails/RosterAssignmentEmail"
 import { PaymentReminderEmail } from "@/lib/emails/PaymentReminderEmail"
 import type { PaymentReminderData } from "@/lib/emails/PaymentReminderEmail"
 import { FundraiserReminderEmail } from "@/lib/emails/FundraiserReminderEmail"
@@ -426,6 +428,26 @@ export async function sendEventReminderEmail(
     // Event title is organiser-authored via the authenticated CRM, not attacker
     // input — safe in the subject. No PII in the subject.
     subject: `Reminder — ${data.eventTitle}`,
+    html: await render(el),
+    text: await render(el, { plainText: true }),
+  })
+}
+
+/**
+ * Send one volunteer roster email (assignment notice or reminder) with confirm/decline links.
+ * @param to - Recipient email.
+ * @param data - Email content.
+ */
+export async function sendRosterAssignmentEmail(
+  to: string,
+  data: RosterAssignmentData
+): Promise<void> {
+  const { transporter, user } = makeTransporter()
+  const el = React.createElement(RosterAssignmentEmail, data)
+  await sendMailWithRetry(transporter, {
+    from: `"${data.churchName}" <${user}>`,
+    to,
+    subject: rosterEmailSubject(data),
     html: await render(el),
     text: await render(el, { plainText: true }),
   })

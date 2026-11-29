@@ -1,5 +1,6 @@
 "use server"
 
+import { isReversalPairRow } from "@/lib/reversalPair"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
@@ -217,6 +218,7 @@ function adoptionFieldsChanged(
 const PETTY_CASH_EDIT_ERROR = "Petty cash transactions cannot be edited here — edit via the petty cash session"
 const RECONCILED_EDIT_ERROR = "This transaction is reconciled. Un-reconcile it on the Reconciliation page before editing."
 const RECONCILED_DELETE_ERROR = "This transaction is reconciled. Un-reconcile it on the Reconciliation page before deleting."
+const REVERSAL_PAIR_ERROR = "This transaction is part of an invoice reversal and cannot be edited or deleted."
 const DEPOSIT_LINKED_ERROR = "This imported deposit is linked to a petty cash transfer. Delete the transfer first."
 
 /**
@@ -261,6 +263,8 @@ export async function updateTransaction(
   // deliberate re-open via the reconciliation page's un-reconcile toggle first.
   if (existing.reconciled)
     return { error: RECONCILED_EDIT_ERROR }
+  // Either half of an invoice-unmark reversal pair is immutable: changing one alone double counts the invoice income.
+  if (await isReversalPairRow(prisma, id)) return { error: REVERSAL_PAIR_ERROR }
 
   const lockError = await assertUnlocked(existing.date)
   if (lockError) return { error: lockError }
@@ -417,6 +421,8 @@ export async function deleteTransaction(id: number): Promise<ActionResult> {
   // require a deliberate un-reconcile on the Reconciliation page first.
   if (existing.reconciled)
     return { error: RECONCILED_DELETE_ERROR }
+  // Deleting one half of an invoice-unmark reversal pair would leave the other half unmatched.
+  if (await isReversalPairRow(prisma, id)) return { error: REVERSAL_PAIR_ERROR }
 
   const lockError = await assertUnlocked(existing.date)
   if (lockError) return { error: lockError }

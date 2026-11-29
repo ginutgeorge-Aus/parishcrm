@@ -61,6 +61,22 @@ describe("PaymentsPanel", () => {
     await waitFor(() => expect(screen.getByLabelText("Amount")).toHaveValue(""))
   })
 
+  it("shows a non-blocking warning after a record that could not close card links", async () => {
+    ;(recordPayment as jest.Mock).mockResolvedValue({ success: "Payment recorded", warning: "Links still open" })
+    openPanel()
+    fireEvent.click(screen.getByRole("button", { name: "Record payment" }))
+    expect(await screen.findByRole("status")).toHaveTextContent("Links still open")
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("shows a warning in the panel after a delete that could not close card links", async () => {
+    ;(deletePayment as jest.Mock).mockResolvedValue({ success: "Payment deleted", warning: "Links still open" })
+    openPanel()
+    await clickDelete(false)
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }))
+    expect(await screen.findByRole("status")).toHaveTextContent("Links still open")
+  })
+
   it("shows record error", async () => {
     ;(recordPayment as jest.Mock).mockResolvedValue({ error: "Amount too high" })
     openPanel()
