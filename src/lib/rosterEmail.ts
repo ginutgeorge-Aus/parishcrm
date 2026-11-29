@@ -23,6 +23,16 @@ const SEND_CHUNK_SIZE = 10
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
+/**
+ * Safe error label for logs: the error class only. SMTP/DB messages can echo the recipient address,
+ * so the message text is never logged.
+ * @param err - Caught value.
+ * @returns The error's class name, or "UnknownError" for a non-Error throw.
+ */
+function errClass(err: unknown): string {
+  return err instanceof Error ? err.name : "UnknownError"
+}
+
 /** Fields loaded for an email: only what the message needs. */
 const EMAIL_SELECT = {
   id: true,
@@ -108,7 +118,7 @@ export async function sendRosterAssignedEmail(assignmentId: number): Promise<boo
     }
     return sent
   } catch (err) {
-    console.error(`[rosterEmail] assignment ${assignmentId}: assigned email failed; ${err instanceof Error ? err.message : String(err)}`)
+    console.error(`[rosterEmail] assignment ${assignmentId}: assigned email failed; ${errClass(err)}`)
     return false
   }
 }
@@ -129,7 +139,7 @@ async function markSent(id: number, now: Date): Promise<void> {
       return
     } catch (err) {
       if (attempt === 3) {
-        console.error(`[rosterEmail] assignment ${id}: delivered but failed to persist the sent marker; a later sweep may resend; ${err instanceof Error ? err.message : String(err)}`)
+        console.error(`[rosterEmail] assignment ${id}: delivered but failed to persist the sent marker; a later sweep may resend; ${errClass(err)}`)
       }
     }
   }
@@ -186,7 +196,7 @@ export async function runRosterReminderSweep(now: Date): Promise<{ rosterEmailsS
     for (const r of results) {
       if (r.status === "rejected") {
         rosterEmailsFailed++
-        console.error(`[rosterEmail] reminder failed; ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`)
+        console.error(`[rosterEmail] reminder failed; ${errClass(r.reason)}`)
       } else if (r.value === "sent") rosterEmailsSent++
     }
   }

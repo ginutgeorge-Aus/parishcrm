@@ -76,6 +76,18 @@ describe("sendRosterAssignedEmail", () => {
     spy.mockRestore()
   })
 
+  it("logs only the error class, never the message or the recipient address", async () => {
+    db.findUnique.mockResolvedValue(row())
+    send.mockRejectedValueOnce(new Error("550 rejected a@b.c"))
+    const spy = jest.spyOn(console, "error").mockImplementation(() => {})
+    await sendRosterAssignedEmail(7)
+    const logged = spy.mock.calls.map((c) => c.join(" ")).join("\n")
+    spy.mockRestore()
+    expect(logged).toContain("Error")
+    expect(logged).not.toContain("550")
+    expect(logged).not.toContain("a@b.c")
+  })
+
   it("does not send when AUTH_URL is unset (no broken links)", async () => {
     delete process.env.AUTH_URL
     db.findUnique.mockResolvedValue(row())
@@ -114,11 +126,14 @@ describe("runRosterReminderSweep", () => {
 
   it("counts a failed send and leaves the lease so it is not marked sent", async () => {
     db.findMany.mockResolvedValue([row()])
-    send.mockRejectedValueOnce(new Error("bad address"))
+    send.mockRejectedValueOnce(new Error("bad address a@b.c"))
     const spy = jest.spyOn(console, "error").mockImplementation(() => {})
     expect(await runRosterReminderSweep(NOW)).toEqual({ rosterEmailsSent: 0, rosterEmailsFailed: 1 })
     expect(db.updateMany).toHaveBeenCalledTimes(1) // claim only, no sent stamp
+    const logged = spy.mock.calls.map((c) => c.join(" ")).join("\n")
     spy.mockRestore()
+    expect(logged).not.toContain("bad address")
+    expect(logged).not.toContain("a@b.c")
   })
 
   it("filters opt-outs, archived people and missing emails in the query (never claimed or stamped)", async () => {
