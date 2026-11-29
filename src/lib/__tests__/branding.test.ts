@@ -1,4 +1,4 @@
-import { getBrandingAsset, getLetterheadAsset, IMAGE_SLOT_BY_PARAM, lookupImageSlot } from "@/lib/branding"
+import { getBrandingAsset, getBrandingEtag, getLetterheadAsset, IMAGE_SLOT_BY_PARAM, lookupImageSlot } from "@/lib/branding"
 
 jest.mock("@/lib/prisma", () => ({ prisma: { brandingAsset: { findUnique: jest.fn() } } }))
 import { prisma } from "@/lib/prisma"
@@ -26,6 +26,18 @@ test("returns DB bytes with mime + etag when row exists", async () => {
   expect(a.mimeType).toBe("image/png")
   expect(a.bytes.toString()).toBe("PNGDATA")
   expect(a.etag).toBe(`"LOGO-${new Date("2026-01-01T00:00:00Z").getTime()}"`)
+})
+
+test("getBrandingEtag selects only updatedAt and matches the full asset etag", async () => {
+  findUnique.mockResolvedValue({ updatedAt: new Date("2026-01-01T00:00:00Z") })
+  const etag = await getBrandingEtag("LOGO")
+  expect(etag).toBe(`"LOGO-${new Date("2026-01-01T00:00:00Z").getTime()}"`)
+  expect(findUnique).toHaveBeenCalledWith({ where: { slot: "LOGO" }, select: { updatedAt: true } })
+})
+
+test("getBrandingEtag returns the default etag when no row", async () => {
+  findUnique.mockResolvedValue(null)
+  expect(await getBrandingEtag("CREST")).toBe('"CREST-default"')
 })
 
 test("falls back to neutral svg placeholder when no row", async () => {

@@ -4,6 +4,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { parseCsv } from "@/lib/csv"
 import { rateLimit } from "@/lib/rateLimit"
+import { logAudit } from "@/lib/audit"
 import { exceedsBodyLimit } from "@/lib/bodyLimit"
 
 // Locks in the /api/import/families POST gates (401/403/429/413) plus the
@@ -23,12 +24,15 @@ jest.mock("@/lib/crypto", () => ({
   hmacEmail: jest.fn((v: string) => `eh:${v}`),
   hmacMobile: jest.fn((v: string) => `mh:${v}`),
 }))
-jest.mock("@/lib/prisma", () => ({
-  prisma: {
+jest.mock("@/lib/prisma", () => {
+  const client: Record<string, unknown> = {
     family: { upsert: jest.fn() },
     person: { findMany: jest.fn(), createMany: jest.fn() },
-  },
-}))
+  }
+  // The transaction client is the same mocked client: callbacks run inline.
+  client.$transaction = jest.fn((fn: (tx: unknown) => unknown) => fn(client))
+  return { prisma: client }
+})
 
 const mockAuth = auth as jest.Mock
 const mockParse = parseCsv as jest.Mock
@@ -132,6 +136,27 @@ it("skips a member that already exists — never overwrites", async () => {
   expect(body).toMatchObject({ imported: 1, skipped: 1 })
   const createArg = (prisma.person.createMany as jest.Mock).mock.calls[0][0].data
   expect(createArg.map((d: { firstName: string }) => d.firstName)).toEqual(["B"])
+})
+
+it("runs the family upsert and member insert in one transaction per family", async () => {
+  mockParse.mockReturnValue({ rows: [row("Smith", "A"), row("Jones", "B")], errors: [] })
+  ;(prisma.person.createMany as jest.Mock).mockResolvedValue({ count: 1 })
+  await POST(req())
+  expect(prisma.$transaction).toHaveBeenCalledTimes(2)
+})
+
+it("reports row errors for the whole family when the member insert fails", async () => {
+  mockParse.mockReturnValue({ rows: [row("Smith", "A")], errors: [] })
+  ;(prisma.person.createMany as jest.Mock).mockRejectedValue(new Error("boom"))
+  const body = await (await POST(req())).json()
+  expect(body.imported).toBe(0)
+  expect(body.errors[0].message).toBe("A X: record could not be saved")
+})
+
+it("audits a row-cap rejection", async () => {
+  mockParse.mockReturnValue({ rows: Array.from({ length: 5001 }, (_, i) => row("F", `P${i}`)), errors: [] })
+  await POST(req())
+  expect(logAudit).toHaveBeenCalledWith(expect.anything(), "IMPORT_CSV_REJECTED", "Family", undefined, expect.any(Object), undefined)
 })
 
 it("reports a PII-free row error when a family upsert fails on a memberNo clash", async () => {
