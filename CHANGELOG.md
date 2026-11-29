@@ -12,6 +12,70 @@ short, plain-English, user-facing highlights, on the release PR's branch.
 Also add checkpoints for that version to `TEST_CHECKPOINTS` in
 `src/lib/testCheckpoints.ts` (the `/verify` page); a test fails until you do.
 
+## [1.19.0](https://github.com/ginutgeorge-Aus/parishcrm/compare/v1.18.0...v1.19.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **payments:** crew and venue-calendar links stored before the token-hash backfill return 404 unless scripts/encrypt-audit-phase1-fields.ts --apply --yes ran first.
+
+### Added
+
+* **actions:** add guardedAction wrapper and lint ratchet ([#1004](https://github.com/ginutgeorge-Aus/parishcrm/issues/1004)) ([3c3882c](https://github.com/ginutgeorge-Aus/parishcrm/commit/3c3882cc26abe4d612bfc5c74fa624c6e00b067a))
+* **fundraiser:** edit an entry's unit price ([#992](https://github.com/ginutgeorge-Aus/parishcrm/issues/992)) ([e9c186e](https://github.com/ginutgeorge-Aus/parishcrm/commit/e9c186eff99bcb9771831c2eea24a3d56e5b94ce))
+* **roster:** assignment and reminder emails ([#1039](https://github.com/ginutgeorge-Aus/parishcrm/issues/1039)) ([a8a569a](https://github.com/ginutgeorge-Aus/parishcrm/commit/a8a569a49fdbf498ea923d58d3f1244677826762))
+* **roster:** organiser portal for group leaders to edit their roster roles ([#993](https://github.com/ginutgeorge-Aus/parishcrm/issues/993)) ([f9c6f6b](https://github.com/ginutgeorge-Aus/parishcrm/commit/f9c6f6b0e640ae5e6682a6b4cf6aca1888e5959c))
+* **roster:** public confirm and decline link page ([#981](https://github.com/ginutgeorge-Aus/parishcrm/issues/981)) ([a5adef0](https://github.com/ginutgeorge-Aus/parishcrm/commit/a5adef0cafb486a662cbc5fd1351001c7d81a6ac))
+* **scheduler:** save job last-success and heartbeat, show scheduler state in /api/health ([#1001](https://github.com/ginutgeorge-Aus/parishcrm/issues/1001)) ([020d201](https://github.com/ginutgeorge-Aus/parishcrm/commit/020d201441da9f240f5eae234bb9e4bc1ca8b80e))
+* **ui:** shared PageHeader for dashboard and accounting pages ([#1007](https://github.com/ginutgeorge-Aus/parishcrm/issues/1007)) ([27b4c53](https://github.com/ginutgeorge-Aus/parishcrm/commit/27b4c53ff31be351f1f9dec33050f30c1c99b9f3))
+
+
+### Fixed
+
+* **accounting:** check period lock and reconciled inside the transaction (AUD-3-08) ([#987](https://github.com/ginutgeorge-Aus/parishcrm/issues/987)) ([f55573e](https://github.com/ginutgeorge-Aus/parishcrm/commit/f55573e92cee1f4487acd344755469b298f3bbb2))
+* **accounting:** read audit prior values inside the transaction ([#998](https://github.com/ginutgeorge-Aus/parishcrm/issues/998)) ([e94a020](https://github.com/ginutgeorge-Aus/parishcrm/commit/e94a0204e4adcb9dd6bb85cf662e867ff7f23c6d))
+* **accounting:** refuse edit/delete of invoice reversal pair rows ([#1042](https://github.com/ginutgeorge-Aus/parishcrm/issues/1042)) ([dd9a1fe](https://github.com/ginutgeorge-Aus/parishcrm/commit/dd9a1fe46775058ad2859f48285c549bb9de9f43))
+* **audit:** AUD-4 low fixes for events, fundraiser payments, venue ([#983](https://github.com/ginutgeorge-Aus/parishcrm/issues/983)) ([13fe815](https://github.com/ginutgeorge-Aus/parishcrm/commit/13fe815cac6c8edfbb4673d9416087e64fe1dc7a))
+* **audit:** phase 2 lows - feedback mentions, GL truncation, filename slug, logo check ([#990](https://github.com/ginutgeorge-Aus/parishcrm/issues/990)) ([80015ba](https://github.com/ginutgeorge-Aus/parishcrm/commit/80015ba4332c411d7838bf683781a9241c1c6dc7))
+* **audit:** phase 6 DB/jobs lows (AUD-6-05/06/08/11/15/16) ([#996](https://github.com/ginutgeorge-Aus/parishcrm/issues/996)) ([7e9450a](https://github.com/ginutgeorge-Aus/parishcrm/commit/7e9450a09662656862de2513953d53505c8eda97))
+* **audit:** phase 7 infra/script lows ([#3332](https://github.com/ginutgeorge-Aus/parishcrm/issues/3332)) ([#995](https://github.com/ginutgeorge-Aus/parishcrm/issues/995)) ([01be9e0](https://github.com/ginutgeorge-Aus/parishcrm/commit/01be9e0da66321b5f160e5b8172ca6a14f193e59))
+* **auth:** mobile hash trunk-zero, login via audit, middleware maxAge (AUD-1 lows) ([#989](https://github.com/ginutgeorge-Aus/parishcrm/issues/989)) ([c6be01b](https://github.com/ginutgeorge-Aus/parishcrm/commit/c6be01beada6bb251e4c849957a987a50a722c0c))
+* **bank-import:** balance check, import-anyway flag, parser fixtures (AUD-3-13/14/22) ([#986](https://github.com/ginutgeorge-Aus/parishcrm/issues/986)) ([88b06f0](https://github.com/ginutgeorge-Aus/parishcrm/commit/88b06f0bb121bc1d7f2d4d9b7b0516a5e458008a))
+* **bank-import:** persist petty-cash transfer match across imports (AUD-3-12) ([#985](https://github.com/ginutgeorge-Aus/parishcrm/issues/985)) ([ed6e897](https://github.com/ginutgeorge-Aus/parishcrm/commit/ed6e897937d966e3ebe190190a1371230c8b1213))
+* **ci:** close migration-safety lint lexer evasions ([#1030](https://github.com/ginutgeorge-Aus/parishcrm/issues/1030)) ([#1037](https://github.com/ginutgeorge-Aus/parishcrm/issues/1037)) ([2ad4be6](https://github.com/ginutgeorge-Aus/parishcrm/commit/2ad4be6114a625333be34382c97542a772004b92))
+* **ci:** dry-run docker build on PRs touching image inputs ([#982](https://github.com/ginutgeorge-Aus/parishcrm/issues/982)) ([bd673c0](https://github.com/ginutgeorge-Aus/parishcrm/commit/bd673c0e8cd153f6edda72aa9f29626bf643d947))
+* **events:** audit-log skipped confirmation mail on budget exhaustion ([#1021](https://github.com/ginutgeorge-Aus/parishcrm/issues/1021)) ([a5a00ea](https://github.com/ginutgeorge-Aus/parishcrm/commit/a5a00eafb7dac328cd59a90ecbeca11f36995bc9))
+* **events:** late pay-now follow-ups ([#3371](https://github.com/ginutgeorge-Aus/parishcrm/issues/3371), [#3369](https://github.com/ginutgeorge-Aus/parishcrm/issues/3369)) ([#1022](https://github.com/ginutgeorge-Aus/parishcrm/issues/1022)) ([e653f7f](https://github.com/ginutgeorge-Aus/parishcrm/commit/e653f7fbf07556e76b9e362ed62431711f0a3c34))
+* **events:** re-arm reminder when event date or lead time changes ([#1047](https://github.com/ginutgeorge-Aus/parishcrm/issues/1047)) ([b8375b2](https://github.com/ginutgeorge-Aus/parishcrm/commit/b8375b2366e56d40f7f330a60ede93f8919a8f4f))
+* **events:** show amount owed on success page when office sends payment details ([#1012](https://github.com/ginutgeorge-Aus/parishcrm/issues/1012)) ([cc9915c](https://github.com/ginutgeorge-Aus/parishcrm/commit/cc9915c96dcecc77ae99096ace21bb23654aeb11))
+* **family-update:** one PENDING submission per family, atomically ([#1003](https://github.com/ginutgeorge-Aus/parishcrm/issues/1003)) ([#1017](https://github.com/ginutgeorge-Aus/parishcrm/issues/1017)) ([b16b5c8](https://github.com/ginutgeorge-Aus/parishcrm/commit/b16b5c8a3b7b745b8757cc246ce52a6d5ae75d30))
+* **fundraiser:** alert staff when checkout expiry fails after a price change ([#1026](https://github.com/ginutgeorge-Aus/parishcrm/issues/1026)) ([6dc038d](https://github.com/ginutgeorge-Aus/parishcrm/commit/6dc038d32751454c59e6a5ce975a4be59c5da6f6))
+* **fundraiser:** do not leave stale checkouts payable when expiry fails ([#1006](https://github.com/ginutgeorge-Aus/parishcrm/issues/1006)) ([#1024](https://github.com/ginutgeorge-Aus/parishcrm/issues/1024)) ([c0e09f7](https://github.com/ginutgeorge-Aus/parishcrm/commit/c0e09f7041af0f3e0847862e0d028ec41542dcbf))
+* **fundraiser:** remove card payment on full Stripe refund ([#1014](https://github.com/ginutgeorge-Aus/parishcrm/issues/1014)) ([52a804f](https://github.com/ginutgeorge-Aus/parishcrm/commit/52a804f3e7db6c15aa383b22a7f921f0ff433c79))
+* harden family audit, invite resend and rate-limit key ([#994](https://github.com/ginutgeorge-Aus/parishcrm/issues/994)) ([b25145b](https://github.com/ginutgeorge-Aus/parishcrm/commit/b25145bde2fddb8ff9671fbeb7f233836df46cee))
+* **hardening:** ETag-first branding lookup and per-family atomic CSV import ([#1040](https://github.com/ginutgeorge-Aus/parishcrm/issues/1040)) ([42c5334](https://github.com/ginutgeorge-Aus/parishcrm/commit/42c53344e5a2341f1176a4ee478d3e23acffe708))
+* **organiser:** custom 404 page without un-nonced style ([#1034](https://github.com/ginutgeorge-Aus/parishcrm/issues/1034)) ([52321cd](https://github.com/ginutgeorge-Aus/parishcrm/commit/52321cd7c552888ee1359f1f480384e99f61a5ee))
+* **petty-cash:** close and negative-float hardening ([#934](https://github.com/ginutgeorge-Aus/parishcrm/issues/934)) ([#1025](https://github.com/ginutgeorge-Aus/parishcrm/issues/1025)) ([2dfa472](https://github.com/ginutgeorge-Aus/parishcrm/commit/2dfa4722ea68f1ea460331c03fec3fa180516b2c))
+* **petty-cash:** keep locked imported legs in transfer conflict guard ([#856](https://github.com/ginutgeorge-Aus/parishcrm/issues/856)) ([#1044](https://github.com/ginutgeorge-Aus/parishcrm/issues/1044)) ([50eca06](https://github.com/ginutgeorge-Aus/parishcrm/commit/50eca06259af27550e2a454940b840183b5aee1b))
+* **reminders:** cap per-recipient retries in reminder sweep ([#1033](https://github.com/ginutgeorge-Aus/parishcrm/issues/1033)) ([4a834c7](https://github.com/ginutgeorge-Aus/parishcrm/commit/4a834c71a0dc98522c676b41941f03361b04d770))
+* **reminders:** per-registration reminder marker (AUD-6-07) ([#1028](https://github.com/ginutgeorge-Aus/parishcrm/issues/1028)) ([3b44e80](https://github.com/ginutgeorge-Aus/parishcrm/commit/3b44e80f691de8f13547bfc55f29a84ea1944bd5))
+* **roster:** write-time clock and in-tx prior status in confirm/decline ([#1030](https://github.com/ginutgeorge-Aus/parishcrm/issues/1030)) ([#1036](https://github.com/ginutgeorge-Aus/parishcrm/issues/1036)) ([83bf3b1](https://github.com/ginutgeorge-Aus/parishcrm/commit/83bf3b186b90518cd82a15d07cfc70f5a969c047))
+* **scheduler:** enforce shutdown grace under Next SIGTERM handler ([#1015](https://github.com/ginutgeorge-Aus/parishcrm/issues/1015)) ([3d03281](https://github.com/ginutgeorge-Aus/parishcrm/commit/3d03281adaad16717621606052a06fd77efb5b37))
+* **scripts:** count real writes in remaining encrypt backfills ([#1035](https://github.com/ginutgeorge-Aus/parishcrm/issues/1035)) ([569fe7b](https://github.com/ginutgeorge-Aus/parishcrm/commit/569fe7bf50d0c8137524500d79c0fc155849a1c0))
+* surface failed checkout expiry and keep emails out of mention defuse ([#1030](https://github.com/ginutgeorge-Aus/parishcrm/issues/1030)) ([#1038](https://github.com/ginutgeorge-Aus/parishcrm/issues/1038)) ([27c4835](https://github.com/ginutgeorge-Aus/parishcrm/commit/27c4835ca8fefd434aa05e0c920230ea316766c8))
+* **ui:** clearer roll and exam feedback, confirm member removal, real Cancel links ([#999](https://github.com/ginutgeorge-Aus/parishcrm/issues/999)) ([ed10f25](https://github.com/ginutgeorge-Aus/parishcrm/commit/ed10f25ab096b67e32dde7f0cf942e9f3cd941b2))
+* **ui:** phone keyboards, clearer merge labels, phone header wrap ([#997](https://github.com/ginutgeorge-Aus/parishcrm/issues/997)) ([73f8581](https://github.com/ginutgeorge-Aus/parishcrm/commit/73f858187be9e9c37cd0691e8aa6206e315bf113))
+
+
+### Dependencies
+
+* Bump the minor-and-patch group across 1 directory with 4 updates ([#979](https://github.com/ginutgeorge-Aus/parishcrm/issues/979)) ([1017281](https://github.com/ginutgeorge-Aus/parishcrm/commit/10172817b2481d18ea393e0dd0f690934d998f0e))
+
+
+### Chores
+
+* **payments:** sunset raw-token branches, add CheckoutSession.expiredAt ([#1013](https://github.com/ginutgeorge-Aus/parishcrm/issues/1013)) ([0d2568f](https://github.com/ginutgeorge-Aus/parishcrm/commit/0d2568f61fbda5991cb7249053142b634769253a))
+
 ## [1.18.0](https://github.com/ginutgeorge-Aus/parishcrm/compare/v1.17.0...v1.18.0) (2026-11-27)
 
 
