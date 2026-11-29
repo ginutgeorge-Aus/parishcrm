@@ -9,6 +9,14 @@ describe("AUD-2-05 mention and line-break hardening", () => {
     expect(escapeMarkdown("a@example.com https://u@host/x")).toBe("a@example.com https://u@host/x")
   })
 
+  it("leaves emails with punctuation before the @ intact (support+@example.com)", () => {
+    expect(escapeMarkdown("mail support+@example.com or a.b-@mail.example.org")).toBe("mail support+@example.com or a.b-@mail.example.org")
+  })
+
+  it("still defuses a dotted mention that is not an email (foo.@bar)", () => {
+    expect(escapeMarkdown("see foo.@bar now")).toBe("see foo.@​bar now")
+  })
+
   it("defuses a mention at the start and after punctuation", () => {
     expect(escapeMarkdown("@a (@b)")).toBe("@​a (@​b)")
   })

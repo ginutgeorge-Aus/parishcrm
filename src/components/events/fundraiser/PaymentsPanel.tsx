@@ -45,6 +45,7 @@ export function PaymentsPanel({
   const [paidAt, setPaidAt] = useState("")
   const [note, setNote] = useState("")
   const [error, setError] = useState<string | null>(null)
+  const [warning, setWarning] = useState<string | null>(null)
   const [pending, start] = useTransition()
   const router = useRouter()
 
@@ -58,13 +59,23 @@ export function PaymentsPanel({
       setPaidAt(sydneyTodayYMD())
       setNote("")
       setError(null)
+      setWarning(null)
     }
+  }
+
+  /** Delete a payment; a saved-but-warned result is shown in the panel and the dialog still closes. */
+  async function removePayment(id: number) {
+    setWarning(null)
+    const res = await deletePayment(id)
+    if (res && "warning" in res) setWarning(res.warning)
+    return res?.error ? { error: res.error } : undefined
   }
 
   /** Submit the record-payment form and show any server error (or a generic one if the call throws). */
   function submit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
+    setWarning(null)
     start(async () => {
       let res: Awaited<ReturnType<typeof recordPayment>>
       try {
@@ -78,6 +89,7 @@ export function PaymentsPanel({
         // The key stays (rotating it would double-record); reload so the already-committed row shows.
         if (res.error === ALREADY_RECORDED_ERROR) router.refresh()
       } else {
+        if (res && "warning" in res) setWarning(res.warning)
         // A retried (idempotent) repeat skips the server revalidate, so reload to show the committed row.
         router.refresh()
         setKey(randomUuid())
@@ -97,6 +109,7 @@ export function PaymentsPanel({
           <DialogTitle>Payments: {name}</DialogTitle>
         </DialogHeader>
         <p className="text-sm text-muted-foreground">Remaining: {fmtAUD(centsToNumber(remainingCents))}</p>
+        {warning && <p role="status" className="text-sm text-muted-foreground">{warning}</p>}
         <ul className="divide-y rounded-md border text-sm">
           {payments.length === 0 && <li className="p-3 text-muted-foreground">No payments yet.</li>}
           {payments.map((p) => (
@@ -111,7 +124,7 @@ export function PaymentsPanel({
                 <span className="text-xs text-muted-foreground">Refund in Stripe</span>
               ) : (
                 <DeleteConfirmButton
-                  onConfirm={() => deletePayment(p.id)}
+                  onConfirm={() => removePayment(p.id)}
                   disabled={pending}
                   title="Delete this payment?"
                   description={`Delete the ${fmtAUD(centsToNumber(p.amountCents))} ${p.method} payment dated ${p.paidAt}? This cannot be undone.`}

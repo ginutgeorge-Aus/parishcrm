@@ -88,6 +88,12 @@ describe("recordPayment", () => {
     expect(expireOpenFundraiserCheckouts).not.toHaveBeenCalled()
   })
 
+  it("warns, without failing the write, when closing stale card checkouts failed", async () => {
+    ;(expireOpenFundraiserCheckouts as jest.Mock).mockResolvedValueOnce(null)
+    expect(await recordPayment(11, input)).toEqual({ success: "Payment recorded", warning: expect.stringContaining("could not be closed") })
+    expect(revalidatePath).toHaveBeenCalledWith("/events/7/fundraiser")
+  })
+
   it("rejects an amount over the remaining balance", async () => {
     expect(await recordPayment(11, { ...input, amount: "30.01" })).toEqual({ error: "Exceeds remaining balance" })
     expect(rows).toHaveLength(0)
@@ -189,6 +195,12 @@ describe("deletePayment", () => {
   it("expires open card checkouts after delete (AUD-4-20)", async () => {
     expect(await deletePayment(4)).toBeUndefined()
     expect(expireOpenFundraiserCheckouts).toHaveBeenCalledWith(11)
+  })
+
+  it("warns, without failing the delete, when closing stale card checkouts failed", async () => {
+    ;(expireOpenFundraiserCheckouts as jest.Mock).mockResolvedValueOnce(null)
+    expect(await deletePayment(4)).toEqual({ success: "Payment deleted", warning: expect.stringContaining("could not be closed") })
+    expect(revalidatePath).toHaveBeenCalledWith("/events/7/fundraiser")
   })
 
   it("locks the entry row before deleting; missing entry fails without deleting", async () => {

@@ -14,10 +14,11 @@ export type IssueClientContext = {
 // Neutralise markdown control characters before embedding user-controlled text
 // into an issue body. `<` too: `\<` is a CommonMark literal, so
 // user text can't open or close raw HTML such as the `</details>` wrapper below.
-// Every `@` before a handle character is defused unless preceded by a word character
-// (emails, `user@host`). Not exempting `/`: GitHub mention behaviour after a path
-// separator is not guaranteed.
-const MENTION = /(?<!\w)@(?=[\w-])/g
+// An email address (local part may end in punctuation, e.g. `support+@example.com`)
+// is kept intact. Any other `@` before a handle character is defused unless preceded
+// by a word character (`user@host`). Not exempting `/`: GitHub mention behaviour
+// after a path separator is not guaranteed.
+const MENTION = /([\w.+%-]+@[\w-]+(?:\.[\w-]+)+)|(?<!\w)@(?=[\w-])/g
 
 // A mention gets a zero-width space after the `@` so GitHub does not ping that
 // user from the church's token (AUD-2-05).
@@ -27,7 +28,7 @@ const MENTION = /(?<!\w)@(?=[\w-])/g
  * @returns text safe to embed in the issue markdown
  */
 export function escapeMarkdown(value: string): string {
-  return value.replace(/[\\`|[\]*_~<>#]/g, (c) => `\\${c}`).replace(MENTION, "@\u200b")
+  return value.replace(/[\\`|[\]*_~<>#]/g, (c) => `\\${c}`).replace(MENTION, (_m, email?: string) => email ?? "@\u200b")
 }
 
 // Technical context values each sit on one list line inside <details>; collapse
