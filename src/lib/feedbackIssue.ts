@@ -14,16 +14,19 @@ export type IssueClientContext = {
 // Neutralise markdown control characters before embedding user-controlled text
 // into an issue body. `<` too: `\<` is a CommonMark literal, so
 // user text can't open or close raw HTML such as the `</details>` wrapper below.
-// An email address (local part may end in punctuation, e.g. `support+@example.com`)
-// is kept intact. Any other `@` before a handle character is defused unless preceded
-// by a word character (`user@host`). Not exempting `/`: GitHub mention behaviour
-// after a path separator is not guaranteed.
-const MENTION = /([\w.+%-]+@[\w-]+(?:\.[\w-]+)+)|(?<!\w)@(?=[\w-])/g
+// An email address whose local part ends in a word character (`user@host.com`,
+// `a.b@mail.example.org`) is kept intact. A local part ending in punctuation
+// (`support+@example.com`) is NOT exempted: GitHub may still ping `@host` after
+// `+ . - %`, so that `@` is defused. Any other `@` before a handle character is
+// defused unless preceded by a word character (`user@host`). Not exempting `/`:
+// GitHub mention behaviour after a path separator is not guaranteed.
+const MENTION = /([\w.+%-]*\w@[\w-]+(?:\.[\w-]+)+)|(?<!\w)@(?=[\w-])/g
 
 // A mention gets a zero-width space after the `@` so GitHub does not ping that
 // user from the church's token (AUD-2-05).
 /**
  * Escape markdown control characters and defuse `@mentions` in user text.
+ * Emails with a word-character-ending local part stay intact; punctuation-ending ones are defused.
  * @param value untrusted text bound for a GitHub issue body
  * @returns text safe to embed in the issue markdown
  */
