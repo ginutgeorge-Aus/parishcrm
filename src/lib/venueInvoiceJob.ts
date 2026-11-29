@@ -276,8 +276,8 @@ async function work(month: string, claimAt: Date): Promise<VenueJobResult> {
   // A reminder is stale if the month was sent by hand (or closed) while it was being built: re-read just before
   // mailing so staff get no "still incomplete" reminder for a month that is already done.
   if (!isInvoiceNotice) {
-    const latest = await prisma.venueUsageRequest.findUnique({ where: { month }, select: { status: true, reminderSentAt: true } })
-    if (latest?.reminderSentAt || latest?.status === "SUCCESS") {
+    const latest = await prisma.venueUsageRequest.findUnique({ where: { month }, select: { status: true, reminderSentAt: true, sentUnrecordedAt: true } })
+    if (latest?.reminderSentAt || latest?.status === "SUCCESS" || latest?.sentUnrecordedAt) {
       if (!(await markMonthDone(month, claimAt))) await releaseClaim(month, claimAt)
       return ZERO
     }

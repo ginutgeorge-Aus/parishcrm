@@ -414,12 +414,34 @@ describe("deliverInvoiceRequest send claim (#528 #509 #512)", () => {
   })
 
   it("refuses a non-resend send when an earlier send is marked sent-but-unrecorded, allows an explicit resend (#857)", async () => {
+    const marker = new Date("2026-09-02T00:00:00Z")
+    const withMarker = { status: null, sentAt: null, errorMessage: null, approvedAt: null, approvedBy: null, autoSent: false, sentUnrecordedAt: marker }
+    findUnique().mockResolvedValueOnce(withMarker)
     const p = await prepare()
-    findUnique().mockResolvedValueOnce({ sendingAt: null, status: null, sentAt: null, sentUnrecordedAt: new Date() })
+    findUnique().mockResolvedValueOnce({ sendingAt: null, status: null, sentAt: null, sentUnrecordedAt: marker })
     expect(await deliverInvoiceRequest(p, ctx)).toEqual(refused(INVOICE_ALREADY_SENT_ERROR))
     expect(sendVenueUsageRequestEmail).not.toHaveBeenCalled()
-    findUnique().mockResolvedValueOnce({ sendingAt: null, status: null, sentAt: null, sentUnrecordedAt: new Date() })
+    findUnique().mockResolvedValueOnce({ sendingAt: null, status: null, sentAt: null, sentUnrecordedAt: marker })
     expect((await deliverInvoiceRequest(p, { ...ctx, resend: true })).status).toBe("SUCCESS")
+  })
+
+  it("refuses a resend when the unrecorded marker changed since prepare (another resend went out) (#857)", async () => {
+    findUnique().mockResolvedValueOnce({ status: null, sentAt: null, errorMessage: null, approvedAt: null, approvedBy: null, autoSent: false, sentUnrecordedAt: new Date("2026-09-02T00:00:00Z") })
+    const p = await prepare()
+    findUnique().mockResolvedValueOnce({ sendingAt: null, status: null, sentAt: null, sentUnrecordedAt: new Date("2026-09-03T00:00:00Z") })
+    expect(await deliverInvoiceRequest(p, { ...ctx, resend: true })).toEqual(refused(INVOICE_ALREADY_SENT_ERROR))
+    expect(sendVenueUsageRequestEmail).not.toHaveBeenCalled()
+  })
+
+  it("writes the unrecorded marker before releasing the send claim (#857)", async () => {
+    const um = prisma.venueUsageRequest.updateMany as jest.Mock
+    upsert().mockResolvedValueOnce({}).mockRejectedValue(new Error("db down"))
+    await deliverInvoiceRequest(await prepare(), ctx)
+    const calls = um.mock.calls.map((c) => c[0])
+    const markIdx = calls.findIndex((c) => c.data.sentUnrecordedAt instanceof Date)
+    const clearIdx = calls.findIndex((c) => c.data.sendingAt === null)
+    expect(markIdx).toBeGreaterThanOrEqual(0)
+    expect(clearIdx).toBeGreaterThan(markIdx)
   })
 
   it("takes over a stamp older than the in-flight TTL (a send that died mid-way)", async () => {

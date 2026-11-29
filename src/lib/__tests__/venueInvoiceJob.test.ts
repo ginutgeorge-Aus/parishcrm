@@ -104,6 +104,14 @@ it("a month with a sent-but-unrecorded manual send is closed, never emailed agai
   expect(updateMany().mock.calls.some((c) => c[0].data.reminderSentAt instanceof Date)).toBe(true)
 })
 
+it("no reminder when a manual send was marked sent-but-unrecorded after the job's first lookup (#857)", async () => {
+  findUnique()
+    .mockResolvedValueOnce({ id: 3, status: null, approvedAt: null }) // first lookup: unsent, unapproved
+    .mockResolvedValue({ status: null, reminderSentAt: null, sentUnrecordedAt: new Date() }) // final lookup
+  expect(await runVenueInvoiceJob(OPEN)).toEqual(ZERO)
+  expect(sendEmail).not.toHaveBeenCalled()
+})
+
 it("approved + complete: sends with autoSent, notifies staff, then sets reminderSentAt", async () => {
   findUnique().mockResolvedValue({ id: 3, status: null, approvedAt: new Date() })
   const r = await runVenueInvoiceJob(OPEN)

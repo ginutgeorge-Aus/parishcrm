@@ -62,7 +62,7 @@ You can approve the **current month** so the app sends the request for you.
 
 Details:
 
-- **A month you sent by hand** is finished for the automatic job: it does not send again or remind the editors for that month. This holds even when the email went out but the app could not record it (the message says so): the month is marked as sent, the automatic job never emails the venue again, and the panel shows **Send again** so a resend is a deliberate choice.
+- **A month you sent by hand** is finished for the automatic job: it does not send again or remind the editors for that month. This holds even when the email went out but the app could not record it (the message says so): the app saves a separate "sent" marker, so the automatic job never emails the venue again and the panel shows **Send again** so a resend is a deliberate choice. This protection depends on that marker being saved: if the database is down for both writes, the month is not marked, so check the venue's inbox before sending again.
 - **Any change clears the approval.** Adding, editing, deleting, confirming or cancelling a date in that month removes the approval and shows "Approval cleared — dates changed, please re-approve." Approve again once the month is complete.
 - **Withdraw approval** removes it at any time before the request is sent.
 - **A manual send in progress at that moment** makes the automatic send refuse, with nothing emailed, and try again later. If this is still happening on the 7th, the last day of the window, it is logged as an error: check the month and click **Send request** yourself.
