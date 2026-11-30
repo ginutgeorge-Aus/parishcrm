@@ -63,19 +63,24 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Released versions are immutable: never overwrite an existing :TAG with a
-      # non-identical rebuild. Only "no such manifest" means free to publish; any
-      # other error (auth, network) fails closed.
+      # The tag checkout may predate the guard script (re-run of an old tag), so
+      # fetch the script from the default branch into a separate path.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: guard-scripts
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      # Released versions are immutable: never overwrite an existing :TAG. The
+      # script asks the registry for the HTTP status (404 = absent, publish;
+      # anything else fails closed). An image pushed by an earlier run that failed
+      # to attest is NOT auto-recovered: metadata cannot prove who built it, so a
+      # maintainer re-attests by hand (see the script's error message).
       - name: Fail if the tag is already published
-        run: |
-          if out=$(docker manifest inspect "${IMAGE}:${TAG}" 2>&1); then
-            echo "::error::${IMAGE}:${TAG} already exists; released versions are immutable"
-            exit 1
-          fi
-          grep -qiE 'no such manifest|manifest unknown|not found' <<<"$out" || {
-            echo "::error::Could not check ${IMAGE}:${TAG}: $out"
-            exit 1
-          }
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash guard-scripts/.github/scripts/ghcr-tag-guard.sh
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
