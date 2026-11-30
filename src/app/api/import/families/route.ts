@@ -132,14 +132,12 @@ async function rejectImport(
 
 /**
  * True when a failed family transaction hit the Prisma interactive-transaction
- * time limit (P2028 or its message), so it can be reported apart from data errors.
+ * time limit (code P2028), so it can be reported apart from data errors.
+ * Matches the code only: message matching misclassified unrelated errors.
  * @param e the caught error
  */
 function isTransactionTimeout(e: unknown): boolean {
-  const code = (e as { code?: unknown } | null)?.code
-  if (code === "P2028") return true
-  const msg = e instanceof Error ? e.message : ""
-  return /transaction (already closed|api error)|timeout for this transaction/i.test(msg)
+  return (e as { code?: unknown } | null)?.code === "P2028"
 }
 
 /**

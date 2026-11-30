@@ -28,14 +28,17 @@ function maybeEncrypt(v: string | null): string | null {
 
 async function backfillExpenses(): Promise<number> {
   const total = await prisma.pettyCashExpense.count()
-  let done = 0
+  let cursor = 0
   let changed = 0
   let written = 0
-  while (done < total) {
+  // Page by id cursor (not skip offset) so rows inserted/deleted mid-run cannot shift pages.
+  for (;;) {
     const rows = await prisma.pettyCashExpense.findMany({
-      orderBy: { id: "asc" }, skip: done, take: BATCH,
+      where: { id: { gt: cursor } },
+      orderBy: { id: "asc" }, take: BATCH,
       select: { id: true, payee: true, description: true },
     })
+    if (rows.length === 0) break
     const ops = []
     for (const row of rows) {
       const payee = maybeEncrypt(row.payee)
@@ -51,7 +54,7 @@ async function backfillExpenses(): Promise<number> {
       }
     }
     if (ops.length) written += (await prisma.$transaction(ops)).reduce((n, r) => n + r.count, 0)
-    done += rows.length
+    cursor = rows[rows.length - 1].id
   }
   if (APPLY) {
     console.log(`pettyCashExpense.payee/description: ${written} row(s) encrypted, ${changed - written} skipped (edited since read; re-run) (of ${total})`)
@@ -63,15 +66,16 @@ async function backfillExpenses(): Promise<number> {
 
 async function backfillReceipts(): Promise<number> {
   const total = await prisma.pettyCashReceipt.count({ where: { notes: { not: null } } })
-  let done = 0
+  let cursor = 0
   let changed = 0
   let written = 0
-  while (done < total) {
+  for (;;) {
     const rows = await prisma.pettyCashReceipt.findMany({
-      where: { notes: { not: null } },
-      orderBy: { id: "asc" }, skip: done, take: BATCH,
+      where: { notes: { not: null }, id: { gt: cursor } },
+      orderBy: { id: "asc" }, take: BATCH,
       select: { id: true, notes: true },
     })
+    if (rows.length === 0) break
     const ops = []
     for (const row of rows) {
       const notes = maybeEncrypt(row.notes)
@@ -81,7 +85,7 @@ async function backfillReceipts(): Promise<number> {
       }
     }
     if (ops.length) written += (await prisma.$transaction(ops)).reduce((n, r) => n + r.count, 0)
-    done += rows.length
+    cursor = rows[rows.length - 1].id
   }
   if (APPLY) {
     console.log(`pettyCashReceipt.notes: ${written} row(s) encrypted, ${changed - written} skipped (edited since read; re-run) (of ${total} with notes)`)
@@ -98,15 +102,16 @@ async function backfillReceipts(): Promise<number> {
  */
 async function backfillSessions(): Promise<number> {
   const total = await prisma.pettyCashSession.count({ where: { notes: { not: null } } })
-  let done = 0
+  let cursor = 0
   let changed = 0
   let written = 0
-  while (done < total) {
+  for (;;) {
     const rows = await prisma.pettyCashSession.findMany({
-      where: { notes: { not: null } },
-      orderBy: { id: "asc" }, skip: done, take: BATCH,
+      where: { notes: { not: null }, id: { gt: cursor } },
+      orderBy: { id: "asc" }, take: BATCH,
       select: { id: true, notes: true },
     })
+    if (rows.length === 0) break
     const ops = []
     for (const row of rows) {
       const notes = maybeEncrypt(row.notes)
@@ -116,7 +121,7 @@ async function backfillSessions(): Promise<number> {
       }
     }
     if (ops.length) written += (await prisma.$transaction(ops)).reduce((n, r) => n + r.count, 0)
-    done += rows.length
+    cursor = rows[rows.length - 1].id
   }
   if (APPLY) {
     console.log(`pettyCashSession.notes: ${written} row(s) encrypted, ${changed - written} skipped (edited since read; re-run) (of ${total} with notes)`)

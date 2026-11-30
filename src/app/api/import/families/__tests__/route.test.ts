@@ -203,6 +203,13 @@ it("reports a transaction timeout apart from a data error", async () => {
   expect(body.errors[0].message).toBe("A X: import timed out, nothing saved for this family; retry or split the file")
 })
 
+it("does not report a timeout for a non-P2028 error whose message mentions a closed transaction", async () => {
+  mockParse.mockReturnValue({ rows: [row("Smith", "A")], errors: [] })
+  ;(prisma.person.createMany as jest.Mock).mockRejectedValue(new Error("Transaction already closed"))
+  const body = await (await POST(req())).json()
+  expect(body.errors[0].message).not.toContain("timed out")
+})
+
 it("reports a PII-free row error when a family upsert fails on a memberNo clash", async () => {
   mockParse.mockReturnValue({ rows: [row("Smith", "A")], errors: [] })
   ;(prisma.family.upsert as jest.Mock).mockRejectedValue(
