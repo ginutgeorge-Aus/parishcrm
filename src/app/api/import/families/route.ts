@@ -155,11 +155,13 @@ export async function POST(req: NextRequest) {
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   const ip = auditIpFromRequest(req)
   if (!isAdmin(session.user?.role)) {
-    return rejectImport(session, ip, 403, "Forbidden", "not an admin")
+    // Same once-per-window gate as the 429 below: any signed-in user can hit this.
+    const firstDenial = rateLimit(`import:families:forbidden-audit:${actorId(session)}`, 1, 60_000)
+    return rejectImport(session, ip, 403, "Forbidden", "not an admin", {}, firstDenial)
   }
 
   if (!rateLimit(`import:families:${actorId(session)}`, 10, 60_000)) {
-    // Audit only the first throttled request per window: a second 1-per-window
+    // Audit only the first throttled request per window: a second 1-per-window (60s, same as the main window)
     // bucket is true once, then false, so a flood writes one row not thousands.
     const firstThrottle = rateLimit(`import:families:throttle-audit:${actorId(session)}`, 1, 60_000)
     return rejectImport(session, ip, 429, "Too many requests", "rate limited", {}, firstThrottle)
