@@ -98,7 +98,8 @@ describe("ghcr-tag-guard.sh (#949)", () => {
 
 describe("publish-image.yml wiring", () => {
   it("calls the guard script and has no Docker CLI message matching or attest-mode wiring", () => {
-    expect(workflow).toContain("bash .github/scripts/ghcr-tag-guard.sh")
+    expect(workflow).toContain("bash guard-scripts/.github/scripts/ghcr-tag-guard.sh")
+    expect(workflow).toContain("path: guard-scripts")
     expect(workflow).not.toMatch(/docker manifest inspect|manifest unknown/i)
     expect(workflow).not.toMatch(/steps\.guard|mode=attest/)
     expect(workflow).toContain("subject-digest: ${{ steps.push.outputs.digest }}")

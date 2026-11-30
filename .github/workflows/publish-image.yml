@@ -63,6 +63,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The tag checkout may predate the guard script (re-run of an old tag), so
+      # fetch the script from the default branch into a separate path.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: guard-scripts
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
       # Released versions are immutable: never overwrite an existing :TAG. The
       # script asks the registry for the HTTP status (404 = absent, publish;
       # anything else fails closed). An image pushed by an earlier run that failed
@@ -71,7 +80,7 @@ jobs:
       - name: Fail if the tag is already published
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash .github/scripts/ghcr-tag-guard.sh
+        run: bash guard-scripts/.github/scripts/ghcr-tag-guard.sh
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
