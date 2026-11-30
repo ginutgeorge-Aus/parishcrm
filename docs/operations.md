@@ -11,6 +11,7 @@ Run via `npx tsx scripts/<name>.ts`. Backfills are **idempotent + dry-run by def
 |--------|---------|
 | `create-admin-user` | Create an ADMIN account |
 | `encrypt-person-email`, `encrypt-family-location`, `encrypt-registration-contact`, `encrypt-family-update-payload`, `encrypt-petty-cash-fields`, `encrypt-petty-cash-transfer`, `encrypt-registration-customanswers`, `encrypt-transaction-notes`, `encrypt-person-notes`, `encrypt-audit-phase1-fields` | Encryption backfills (idempotent, dry-run default). `encrypt-transaction-notes` encrypts historical plaintext `Transaction.notes` at rest; `encrypt-person-notes` does the same for `Person.notes`; `encrypt-audit-phase1-fields` encrypts `Person.maritalStatus`/`profession`, `GroupMessage.body`, both `reviewNote` columns and `Transaction.reference`, and hashes the venue calendar + volunteer tokens (run once after deploy: `npx tsx scripts/encrypt-audit-phase1-fields.ts --apply --yes`) |
+| `encrypt-petty-cash-close-notes` | Backfill (#934): encrypt plaintext `PettyCashSession.notes` (the close variance note) on already-closed sessions. Dry run by default; writes only with `--apply --yes`. Idempotent (already-encrypted notes skipped), id-cursor paged, each write conditional on the plaintext it read. Run `npx tsx scripts/encrypt-petty-cash-close-notes.ts` first, then again with `--apply --yes` |
 | `rotate-encryption-key` | Re-encrypt all fields under a new key (usage in the script header). Safe with the app running: each write is conditional on the ciphertext it read, so a concurrent edit is never reverted. A changed row is re-read and retried (3x); rows that keep changing are reported as conflicts and the run exits non-zero — re-run to finish |
 | `backfill-petty-cash-sundays` | Backfill the weekly petty-cash session for past Sundays that never had one auto-opened |
 | `backfill-petty-cash-xfer-legs` | Backfill (#487): set `paymentAccountId` to the cash account on legacy `XFER_OUT_` petty-cash legs where it is null. Always prints the count; writes only with `--apply --yes` and exactly one active CASH account. Idempotent, dry-run default |
@@ -27,6 +28,19 @@ Run via `npx tsx scripts/<name>.ts`. Backfills are **idempotent + dry-run by def
 | `unlock-admins` | **Emergency** — clears password + OTP lockout on all ADMIN accounts. Only needed if a brute-force/DAST locks out *every* admin at once (a single lock auto-expires in 15 min; a non-locked admin can also unlock via the Users UI). Dry run by default; run `DATABASE_URL=<prod> npx tsx scripts/unlock-admins.ts --apply --yes` to write |
 | `prep-release` | CI/release tooling — mechanical release prep (`CHANGELOG.md` rename, `whatsNew.ts` entry, test bump). Not a data script. It does not write `/verify` checkpoints — add those by hand to `src/lib/testCheckpoints.ts` on the release PR (a test gates it) |
 | `codebase-review` / `file-findings` | CI tooling — optional weekly full-codebase AI review that files findings as `weekly-review`-labelled issues. Not data scripts |
+
+## Petty cash: closing a chained auto-opened session
+
+A weekly session that was auto-opened from an earlier session (its opening balance is carried from it) cannot be closed while that earlier session is still OPEN. The close is refused with "Close the earlier session (<title>) first". There is no ADMIN override: closing out of order would freeze a provisional opening balance.
+
+Recovery:
+
+1. Open the session named in the error message (`/accounting/petty-cash`).
+2. Close it (ADMIN/PASTOR), entering the counted cash and a variance note if needed. Its final figure is carried into the next session's opening balance and an audit entry records the change.
+3. If that session was itself auto-opened from an earlier open one, repeat from the oldest open session forward. Close sessions oldest first.
+4. Close the session you originally wanted.
+
+Sessions opened by hand (typed-in opening balance) are not chained and can be closed in any order.
 
 ## Bank import: `bankRef` at rest
 
