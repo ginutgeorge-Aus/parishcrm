@@ -143,7 +143,7 @@ describe("ensureWeeklySession opening balance", () => {
     expect(await ensureWeeklySession()).toEqual({ status: "skipped-missing-custodian" })
   })
 
-  const auditFor =(carriedFromSessionId: number) => ({ metadata: { carriedFromSessionId } })
+  const auditFor = (carriedFromSessionId: number) => ({ metadata: { carriedFromSessionId } })
 
   test("existing auto-opened session whose source is still open reports provisional", async () => {
     s.findFirst.mockResolvedValue({ id: 42, status: "OPEN" })
