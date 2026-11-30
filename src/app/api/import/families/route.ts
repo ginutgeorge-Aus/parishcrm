@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { readUploadFile } from "@/lib/readUploadFile"
 import { logger } from "@/lib/logger"
 import { auth } from "@/auth"
+import type { Session } from "next-auth"
 import { prisma } from "@/lib/prisma"
 import type { Prisma } from "@/lib/generated/prisma/client"
 import { parseCsv } from "@/lib/csv"
@@ -107,6 +108,39 @@ async function importFamilyGroup(rows: ParsedRows, rowIdxs: number[]): Promise<{
 }
 
 /**
+ * Audit and log a refused import, then build its JSON error response. Every
+ * rejection after authentication goes through here so none is silent.
+ * @param session the admin session making the request
+ * @param ip client address for the audit row
+ * @param status HTTP status to return
+ * @param error client-facing message
+ * @param reason short audit reason (no PII)
+ * @param extra optional non-PII audit fields (e.g. row counts)
+ */
+async function rejectImport(
+  session: Session,
+  ip: string | undefined,
+  status: number,
+  error: string,
+  reason: string,
+  extra: Record<string, unknown> = {}
+): Promise<NextResponse> {
+  logger.warn(`CSV import rejected: ${reason}`, extra)
+  await logAudit(actorId(session), "IMPORT_CSV_REJECTED", "Family", undefined, { reason, ...extra }, ip)
+  return NextResponse.json({ error }, { status })
+}
+
+/**
+ * True when a failed family transaction hit the Prisma interactive-transaction
+ * time limit (code P2028), so it can be reported apart from data errors.
+ * Matches the code only: message matching misclassified unrelated errors.
+ * @param e the caught error
+ */
+function isTransactionTimeout(e: unknown): boolean {
+  return (e as { code?: unknown } | null)?.code === "P2028"
+}
+
+/**
  * POST /api/import/families — admin-only CSV import. Each family (with its
  * members) is saved in its own transaction; failures are reported per row.
  * @param req multipart request with a `file` field
@@ -119,31 +153,35 @@ export async function POST(req: NextRequest) {
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   if (!isAdmin(session.user?.role)) return NextResponse.json({ error: "Forbidden" }, { status: 403 })
 
+  const ip = auditIpFromRequest(req)
   if (!rateLimit(`import:families:${actorId(session)}`, 10, 60_000)) {
-    return NextResponse.json({ error: "Too many requests" }, { status: 429 })
+    return rejectImport(session, ip, 429, "Too many requests", "rate limited")
   }
 
   // Reject before formData() streams the whole multipart body into memory.
   // 5MB file budget + multipart/encoding overhead; file.size is re-checked below.
   if (exceedsBodyLimit(req, 6 * 1024 * 1024)) {
-    return NextResponse.json({ error: "File too large (max 5 MB)" }, { status: 413 })
+    return rejectImport(session, ip, 413, "File too large (max 5 MB)", "request body too large")
   }
 
   const upload = await readUploadFile(req)
-  if ("error" in upload) return NextResponse.json({ error: upload.error }, { status: 400 })
+  if ("error" in upload) return rejectImport(session, ip, 400, upload.error, "invalid upload", { detail: upload.error })
   const { file } = upload
-  if (file.size > 5 * 1024 * 1024) return NextResponse.json({ error: "File too large (max 5 MB)" }, { status: 413 })
+  if (file.size > 5 * 1024 * 1024) {
+    return rejectImport(session, ip, 413, "File too large (max 5 MB)", "file too large", { bytes: file.size })
+  }
 
   const content = await file.text()
   const { rows, errors } = parseCsv(content)
-  const ip = auditIpFromRequest(req)
 
   if (rows.length > MAX_IMPORT_ROWS) {
-    logger.warn("CSV import rejected: row cap exceeded", { rows: rows.length, max: MAX_IMPORT_ROWS })
-    await logAudit(actorId(session), "IMPORT_CSV_REJECTED", "Family", undefined, { reason: "row cap exceeded", rows: rows.length }, ip)
-    return NextResponse.json(
-      { error: `File has too many rows (max ${MAX_IMPORT_ROWS}). Split it into smaller files.` },
-      { status: 413 }
+    return rejectImport(
+      session,
+      ip,
+      413,
+      `File has too many rows (max ${MAX_IMPORT_ROWS}). Split it into smaller files.`,
+      "row cap exceeded",
+      { rows: rows.length, max: MAX_IMPORT_ROWS }
     )
   }
 
@@ -180,6 +218,7 @@ export async function POST(req: NextRequest) {
       let detail = "record could not be saved"
       if (msg.includes("Unique constraint") && msg.includes("memberNo")) detail = "member number already in use"
       else if (msg.includes("Unique constraint")) detail = "duplicate record"
+      else if (isTransactionTimeout(e)) detail = "import timed out, nothing saved for this family; retry or split the file"
       for (const idx of rowIdxs) {
         const { person } = rows[idx]
         importErrors.push({ row: idx + 2, message: `${person.firstName} ${person.lastName}: ${detail}` })

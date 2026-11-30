@@ -10,7 +10,7 @@ import { encrypt, keyIdOf } from "../src/lib/cryptoCore"
 import { dbHost, parseScriptArgs, requireConfirmation } from "./lib/script-helpers"
 
 // One-time backfill for: PettyCashExpense.payee/description and
-// PettyCashReceipt.notes were written in plaintext before encryption was added
+// PettyCashReceipt.notes and PettyCashSession.notes (close notes) were written in plaintext before encryption was added
 // on all write paths. Encrypt any value not yet `enc:`-prefixed. Idempotent —
 // already-encrypted values are skipped (keyIdOf !== null), so it is safe to
 // re-run. decrypt() is plaintext-safe, so reads work before and during backfill.
@@ -28,14 +28,17 @@ function maybeEncrypt(v: string | null): string | null {
 
 async function backfillExpenses(): Promise<number> {
   const total = await prisma.pettyCashExpense.count()
-  let done = 0
+  let cursor = 0
   let changed = 0
   let written = 0
-  while (done < total) {
+  // Page by id cursor (not skip offset) so rows inserted/deleted mid-run cannot shift pages.
+  for (;;) {
     const rows = await prisma.pettyCashExpense.findMany({
-      orderBy: { id: "asc" }, skip: done, take: BATCH,
+      where: { id: { gt: cursor } },
+      orderBy: { id: "asc" }, take: BATCH,
       select: { id: true, payee: true, description: true },
     })
+    if (rows.length === 0) break
     const ops = []
     for (const row of rows) {
       const payee = maybeEncrypt(row.payee)
@@ -51,7 +54,7 @@ async function backfillExpenses(): Promise<number> {
       }
     }
     if (ops.length) written += (await prisma.$transaction(ops)).reduce((n, r) => n + r.count, 0)
-    done += rows.length
+    cursor = rows[rows.length - 1].id
   }
   if (APPLY) {
     console.log(`pettyCashExpense.payee/description: ${written} row(s) encrypted, ${changed - written} skipped (edited since read; re-run) (of ${total})`)
@@ -63,15 +66,16 @@ async function backfillExpenses(): Promise<number> {
 
 async function backfillReceipts(): Promise<number> {
   const total = await prisma.pettyCashReceipt.count({ where: { notes: { not: null } } })
-  let done = 0
+  let cursor = 0
   let changed = 0
   let written = 0
-  while (done < total) {
+  for (;;) {
     const rows = await prisma.pettyCashReceipt.findMany({
-      where: { notes: { not: null } },
-      orderBy: { id: "asc" }, skip: done, take: BATCH,
+      where: { notes: { not: null }, id: { gt: cursor } },
+      orderBy: { id: "asc" }, take: BATCH,
       select: { id: true, notes: true },
     })
+    if (rows.length === 0) break
     const ops = []
     for (const row of rows) {
       const notes = maybeEncrypt(row.notes)
@@ -81,12 +85,48 @@ async function backfillReceipts(): Promise<number> {
       }
     }
     if (ops.length) written += (await prisma.$transaction(ops)).reduce((n, r) => n + r.count, 0)
-    done += rows.length
+    cursor = rows[rows.length - 1].id
   }
   if (APPLY) {
     console.log(`pettyCashReceipt.notes: ${written} row(s) encrypted, ${changed - written} skipped (edited since read; re-run) (of ${total} with notes)`)
   } else {
     console.log(`pettyCashReceipt.notes: ${changed} row(s) would be encrypted (of ${total} with notes)`)
+  }
+  return changed
+}
+
+/**
+ * Encrypts plaintext PettyCashSession.notes (close notes written before closeSession encrypted them, #934).
+ * Idempotent: `enc:` values are skipped; each write is guarded on the value read.
+ * @returns number of rows that needed (or, with --apply, got) encryption
+ */
+async function backfillSessions(): Promise<number> {
+  const total = await prisma.pettyCashSession.count({ where: { notes: { not: null } } })
+  let cursor = 0
+  let changed = 0
+  let written = 0
+  for (;;) {
+    const rows = await prisma.pettyCashSession.findMany({
+      where: { notes: { not: null }, id: { gt: cursor } },
+      orderBy: { id: "asc" }, take: BATCH,
+      select: { id: true, notes: true },
+    })
+    if (rows.length === 0) break
+    const ops = []
+    for (const row of rows) {
+      const notes = maybeEncrypt(row.notes)
+      if (notes !== null) {
+        changed++
+        if (APPLY) ops.push(prisma.pettyCashSession.updateMany({ where: { id: row.id, notes: row.notes }, data: { notes } }))
+      }
+    }
+    if (ops.length) written += (await prisma.$transaction(ops)).reduce((n, r) => n + r.count, 0)
+    cursor = rows[rows.length - 1].id
+  }
+  if (APPLY) {
+    console.log(`pettyCashSession.notes: ${written} row(s) encrypted, ${changed - written} skipped (edited since read; re-run) (of ${total} with notes)`)
+  } else {
+    console.log(`pettyCashSession.notes: ${changed} row(s) would be encrypted (of ${total} with notes)`)
   }
   return changed
 }
@@ -98,6 +138,7 @@ async function main() {
 
   await backfillExpenses()
   await backfillReceipts()
+  await backfillSessions()
 
   console.log(APPLY ? "Done." : "Dry run complete. Re-run with --apply --yes to write.")
   await prisma.$disconnect()
