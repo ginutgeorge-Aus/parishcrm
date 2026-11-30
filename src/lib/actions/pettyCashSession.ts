@@ -370,8 +370,12 @@ async function rollOpeningForward(
   // backfilled between the two weeks must not hide the auto-opened successor.
   // Look up by the indexed (resourceType, resourceId) pair and match the source id in memory:
   // a metadata JSON-path scan inside this Serializable tx widens its read footprint and causes
-  // spurious P2034 retries. Only OPEN sessions can still receive a roll-forward, so the set is small.
-  const openIds = (await tx.pettyCashSession.findMany({ where: { status: "OPEN" }, select: { id: true } })).map((r) => r.id)
+  // spurious P2034 retries. Only OPEN sessions can still receive a roll-forward, and the auto-opened
+  // successor is always created after the session it was carried from, so it has a higher id: reading only
+  // `id > closing.id` keeps the Serializable read footprint (and conflict surface) as narrow as possible.
+  const openIds = (
+    await tx.pettyCashSession.findMany({ where: { status: "OPEN", id: { gt: closing.id } }, select: { id: true } })
+  ).map((r) => r.id)
   const provenance = openIds.length
     ? await tx.auditLog.findMany({
         where: { action: "PETTY_CASH_SESSION_AUTO_OPENED", resourceType: "PettyCashSession", resourceId: { in: openIds } },
