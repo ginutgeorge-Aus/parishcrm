@@ -81,11 +81,32 @@ it("401 when unauthenticated", async () => {
 it("403 when the session is not ADMIN", async () => {
   mockAuth.mockResolvedValue({ user: { id: "1", role: "OFFICE_ADMIN" } })
   expect((await POST(req())).status).toBe(403)
+  expect(logAudit).toHaveBeenCalledWith(1, "IMPORT_CSV_REJECTED", "Family", undefined, { reason: "not an admin" }, undefined)
+})
+
+it("two 403s write one audit row", async () => {
+  mockAuth.mockResolvedValue({ user: { id: "1", role: "OFFICE_ADMIN" } })
+  ;(rateLimit as jest.Mock).mockReturnValueOnce(true).mockReturnValueOnce(false)
+  expect((await POST(req())).status).toBe(403)
+  expect((await POST(req())).status).toBe(403)
+  expect(rateLimit).toHaveBeenCalledWith("import:families:forbidden-audit:1", 1, 60_000)
+  expect(logAudit).toHaveBeenCalledTimes(1)
 })
 
 it("429 when rate-limited", async () => {
   ;(rateLimit as jest.Mock).mockReturnValue(false)
   expect((await POST(req())).status).toBe(429)
+})
+
+it("audits only the first 429 per window", async () => {
+  // main bucket denies; audit bucket allows once, then denies
+  ;(rateLimit as jest.Mock).mockReturnValueOnce(false).mockReturnValueOnce(true)
+  ;(rateLimit as jest.Mock).mockReturnValueOnce(false).mockReturnValueOnce(false)
+  expect((await POST(req())).status).toBe(429)
+  expect((await POST(req())).status).toBe(429)
+  expect(rateLimit).toHaveBeenNthCalledWith(2, "import:families:throttle-audit:1", 1, 60_000)
+  const rateAudits = (logAudit as jest.Mock).mock.calls.filter((c) => c[4]?.reason === "rate limited")
+  expect(rateAudits).toHaveLength(1)
 })
 
 it("413 when the row cap is exceeded", async () => {
@@ -161,7 +182,7 @@ it("audits a row-cap rejection", async () => {
 })
 
 it("audits a rate-limit rejection", async () => {
-  ;(rateLimit as jest.Mock).mockReturnValue(false)
+  ;(rateLimit as jest.Mock).mockReturnValueOnce(false).mockReturnValueOnce(true)
   expect((await POST(req())).status).toBe(429)
   expect(logger.warn).toHaveBeenCalledWith("CSV import rejected: rate limited", {})
   expect(logAudit).toHaveBeenCalledWith(

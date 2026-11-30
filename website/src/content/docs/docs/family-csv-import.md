@@ -28,7 +28,7 @@ Only ADMIN can reach this page — everyone else is redirected to `/families`.
 - People are matched on `(familyId, firstName, lastName)`; an existing match is **skipped**, not updated — the importer only ever adds new records, it's not a general sync tool.
 - Family/person PII (address, suburb, state, postcode, date of birth) is encrypted before being written, exactly as it would be through the normal create forms.
 - Errors are collected per-row with a friendly message (e.g. "duplicate record", "member number already in use") — the underlying Prisma error text is logged server-side but never echoed to the client, since it can leak field values. The audit log records only the affected row-number range, never a member's name.
-- A successful import is audited as `IMPORT_CSV`.
+- A successful import is audited as `IMPORT_CSV`. Refused imports are audited as `IMPORT_CSV_REJECTED` with a short reason: oversize or invalid uploads, the row cap, non-admin attempts (403) and rate limiting (429). 403 and 429 are each audited at most once per minute per user.
 
 ### Preview endpoint
 A companion `check` endpoint (called by the **Check** button) runs the same parse/validation path without writing to the database, so admins can catch formatting problems before committing.
