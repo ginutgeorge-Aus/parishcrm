@@ -440,6 +440,11 @@ describe("enrolChildren", () => {
     expect(idx).toBeGreaterThanOrEqual(0)
     expect((txRaw.mock.calls[idx][0] as TemplateStringsArray).join("?")).toContain("FOR UPDATE")
     expect(txRaw.mock.invocationCallOrder[idx]).toBeLessThan(txFindMany.mock.invocationCallOrder[0])
+    // Lock must also precede the writes, not just the read.
+    const writeOrders = [prisma.sundaySchoolEnrolment.updateMany, prisma.sundaySchoolEnrolment.upsert]
+      .flatMap((m) => (m as jest.Mock).mock.invocationCallOrder)
+    expect(writeOrders.length).toBeGreaterThan(0)
+    for (const w of writeOrders) expect(txRaw.mock.invocationCallOrder[idx]).toBeLessThan(w)
   })
   it("takes a per-person/year advisory lock (sorted) before reading, so first enrolments serialise (#960)", async () => {
     as(UserRole.ADMIN)
@@ -458,6 +463,11 @@ describe("enrolChildren", () => {
     expect(locks[0].val).toBe(String(2026 * 2147483648 + 2))
     expect(locks[1].val).toBe(String(2026 * 2147483648 + 3))
     expect(txRaw.mock.invocationCallOrder[locks[1].i]).toBeLessThan(txFindMany.mock.invocationCallOrder[0])
+    // Lock must also precede the writes, not just the read.
+    const writeOrders = [prisma.sundaySchoolEnrolment.updateMany, prisma.sundaySchoolEnrolment.upsert]
+      .flatMap((m) => (m as jest.Mock).mock.invocationCallOrder)
+    expect(writeOrders.length).toBeGreaterThan(0)
+    for (const w of writeOrders) expect(txRaw.mock.invocationCallOrder[locks[1].i]).toBeLessThan(w)
   })
   it("refuses when the class is archived before the enrolment transaction", async () => {
     as(UserRole.ADMIN)
