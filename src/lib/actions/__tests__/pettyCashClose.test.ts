@@ -194,6 +194,14 @@ test("closes via a conditional OPEN-only update", async () => {
   )
 })
 
+test("roll-forward reads only OPEN sessions newer than the closing one", async () => {
+  mockFind.mockResolvedValue(openSession({ id: 5 }))
+  await closeSession(5, undefined, fd({}))
+  expect(prisma.pettyCashSession.findMany).toHaveBeenCalledWith(
+    expect.objectContaining({ where: { status: "OPEN", id: { gt: 5 } } })
+  )
+})
+
 test("concurrent close losing the race is rejected without an audit", async () => {
   // Both closers read OPEN, but the conditional updateMany matches no row for
   // the loser — it must not overwrite the winner's audited close.

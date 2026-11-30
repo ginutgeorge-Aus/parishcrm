@@ -31,6 +31,12 @@ describe("serializableWrite backoff", () => {
     expect(timeoutSpy).toHaveBeenCalledTimes(2)
   })
 
+  it("a P2003 on the last attempt after two P2034s returns gone, not busy", async () => {
+    transaction.mockRejectedValueOnce(p2034()).mockRejectedValueOnce(p2034()).mockRejectedValueOnce(p2003())
+    await expect(serializableWrite(async () => "ok", { error: "busy" }, { error: "gone" })).resolves.toEqual({ error: "gone" })
+    expect(transaction).toHaveBeenCalledTimes(3)
+  })
+
   it("does not sleep on an FK retry", async () => {
     transaction.mockRejectedValueOnce(p2003()).mockResolvedValueOnce("ok")
     await expect(serializableWrite(async () => "ok", { error: "busy" })).resolves.toBe("ok")

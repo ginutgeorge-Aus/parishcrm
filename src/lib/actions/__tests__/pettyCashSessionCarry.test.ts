@@ -134,6 +134,15 @@ describe("ensureWeeklySession opening balance", () => {
     expect(await ensureWeeklySession()).toEqual({ status: "skipped-missing-custodian" })
   })
 
+  test("a P2003 on the last attempt after two P2034s is skipped-missing-custodian, not exists", async () => {
+    s.findUnique.mockResolvedValue(null)
+    s.create
+      .mockRejectedValueOnce({ code: "P2034" })
+      .mockRejectedValueOnce({ code: "P2034" })
+      .mockRejectedValueOnce({ code: "P2003" })
+    expect(await ensureWeeklySession()).toEqual({ status: "skipped-missing-custodian" })
+  })
+
   const auditFor = (carriedFromSessionId: number) => ({ metadata: { carriedFromSessionId } })
 
   test("existing auto-opened session whose source is still open reports provisional", async () => {
