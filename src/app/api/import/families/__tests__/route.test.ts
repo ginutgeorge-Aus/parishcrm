@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma"
 import { parseCsv } from "@/lib/csv"
 import { rateLimit } from "@/lib/rateLimit"
 import { logAudit } from "@/lib/audit"
+import { logger } from "@/lib/logger"
 import { exceedsBodyLimit } from "@/lib/bodyLimit"
 
 // Locks in the /api/import/families POST gates (401/403/429/413) plus the
@@ -157,6 +158,49 @@ it("audits a row-cap rejection", async () => {
   mockParse.mockReturnValue({ rows: Array.from({ length: 5001 }, (_, i) => row("F", `P${i}`)), errors: [] })
   await POST(req())
   expect(logAudit).toHaveBeenCalledWith(expect.anything(), "IMPORT_CSV_REJECTED", "Family", undefined, expect.any(Object), undefined)
+})
+
+it("audits a rate-limit rejection", async () => {
+  ;(rateLimit as jest.Mock).mockReturnValue(false)
+  expect((await POST(req())).status).toBe(429)
+  expect(logger.warn).toHaveBeenCalledWith("CSV import rejected: rate limited", {})
+  expect(logAudit).toHaveBeenCalledWith(
+    expect.anything(), "IMPORT_CSV_REJECTED", "Family", undefined, { reason: "rate limited" }, undefined
+  )
+})
+
+it("audits an oversized request body rejection", async () => {
+  ;(exceedsBodyLimit as jest.Mock).mockReturnValue(true)
+  expect((await POST(req())).status).toBe(413)
+  expect(logAudit).toHaveBeenCalledWith(
+    expect.anything(), "IMPORT_CSV_REJECTED", "Family", undefined, { reason: "request body too large" }, undefined
+  )
+})
+
+it("audits a missing-file rejection", async () => {
+  const noFile = { headers: { get: () => null }, formData: async () => ({ get: () => null }) } as never
+  expect((await POST(noFile)).status).toBe(400)
+  expect(logAudit).toHaveBeenCalledWith(
+    expect.anything(), "IMPORT_CSV_REJECTED", "Family", undefined, { reason: "invalid upload", detail: "No file provided" }, undefined
+  )
+})
+
+it("audits an oversized file rejection", async () => {
+  const big = new File(["x"], "big.csv")
+  Object.defineProperty(big, "size", { value: 6 * 1024 * 1024 })
+  const r = { headers: { get: () => null }, formData: async () => ({ get: () => big }) } as never
+  expect((await POST(r)).status).toBe(413)
+  expect(logAudit).toHaveBeenCalledWith(
+    expect.anything(), "IMPORT_CSV_REJECTED", "Family", undefined,
+    { reason: "file too large", bytes: 6 * 1024 * 1024 }, undefined
+  )
+})
+
+it("reports a transaction timeout apart from a data error", async () => {
+  mockParse.mockReturnValue({ rows: [row("Smith", "A")], errors: [] })
+  ;(prisma.person.createMany as jest.Mock).mockRejectedValue(Object.assign(new Error("Transaction already closed"), { code: "P2028" }))
+  const body = await (await POST(req())).json()
+  expect(body.errors[0].message).toBe("A X: import timed out, nothing saved for this family; retry or split the file")
 })
 
 it("reports a PII-free row error when a family upsert fails on a memberNo clash", async () => {

@@ -8,6 +8,10 @@ import { CLASSES_HOME, organiserHome } from "@/lib/organiserHome"
 jest.mock("@/lib/actions/session", () => ({ logout: jest.fn() }))
 jest.mock("next/image", () => ({ __esModule: true, default: () => null }))
 
+let mockPathname: string | null = null
+jest.mock("next/navigation", () => ({ usePathname: () => mockPathname }))
+afterEach(() => { mockPathname = null })
+
 const eventsHome = organiserHome(new Set(["events", "sundaySchool"]))
 
 it("shows the Events and Classes links by default", () => {
@@ -53,4 +57,23 @@ it("shows only the Classes link for a teacher (no Events, no Groups)", () => {
   expect(screen.queryByRole("link", { name: "Events" })).not.toBeInTheDocument()
   expect(screen.queryByRole("link", { name: "Groups" })).not.toBeInTheDocument()
   expect(screen.getByRole("link", { name: "My Classes" })).toHaveAttribute("href", "/my-classes")
+})
+
+it("brands as My Roster linking to /my-roster on roster pages", () => {
+  mockPathname = "/my-roster/5"
+  render(<OrganiserHeader home={eventsHome} />)
+  expect(screen.getByRole("link", { name: "My Roster" })).toHaveAttribute("href", "/my-roster")
+  expect(screen.queryByRole("link", { name: "My Events" })).not.toBeInTheDocument()
+})
+
+it("brands as My Groups on group pages", () => {
+  mockPathname = "/my-groups"
+  render(<OrganiserHeader home={eventsHome} />)
+  expect(screen.getByRole("link", { name: "My Groups" })).toHaveAttribute("href", "/my-groups")
+})
+
+it("does not treat a lookalike path as a roster page", () => {
+  mockPathname = "/my-rosterx"
+  render(<OrganiserHeader home={eventsHome} />)
+  expect(screen.getByRole("link", { name: "My Events" })).toHaveAttribute("href", "/my-events")
 })

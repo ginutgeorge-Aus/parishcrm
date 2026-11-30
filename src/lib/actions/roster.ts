@@ -93,11 +93,17 @@ async function slotEditor(slotId: number): Promise<{ error: string } | { session
   return { session: g.session, slot }
 }
 
-/** Revalidate the roster pages (built in #623 / #630). */
+/**
+ * Revalidate the staff roster pages, the group-leader pages (/my-groups) and the
+ * organiser roster pages (/my-roster) (built in #623 / #630).
+ * @param serviceId service whose detail pages to refresh, when known
+ */
 function revalidateRoster(serviceId?: number) {
   revalidatePath("/roster")
   if (serviceId) revalidatePath(`/roster/${serviceId}`)
   revalidatePath("/my-groups")
+  // Layout scope covers /my-roster and every /my-roster/[id], so role create/edit/archive (no serviceId) refreshes them too.
+  revalidatePath("/my-roster", "layout")
 }
 
 /** Unavailable ranges covering `date` for these people, keyed by person. */
