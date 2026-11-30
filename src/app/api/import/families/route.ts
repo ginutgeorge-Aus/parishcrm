@@ -167,7 +167,7 @@ export async function POST(req: NextRequest) {
   }
 
   const upload = await readUploadFile(req)
-  if ("error" in upload) return rejectImport(session, ip, 400, upload.error, "invalid upload")
+  if ("error" in upload) return rejectImport(session, ip, 400, upload.error, "invalid upload", { detail: upload.error })
   const { file } = upload
   if (file.size > 5 * 1024 * 1024) {
     return rejectImport(session, ip, 413, "File too large (max 5 MB)", "file too large", { bytes: file.size })

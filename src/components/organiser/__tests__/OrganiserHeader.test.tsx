@@ -71,3 +71,9 @@ it("brands as My Groups on group pages", () => {
   render(<OrganiserHeader home={eventsHome} />)
   expect(screen.getByRole("link", { name: "My Groups" })).toHaveAttribute("href", "/my-groups")
 })
+
+it("does not treat a lookalike path as a roster page", () => {
+  mockPathname = "/my-rosterx"
+  render(<OrganiserHeader home={eventsHome} />)
+  expect(screen.getByRole("link", { name: "My Events" })).toHaveAttribute("href", "/my-events")
+})

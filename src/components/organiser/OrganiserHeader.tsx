@@ -25,7 +25,7 @@ export function OrganiserHeader({ showEvents = true, showClasses = true, showGro
   // Groups and roster pages are not under "My Events"/"My Classes": use their own brand title and link there.
   const pathname = usePathname() ?? ""
   const onGroups = pathname.startsWith("/my-groups")
-  const onRoster = pathname.startsWith("/my-roster")
+  const onRoster = pathname === "/my-roster" || pathname.startsWith("/my-roster/")
   const brandHref = onGroups ? "/my-groups" : onRoster ? "/my-roster" : home.href
   const brandLabel = onGroups ? "My Groups" : onRoster ? "My Roster" : home.label
   return (

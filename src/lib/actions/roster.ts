@@ -102,8 +102,8 @@ function revalidateRoster(serviceId?: number) {
   revalidatePath("/roster")
   if (serviceId) revalidatePath(`/roster/${serviceId}`)
   revalidatePath("/my-groups")
-  revalidatePath("/my-roster")
-  if (serviceId) revalidatePath(`/my-roster/${serviceId}`)
+  // Layout scope covers /my-roster and every /my-roster/[id], so role create/edit/archive (no serviceId) refreshes them too.
+  revalidatePath("/my-roster", "layout")
 }
 
 /** Unavailable ranges covering `date` for these people, keyed by person. */

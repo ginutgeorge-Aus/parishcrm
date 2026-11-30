@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma"
 import { parseCsv } from "@/lib/csv"
 import { rateLimit } from "@/lib/rateLimit"
 import { logAudit } from "@/lib/audit"
+import { logger } from "@/lib/logger"
 import { exceedsBodyLimit } from "@/lib/bodyLimit"
 
 // Locks in the /api/import/families POST gates (401/403/429/413) plus the
@@ -161,7 +162,8 @@ it("audits a row-cap rejection", async () => {
 
 it("audits a rate-limit rejection", async () => {
   ;(rateLimit as jest.Mock).mockReturnValue(false)
-  await POST(req())
+  expect((await POST(req())).status).toBe(429)
+  expect(logger.warn).toHaveBeenCalledWith("CSV import rejected: rate limited", {})
   expect(logAudit).toHaveBeenCalledWith(
     expect.anything(), "IMPORT_CSV_REJECTED", "Family", undefined, { reason: "rate limited" }, undefined
   )
@@ -179,7 +181,7 @@ it("audits a missing-file rejection", async () => {
   const noFile = { headers: { get: () => null }, formData: async () => ({ get: () => null }) } as never
   expect((await POST(noFile)).status).toBe(400)
   expect(logAudit).toHaveBeenCalledWith(
-    expect.anything(), "IMPORT_CSV_REJECTED", "Family", undefined, { reason: "invalid upload" }, undefined
+    expect.anything(), "IMPORT_CSV_REJECTED", "Family", undefined, { reason: "invalid upload", detail: "No file provided" }, undefined
   )
 })
 
