@@ -93,11 +93,17 @@ async function slotEditor(slotId: number): Promise<{ error: string } | { session
   return { session: g.session, slot }
 }
 
-/** Revalidate the roster pages (built in #623 / #630). */
+/**
+ * Revalidate the staff roster pages, the group-leader pages (/my-groups) and the
+ * organiser roster pages (/my-roster) (built in #623 / #630).
+ * @param serviceId service whose detail pages to refresh, when known
+ */
 function revalidateRoster(serviceId?: number) {
   revalidatePath("/roster")
   if (serviceId) revalidatePath(`/roster/${serviceId}`)
   revalidatePath("/my-groups")
+  revalidatePath("/my-roster")
+  if (serviceId) revalidatePath(`/my-roster/${serviceId}`)
 }
 
 /** Unavailable ranges covering `date` for these people, keyed by person. */

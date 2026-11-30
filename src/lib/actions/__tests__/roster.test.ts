@@ -27,6 +27,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { logAuditTx } from "@/lib/audit"
 import { assertNotDemo } from "@/lib/demoMode"
+import { revalidatePath } from "next/cache"
 import {
   addRosterSlot, archiveRosterRole, assignToRosterSlot, createRosterRole, createRosterService, deleteRosterService,
   generateSundayServices, removeRosterSlot, restoreRosterRole, suggestRosterAssignees, unassignRosterAssignment,
@@ -165,6 +166,12 @@ describe("createRosterService", () => {
     })
     // Only roles whose group is live get a default slot.
     expect(p.rosterRole.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { archivedAt: null, group: { archivedAt: null } } }))
+  })
+  it("revalidates the organiser /my-roster pages too", async () => {
+    p.rosterService.create.mockResolvedValue({ id: 7 })
+    await createRosterService(undefined, form(base))
+    expect(revalidatePath).toHaveBeenCalledWith("/my-roster")
+    expect(revalidatePath).toHaveBeenCalledWith("/my-roster/7")
   })
   it("gives an ADHOC service no weekly key, so one-offs may share a start time", async () => {
     await createRosterService(undefined, form({ ...base, kind: "ADHOC", date: "2026-12-25" }))

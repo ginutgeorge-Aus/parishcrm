@@ -22,16 +22,20 @@ export function OrganiserHeader({ showEvents = true, showClasses = true, showGro
   showRoster?: boolean
   home: OrganiserHome
 }>) {
-  // Groups pages are not under "My Events"/"My Classes": use a neutral brand title there.
-  const onGroups = usePathname()?.startsWith("/my-groups") ?? false
+  // Groups and roster pages are not under "My Events"/"My Classes": use their own brand title and link there.
+  const pathname = usePathname() ?? ""
+  const onGroups = pathname.startsWith("/my-groups")
+  const onRoster = pathname.startsWith("/my-roster")
+  const brandHref = onGroups ? "/my-groups" : onRoster ? "/my-roster" : home.href
+  const brandLabel = onGroups ? "My Groups" : onRoster ? "My Roster" : home.label
   return (
     <header className="flex flex-wrap items-center justify-between border-b bg-primary px-4 py-3 text-primary-foreground">
-      <Link href={onGroups ? "/my-groups" : home.href} className="flex min-h-11 items-center gap-2">
+      <Link href={brandHref} className="flex min-h-11 items-center gap-2">
         {/* eslint-disable-next-line no-restricted-syntax -- white backdrop is intentional: crest artwork, must stay white in dark mode */}
         <span className="rounded bg-white p-0.5">
           <Image src="/api/branding/crest" alt="" width={128} height={145} className="h-8 w-auto" unoptimized />
         </span>
-        <span className="sr-only font-display text-lg font-semibold tracking-tight sm:not-sr-only">{onGroups ? "My Groups" : home.label}</span>
+        <span className="sr-only font-display text-lg font-semibold tracking-tight sm:not-sr-only">{brandLabel}</span>
       </Link>
       <nav className="flex flex-wrap items-center gap-1 text-sm">
         {showEvents && (
