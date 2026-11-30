@@ -1084,6 +1084,9 @@ model AuditLog {
   // _max(createdAt). Composite lets Postgres skip-scan for the per-user max instead of
   // aggregating the full ever-growing USER_LOGIN set.
   @@index([action, userId, createdAt])
+  // Also a raw-SQL partial expression index "AuditLog_reversesTransactionId_idx" on
+  // (metadata #> '{reversesTransactionId}')::jsonb WHERE action=TRANSACTION_CREATED AND
+  // resourceType=Transaction (isReversalPairRow, #1046). Prisma cannot model it; see its migration.
 }
 
 model AccountOpeningBalance {
