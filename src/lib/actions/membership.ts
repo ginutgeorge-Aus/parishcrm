@@ -369,7 +369,8 @@ async function mergeApprovedFamily(
 ): Promise<void> {
   // Row lock first: buildFamilyPatch appends to the existing notes read below, so two
   // concurrent merge approvals into one family must serialise or one loses its intake notes.
-  await tx.$queryRaw`SELECT id FROM "Family" WHERE id = ${familyId} FOR UPDATE`
+  // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
+  await tx.$queryRaw`SELECT id FROM "Family" WHERE id = ${familyId} FOR UPDATE` // nosemgrep: crm-no-raw-sql
   const fam = await tx.family.findUnique({ where: { id: familyId } })
   if (!fam) throw new Error("Target family not found")
   // Merging into a soft-archived family would attach active members to a
