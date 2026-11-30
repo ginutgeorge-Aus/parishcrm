@@ -28,6 +28,19 @@ Run via `npx tsx scripts/<name>.ts`. Backfills are **idempotent + dry-run by def
 | `prep-release` | CI/release tooling — mechanical release prep (`CHANGELOG.md` rename, `whatsNew.ts` entry, test bump). Not a data script. It does not write `/verify` checkpoints — add those by hand to `src/lib/testCheckpoints.ts` on the release PR (a test gates it) |
 | `codebase-review` / `file-findings` | CI tooling — optional weekly full-codebase AI review that files findings as `weekly-review`-labelled issues. Not data scripts |
 
+## Petty cash: closing a chained auto-opened session
+
+A weekly session that was auto-opened from an earlier session (its opening balance is carried from it) cannot be closed while that earlier session is still OPEN. The close is refused with "Close the earlier session (<title>) first — this session's opening balance is carried from it.". There is no ADMIN override: closing out of order would freeze a provisional opening balance.
+
+Recovery:
+
+1. Open the session named in the error message (`/accounting/petty-cash`).
+2. Close it (ADMIN/PASTOR), entering the counted cash and a variance note if needed. Its final figure is carried into the next session's opening balance; if the opening balance changes, it is updated and audited.
+3. If that session was itself auto-opened from an earlier open one, repeat from the oldest open session forward. Close sessions oldest first.
+4. Close the session you originally wanted.
+
+Sessions opened by hand (typed-in opening balance) are not chained and can be closed in any order.
+
 ## Bank import: `bankRef` at rest
 
 Imported `Transaction.bankRef` values (`ANZ_`/`ANZTR_`/`OFX_`) used to embed the full bank account
