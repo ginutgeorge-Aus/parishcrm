@@ -30,12 +30,12 @@ Run via `npx tsx scripts/<name>.ts`. Backfills are **idempotent + dry-run by def
 
 ## Petty cash: closing a chained auto-opened session
 
-A weekly session that was auto-opened from an earlier session (its opening balance is carried from it) cannot be closed while that earlier session is still OPEN. The close is refused with "Close the earlier session (<title>) first". There is no ADMIN override: closing out of order would freeze a provisional opening balance.
+A weekly session that was auto-opened from an earlier session (its opening balance is carried from it) cannot be closed while that earlier session is still OPEN. The close is refused with "Close the earlier session (<title>) first — this session's opening balance is carried from it.". There is no ADMIN override: closing out of order would freeze a provisional opening balance.
 
 Recovery:
 
 1. Open the session named in the error message (`/accounting/petty-cash`).
-2. Close it (ADMIN/PASTOR), entering the counted cash and a variance note if needed. Its final figure is carried into the next session's opening balance and an audit entry records the change.
+2. Close it (ADMIN/PASTOR), entering the counted cash and a variance note if needed. Its final figure is carried into the next session's opening balance; if the opening balance changes, it is updated and audited.
 3. If that session was itself auto-opened from an earlier open one, repeat from the oldest open session forward. Close sessions oldest first.
 4. Close the session you originally wanted.
 
