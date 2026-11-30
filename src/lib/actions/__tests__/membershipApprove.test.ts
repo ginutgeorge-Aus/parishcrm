@@ -112,6 +112,7 @@ describe("approveMembershipApplication — merge", () => {
   it("fills only blank family fields, appends notes, and adds only missing persons", async () => {
     ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
     const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 7 }]),
       family: {
         findUnique: jest.fn().mockResolvedValue({ id: 7, address: "enc:existing", suburb: null, state: null, postcode: null, marriageDate: null, monthlyDues: null, notes: "enc:old note" }),
         update: jest.fn().mockResolvedValue({}),
@@ -141,6 +142,7 @@ describe("approveMembershipApplication — merge", () => {
 
   function mergeTx(existing: Array<{ firstName: string; lastName: string; role: string }>) {
     return {
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 7 }]),
       family: {
         findUnique: jest.fn().mockResolvedValue({ id: 7, address: null, suburb: null, state: null, postcode: null, marriageDate: null, monthlyDues: null, notes: null, archivedAt: null }),
         update: jest.fn().mockResolvedValue({}),
@@ -163,6 +165,17 @@ describe("approveMembershipApplication — merge", () => {
     expect(rolesAdded(tx)).toEqual({ John: "OTHER", Mary: "OTHER", Anna: "CHILD" })
   })
 
+  it("locks the target family row before reading it, so concurrent merges serialise", async () => {
+    ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
+    const tx = mergeTx([])
+    ;(prisma.$transaction as jest.Mock).mockImplementation((cb) => cb(tx))
+    await approveMembershipApplication(1, { mode: "merge", familyId: 7 })
+    const [sql, id] = tx.$queryRaw.mock.calls[0] as unknown as [string[], number]
+    expect(sql.join("?")).toContain('FROM "Family" WHERE id = ? FOR UPDATE')
+    expect(id).toBe(7)
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.family.findUnique.mock.invocationCallOrder[0])
+  })
+
   it("keeps HEAD and SPOUSE when the family has no active HEAD or SPOUSE", async () => {
     ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
     const tx = mergeTx([{ firstName: "Kid", lastName: "Other", role: "CHILD" }])
@@ -183,6 +196,7 @@ describe("approveMembershipApplication — merge", () => {
     ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
     const findMany = jest.fn().mockResolvedValue([]) // no ACTIVE persons; a same-name archived one exists
     const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 7 }]),
       family: {
         findUnique: jest.fn().mockResolvedValue({ id: 7, address: null, suburb: null, state: null, postcode: null, marriageDate: null, monthlyDues: null, notes: null }),
         update: jest.fn().mockResolvedValue({}),
@@ -204,6 +218,7 @@ describe("approveMembershipApplication — merge", () => {
   it("refuses to merge into an archived family", async () => {
     ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
     const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 7 }]),
       family: {
         findUnique: jest.fn().mockResolvedValue({ id: 7, archivedAt: new Date("2020-01-01"), address: null, suburb: null, state: null, postcode: null, marriageDate: null, monthlyDues: null, notes: null }),
         update: jest.fn().mockResolvedValue({}),

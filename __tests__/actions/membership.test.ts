@@ -42,6 +42,7 @@ jest.mock("@/lib/membership", () => ({
 }))
 
 const tx = {
+  $queryRaw: jest.fn().mockResolvedValue([{ id: 42 }]),
   family: {
     findUnique: jest.fn(),
     update: jest.fn().mockResolvedValue({}),
