@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma"
+import type { Prisma } from "@/lib/generated/prisma/client"
 import { hmacBankPayee } from "@/lib/cryptoCore"
 import type { RuleTarget, RuleType } from "@/lib/bankRuleApply"
 
@@ -113,7 +114,9 @@ export async function learnFromRows(rows: LearnInput[]): Promise<number> {
     const existingByKey = new Map(existing.map((e) => [e.keyHash, e]))
     const now = new Date()
     const toCreate: { keyHash: string; type: RuleType; accountId: number; familyId: number | null; personId: number | null }[] = []
-    let changed = 0
+    // One transaction: all hit changes land together or not at all. Hits move with atomic
+    // increment/decrement so two imports confirming at once cannot lose an update.
+    const ops: Prisma.PrismaPromise<unknown>[] = []
     for (const [keyHash, t] of latest) {
       const prev = existingByKey.get(keyHash)
       if (!prev) {
@@ -121,34 +124,55 @@ export async function learnFromRows(rows: LearnInput[]): Promise<number> {
         continue
       }
       const same = prev.accountId === t.accountId
-      const nextHits = same ? prev.hits + 1 : prev.hits - 1
-      if (same || nextHits > 0) {
+      if (same || prev.hits - 1 > 0) {
         // A donor link survives only while every row agrees on it: any difference (another
         // family, no family) clears it, so a generic description can never pin one donor.
         const linkAgrees = t.familyId === prev.familyId && t.personId === prev.personId
-        await prisma.bankImportRule.update({
-          where: { keyHash },
-          data: { hits: nextHits, lastUsedAt: now, ...(!linkAgrees ? { familyId: null, personId: null } : {}) },
-        })
+        ops.push(
+          prisma.bankImportRule.update({
+            where: { keyHash },
+            data: { hits: same ? { increment: 1 } : { decrement: 1 }, lastUsedAt: now, ...(!linkAgrees ? { familyId: null, personId: null } : {}) },
+          }),
+        )
       } else {
-        await prisma.bankImportRule.update({
-          where: { keyHash },
-          data: { accountId: t.accountId, familyId: t.familyId, personId: t.personId, hits: 1, lastUsedAt: now },
-        })
+        ops.push(
+          prisma.bankImportRule.update({
+            where: { keyHash },
+            data: { accountId: t.accountId, familyId: t.familyId, personId: t.personId, hits: 1, lastUsedAt: now },
+          }),
+        )
       }
-      changed++
     }
-    if (toCreate.length > 0) {
-      const { count } = await prisma.bankImportRule.createMany({ data: toCreate, skipDuplicates: true })
-      changed += count
-    }
+    const updates = ops.length
+    if (toCreate.length > 0) ops.push(prisma.bankImportRule.createMany({ data: toCreate, skipDuplicates: true }))
+    if (ops.length === 0) return 0
+    const results = await prisma.$transaction(ops)
+    let changed = updates
+    if (toCreate.length > 0) changed += (results[results.length - 1] as { count: number }).count
     return changed
   } catch {
     return 0
   }
 }
 
-export type HistoryRow = { type: RuleType; description: string; accountId: number; familyId: number | null; personId: number | null }
+export type HistoryRow = {
+  type: RuleType
+  description: string
+  accountId: number
+  familyId: number | null
+  personId: number | null
+  /** 1-based allocation number when the row is one line of a split bank transaction. */
+  splitIndex?: number
+}
+
+/** Matches the "(split 2/3)" suffix the import writes on every allocation of a split line. */
+const SPLIT_NOTE = /\(split (\d+)\/\d+\)\s*$/
+
+/** Allocation number of a split line from its decrypted notes, or undefined for a plain row. */
+export function splitIndexFromNotes(notes: string | null): number | undefined {
+  const m = notes ? SPLIT_NOTE.exec(notes) : null
+  return m ? Number(m[1]) : undefined
+}
 export type SeedRule = { keyText: string; type: RuleType; accountId: number; familyId: number | null; personId: number | null; rows: number }
 export type SeedSkip = { keyText: string; rows: number; reason: "too-few-rows" | "mixed-category" }
 
@@ -156,6 +180,8 @@ export type SeedSkip = { keyText: string; rows: number; reason: "too-few-rows" |
 export const SEED_MIN_SHARE = 0.8
 /** Rows a payee needs before it becomes a rule. */
 export const SEED_MIN_ROWS = 2
+/** Default cap on rules one seed run creates. */
+export const SEED_DEFAULT_MAX_RULES = 500
 
 function winner<T extends string | number | null>(values: T[]): { value: T; share: number } {
   const counts = new Map<T, number>()
@@ -178,11 +204,17 @@ function winner<T extends string | number | null>(values: T[]): { value: T; shar
  * the same share, otherwise the rule sets the category alone.
  *
  * @param history - decrypted past rows (type, description, accountId, familyId, personId)
- * @returns rules to create and the payees skipped, with why
+ * @param maxRules - cap on rules returned; the payees with the most rows win
+ * @returns rules to create, the payees skipped (with why), and how many rules the cap dropped
  */
-export function buildRulesFromHistory(history: HistoryRow[]): { rules: SeedRule[]; skipped: SeedSkip[] } {
+export function buildRulesFromHistory(
+  history: HistoryRow[],
+  maxRules: number = SEED_DEFAULT_MAX_RULES,
+): { rules: SeedRule[]; skipped: SeedSkip[]; truncated: number } {
   const groups = new Map<string, HistoryRow[]>()
   for (const h of history) {
+    // A split bank line is stored as N rows; count the parent once (its first allocation).
+    if (h.splitIndex !== undefined && h.splitIndex > 1) continue
     const keyText = ruleKeyText(h.type, h.description)
     if (keyText === null) continue
     const g = groups.get(keyText)
@@ -211,5 +243,7 @@ export function buildRulesFromHistory(history: HistoryRow[]): { rules: SeedRule[
     }
     rules.push({ keyText, type: g[0].type, accountId: acct.value, familyId, personId, rows: g.length })
   }
-  return { rules, skipped }
+  rules.sort((a, b) => b.rows - a.rows)
+  const truncated = Math.max(0, rules.length - maxRules)
+  return { rules: truncated > 0 ? rules.slice(0, maxRules) : rules, skipped, truncated }
 }

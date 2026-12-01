@@ -1,18 +1,22 @@
 /** @jest-environment node */
 import { prisma } from "@/lib/prisma"
 import { applySuggestion, type RuleTarget } from "@/lib/bankRuleApply"
-import { buildRulesFromHistory, learnFromRows, normalisePayee, ruleKeyText, suggestForRows, type HistoryRow } from "@/lib/bankRules"
+import { buildRulesFromHistory, learnFromRows, normalisePayee, ruleKeyText, splitIndexFromNotes, suggestForRows, type HistoryRow } from "@/lib/bankRules"
 
 jest.mock("@/lib/prisma", () => ({
-  prisma: { bankImportRule: { findMany: jest.fn(), update: jest.fn(), createMany: jest.fn() } },
+  prisma: { bankImportRule: { findMany: jest.fn(), update: jest.fn(), createMany: jest.fn() }, $transaction: jest.fn() },
 }))
 // Stable stand-in for the keyed blind index (the real one needs the encryption keyring).
 jest.mock("@/lib/cryptoCore", () => ({ hmacBankPayee: (t: string) => `h:${t}` }))
 
 const rule = prisma.bankImportRule as unknown as { findMany: jest.Mock; update: jest.Mock; createMany: jest.Mock }
+const tx = prisma.$transaction as unknown as jest.Mock
 beforeEach(() => {
   jest.clearAllMocks()
   rule.createMany.mockResolvedValue({ count: 0 })
+  rule.update.mockResolvedValue({})
+  // Array-form $transaction: the queued operations were already created, just resolve them.
+  tx.mockImplementation((ops: Promise<unknown>[]) => Promise.all(ops))
 })
 
 const h = (description: string, accountId: number, over: Partial<HistoryRow> = {}): HistoryRow => ({
@@ -96,6 +100,41 @@ describe("buildRulesFromHistory", () => {
   })
 })
 
+describe("buildRulesFromHistory cap and splits", () => {
+  it("counts a split transaction once, not once per allocation", () => {
+    const history = [h("ACME HARDWARE", 10, { splitIndex: 1 }), h("ACME HARDWARE", 11, { splitIndex: 2 }), h("ACME HARDWARE", 12, { splitIndex: 3 })]
+    const { rules, skipped } = buildRulesFromHistory(history)
+    expect(rules).toHaveLength(0)
+    expect(skipped).toEqual([expect.objectContaining({ rows: 1, reason: "too-few-rows" })])
+  })
+
+  it("does not inflate a rule's row count with split allocations", () => {
+    const history = [h("ACME HARDWARE", 10), h("ACME HARDWARE", 10, { splitIndex: 1 }), h("ACME HARDWARE", 11, { splitIndex: 2 })]
+    expect(buildRulesFromHistory(history).rules).toEqual([expect.objectContaining({ rows: 2, accountId: 10 })])
+  })
+
+  it("keeps the busiest payees and reports how many the cap dropped", () => {
+    const history = [
+      ...Array.from({ length: 5 }, () => h("BIG SUPPLIER", 10)),
+      ...Array.from({ length: 3 }, () => h("MID SUPPLIER", 11)),
+      ...Array.from({ length: 2 }, () => h("SMALL SUPPLIER", 12)),
+    ]
+    const { rules, truncated } = buildRulesFromHistory(history, 2)
+    expect(rules.map((r) => r.rows)).toEqual([5, 3])
+    expect(truncated).toBe(1)
+    expect(buildRulesFromHistory(history).truncated).toBe(0)
+  })
+})
+
+describe("splitIndexFromNotes", () => {
+  it("reads the allocation number the import writes", () => {
+    expect(splitIndexFromNotes("ref 9 (split 2/3)")).toBe(2)
+    expect(splitIndexFromNotes("(split 1/2)")).toBe(1)
+    expect(splitIndexFromNotes("plain note")).toBeUndefined()
+    expect(splitIndexFromNotes(null)).toBeUndefined()
+  })
+})
+
 describe("applySuggestion", () => {
   const valid = {
     accountTypes: new Map<number, "INCOME" | "EXPENSE">([
@@ -168,13 +207,13 @@ describe("learnFromRows", () => {
   it("adds a hit when the same category is chosen again", async () => {
     rule.findMany.mockResolvedValue([{ keyHash: "h:EXPENSE|ACME HARDWARE", accountId: 10, familyId: null, personId: null, hits: 3 }])
     await learnFromRows([row])
-    expect(rule.update.mock.calls[0][0].data).toMatchObject({ hits: 4 })
+    expect(rule.update.mock.calls[0][0].data).toMatchObject({ hits: { increment: 1 } })
   })
 
   it("clears the donor link when a same-category row disagrees on it", async () => {
     rule.findMany.mockResolvedValue([{ keyHash: "h:INCOME|ACME HARDWARE", accountId: 10, familyId: 7, personId: 70, hits: 3 }])
     await learnFromRows([{ ...inc, familyId: 8, personId: 80 }])
-    expect(rule.update.mock.calls[0][0].data).toMatchObject({ hits: 4, familyId: null, personId: null })
+    expect(rule.update.mock.calls[0][0].data).toMatchObject({ hits: { increment: 1 }, familyId: null, personId: null })
   })
 
   it("drops the donor when same-category rows in one batch name different donors", async () => {
@@ -191,7 +230,7 @@ describe("learnFromRows", () => {
     rule.findMany.mockResolvedValue([{ keyHash: "h:INCOME|ACME HARDWARE", accountId: 11, familyId: 7, personId: 70, hits: 3 }])
     await learnFromRows([inc])
     const data = rule.update.mock.calls[0][0].data
-    expect(data).toMatchObject({ hits: 2, familyId: null, personId: null })
+    expect(data).toMatchObject({ hits: { decrement: 1 }, familyId: null, personId: null })
     expect(data.accountId).toBeUndefined()
   })
 
@@ -212,7 +251,7 @@ describe("learnFromRows", () => {
     rule.findMany.mockResolvedValue([{ keyHash: "h:EXPENSE|ACME HARDWARE", accountId: 11, familyId: null, personId: null, hits: 3 }])
     await learnFromRows([row])
     const data = rule.update.mock.calls[0][0].data
-    expect(data).toMatchObject({ hits: 2 })
+    expect(data).toMatchObject({ hits: { decrement: 1 } })
     expect(data.accountId).toBeUndefined()
   })
 
@@ -220,6 +259,36 @@ describe("learnFromRows", () => {
     rule.findMany.mockResolvedValue([{ keyHash: "h:EXPENSE|ACME HARDWARE", accountId: 11, familyId: null, personId: null, hits: 1 }])
     await learnFromRows([row])
     expect(rule.update.mock.calls[0][0].data).toMatchObject({ accountId: 10, hits: 1 })
+  })
+
+  it("keeps the hit count right when two learns run at once", async () => {
+    const store = { hits: 3 }
+    const snapshot = { keyHash: "h:EXPENSE|ACME HARDWARE", accountId: 10, familyId: null, personId: null, hits: 3 }
+    // Both learns read the same stale snapshot; only atomic increments survive that.
+    rule.findMany.mockResolvedValue([snapshot])
+    rule.update.mockImplementation(async ({ data }: { data: { hits: { increment?: number; decrement?: number } | number } }) => {
+      await Promise.resolve()
+      if (typeof data.hits === "number") store.hits = data.hits
+      else store.hits += (data.hits.increment ?? 0) - (data.hits.decrement ?? 0)
+      return {}
+    })
+    await Promise.all([learnFromRows([row]), learnFromRows([row])])
+    expect(store.hits).toBe(5)
+  })
+
+  it("applies all hit changes in one transaction", async () => {
+    rule.findMany.mockResolvedValue([{ keyHash: "h:EXPENSE|ACME HARDWARE", accountId: 10, familyId: null, personId: null, hits: 3 }])
+    rule.createMany.mockResolvedValue({ count: 1 })
+    const other = { ...row, description: "BUNNINGS WAREHOUSE" }
+    await expect(learnFromRows([row, other])).resolves.toBe(2)
+    expect(tx).toHaveBeenCalledTimes(1)
+    expect(tx.mock.calls[0][0]).toHaveLength(2)
+  })
+
+  it("applies nothing and returns 0 when the transaction fails", async () => {
+    rule.findMany.mockResolvedValue([{ keyHash: "h:EXPENSE|ACME HARDWARE", accountId: 10, familyId: null, personId: null, hits: 3 }])
+    tx.mockRejectedValue(new Error("rolled back"))
+    await expect(learnFromRows([row])).resolves.toBe(0)
   })
 
   it("ignores rows without a category and never throws", async () => {
