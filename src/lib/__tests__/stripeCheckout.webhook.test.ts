@@ -28,8 +28,11 @@ jest.mock("@/lib/prisma", () => ({ prisma: {
   fundraiserPayment: { findUnique: jest.fn().mockResolvedValue(null) },
   event: { findUnique: jest.fn() },
   registration: { findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
+  // Callback-form $transaction: the tx handle exposes the same registration mock.
+  $transaction: jest.fn(),
 } }))
 jest.mock("@/lib/crypto", () => ({ decrypt: (s: string) => s.replace("enc:", "") }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn() }))
 jest.mock("@/lib/notifications", () => ({ notifyStripeAlert: jest.fn() }))
 jest.mock("@/lib/stripeWebhookAlert", () => ({ recordWebhookVerificationFailure: jest.fn() }))
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }))
@@ -49,6 +52,8 @@ beforeEach(() => {
   prisma.checkoutSession.updateMany.mockResolvedValue({ count: 1 })
   // Default: a reversal's PaymentIntent maps to no Checkout Session.
   sessionsList.mockResolvedValue({ data: [] })
+  // Default: callback-form $transaction runs against a tx exposing the registration mock.
+  prisma.$transaction.mockImplementation((cb: (tx: unknown) => unknown) => cb({ registration: prisma.registration }))
 })
 
 // amountTotal defaults to 2000 cents = the toCents() of the staged totalAmount:20
@@ -774,6 +779,9 @@ it("cancels the registration on a FULL charge.refunded", async () => {
     expect.objectContaining({ where: { paymentRef: "pi_1" } }))
   expect(prisma.registration.update).toHaveBeenCalledWith(
     expect.objectContaining({ where: { id: 11 }, data: { paymentStatus: "CANCELLED" } }))
+  // AUD-4-25: the Stripe-driven cancel leaves a System audit row.
+  expect(require("@/lib/audit").logAuditTx).toHaveBeenCalledWith(
+    expect.anything(), null, "REGISTRATION_CANCELLED_STRIPE", "Registration", 11, expect.objectContaining({ eventId: 7 }))
   errSpy.mockRestore()
 })
 
