@@ -150,9 +150,16 @@ jobs:
   # into one lcov for Codecov and SonarCloud, and enforces the coverage floor.
   tests:
     needs: [changes, test-shard]
-    if: needs.changes.outputs.code == 'true'
+    # always(): a failed shard must fail this required check, not skip it
+    # (a skipped required check reads as success).
+    if: always() && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
+      - name: Fail if any shard did not succeed
+        if: needs.test-shard.result != 'success'
+        run: |
+          echo "test-shard result: ${{ needs.test-shard.result }}"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
