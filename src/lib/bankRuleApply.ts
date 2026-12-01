@@ -23,7 +23,8 @@ export function applySuggestion(
   if (!target) return base
   if (valid.accountTypes.get(target.accountId) !== row.type) return base
   let { familyId, personId } = row
-  if (familyId === null && target.familyId !== null) {
+  // Donor links are giving: never attach one to an expense (isGiving derives from familyId).
+  if (row.type === "INCOME" && familyId === null && target.familyId !== null) {
     const people = valid.familyPeople.get(target.familyId)
     if (people) {
       familyId = target.familyId

@@ -877,8 +877,9 @@ export async function confirmBankImport(rawBody: unknown): Promise<BankImportRes
 
   // Remember the category/member picked per payee so the next import pre-fills it.
   // Best effort (never throws): the import above has already committed.
-  // Not awaited: it never rejects, and a slow DB must not delay the committed import's response.
-  if (imported > 0) void learnFromRows(learnable)
+  // Awaited: it never rejects, and on a scale-to-zero instance a floating promise can be
+  // cut off after the response, silently losing the rules.
+  if (imported > 0) await learnFromRows(learnable)
 
   return { ok: true, imported, skipped, duplicates }
 }

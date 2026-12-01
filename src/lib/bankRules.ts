@@ -97,7 +97,9 @@ export async function learnFromRows(rows: LearnInput[]): Promise<number> {
       if (r.accountId == null) continue
       const key = ruleKeyHash(r.type, r.description)
       if (key === null) continue
-      const next = { type: r.type, accountId: r.accountId, familyId: r.familyId ?? null, personId: r.personId ?? null }
+      // Donor links are giving: only income rows may carry one.
+      const donor = r.type === "INCOME"
+      const next = { type: r.type, accountId: r.accountId, familyId: donor ? (r.familyId ?? null) : null, personId: donor ? (r.personId ?? null) : null }
       const seen = latest.get(key)
       // Same category seen again: keep the donor link only if every row agrees on it.
       if (seen && seen.accountId === next.accountId && (seen.familyId !== next.familyId || seen.personId !== next.personId)) {
@@ -201,7 +203,7 @@ export function buildRulesFromHistory(history: HistoryRow[]): { rules: SeedRule[
     }
     const inCategory = g.filter((r) => r.accountId === acct.value)
     const fam = winner(inCategory.map((r) => r.familyId))
-    const familyId = fam.value !== null && fam.share >= SEED_MIN_SHARE ? fam.value : null
+    const familyId = g[0].type === "INCOME" && fam.value !== null && fam.share >= SEED_MIN_SHARE ? fam.value : null
     let personId: number | null = null
     if (familyId !== null) {
       const per = winner(inCategory.filter((r) => r.familyId === familyId).map((r) => r.personId))

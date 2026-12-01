@@ -66,6 +66,11 @@ describe("buildRulesFromHistory", () => {
     expect(skipped).toEqual([{ keyText: "EXPENSE|ACME HARDWARE", rows: 2, reason: "mixed-category" }])
   })
 
+  it("drops the member link from expense rules", () => {
+    const { rules } = buildRulesFromHistory([h("ACME HARDWARE", 10, { familyId: 7, personId: 70 }), h("ACME HARDWARE", 10, { familyId: 7, personId: 70 })])
+    expect(rules[0]).toMatchObject({ accountId: 10, familyId: null, personId: null })
+  })
+
   it("skips a payee seen only once", () => {
     const { rules, skipped } = buildRulesFromHistory([h("ACME HARDWARE", 10)])
     expect(rules).toHaveLength(0)
@@ -100,6 +105,11 @@ describe("applySuggestion", () => {
     familyPeople: new Map([[7, new Set([70, 71])]]),
   }
   const target: RuleTarget = { accountId: 3, familyId: 7, personId: 70 }
+
+  it("never attaches a donor to an expense row", () => {
+    const exp = { accountId: 10, familyId: 7, personId: 70 }
+    expect(applySuggestion(exp, { type: "EXPENSE", familyId: null, personId: null }, valid)).toEqual({ accountId: 10, familyId: null, personId: null, suggested: true })
+  })
 
   it("pre-fills category and member for a matching income row", () => {
     expect(applySuggestion(target, { type: "INCOME", familyId: null, personId: null }, valid)).toEqual({ accountId: 3, familyId: 7, personId: 70, suggested: true })
@@ -146,6 +156,8 @@ describe("suggestForRows", () => {
 describe("learnFromRows", () => {
   const row = { type: "EXPENSE" as const, description: "ACME HARDWARE 9", accountId: 10, familyId: null, personId: null }
 
+  const inc = { ...row, type: "INCOME" as const }
+
   it("creates a rule for a new payee", async () => {
     rule.findMany.mockResolvedValue([])
     rule.createMany.mockResolvedValue({ count: 1 })
@@ -160,8 +172,8 @@ describe("learnFromRows", () => {
   })
 
   it("clears the donor link when a same-category row disagrees on it", async () => {
-    rule.findMany.mockResolvedValue([{ keyHash: "h:EXPENSE|ACME HARDWARE", accountId: 10, familyId: 7, personId: 70, hits: 3 }])
-    await learnFromRows([{ ...row, familyId: 8, personId: 80 }])
+    rule.findMany.mockResolvedValue([{ keyHash: "h:INCOME|ACME HARDWARE", accountId: 10, familyId: 7, personId: 70, hits: 3 }])
+    await learnFromRows([{ ...inc, familyId: 8, personId: 80 }])
     expect(rule.update.mock.calls[0][0].data).toMatchObject({ hits: 4, familyId: null, personId: null })
   })
 
@@ -169,23 +181,30 @@ describe("learnFromRows", () => {
     rule.findMany.mockResolvedValue([])
     rule.createMany.mockResolvedValue({ count: 1 })
     await learnFromRows([
-      { ...row, familyId: 7, personId: 70 },
-      { ...row, familyId: 8, personId: 80 },
+      { ...inc, familyId: 7, personId: 70 },
+      { ...inc, familyId: 8, personId: 80 },
     ])
     expect(rule.createMany.mock.calls[0][0].data[0]).toMatchObject({ accountId: 10, familyId: null, personId: null })
   })
 
   it("clears the donor link when a different-category row is absorbed without replacing the rule", async () => {
-    rule.findMany.mockResolvedValue([{ keyHash: "h:EXPENSE|ACME HARDWARE", accountId: 11, familyId: 7, personId: 70, hits: 3 }])
-    await learnFromRows([row])
+    rule.findMany.mockResolvedValue([{ keyHash: "h:INCOME|ACME HARDWARE", accountId: 11, familyId: 7, personId: 70, hits: 3 }])
+    await learnFromRows([inc])
     const data = rule.update.mock.calls[0][0].data
     expect(data).toMatchObject({ hits: 2, familyId: null, personId: null })
     expect(data.accountId).toBeUndefined()
   })
 
-  it("keeps the donor link when rows agree", async () => {
-    rule.findMany.mockResolvedValue([{ keyHash: "h:EXPENSE|ACME HARDWARE", accountId: 10, familyId: 7, personId: 70, hits: 3 }])
+  it("never stores a donor link on an expense rule", async () => {
+    rule.findMany.mockResolvedValue([])
+    rule.createMany.mockResolvedValue({ count: 1 })
     await learnFromRows([{ ...row, familyId: 7, personId: 70 }])
+    expect(rule.createMany.mock.calls[0][0].data[0]).toMatchObject({ type: "EXPENSE", accountId: 10, familyId: null, personId: null })
+  })
+
+  it("keeps the donor link when rows agree", async () => {
+    rule.findMany.mockResolvedValue([{ keyHash: "h:INCOME|ACME HARDWARE", accountId: 10, familyId: 7, personId: 70, hits: 3 }])
+    await learnFromRows([{ ...inc, familyId: 7, personId: 70 }])
     expect(rule.update.mock.calls[0][0].data.familyId).toBeUndefined()
   })
 
