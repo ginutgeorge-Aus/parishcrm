@@ -10,6 +10,7 @@ import {
   cancelTotpEnrolment, confirmTotpEnrolment, disableTotp, regenerateBackupCodes, startTotpEnrolment,
   type TotpStatus,
 } from "@/lib/actions/totp"
+import { PASSWORD_MAX_LENGTH } from "@/lib/passwordPolicy"
 
 type Mode =
   | { kind: "idle" }
@@ -134,7 +135,7 @@ export function TotpSettings({ status }: Readonly<{ status: TotpStatus }>) {
         <div className="space-y-2">
           <Label htmlFor="totp-password">Current password</Label>
           <Input
-            id="totp-password" type="password" required autoComplete="current-password"
+            id="totp-password" type="password" required autoComplete="current-password" maxLength={PASSWORD_MAX_LENGTH}
             value={password} onChange={(e) => setPassword(e.target.value)}
           />
         </div>

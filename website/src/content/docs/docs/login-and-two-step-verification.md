@@ -83,8 +83,8 @@ an admin to unlock you early from **Users** (see [User-Management](/parishcrm/do
 2. You'll always see the same "check your email" response, whether or not that email has an
    account — this is deliberate, so the page can't be used to find out who has an account.
 3. If an account exists, a reset link arrives, valid for 1 hour and usable once. Follow it,
-   choose a new password meeting the strength rule (8+ characters, upper, lower, digit,
-   symbol). This also signs you out everywhere else, clears any lockouts, and removes your
+   choose a new password meeting the strength rule (10 to 128 characters, upper, lower, digit,
+   symbol, and not a common password such as `Password123!`). This also signs you out everywhere else, clears any lockouts, and removes your
    trusted devices and passkeys.
 
 **Managing trusted devices:** go to **My Account** (`/account`) to see every device you've

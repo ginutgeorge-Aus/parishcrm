@@ -1348,12 +1348,9 @@ describe("authorizeCredentials — IP rate limit", () => {
     ).rejects.toBeInstanceOf(OtpSent)
   })
 
-  // the e2e suite hits login from a single runner IP, serially, dozens
-  // of times — it would trip its own 10/60s throttle and every later spec's
-  // loginAs would be rejected `ip_rate_limited`. Skip the throttle only under
-  // the E2E override flag (envCheck blocks it in real prod, same gate as
-  // DISABLE_OTP / E2E_MOCK_EMAIL), so prod protection is untouched.
-  it("skips the IP throttle entirely when E2E_ALLOW_TEST_OVERRIDES is set", async () => {
+  // AUD-7-14: the old E2E_ALLOW_TEST_OVERRIDES flag skipped this throttle. It is gone; a
+  // stray value in the environment must not switch the throttle off.
+  it("still applies the IP throttle when a stray E2E_ALLOW_TEST_OVERRIDES is set", async () => {
     const prev = process.env.E2E_ALLOW_TEST_OVERRIDES
     process.env.E2E_ALLOW_TEST_OVERRIDES = "true"
     try {
@@ -1367,7 +1364,7 @@ describe("authorizeCredentials — IP rate limit", () => {
           reqWithIp("9.9.9.9"),
         ),
       ).rejects.toBeInstanceOf(OtpSent)
-      expect(dbRateLimit).not.toHaveBeenCalled()
+      expect(dbRateLimit).toHaveBeenCalledWith(expect.stringMatching(/^login:ip:/), 10, 60_000)
     } finally {
       if (prev === undefined) delete process.env.E2E_ALLOW_TEST_OVERRIDES
       else process.env.E2E_ALLOW_TEST_OVERRIDES = prev
@@ -1398,6 +1395,29 @@ describe("authorizeCredentials — enumeration timing defence", () => {
     ).resolves.toBeNull()
     expect(compare).toHaveBeenCalledTimes(1)
     expect(compare).toHaveBeenCalledWith("wrongpassword", passwordHash)
+  })
+
+  // AUD-1-10: no valid password exceeds 128 chars, so a longer input is refused before the user
+  // lookup and bcrypt, and never bumps the lockout counter.
+  it("rejects a password over 128 characters without lookup, bcrypt or lockout writes", async () => {
+    const { compare } = await import("bcryptjs") as unknown as { compare: jest.Mock }
+    ;(prisma.$queryRaw as jest.Mock).mockClear()
+    await expect(
+      authorizeCredentials({ email: "admin@example.com", password: "x".repeat(129) }),
+    ).resolves.toBeNull()
+    expect(prisma.$queryRaw).not.toHaveBeenCalled()
+    expect(prisma.user.findUnique).not.toHaveBeenCalled()
+    expect(compare).not.toHaveBeenCalled()
+    expect(prisma.user.update).not.toHaveBeenCalled()
+  })
+
+  it("still accepts an existing password shorter than the new 10-character minimum", async () => {
+    const passwordHash = await hash("Old8char", 10)
+    ;(prisma.user.findUnique as jest.Mock).mockResolvedValue({ ...baseUser, passwordHash })
+    ;(prisma.user.update as jest.Mock).mockResolvedValue({ failedLoginAttempts: 0, failedOtpAttempts: 0 })
+    await expect(
+      authorizeCredentials({ email: "admin@example.com", password: "Old8char" }),
+    ).rejects.toBeInstanceOf(OtpSent)
   })
 })
 

@@ -19,6 +19,7 @@ import {
 import { verifySecondFactor } from "@/lib/totpVerify"
 import { assertNotDemo } from "@/lib/demoMode"
 import { escapeHtml } from "@/lib/escapeHtml"
+import { isPasswordInputTooLong } from "@/lib/passwordPolicy"
 
 export type TotpStatus = { enabled: boolean; backupCodesRemaining: number }
 
@@ -125,7 +126,7 @@ export async function confirmTotpEnrolment(
   if (!user) return UNAUTHORIZED
   // Re-auth: a hijacked session alone must not be able to bind an attacker's
   // authenticator. Rate-limited above, so this can't be used to guess the password.
-  if (typeof password !== "string" || !password || !(await compare(password, user.passwordHash))) {
+  if (typeof password !== "string" || !password || isPasswordInputTooLong(password) || !(await compare(password, user.passwordHash))) {
     return { error: "Incorrect password" }
   }
   if (user.totpEnabledAt) return { error: "Authenticator is already enabled" }

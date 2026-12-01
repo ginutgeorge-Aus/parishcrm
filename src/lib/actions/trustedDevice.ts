@@ -14,8 +14,7 @@ import {
 } from "@/lib/trustedDevice"
 import { assertNotDemo } from "@/lib/demoMode"
 
-const secureCookie =
-  process.env.NODE_ENV === "production" && process.env.E2E_ALLOW_TEST_OVERRIDES !== "true"
+const secureCookie = process.env.NODE_ENV === "production"
 
 // Called by LoginForm after a successful OTP verify when "Remember this device"
 // was checked. authorize() can't set response cookies, so the write happens here

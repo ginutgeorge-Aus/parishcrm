@@ -16,7 +16,7 @@ import { logAudit, logAuditTx } from "@/lib/audit"
 import { auditIpFromHeaders } from "@/lib/clientIp"
 import { sendWelcomeEmail } from "@/lib/email"
 import { isP2002, isP2034, isValidPgId } from "@/lib/validation"
-import { PASSWORD_REGEX, PASSWORD_MSG } from "@/lib/passwordPolicy"
+import { PASSWORD_MAX_LENGTH, passwordPolicyError } from "@/lib/passwordPolicy"
 import type { ActionResult } from "./types"
 import { UserRole } from "@/lib/generated/prisma/enums"
 import { assertNotDemo } from "@/lib/demoMode"
@@ -132,10 +132,13 @@ const UpdateUserSchema = z.object({
   email: userEmailField,
   password: z
     .string()
-    .max(128, "Password is too long")
+    .max(PASSWORD_MAX_LENGTH, "Password is too long")
     .optional()
     .transform((v) => v || undefined)
-    .refine((v) => !v || PASSWORD_REGEX.test(v), PASSWORD_MSG),
+    .superRefine((v, ctx) => {
+      const weak = v ? passwordPolicyError(v) : null
+      if (weak) ctx.addIssue({ code: "custom", message: weak })
+    }),
   role: z.enum(ROLE_VALUES),
 })
 

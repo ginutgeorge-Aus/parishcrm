@@ -299,11 +299,23 @@ describe("updateUser", () => {
     expect(mockRedirect).toHaveBeenCalledWith("/users")
   })
 
+  it.each([
+    ["shorter than 10 characters", "Newpass9!", "Password must be"],
+    ["a common password", "Welcome2026!", "too common"],
+    ["longer than 128 characters", `Aa1!${"x".repeat(125)}`, "too long"],
+  ])("rejects an admin-set password that is %s (AUD-1-10)", async (_label, password, msg) => {
+    mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
+    mockQueryRaw.mockResolvedValue([])
+    const res = await updateUser(1, undefined, fd({ name: "X", email: "x@x.com", role: "VIEWER", password }))
+    expect(res?.error).toContain(msg)
+    expect(mockHash).not.toHaveBeenCalled()
+  })
+
   it("rehashes when new password provided", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
     mockQueryRaw.mockResolvedValue([])
-    await updateUser(1, undefined, fd({ name: "X", email: "x@x.com", role: "VIEWER", password: "Newpass9!" }))
-    expect(mockHash).toHaveBeenCalledWith("Newpass9!", 12)
+    await updateUser(1, undefined, fd({ name: "X", email: "x@x.com", role: "VIEWER", password: "Newpass9!xy" }))
+    expect(mockHash).toHaveBeenCalledWith("Newpass9!xy", 12)
     expect(mockUpdate).toHaveBeenCalledWith({
       where: { id: 1 },
       data: expect.objectContaining({ passwordHash: "hashed-pw" }),
@@ -314,7 +326,7 @@ describe("updateUser", () => {
   it("invalidates target user's sessions when password changes", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
     mockQueryRaw.mockResolvedValue([])
-    await updateUser(1, undefined, fd({ name: "X", email: "x@x.com", role: "VIEWER", password: "Newpass9!" }))
+    await updateUser(1, undefined, fd({ name: "X", email: "x@x.com", role: "VIEWER", password: "Newpass9!xy" }))
     expect(mockUpdate).toHaveBeenCalledWith({
       where: { id: 1 },
       data: expect.objectContaining({ sessionsValidFrom: expect.any(Date) }),
@@ -324,7 +336,7 @@ describe("updateUser", () => {
   it("removes the target's passkeys when an admin changes their password", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
     mockQueryRaw.mockResolvedValue([])
-    await updateUser(1, undefined, fd({ name: "X", email: "x@x.com", role: "VIEWER", password: "Newpass9!" }))
+    await updateUser(1, undefined, fd({ name: "X", email: "x@x.com", role: "VIEWER", password: "Newpass9!xy" }))
     expect(prisma.passkey.deleteMany).toHaveBeenCalledWith({ where: { userId: 1 } })
   })
 
@@ -339,7 +351,7 @@ describe("updateUser", () => {
       return r
     })
     ;(prisma.passkey.deleteMany as jest.Mock).mockImplementationOnce(() => { order.push("passkeys"); return Promise.resolve({ count: 0 }) })
-    await updateUser(1, undefined, fd({ name: "X", email: "x@x.com", role: "VIEWER", password: "Newpass9!" }))
+    await updateUser(1, undefined, fd({ name: "X", email: "x@x.com", role: "VIEWER", password: "Newpass9!xy" }))
     expect(order).toEqual(["tx:start", "passkeys", "tx:end"])
   })
 
@@ -362,7 +374,7 @@ describe("updateUser", () => {
   it("clears all four lockout fields on admin-forced password change", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
     mockQueryRaw.mockResolvedValue([])
-    await updateUser(1, undefined, fd({ name: "X", email: "x@x.com", role: "VIEWER", password: "Newpass9!" }))
+    await updateUser(1, undefined, fd({ name: "X", email: "x@x.com", role: "VIEWER", password: "Newpass9!xy" }))
     expect(mockUpdate).toHaveBeenCalledWith({
       where: { id: 1 },
       data: expect.objectContaining({
@@ -397,7 +409,7 @@ describe("updateUser", () => {
   it("audit-logs USER_UPDATED in the transaction with old and new role and passwordChanged", async () => {
     mockSession.mockResolvedValue({ user: { role: "ADMIN", id: "42" } })
     mockQueryRaw.mockResolvedValue([])
-    await updateUser(5, undefined, fd({ name: "X", email: "x@x.com", role: "ADMIN", password: "Newpass9!" }))
+    await updateUser(5, undefined, fd({ name: "X", email: "x@x.com", role: "ADMIN", password: "Newpass9!xy" }))
     expect(mockLogAuditTx).toHaveBeenCalledWith(prisma, 42, "USER_UPDATED", "User", 5, {
       targetUserId: 5,
       fromRole: "VIEWER",
