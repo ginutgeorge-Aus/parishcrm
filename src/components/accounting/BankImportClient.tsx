@@ -181,7 +181,15 @@ export function BankImportClient({
         if (i !== index) return r
         // A new direction invalidates the category (its account type belongs to the old direction).
         const flipped = patch.type !== undefined && patch.type !== r.type
-        return { ...r, ...patch, ...(flipped && patch.accountId === undefined ? { accountId: null } : {}), suggested: false }
+        // Donor links are giving: an expense must not keep the member an income rule filled in.
+        const dropDonor = flipped && patch.type === "EXPENSE" && patch.familyId === undefined && patch.personId === undefined
+        return {
+          ...r,
+          ...patch,
+          ...(flipped && patch.accountId === undefined ? { accountId: null } : {}),
+          ...(dropDonor ? { familyId: null, personId: null } : {}),
+          suggested: false,
+        }
       }),
     )
   }
