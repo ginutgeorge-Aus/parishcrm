@@ -178,9 +178,20 @@ describe("updateTransfer", () => {
 
   it("refuses a new amount larger than the cash available to this transfer", async () => {
     await expect(updateTransfer(5, undefined, form({ amount: "2000.01" }))).resolves.toEqual({
-      error: "Transfer amount exceeds balance of 2000.00",
+      error: expect.stringMatching(/^Transfer amount exceeds balance of 2000\.00 and would make the float negative/),
+      negativeBalanceWarning: true,
     })
     expect(tx.pettyCashTransfer.update).not.toHaveBeenCalled()
+  })
+
+  it("saves an overdrawing edit once confirmNegative is set (#934)", async () => {
+    await updateTransfer(5, undefined, form({ amount: "2000.01", confirmNegative: "true" }))
+    expect(tx.pettyCashTransfer.update).toHaveBeenCalled()
+  })
+
+  it("passes without a confirm when the edit stays within the cash available", async () => {
+    await updateTransfer(5, undefined, form({ amount: "2000.00" }))
+    expect(tx.pettyCashTransfer.update).toHaveBeenCalled()
   })
 
   it("refuses an edit that would double-count an unlinked imported cash-out for the new amount and day", async () => {

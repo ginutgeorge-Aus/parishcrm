@@ -1579,6 +1579,24 @@ describe("createTransfer", () => {
     mockCalcBalance.mockReturnValue(200)
     const result = await createTransfer(5, undefined, fd({ date: "2026-05-12", amount: "300", depositedByName: "John" }))
     expect(result?.error).toMatch(/exceeds balance/)
+    // Soft warning (#934): flagged so the form offers "Record anyway"; nothing written yet.
+    expect(result?.negativeBalanceWarning).toBe(true)
+    expect(mockCreateTransfer).not.toHaveBeenCalled()
+  })
+
+  it("records an overdrawing transfer once confirmNegative is set (#934)", async () => {
+    mockSession.mockResolvedValue({ user: { id: "999", role: "PASTOR" } })
+    mockFindSession.mockResolvedValue({
+      id: 5,
+      status: "OPEN",
+      openingBalance: { toString: () => "0" },
+      receipts: [{ amount: { toString: () => "200" } }],
+      expenses: [],
+      transfers: [],
+    })
+    mockCalcBalance.mockReturnValue(200)
+    await createTransfer(5, undefined, fd({ date: "2026-05-12", amount: "300", depositedByName: "John", confirmNegative: "true" }))
+    expect(mockCreateTransfer).toHaveBeenCalled()
   })
 
   it("rejects depositedByName over 200 chars", async () => {

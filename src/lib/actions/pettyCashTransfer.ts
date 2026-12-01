@@ -22,6 +22,7 @@ import { getCashAccount } from "@/lib/paymentAccounts"
 import type { ActionResult } from "./types"
 import { revalidatePettyCashPaths, RECONCILED_DELETE_ERROR, RECONCILED_EDIT_ERROR, assertSessionOpenTx, assertMirrorNotReconciledTx, SessionClosedError } from "./pettyCashEntry"
 import { makeReplayDone } from "./pettyCashWriteErrors"
+import { NegativeFloatError } from "./pettyCashFloat"
 import { featureGuard } from "@/lib/featureFlags"
 import { dateOnlyFormField } from "@/lib/formFieldSchemas"
 import { serializableWrite } from "@/lib/serializableWrite"
@@ -276,6 +277,9 @@ async function assertNoImportedLegConflict(
 
 // --- Transfers ---
 
+/** Parses the form-only "Record anyway" flag shared by create and edit. */
+const confirmNegativeField = z.string().optional().transform((v) => v === "true")
+
 // Transfers keep a user-entered date (unlike receipts/expenses, which are forced
 // to the session date) — a bank deposit can happen days after the session.
 const TransferSchema = z.object({
@@ -314,6 +318,8 @@ const TransferSchema = z.object({
     .string()
     .optional()
     .transform((v) => v === "true"),
+  // Negative-float confirmation: set by the "Record anyway" resubmit (soft warning, not a block).
+  confirmNegative: confirmNegativeField,
   // Per-page-load idempotency token from the form (#491). Optional so older
   // clients / direct callers still work, just without replay protection.
   submissionToken: z
@@ -322,6 +328,15 @@ const TransferSchema = z.object({
     .optional()
     .transform((v) => v?.trim() || undefined),
 })
+
+/**
+ * Soft-warning text when a transfer would drive the float negative.
+ * @param available cash available to the transfer, in cents
+ * @returns the user-facing warning; resubmitting with `confirmNegative` records it anyway
+ */
+function overdrawWarning(available: number): string {
+  return `Transfer amount exceeds balance of ${(available / 100).toFixed(2)} and would make the float negative. Use "Record anyway" to record it.`
+}
 
 /**
  * Record a petty cash transfer. ADMIN/PASTOR only. A replayed submission (same
@@ -359,6 +374,7 @@ export async function createTransfer(
   // Server-side role check: a non-admin sending the field is silently ignored.
   const windowOverride = parsed.data.overrideWindowGuard && isAdmin(session?.user?.role)
   let windowOverridden = false
+  let overdrawConfirmed = false
   const sub: TokenSubmission = {
     sessionId,
     amount: parsed.data.amount,
@@ -374,6 +390,7 @@ export async function createTransfer(
     await prisma.$transaction(async (tx) => {
       // A Serializable retry re-runs this callback: don't carry the flag over from an aborted attempt.
       windowOverridden = false
+      overdrawConfirmed = false
       // Replay check first: the earlier attempt already reduced the balance, so
       // the balance check below would otherwise reject the retry misleadingly.
       if (token) {
@@ -400,8 +417,9 @@ export async function createTransfer(
         existing.expenses,
         existing.transfers
       )
-      if (toCents(parsed.data.amount) > toCents(balance))
-        throw new TransferError(`Transfer amount exceeds balance of ${balance.toFixed(2)}`)
+      const overdraws = toCents(parsed.data.amount) > toCents(balance)
+      if (overdraws && !parsed.data.confirmNegative) throw new NegativeFloatError(overdrawWarning(toCents(balance)))
+      overdrawConfirmed = overdraws
       // Imported deposit picked: adopt its already-booked XFER_OUT cash-out leg
       // as this transfer's ledger mirror — creating a second one would reduce
       // petty cash twice. All validation runs before any write.
@@ -490,11 +508,13 @@ export async function createTransfer(
       await logAuditTx(tx, actorId(session), "PETTY_CASH_TRANSFER_CREATED", "PettyCashTransfer", transfer.id, {
         amount: parsed.data.amount, sessionId,
         ...(windowOverridden ? { windowGuardOverridden: true } : {}),
+        ...(overdrawConfirmed ? { negativeFloatConfirmed: true } : {}),
         ...(adoptLegId !== null ? { importedTransactionId: parsed.data.importedTransactionId, adoptedLegId: adoptLegId } : {}),
       })
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
   } catch (e) {
     if (e instanceof TransferError) return { error: e.message }
+    if (e instanceof NegativeFloatError) return { error: e.message, negativeBalanceWarning: true }
     if (e instanceof AlreadySubmitted) return replayDone()
     // P2002 / P2034 with a token: a concurrent submit of the same form (double
     // click) may have won — under Serializable that usually surfaces as P2034,
@@ -533,6 +553,7 @@ const UpdateTransferSchema = z.object({
   amount: TransferSchema.shape.amount,
   notes: z.string().max(1000).optional().transform((v) => v?.trim() || undefined),
   overrideWindowGuard: TransferSchema.shape.overrideWindowGuard,
+  confirmNegative: confirmNegativeField,
   // Values the editor loaded: a stale form (another edit saved since) is rejected, not blindly written.
   expectedAmount: z.string().min(1, STALE_EDIT_ERROR),
   expectedDate: z.string().min(1, STALE_EDIT_ERROR),
@@ -569,9 +590,9 @@ export async function updateTransfer(
   const [xferAccountId, cashAccount] = await Promise.all([getXferAccountId(prisma), getCashAccount()])
   const userId = actorId(session)
 
-  let result: { error: string } | { sessionId: number }
+  let result: { error: string; negativeBalanceWarning?: boolean } | { sessionId: number }
   try {
-    result = await serializableWrite<{ error: string } | { sessionId: number }>(async (tx) => {
+    result = await serializableWrite<{ error: string; negativeBalanceWarning?: boolean } | { sessionId: number }>(async (tx) => {
       // Lock order: shared accounting advisory lock first, before any row lock or session-row write, so this
       // write and setAccountingLockDate (exclusive) never wait on each other in a cycle (AUD-3-08).
       await holdAccountingLock(tx, "shared")
@@ -616,8 +637,10 @@ export async function updateTransfer(
       if (!s) return { error: "Session not found" }
       const availableCents =
         toCents(calcRunningBalance(s.openingBalance, s.receipts, s.expenses, s.transfers)) + toCents(transfer.amount)
-      if (toCents(amount) > availableCents)
-        return { error: `Transfer amount exceeds balance of ${(availableCents / 100).toFixed(2)}` }
+      // Only an amount increase can worsen the float: a notes/date-only correction of an already-overdrawn transfer is not re-warned.
+      const overdraws = toCents(amount) > availableCents && toCents(amount) > toCents(transfer.amount)
+      if (overdraws && !parsed.data.confirmNegative)
+        return { error: overdrawWarning(availableCents), negativeBalanceWarning: true }
       // A new amount or day could now match an imported cash-out: same guard as a manual create.
       const changed = toCents(amount) !== toCents(transfer.amount) || utcYmd(date) !== utcYmd(transfer.date)
       const windowOverridden = changed
@@ -642,6 +665,7 @@ export async function updateTransfer(
         oldDate: utcYmd(transfer.date),
         newDate: utcYmd(date),
         ...(windowOverridden ? { windowGuardOverridden: true } : {}),
+        ...(overdraws ? { negativeFloatConfirmed: true } : {}),
       })
       if (count > 0 && transfer.transaction)
         await logAuditGuardedTx(tx, userId, "TRANSACTION_UPDATED", "Transaction", transfer.transaction.id, {
