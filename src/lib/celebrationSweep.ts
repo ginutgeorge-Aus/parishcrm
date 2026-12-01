@@ -11,7 +11,7 @@ import { getChurchSettings } from "@/lib/churchSettings"
 import { pronouns } from "@/lib/pronouns"
 import { upcomingBirthdays, type BirthdayPerson } from "@/lib/birthdays"
 import { upcomingAnniversaries, type AnniversaryFamily, type FamilyRoleLite } from "@/lib/anniversaries"
-import { claimCelebrationSend, isCelebrationUnresolved, BIRTHDAY_ACTION, ANNIVERSARY_ACTION } from "@/lib/celebrationClaim"
+import { claimCelebrationSend, hasLiveCelebrationSlot, isCelebrationUnresolved, BIRTHDAY_ACTION, ANNIVERSARY_ACTION, type CelebrationAction } from "@/lib/celebrationClaim"
 import { deliverCelebration } from "@/lib/celebrationDeliver"
 
 // inFlight: lost the claim to a slot still unresolved elsewhere (PENDING/FAILED); only present when > 0.
@@ -20,7 +20,8 @@ const ZERO: Counts = { sent: 0, skipped: 0, failed: 0 }
 
 /**
  * Daily celebration-email sweep (Phase 2). Bearer-authed like the reminder
- * sweep. Reuses the Phase 1 pure matchers/templates at window 0 (exact-today).
+ * sweep. Reuses the Phase 1 pure matchers/templates at window 0 (exact-today),
+ * then once more for yesterday so a missed day is caught up (AUD-6-09).
  *
  * Idempotent via an atomic DB-backed delivery reservation:
  * `claimCelebrationSend` is called BEFORE each send and only the invocation
@@ -48,17 +49,59 @@ export async function sendDueCelebrations(
   return { status: 200, body: await runCelebrationSweep(now) }
 }
 
-// Auth-free core — called by the cron route (after auth) and the in-app scheduler.
+/**
+ * Auth-free core — called by the cron route (after auth) and the in-app scheduler. Sends today's
+ * celebrations, then catches up yesterday's (AUD-6-09).
+ * @param now - Run instant; picks the Sydney day.
+ * @returns Per-kind counts for today and for the catch-up pass.
+ */
 export async function runCelebrationSweep(now: Date): Promise<Record<string, unknown>> {
 
   const flags = await readAutoEmailFlags()
   const today = sydneyToday(now)
   const sendDate = sydneyTodayYMD(now)
+  // Catch-up (AUD-6-09): also look back one Sydney day, so a day lost to downtime or to 3 failed attempts is
+  // sent the next day. Calendar dates are UTC-midnight instants, so minus 24 h is exactly the previous day
+  // (no DST shift). Yesterday's celebrations are claimed under yesterday's slot, so a slot already SENT,
+  // UNKNOWN or in flight is never sent again; a FAILED or missing one is retried.
+  const yesterday = new Date(today.getTime() - 86_400_000)
+  const todayPass: Pass = { day: today, sendDate }
+  const catchUp: Pass = { day: yesterday, sendDate: yesterday.toISOString().slice(0, 10), todaySendDate: sendDate }
 
-  const birthdays = flags.birthday ? await sendDueBirthdays(today, sendDate) : ZERO
-  const anniversaries = flags.anniversary ? await sendDueAnniversaries(today, sendDate) : ZERO
+  // Today first: the catch-up then sees today's claims and skips anyone already handled today.
+  const birthdays = flags.birthday ? await sendDueBirthdays(todayPass) : ZERO
+  const anniversaries = flags.anniversary ? await sendDueAnniversaries(todayPass) : ZERO
+  const lateBirthdays = flags.birthday ? await sendDueBirthdays(catchUp) : ZERO
+  const lateAnniversaries = flags.anniversary ? await sendDueAnniversaries(catchUp) : ZERO
 
-  return { birthdays, anniversaries }
+  return { birthdays, anniversaries, catchUp: { birthdays: lateBirthdays, anniversaries: lateAnniversaries } }
+}
+
+/**
+ * One sweep pass. `day` is the celebration date matched (UTC midnight) and `sendDate` the claim slot's
+ * Sydney day. On the catch-up pass `todaySendDate` is set: a recipient who already holds a live slot today
+ * (for example a manual send earlier today) is skipped, so the catch-up never repeats it.
+ */
+type Pass = { day: Date; sendDate: string; todaySendDate?: string }
+
+/**
+ * Catch-up skip check: true when today's slot for this recipient is already held or sent.
+ * @param pass - Current pass.
+ * @param personId - Recipient person id.
+ * @param action - Celebration kind.
+ * @returns True when this recipient must be skipped.
+ */
+async function handledToday(pass: Pass, personId: number, action: CelebrationAction): Promise<boolean> {
+  return !!pass.todaySendDate && (await hasLiveCelebrationSlot(personId, action, pass.todaySendDate))
+}
+
+/**
+ * Extra audit metadata for a catch-up batch row.
+ * @param pass - Current pass.
+ * @returns `{ catchUpFor }` on the catch-up pass, else nothing.
+ */
+function catchUpMeta(pass: Pass): { catchUpFor?: string } {
+  return pass.todaySendDate ? { catchUpFor: pass.sendDate } : {}
 }
 
 type BirthdayCandidateRow = {
@@ -92,15 +135,23 @@ function toBirthdayPersonOrNull(p: BirthdayCandidateRow): BirthdayPerson | null 
   }
 }
 
-// Attempts to send one person's due birthday email under the atomic delivery
-// claim. Returns which bucket the attempt landed in so the caller just tallies.
+/**
+ * Attempts to send one person's due birthday email under the atomic delivery claim for the pass's slot day.
+ * @param p - Due person.
+ * @param template - Birthday template.
+ * @param churchName - Church name for the template.
+ * @param pass - Today's pass or the catch-up pass.
+ * @returns Which bucket the attempt landed in, so the caller just tallies.
+ */
 async function sendCelebrationBirthday(
   p: BirthdayPerson,
   template: Awaited<ReturnType<typeof readBirthdayTemplate>>,
   churchName: string,
-  sendDate: string,
+  pass: Pass,
 ): Promise<"sent" | "skipped" | "failed" | "inFlight"> {
   if (!p.emailConsent || !p.email) return "skipped"
+  const { sendDate } = pass
+  if (await handledToday(pass, p.id, BIRTHDAY_ACTION)) return "skipped"
   // Atomic claim BEFORE sending — see claimCelebrationSend. A false
   // return means another invocation already holds or resolved today's slot
   // for this person; this invocation must not send.
@@ -114,7 +165,12 @@ async function sendCelebrationBirthday(
   return "failed"
 }
 
-async function sendDueBirthdays(today: Date, sendDate: string): Promise<Counts> {
+/**
+ * Sends the birthdays falling on `pass.day`, claimed under `pass.sendDate`.
+ * @param pass - Today's pass or the catch-up pass.
+ * @returns Sent/skipped/failed (and inFlight when > 0) counts.
+ */
+async function sendDueBirthdays(pass: Pass): Promise<Counts> {
   const rows = await prisma.person.findMany({
     where: { dateOfBirth: { not: null }, archivedAt: null },
     select: {
@@ -129,30 +185,36 @@ async function sendDueBirthdays(today: Date, sendDate: string): Promise<Counts> 
     if (person) people.push(person)
   }
 
-  const due = upcomingBirthdays(people, 0, today)
+  const due = upcomingBirthdays(people, 0, pass.day)
   const template = await readBirthdayTemplate()
   const { name: churchName } = await getChurchSettings()
 
   let sent = 0, skipped = 0, failed = 0, inFlight = 0
   for (const p of due) {
-    const result = await sendCelebrationBirthday(p, template, churchName, sendDate)
+    const result = await sendCelebrationBirthday(p, template, churchName, pass)
     if (result === "sent") sent++
     else if (result === "skipped") skipped++
     else if (result === "inFlight") inFlight++
     else failed++
   }
-  // Total-failure signal: the birthday window is exact-day-only, so a
-  // failed send is never retried. If every attempted send failed (likely an SMTP
-  // outage) emit a loud error — otherwise the outage is invisible in a
-  // fire-and-forget cron. Mirrors reminderSweep's all-failed guard.
+  // Total-failure signal: if every attempted send failed (likely an SMTP outage)
+  // emit a loud error — otherwise the outage is invisible in a fire-and-forget
+  // cron. Mirrors reminderSweep's all-failed guard. A failed slot is retried later
+  // the same day and once more by the next day's catch-up pass (AUD-6-09).
   if (failed > 0 && sent === 0)
-    logger.error(`[celebration] all ${failed} birthday email(s) failed to send today — likely an SMTP outage; the in-app scheduler retries later today (max 3 attempts), investigate`)
+    logger.error(`[celebration] all ${failed} birthday email(s) for ${pass.sendDate} failed to send — likely an SMTP outage; the in-app scheduler retries (max 3 attempts a day, plus the next day's catch-up), investigate`)
   // Only when something was attempted: an idle daily run would add ~365 noise rows a year (AUD-6-18).
-  if (sent + failed > 0) await logAudit(null, "BIRTHDAY_EMAIL_BATCH_SENT", "Person", undefined, { window: 0, sent, skipped, failed })
+  if (sent + failed > 0) await logAudit(null, "BIRTHDAY_EMAIL_BATCH_SENT", "Person", undefined, { window: 0, ...catchUpMeta(pass), sent, skipped, failed })
   return inFlight ? { sent, skipped, failed, inFlight } : { sent, skipped, failed }
 }
 
-async function sendDueAnniversaries(today: Date, sendDate: string): Promise<Counts> {
+/**
+ * Sends the wedding anniversaries falling on `pass.day` to both spouses, claimed under `pass.sendDate`.
+ * @param pass - Today's pass or the catch-up pass.
+ * @returns Sent/skipped/failed (and inFlight when > 0) counts, per recipient.
+ */
+async function sendDueAnniversaries(pass: Pass): Promise<Counts> {
+  const { sendDate } = pass
   const rows = await prisma.family.findMany({
     where: { marriageDate: { not: null }, archivedAt: null },
     select: {
@@ -174,7 +236,7 @@ async function sendDueAnniversaries(today: Date, sendDate: string): Promise<Coun
     }),
   }))
 
-  const due = upcomingAnniversaries(families, 0, today)
+  const due = upcomingAnniversaries(families, 0, pass.day)
   const template = await readAnniversaryTemplate()
   const { name: churchName } = await getChurchSettings()
 
@@ -183,6 +245,7 @@ async function sendDueAnniversaries(today: Date, sendDate: string): Promise<Coun
     const { subject, html, text } = renderAnniversaryEmail(template, { names: d.coupleNames, years: String(d.yearsMarried), churchName })
     for (const r of d.recipients) {
       if (!r.emailConsent || !r.email) { skipped++; continue }
+      if (await handledToday(pass, r.id, ANNIVERSARY_ACTION)) { skipped++; continue }
       const claimed = await claimCelebrationSend(r.id, ANNIVERSARY_ACTION, sendDate)
       if (!claimed) {
         if (await isCelebrationUnresolved(r.id, ANNIVERSARY_ACTION, sendDate)) inFlight++
@@ -197,8 +260,8 @@ async function sendDueAnniversaries(today: Date, sendDate: string): Promise<Coun
   }
   // Total-failure signal — see sendDueBirthdays.
   if (failed > 0 && sent === 0)
-    logger.error(`[celebration] all ${failed} anniversary email(s) failed to send today — likely an SMTP outage; the in-app scheduler retries later today (max 3 attempts), investigate`)
+    logger.error(`[celebration] all ${failed} anniversary email(s) for ${pass.sendDate} failed to send — likely an SMTP outage; the in-app scheduler retries (max 3 attempts a day, plus the next day's catch-up), investigate`)
   // Only when something was attempted (AUD-6-18).
-  if (sent + failed > 0) await logAudit(null, "ANNIVERSARY_EMAIL_BATCH_SENT", "Family", undefined, { window: 0, sent, skipped, failed })
+  if (sent + failed > 0) await logAudit(null, "ANNIVERSARY_EMAIL_BATCH_SENT", "Family", undefined, { window: 0, ...catchUpMeta(pass), sent, skipped, failed })
   return inFlight ? { sent, skipped, failed, inFlight } : { sent, skipped, failed }
 }
