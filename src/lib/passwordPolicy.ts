@@ -13,7 +13,7 @@ export const PASSWORD_MAX_LENGTH = 128
  *  the 128 cap (reset/create-admin had none) still signs in; it only stops oversized bodies. */
 export const PASSWORD_INPUT_MAX_LENGTH = 1024
 
-export const PASSWORD_REGEX = new RegExp(
+const PASSWORD_REGEX = new RegExp(
   `^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[^A-Za-z\\d]).{${PASSWORD_MIN_LENGTH},${PASSWORD_MAX_LENGTH}}$`,
 )
 export const PASSWORD_MSG = `Password must be ${PASSWORD_MIN_LENGTH} to ${PASSWORD_MAX_LENGTH} characters and include uppercase, lowercase, number, and special character`
