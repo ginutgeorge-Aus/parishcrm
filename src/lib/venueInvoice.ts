@@ -373,9 +373,9 @@ export async function prepareInvoiceRequest(month: string, actor: ActorInfo | nu
  * `sentAt`); if the process dies before the audit row too, the retry re-derives the check from the rows (#550).
  * When a SUCCESS went out but the outcome write failed over an earlier SUCCESS, the row still holds the earlier
  * send's `staleAt`/snapshot; a fenced best-effort write replaces them with this send's values.
+ * An ambiguous delivery error (`isAmbiguousDeliveryError`: timeout/reset) is not FAILED: it takes the sent-but-unrecorded path (`recorded: false`, `sentUnrecordedAt` marker, no outcome row) so the venue is not emailed twice.
  * @param p result of {@link prepareInvoiceRequest}
  * @param ctx month, acting user (null = scheduler), whether the scheduler sent it, whether it is an explicit resend
- * An ambiguous delivery error (`isAmbiguousDeliveryError`: timeout/reset) is not FAILED: it takes the sent-but-unrecorded path (`recorded: false`, `sentUnrecordedAt` marker, no outcome row) so the venue is not emailed twice.
  * @returns the send status (BUSY = refused before sending; `errorMessage` is the user-facing reason), its error, whether the outcome row was
  *   written (`recorded`), whether the month's CONFIRMED rows changed during the send (`stale`), and the row count and
  *   total hours the request listed (`snapshot`, the same values stored as `sentRowCount`/`sentHours`)

@@ -404,10 +404,14 @@ async function persistReminderSendRow(
   }
 }
 
-// Re-validates and sends one payment reminder, tracking the outcome. Split
-// out of sendPaymentReminders' loop to keep that function's cognitive
-// complexity down — each early return here mirrors a `continue` there.
-// `skipped: true` marks a not-sent-on-purpose row (reminded within 24h), counted apart from failures.
+/**
+ * Re-validates and sends one payment reminder, tracking the outcome. Split out of sendPaymentReminders' loop to keep
+ * that function's cognitive complexity down: each early return here mirrors a `continue` there.
+ * `skipped: true` marks a not-sent-on-purpose row (reminded within 24h), counted apart from failures.
+ * @param registrationId the registration to remind
+ * @param reg its loaded candidate row, or undefined when missing
+ * @param ctx shared event/message context and the recently-reminded set
+ */
 async function sendOneReminder(
   registrationId: number,
   reg: ReminderCandidate | undefined,

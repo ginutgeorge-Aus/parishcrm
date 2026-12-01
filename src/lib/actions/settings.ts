@@ -199,6 +199,12 @@ export async function upsertSetting(_prev: ActionResultWithSuccess, formData: Fo
     if (!contact?.value?.trim()) return { error: "Enter the venue contact email to enable venue usage" }
   }
 
+  // Blanking the contact email while venue usage is on recreates the same state.
+  if (key === "venueUsage.contactEmail" && !value.trim()) {
+    const on = await prisma.appSetting.findUnique({ where: { key: "venueUsage.enabled" }, select: { value: true } })
+    if (on?.value === "true") return { error: "Venue usage is enabled: keep a contact email or disable it first" }
+  }
+
   await prisma.appSetting.upsert({
     where: { key },
     create: { key, value },

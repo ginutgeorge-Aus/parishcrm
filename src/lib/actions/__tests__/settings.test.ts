@@ -239,6 +239,17 @@ describe("upsertSetting — venueUsage.enabled needs a contact email (AUD-4-34)"
   })
 })
 
+describe("upsertSetting — blanking venueUsage.contactEmail while enabled", () => {
+  const mockFind = prisma.appSetting.findUnique as jest.Mock
+  it("refuses when venue usage is enabled, allows when it is off", async () => {
+    mockFind.mockResolvedValue({ value: "true" })
+    expect(await upsertSetting(undefined, fd("venueUsage.contactEmail", ""))).toEqual({ error: "Venue usage is enabled: keep a contact email or disable it first" })
+    expect(mockUpsert).not.toHaveBeenCalled()
+    mockFind.mockResolvedValue({ value: "false" })
+    expect(await upsertSetting(undefined, fd("venueUsage.contactEmail", ""))).toEqual({ success: "Settings saved" })
+  })
+})
+
 describe("upsertSetting — venueUsage keys", () => {
   it("validates venueUsage.bookingCcEmails as a list and allows it past 254 chars", async () => {
     const ok = Array.from({ length: 8 }, (_, i) => `person${i}.with.a.long.name@example.com`).join(", ")
