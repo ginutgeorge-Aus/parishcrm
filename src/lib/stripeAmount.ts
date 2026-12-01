@@ -30,3 +30,14 @@ export function toStripeAmount(cents: number, currency: string = APP_CURRENCY): 
 export function roundCentsForCurrency(cents: number, currency: string = APP_CURRENCY): number {
   return isWholeUnit(currency) ? Math.round(cents / 100) * 100 : cents
 }
+
+/**
+ * AUD-4-19: the "Card processing fee" line is only honest for cards. When a
+ * surcharge applies, restrict the Stripe page to cards so a cheaper method
+ * enabled in the Stripe dashboard (bank debit etc.) is not charged the fee.
+ * @param surchargeCents card-fee surcharge in cents (0 = none)
+ * @returns checkout-session params to spread in (empty when no surcharge)
+ */
+export function cardOnlyWhenSurcharged(surchargeCents: number): { payment_method_types?: ["card"] } {
+  return surchargeCents > 0 ? { payment_method_types: ["card"] } : {}
+}

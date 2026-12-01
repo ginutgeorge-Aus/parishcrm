@@ -70,6 +70,8 @@ it("adds a card fee line item when passCardFee is true", async () => {
   expect(fee.price_data.unit_amount).toBe(117) // grossUp(5000,1.7,30).feeCents
   // The same fee is snapshotted onto the staging row for the webhook guard.
   expect(prisma.checkoutSession.create.mock.calls[0][0].data.surchargeCents).toBe(117)
+  // AUD-4-19: surcharged checkout is card-only.
+  expect(arg.payment_method_types).toEqual(["card"])
 })
 
 it("adds no fee line item when passCardFee is false", async () => {
@@ -78,6 +80,7 @@ it("adds no fee line item when passCardFee is false", async () => {
   expect(arg.line_items.some((li: { price_data: { product_data: { name: string } } }) =>
     li.price_data.product_data.name === "Card processing fee")).toBe(false)
   expect(prisma.checkoutSession.create.mock.calls[0][0].data.surchargeCents).toBe(0)
+  expect(arg.payment_method_types).toBeUndefined()
 })
 
 it("does not refund a surcharged payment whose amount_total is net + snapshot (Task 4)", async () => {

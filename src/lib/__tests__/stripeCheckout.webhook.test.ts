@@ -30,6 +30,7 @@ jest.mock("@/lib/prisma", () => ({ prisma: {
   registration: { findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
 } }))
 jest.mock("@/lib/crypto", () => ({ decrypt: (s: string) => s.replace("enc:", "") }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
 jest.mock("@/lib/notifications", () => ({ notifyStripeAlert: jest.fn() }))
 jest.mock("@/lib/stripeWebhookAlert", () => ({ recordWebhookVerificationFailure: jest.fn() }))
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }))
@@ -774,6 +775,9 @@ it("cancels the registration on a FULL charge.refunded", async () => {
     expect.objectContaining({ where: { paymentRef: "pi_1" } }))
   expect(prisma.registration.update).toHaveBeenCalledWith(
     expect.objectContaining({ where: { id: 11 }, data: { paymentStatus: "CANCELLED" } }))
+  // AUD-4-25: the Stripe-driven cancel leaves a System audit row.
+  expect(require("@/lib/audit").logAudit).toHaveBeenCalledWith(
+    null, "REGISTRATION_CANCELLED_STRIPE", "Registration", 11, expect.objectContaining({ eventId: 7 }))
   errSpy.mockRestore()
 })
 
