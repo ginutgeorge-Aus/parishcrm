@@ -35,7 +35,7 @@ describe("roundCentsForCurrency", () => {
 
 describe("cardOnlyWhenSurcharged", () => {
   it("restricts to card when a surcharge applies", () => {
-    expect(cardOnlyWhenSurcharged(117)).toEqual({ payment_method_types: ["card"] })
+    expect(cardOnlyWhenSurcharged(117)).toEqual({ allowed_payment_method_types: ["card"] })
   })
   it("adds nothing without a surcharge", () => {
     expect(cardOnlyWhenSurcharged(0)).toEqual({})

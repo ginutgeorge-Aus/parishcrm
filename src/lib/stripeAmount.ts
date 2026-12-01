@@ -38,6 +38,6 @@ export function roundCentsForCurrency(cents: number, currency: string = APP_CURR
  * @param surchargeCents card-fee surcharge in cents (0 = none)
  * @returns checkout-session params to spread in (empty when no surcharge)
  */
-export function cardOnlyWhenSurcharged(surchargeCents: number): { payment_method_types?: ["card"] } {
-  return surchargeCents > 0 ? { payment_method_types: ["card"] } : {}
+export function cardOnlyWhenSurcharged(surchargeCents: number): { allowed_payment_method_types?: ["card"] } {
+  return surchargeCents > 0 ? { allowed_payment_method_types: ["card"] } : {}
 }
