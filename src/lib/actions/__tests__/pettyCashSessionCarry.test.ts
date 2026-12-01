@@ -134,13 +134,13 @@ describe("ensureWeeklySession opening balance", () => {
     expect(await ensureWeeklySession()).toEqual({ status: "skipped-missing-custodian" })
   })
 
-  test("a P2003 on the last attempt after two P2034s is skipped-missing-custodian, not exists", async () => {
+  test("a lone P2003 on the last attempt after two P2034s stays busy (exists)", async () => {
     s.findUnique.mockResolvedValue(null)
     s.create
       .mockRejectedValueOnce({ code: "P2034" })
       .mockRejectedValueOnce({ code: "P2034" })
       .mockRejectedValueOnce({ code: "P2003" })
-    expect(await ensureWeeklySession()).toEqual({ status: "skipped-missing-custodian" })
+    expect(await ensureWeeklySession()).toEqual({ status: "exists" })
   })
 
   const auditFor = (carriedFromSessionId: number) => ({ metadata: { carriedFromSessionId } })

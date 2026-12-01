@@ -218,10 +218,13 @@ test("roll-forward ignores a lower-id OPEN session even when it has matching pro
   )
   mockUpdate.mockResolvedValue({ count: 1 })
   const sessionUpdate = prisma.pettyCashSession.update as jest.Mock
-  await closeSession(5, undefined, fd({}))
+  try {
+    await closeSession(5, undefined, fd({}))
   expect(auditMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ resourceId: { in: [9] } }) }))
   expect(sessionUpdate).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 9 } }))
-  delete (prisma.auditLog as unknown as { findMany?: jest.Mock }).findMany
+  } finally {
+    delete (prisma.auditLog as unknown as { findMany?: jest.Mock }).findMany
+  }
 })
 
 test("concurrent close losing the race is rejected without an audit", async () => {
