@@ -212,7 +212,8 @@ describe("updateTransfer", () => {
       t.pettyCashSession.findUnique.mockResolvedValue({
         id: 1, openingBalance: "100.00", receipts: [], expenses: [], transfers: [{ amount: "1500.00" }],
       })
-      useTx(t)
+      tx = t
+      mock$tx.mockImplementation((fn: (tx: unknown) => unknown) => fn(tx))
     }
 
     it("warns when the amount increases", async () => {
