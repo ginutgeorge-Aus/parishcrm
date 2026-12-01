@@ -203,3 +203,14 @@ describe("edit mode safeguards", () => {
     expect(screen.getByRole("checkbox")).not.toBeChecked()
   })
 })
+
+test("offers 'Record anyway' only after a negative-float warning, and does not cap the amount (#934)", async () => {
+  const warn = async () => ({ error: "Transfer amount exceeds balance of 100.00 and would make the float negative.", negativeBalanceWarning: true })
+  const { container } = render(<TransferForm action={warn} maxAmount={100} />)
+  expect(screen.queryByRole("button", { name: /record anyway/i })).not.toBeInTheDocument()
+  expect(container.querySelector("input[name=amount]")).not.toHaveAttribute("max")
+  await act(async () => { fireEvent.submit(container.querySelector("form")!) })
+  const btn = await screen.findByRole("button", { name: /record anyway/i })
+  expect(btn).toHaveAttribute("name", "confirmNegative")
+  expect(btn).toHaveAttribute("value", "true")
+})

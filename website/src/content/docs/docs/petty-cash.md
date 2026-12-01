@@ -12,7 +12,7 @@ Petty cash tracks physical cash handled outside the bank — cash offerings coll
 Inside an open session (`/accounting/petty-cash/sessions/[id]`):
 - **Receipts** — cash coming in (e.g. a cash offering), posted against an income category, optionally tagged to a donor (for giving credit) and a service type (a simple lookup list, e.g. "Sunday Service", "Wedding") and a [fund](/parishcrm/docs/accounting-overview/).
 - **Expenses** — cash going out, posted against an expense category, with a payee and description.
-- **Transfers** — recording cash physically deposited to the bank; unlike receipts/expenses (which are always dated to the session's own date), a transfer keeps a separately-entered date, since the bank deposit often happens a few days after the session. A transfer can't exceed the session's current cash balance. If a bank-statement import row was marked as a cash transfer from petty cash, pick that deposit in **Record transfer** — date and amount prefill, and the import's cash-out entry is linked to the transfer rather than booked twice.
+- **Transfers** — recording cash physically deposited to the bank; unlike receipts/expenses (which are always dated to the session's own date), a transfer keeps a separately-entered date, since the bank deposit often happens a few days after the session. A transfer above the session's current cash balance shows a warning and is recorded only if you choose "Record anyway". If a bank-statement import row was marked as a cash transfer from petty cash, pick that deposit in **Record transfer** — date and amount prefill, and the import's cash-out entry is linked to the transfer rather than booked twice.
   Manual-transfer guard:
   - A manual transfer is rejected when a matching imported cash-out already exists (same amount, with its paired bank deposit) — otherwise petty cash would be reduced twice. The check covers an unlinked imported cash-out of the same amount dated within 7 days of the transfer date (inclusive), not just the same day. Adopt the imported deposit via the picker instead (if it is on a different day, set the transfer date to the deposit's date first).
   - If that cash-out is already reconciled, un-reconcile it first, then pick the deposit.
@@ -33,7 +33,7 @@ A near-identical repeat entry (same date/amount/category/donor or payee) is flag
 
 **If a close is refused** with "Close the earlier session (…) first — this session's opening balance is carried from it.", the session was auto-opened from an earlier week that is still open. There is no override: close the earlier session named in the message (oldest first if several are open), then close this one.
 
-**Editing an entry** that would push the session's cash balance below zero (raising an expense, or lowering a receipt) shows the same "Record anyway" warning as adding a new expense. **Deleting a receipt** that would do the same shows the warning in the delete dialog; click Delete again to remove it anyway. (Deleting an expense or transfer only raises the balance, and a transfer that exceeds the balance is refused outright.)
+**Editing an entry** that would push the session's cash balance below zero (raising an expense, or lowering a receipt) shows the same "Record anyway" warning as adding a new expense. **Deleting a receipt** that would do the same shows the warning in the delete dialog; click Delete again to remove it anyway. **Recording or editing a transfer** for more than the cash on hand also shows the "Record anyway" warning rather than refusing; submit again with "Record anyway" to go ahead. (Deleting an expense or a transfer only raises the balance, so it never needs the warning.)
 
 **Bulk CSV import** (`/accounting/petty-cash/import`, ADMIN only) lets a backlog of receipts/expenses be loaded from a spreadsheet in one pass — rows are grouped into (and auto-create) the correct weekly sessions, donors are matched by name/banking-name with an override picker for anything ambiguous, and rows matching an already-imported entry are skipped.
 
@@ -49,11 +49,11 @@ A near-identical repeat entry (same date/amount/category/donor or payee) is flag
 
 ### Running balance
 
-`calcRunningBalance()` (`src/lib/pettyCashLedger.ts`, pure — no database access) computes a session's current cash-in-hand as opening balance + receipts − expenses − transfers. It's used both to show the live balance on the session page and, server-side, to validate that a transfer never exceeds what's actually on hand.
+`calcRunningBalance()` (`src/lib/pettyCashLedger.ts`, pure — no database access) computes a session's current cash-in-hand as opening balance + receipts − expenses − transfers. It's used both to show the live balance on the session page and, server-side, to warn (with a "Record anyway" confirm) when a transfer would exceed what's actually on hand.
 
 ### Concurrency and locking
 
-Editing or deleting a petty cash entry re-asserts, inside the same database transaction as the write, that the session is still open and that its mirrored ledger row isn't already reconciled — closing a session or reconciling its mirror can race a concurrent edit, and this re-check inside the transaction (rather than only before it) is what prevents that race from landing an edit into an already-closed or already-reconciled record. A transfer's balance check is similarly done inside a serializable transaction so two concurrent transfers can't both pass the same "enough cash on hand" check and together overdraw the float.
+Editing or deleting a petty cash entry re-asserts, inside the same database transaction as the write, that the session is still open and that its mirrored ledger row isn't already reconciled — closing a session or reconciling its mirror can race a concurrent edit, and this re-check inside the transaction (rather than only before it) is what prevents that race from landing an edit into an already-closed or already-reconciled record. A transfer's balance check is similarly done inside a serializable transaction so two concurrent transfers can't both pass the same "enough cash on hand" check and together overdraw the float without the warning.
 
 ### Closing with a cash count
 

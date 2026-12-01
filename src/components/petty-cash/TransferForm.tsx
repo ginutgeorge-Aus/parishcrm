@@ -51,6 +51,8 @@ export function TransferForm({
   // Controlled so a failed correction keeps the edited note (React resets uncontrolled fields).
   const [notes, setNotes] = useState(transfer?.notes ?? "")
   // The date + amount the admin confirmed the override for: a different pair is a new check.
+  // Amount the latest negative-float warning was about: editing it hides "Record anyway" until re-checked.
+  const [warnedAmount, setWarnedAmount] = useState<string | null>(null)
   const [overrideFor, setOverrideFor] = useState("")
   const overrideActive = override && overrideFor === `${date}|${amount}`
   // Manual date/amount stashed before the first imported pick, restored on "None".
@@ -78,8 +80,16 @@ export function TransferForm({
   if (importedId !== "" && !imported.some((o) => String(o.id) === importedId)) pickImported("")
 
   return (
-    <form onSubmit={onSubmit} className="max-w-lg space-y-4">
-      <FormError error={state?.error} errorKey={errorSeq} />
+    <form onSubmit={(e) => { setWarnedAmount(amount); onSubmit(e) }} className="max-w-lg space-y-4">
+      {/* Nameless default submit first so Enter never silently confirms the negative-float warning. */}
+      <button type="submit" className="sr-only" tabIndex={-1} aria-hidden="true" disabled={isPending} />
+      <FormError error={state?.error} errorKey={errorSeq}>
+        {state?.negativeBalanceWarning && amount === warnedAmount && (
+          <Button type="submit" name="confirmNegative" value="true" variant="outline" size="sm" disabled={isPending}>
+            Record anyway
+          </Button>
+        )}
+      </FormError>
 
       {isAdmin && state?.error?.includes(WINDOW_GUARD_TAG) && (
         <label className="flex items-start gap-2 text-sm">
@@ -182,7 +192,6 @@ export function TransferForm({
             type="number"
             step="0.01"
             min="0.01"
-            max={maxAmount.toFixed(2)}
             placeholder="0.00"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}

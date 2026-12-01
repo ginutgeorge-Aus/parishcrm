@@ -178,9 +178,64 @@ describe("updateTransfer", () => {
 
   it("refuses a new amount larger than the cash available to this transfer", async () => {
     await expect(updateTransfer(5, undefined, form({ amount: "2000.01" }))).resolves.toEqual({
-      error: "Transfer amount exceeds balance of 2000.00",
+      error: expect.stringMatching(/^Transfer amount exceeds balance of 2000\.00 and would make the float negative/),
+      negativeBalanceWarning: true,
     })
     expect(tx.pettyCashTransfer.update).not.toHaveBeenCalled()
+  })
+
+  it("saves an overdrawing edit once confirmNegative is set (#934)", async () => {
+    await updateTransfer(5, undefined, form({ amount: "2000.01", confirmNegative: "true" }))
+    expect(tx.pettyCashTransfer.update).toHaveBeenCalled()
+  })
+
+  it("passes without a confirm when the edit stays within the cash available", async () => {
+    await updateTransfer(5, undefined, form({ amount: "2000.00" }))
+    expect(tx.pettyCashTransfer.update).toHaveBeenCalled()
+  })
+
+  it("flags a confirmed overdraw in the audit metadata (#934)", async () => {
+    await updateTransfer(5, undefined, form({ amount: "2000.01", confirmNegative: "true" }))
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "PETTY_CASH_TRANSFER_UPDATED", "PettyCashTransfer", 5,
+      expect.objectContaining({ negativeFloatConfirmed: true }))
+  })
+
+  it("does not flag the audit metadata when the edit stays within the cash available", async () => {
+    await updateTransfer(5, undefined, form({ amount: "1050.00" }))
+    const meta = (logAuditTx as jest.Mock).mock.calls.find((c) => c[2] === "PETTY_CASH_TRANSFER_UPDATED")![5]
+    expect(meta).not.toHaveProperty("negativeFloatConfirmed")
+  })
+
+  describe("on an already-overdrawn session (available 100.00 < current 1500.00)", () => {
+    function overdrawnTx() {
+      const t = makeTx()
+      t.pettyCashSession.findUnique.mockResolvedValue({
+        id: 1, openingBalance: "100.00", receipts: [], expenses: [], transfers: [{ amount: "1500.00" }],
+      })
+      tx = t
+      mock$tx.mockImplementation((fn: (tx: unknown) => unknown) => fn(tx))
+    }
+
+    it("warns when the amount increases", async () => {
+      overdrawnTx()
+      await expect(updateTransfer(5, undefined, form({ amount: "1500.01" }))).resolves.toEqual({
+        error: expect.stringMatching(/would make the float negative/),
+        negativeBalanceWarning: true,
+      })
+      expect(tx.pettyCashTransfer.update).not.toHaveBeenCalled()
+    })
+
+    it("passes without a confirm when the amount is unchanged (notes/date-only correction)", async () => {
+      overdrawnTx()
+      await updateTransfer(5, undefined, form({ amount: "1500.00" }))
+      expect(tx.pettyCashTransfer.update).toHaveBeenCalled()
+    })
+
+    it("passes without a confirm when the amount decreases but is still above the cash available", async () => {
+      overdrawnTx()
+      await updateTransfer(5, undefined, form({ amount: "1200.00" }))
+      expect(tx.pettyCashTransfer.update).toHaveBeenCalled()
+    })
   })
 
   it("refuses an edit that would double-count an unlinked imported cash-out for the new amount and day", async () => {
