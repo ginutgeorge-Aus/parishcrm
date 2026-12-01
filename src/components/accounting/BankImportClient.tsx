@@ -10,6 +10,7 @@ import { rememberBankImportAccount } from "@/lib/actions/bankImport"
 import { BankReviewTable } from "./BankReviewTable"
 import type { Account, Family, ReviewRow } from "./BankReviewTable"
 import { wordBoundaryMatch } from "@/lib/bankMatch"
+import { applySuggestion } from "@/lib/bankRuleApply"
 import { applyBulkSkip } from "@/lib/bankReviewFilter"
 import { saveDraft, loadDraft, markImported, draftFingerprint, mergeDraftSelections, selectionsDroppedByAccountGuard, clearMismatchedAccountIds } from "@/lib/bankImportDraft"
 import type { PaymentAccountLite } from "@/lib/paymentAccounts"
@@ -63,7 +64,7 @@ export function matchPerson(
  */
 export function applyCategoryToRows(rows: ReviewRow[], account: Account, indices?: readonly number[]): ReviewRow[] {
   const target = indices ? new Set(indices) : null
-  return rows.map((r, i) => (r.type === account.type && (!target || target.has(i)) ? { ...r, accountId: account.id } : r))
+  return rows.map((r, i) => (r.type === account.type && (!target || target.has(i)) ? { ...r, accountId: account.id, suggested: false } : r))
 }
 
 type ImportResult = { imported: number; skipped: number; duplicates: number }
@@ -133,13 +134,19 @@ export function BankImportClient({
     if (activeImport.current !== null) return
     const dupSet = new Set<string>(upload.duplicateBankRefs)
     const possibleSet = new Set<string>(upload.possibleDuplicateBankRefs)
-    const fresh = upload.rows.map((r) => {
-      const matched = matchPerson(`${r.description} ${r.details}`, families)
+    const valid = {
+      accountTypes: new Map(accounts.map((a) => [a.id, a.type] as const)),
+      familyPeople: new Map(families.map((f) => [f.id, new Set(f.people.map((p) => p.id))] as const)),
+    }
+    const fresh = upload.rows.map((r, i) => {
+      const name = matchPerson(`${r.description} ${r.details}`, families)
+      const matched = applySuggestion(upload.suggestions?.[i] ?? null, { type: r.type, ...name }, valid)
       const isDuplicate = dupSet.has(r.bankRef)
       const isPossibleDuplicate = !isDuplicate && possibleSet.has(r.bankRef)
       return {
         ...r,
-        accountId: null,
+        accountId: matched.accountId,
+        suggested: matched.suggested,
         skip: isDuplicate || isPossibleDuplicate,
         isDuplicate,
         isPossibleDuplicate,
@@ -169,7 +176,7 @@ export function BankImportClient({
     // Freeze the review from confirmation until the request settles, so the
     // server can't import an earlier snapshot than what the operator sees.
     if (importing) return
-    setRows((prev) => prev.map((r, i) => (i === index ? { ...r, ...patch } : r)))
+    setRows((prev) => prev.map((r, i) => (i === index ? { ...r, ...patch, suggested: false } : r)))
   }
 
   /** Bulk-set a category on the rows at `indices` (the active filter's rows). */

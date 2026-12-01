@@ -14,6 +14,7 @@ import { MAX_ACCOUNT_TOKEN_LENGTH, bankRefMaskSegment, unmaskBankRef } from "@/l
 import { unsealAccountNumber } from "@/lib/bankAccountToken"
 import { BANKREF_HASH_ERROR, BankRefHashError, createBankRefHasher, dedupForms } from "@/lib/bankRefHash"
 import { Prisma } from "@/lib/generated/prisma/client"
+import { learnFromRows } from "@/lib/bankRules"
 
 // Discriminated result the confirm route maps to a NextResponse. Transport
 // concerns (auth/role, per-user rate limit, body-size cap, audit log) stay in the
@@ -598,6 +599,8 @@ export async function confirmBankImport(rawBody: unknown): Promise<BankImportRes
   // each involves more than one linked Transaction.
   const plainRows = toImport.filter((r) => !r.fromPettyCash && !r.splits?.length && r.accountId)
   const plainInputs: Prisma.TransactionCreateManyInput[] = []
+  // Rows that actually reach the insert (not duplicates), for rule learning.
+  const learnable: typeof plainRows = []
   for (const row of plainRows) {
     // Dedupe against the DB fetch above and against earlier rows in this same
     // batch (two statement lines can carry the same bankRef) before the insert,
@@ -607,6 +610,7 @@ export async function confirmBankImport(rawBody: unknown): Promise<BankImportRes
       continue
     }
     existingRefs.add(row.bankRef)
+    learnable.push(row)
     plainInputs.push({
       date: new Date(row.date),
       description: encrypt(row.description),
@@ -867,6 +871,11 @@ export async function confirmBankImport(rawBody: unknown): Promise<BankImportRes
       }
     }
   }
+
+  // Remember the category/member picked per payee so the next import pre-fills it.
+  // Best effort (never throws): the import above has already committed.
+  // Not awaited: it never rejects, and a slow DB must not delay the committed import's response.
+  if (imported > 0) void learnFromRows(learnable)
 
   return { ok: true, imported, skipped, duplicates }
 }

@@ -11,5 +11,7 @@ export type ReviewRow = ParsedRow & {
   familyId: number | null
   personId: number | null
   fromPettyCash: boolean
+  // Category/member pre-filled from a learned rule; shown as a badge, cleared once edited.
+  suggested?: boolean
   splits?: SplitLine[]
 }

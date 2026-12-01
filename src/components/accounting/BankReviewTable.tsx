@@ -379,6 +379,11 @@ export function BankReviewTable({
                       POSSIBLE DUPLICATE
                     </Badge>
                   )}
+                  {row.suggested && !row.skip && (
+                    <Badge variant="outline" className="text-xs mt-0.5">
+                      SUGGESTED
+                    </Badge>
+                  )}
                 </TableCell>
                 <TableCell className="text-right tabular text-sm">
                   {row.ambiguousType && !row.skip ? (
@@ -664,6 +669,11 @@ export function BankReviewTable({
                   {row.isPossibleDuplicate && !row.isDuplicate && (
                     <Badge variant="outline" className="text-xs mt-0.5 border-warning text-warning">
                       POSSIBLE DUPLICATE
+                    </Badge>
+                  )}
+                  {row.suggested && !row.skip && (
+                    <Badge variant="outline" className="text-xs mt-0.5">
+                      SUGGESTED
                     </Badge>
                   )}
                 </div>

@@ -19,6 +19,7 @@ import { rateLimit } from "@/lib/rateLimit"
 import { exceedsBodyLimit } from "@/lib/bodyLimit"
 import { isDemoMode, DEMO_IMPORT_MAX_BYTES } from "@/lib/demoMode"
 import { featureNotFound } from "@/lib/featureFlags"
+import { suggestForRows } from "@/lib/bankRules"
 
 // Cap the number of parsed rows before the dedup scan / per-row confirm inserts —
 // same resource-exhaustion class the families CSV import guards. A
@@ -294,9 +295,11 @@ export async function POST(req: Request) {
     logger.error("Bank import parse: bankRef hash key unavailable", { error: e.message })
     return NextResponse.json({ error: BANKREF_HASH_ERROR }, { status: 500 })
   }
-  const [possibleDuplicateBankRefs, suggestedPaymentAccountId] = await Promise.all([
+  const [possibleDuplicateBankRefs, suggestedPaymentAccountId, suggestions] = await Promise.all([
     findPossibleDuplicateBankRefs(result.rows, duplicateBankRefs),
     suggestPaymentAccountId(result.accountNumber),
+    // Learned payee -> category/member rules; best effort, aligned to result.rows.
+    suggestForRows(result.rows),
   ])
 
   // Dedup above ran on the real (full-number) refs and their hashed at-rest form
@@ -325,6 +328,7 @@ export async function POST(req: Request) {
     // a last 4 (identical masked refs) — #449.
     ...(accountNumber ? { accountToken: sealAccountNumber(accountNumber), accountFingerprint: fingerprintAccountNumber(accountNumber) } : {}),
     suggestedPaymentAccountId,
+    suggestions,
     dateFormatAmbiguous: result.dateFormatAmbiguous === true,
     errors: validated.clientErrors,
     // Date + amount of every block the parser dropped, and totals/balance
