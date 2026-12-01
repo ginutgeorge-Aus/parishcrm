@@ -1,5 +1,6 @@
 import type { Config } from "jest"
 import nextJest from "next/jest.js"
+import coverageFloor from "./coverage-floor.json" with { type: "json" }
 
 // `@react-email/render` does a runtime dynamic `import()`, which jest can only
 // service with node's `--experimental-vm-modules` flag. The `npm test` scripts
@@ -47,9 +48,10 @@ const config: Config = {
   // Floor set just under the 2026-11-27 measurement (stmts 87.8 / branches
   // 82.7 / funcs 83.6 / lines 89.5, taken on Node 22 where 19 PDF/ESM suites
   // could not load, so CI on Node 26 measures at or above this). Ratchet
-  // upward as coverage improves; never lower.
+  // upward as coverage improves; never lower. Values live in coverage-floor.json
+  // so CI can enforce the same floor on merged shard coverage.
   coverageThreshold: {
-    global: { statements: 87, branches: 81, functions: 82, lines: 88 },
+    global: coverageFloor, // also read by scripts/merge-coverage.mjs (CI shard merge)
   },
   // Recycle a worker once its heap crosses this ceiling. The suite grew large
   // enough to OOM ("Ineffective mark-compacts near heap limit") the plain

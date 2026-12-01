@@ -104,10 +104,17 @@ jobs:
       # runs at boot only).
       - run: npm run build
 
-  tests:
+  # Jest runs as two parallel shards. Each shard collects coverage but skips the
+  # floor (a shard only sees half the suite); `tests` below merges both and
+  # enforces the floor from coverage-floor.json on the merged result.
+  test-shard:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,13 +129,44 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/jest-cache
-          key: jest-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ hashFiles('src/**', '__tests__/**', 'jest.config.*') }}
+          key: jest-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('package-lock.json') }}-${{ hashFiles('src/**', '__tests__/**', 'jest.config.*') }}
           restore-keys: |
-            jest-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
-            jest-${{ runner.os }}-
-      - run: npm test -- --coverage --cacheDirectory="$JEST_CACHE_DIR"
+            jest-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('package-lock.json') }}-
+            jest-${{ runner.os }}-${{ matrix.shard }}-
+      - run: >-
+          npm test -- --coverage --shard="$SHARD/2"
+          --coverageReporters=json --coverageThreshold='{}'
+          --cacheDirectory="$JEST_CACHE_DIR"
         env:
+          SHARD: ${{ matrix.shard }}
           JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-shard-${{ matrix.shard }}
+          path: coverage/coverage-final.json
+          retention-days: 1
+
+  # Required-check name `tests` is kept: aggregates the shards, merges coverage
+  # into one lcov for Codecov and SonarCloud, and enforces the coverage floor.
+  tests:
+    needs: [changes, test-shard]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26'
+          cache: 'npm'
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-shard-*
+          path: shard-coverage
+      - name: Merge shard coverage and enforce floor
+        run: node scripts/merge-coverage.mjs coverage shard-coverage/coverage-shard-1 shard-coverage/coverage-shard-2
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
