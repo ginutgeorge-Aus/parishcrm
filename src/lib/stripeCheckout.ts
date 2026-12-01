@@ -16,7 +16,7 @@ import { notifyStripeAlert } from "@/lib/notifications"
 import { completeFundraiserPayment, reverseFundraiserPayment } from "@/lib/fundraiserWebhook"
 import { recordWebhookVerificationFailure } from "@/lib/stripeWebhookAlert"
 import { logger } from "@/lib/logger"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
 import {
   isLateClaimable,
   isPayNowLateClaimable,
@@ -1090,8 +1090,11 @@ async function cancelRegistrationByPaymentIntent(pi: string | null, reason: stri
     if (!reg) return { status: 200 }
   }
   if (reg.paymentStatus === "CANCELLED") return { status: 200 } // already cancelled → no-op
-  await prisma.registration.update({ where: { id: reg.id }, data: { paymentStatus: "CANCELLED" } })
-  await logAudit(null, "REGISTRATION_CANCELLED_STRIPE", "Registration", reg.id, { eventId: reg.eventId, reason })
+  // One transaction: the seat is never freed without its audit row (AUD-4-25).
+  await prisma.$transaction(async (tx) => {
+    await tx.registration.update({ where: { id: reg.id }, data: { paymentStatus: "CANCELLED" } })
+    await logAuditTx(tx, null, "REGISTRATION_CANCELLED_STRIPE", "Registration", reg.id, { eventId: reg.eventId, reason })
+  })
   console.error(`Stripe webhook: registration ${reg.id} (event ${reg.eventId}) auto-cancelled by ${reason}`)
   return { status: 200 }
 }
