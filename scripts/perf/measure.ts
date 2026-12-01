@@ -11,7 +11,9 @@ import {
 } from "../../src/lib/trustedDevice"
 
 // .env.local carries AUTH_SECRET / DATABASE_URL for the local perf DB; .env fills the rest.
-loadEnv({ path: ".env.local", quiet: true })
+// override: run-local.sh sources .env.local over the shell, so the server's AUTH_SECRET is the
+// file's. Match it here or the trusted-device hash differs and login() waits on an OTP.
+loadEnv({ path: ".env.local", quiet: true, override: true })
 loadEnv({ quiet: true })
 
 // perf baseline — drive the running app with a real browser and capture
