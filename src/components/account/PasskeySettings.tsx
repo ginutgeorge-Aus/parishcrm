@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label"
 import { FormFeedback } from "@/components/ui/FormFeedback"
 import { finishPasskeyRegistration, removePasskey, startPasskeyRegistration, type PasskeyStatus } from "@/lib/actions/passkey"
 import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
-import { PASSWORD_MAX_LENGTH } from "@/lib/passwordPolicy"
+import { PASSWORD_INPUT_MAX_LENGTH } from "@/lib/passwordPolicy"
 
 const fmt = (d: Date) => new Date(d).toLocaleDateString(APP_LOCALE, { timeZone: APP_TIMEZONE })
 
@@ -110,7 +110,7 @@ export function PasskeySettings({ status }: Readonly<{ status: PasskeyStatus }>)
           <div className="space-y-2">
             <Label htmlFor="passkey-password">Current password</Label>
             <Input
-              id="passkey-password" type="password" required autoComplete="current-password" maxLength={PASSWORD_MAX_LENGTH}
+              id="passkey-password" type="password" required autoComplete="current-password" maxLength={PASSWORD_INPUT_MAX_LENGTH}
               value={password} onChange={(e) => setPassword(e.target.value)}
               aria-invalid={passwordInvalid ? true : undefined}
               aria-describedby={passwordInvalid ? "passkey-error" : undefined}

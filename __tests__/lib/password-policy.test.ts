@@ -7,6 +7,7 @@ import {
   PASSWORD_MSG,
   isCommonPassword,
   isPasswordInputTooLong,
+  PASSWORD_INPUT_MAX_LENGTH,
   passwordPolicyError,
 } from "@/lib/passwordPolicy"
 
@@ -49,9 +50,11 @@ describe("passwordPolicyError", () => {
 })
 
 describe("isPasswordInputTooLong", () => {
-  it("caps login/re-verify input at the policy maximum only", () => {
-    expect(isPasswordInputTooLong("x".repeat(128))).toBe(false)
-    expect(isPasswordInputTooLong("x".repeat(129))).toBe(true)
+  it("caps login/re-verify input above the policy maximum so legacy long passwords still sign in", () => {
+    expect(PASSWORD_INPUT_MAX_LENGTH).toBeGreaterThan(PASSWORD_MAX_LENGTH)
+    expect(isPasswordInputTooLong("x".repeat(200))).toBe(false)
+    expect(isPasswordInputTooLong("x".repeat(PASSWORD_INPUT_MAX_LENGTH))).toBe(false)
+    expect(isPasswordInputTooLong("x".repeat(PASSWORD_INPUT_MAX_LENGTH + 1))).toBe(true)
     // Short legacy passwords are still accepted as input: the minimum applies only when setting one.
     expect(isPasswordInputTooLong("short")).toBe(false)
   })

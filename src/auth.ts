@@ -233,7 +233,7 @@ async function completeSecondFactorLogin(user: DbUser, remember: unknown, ip: st
  * Look up a user by email and verify the password, with a dummy bcrypt compare
  * on a miss to keep timing uniform.
  * @param email trimmed email, any case (the lookup matches case-insensitively)
- * @param password submitted plaintext password (over PASSWORD_MAX_LENGTH is rejected outright)
+ * @param password submitted plaintext password (over PASSWORD_INPUT_MAX_LENGTH is rejected outright)
  * @param ip client IP for log context, if known
  * @returns the user on success, else null
  */

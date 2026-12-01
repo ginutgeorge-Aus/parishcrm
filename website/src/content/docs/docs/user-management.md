@@ -113,7 +113,7 @@ the invite link all share the same rule, as does the `create-admin-user` script)
 characters, at least one uppercase, one lowercase, one digit, and one special character, and not
 a well-known password with a number or symbol tacked on (for example `Password123!` or
 `Welcome2026!` are refused). Existing passwords keep working; the rule applies the next time a
-password is set. Sign-in refuses any password longer than 128 characters.
+password is set. Sign-in refuses any password longer than 1024 characters.
 
 **Setting a password clears lockouts.** Whenever an admin sets a new password for a user, or
 a user resets their own password, all four lockout counters/timestamps (password and

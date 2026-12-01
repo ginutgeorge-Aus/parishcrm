@@ -4,11 +4,14 @@
 // AUD-1-10: 10–128 characters, upper + lower + digit + symbol, and not a well-known password.
 // The minimum and the denylist apply only when a password is SET (setup, admin change, reset,
 // create-admin script), so existing shorter passwords keep working until their next change.
-// The maximum also caps every password INPUT (login, re-verify), so an oversized body never
-// reaches bcrypt.
+// Login/re-verify INPUT is capped separately (PASSWORD_INPUT_MAX_LENGTH) so legacy long
+// passwords keep working and an oversized body never reaches bcrypt.
 
 export const PASSWORD_MIN_LENGTH = 10
 export const PASSWORD_MAX_LENGTH = 128
+/** Cap on login/re-verify INPUT only. Above PASSWORD_MAX_LENGTH so a legacy password set before
+ *  the 128 cap (reset/create-admin had none) still signs in; it only stops oversized bodies. */
+export const PASSWORD_INPUT_MAX_LENGTH = 1024
 
 export const PASSWORD_REGEX = new RegExp(
   `^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[^A-Za-z\\d]).{${PASSWORD_MIN_LENGTH},${PASSWORD_MAX_LENGTH}}$`,
@@ -71,8 +74,8 @@ export function passwordPolicyError(password: string): string | null {
  * True when a submitted password (login or re-verify) is longer than any valid password can be.
  * Such input is rejected before bcrypt, without touching lockout counters.
  * @param password the submitted password
- * @returns whether it exceeds PASSWORD_MAX_LENGTH
+ * @returns whether it exceeds PASSWORD_INPUT_MAX_LENGTH
  */
 export function isPasswordInputTooLong(password: string): boolean {
-  return password.length > PASSWORD_MAX_LENGTH
+  return password.length > PASSWORD_INPUT_MAX_LENGTH
 }

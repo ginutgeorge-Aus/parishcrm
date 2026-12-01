@@ -1397,13 +1397,13 @@ describe("authorizeCredentials — enumeration timing defence", () => {
     expect(compare).toHaveBeenCalledWith("wrongpassword", passwordHash)
   })
 
-  // AUD-1-10: no valid password exceeds 128 chars, so a longer input is refused before the user
+  // AUD-1-10: input over the 1024 cap is refused before the user
   // lookup and bcrypt, and never bumps the lockout counter.
-  it("rejects a password over 128 characters without lookup, bcrypt or lockout writes", async () => {
+  it("rejects a password over 1024 characters without lookup, bcrypt or lockout writes", async () => {
     const { compare } = await import("bcryptjs") as unknown as { compare: jest.Mock }
     ;(prisma.$queryRaw as jest.Mock).mockClear()
     await expect(
-      authorizeCredentials({ email: "admin@example.com", password: "x".repeat(129) }),
+      authorizeCredentials({ email: "admin@example.com", password: "x".repeat(1025) }),
     ).resolves.toBeNull()
     expect(prisma.$queryRaw).not.toHaveBeenCalled()
     expect(prisma.user.findUnique).not.toHaveBeenCalled()
