@@ -46,7 +46,7 @@ export function ruleKeyText(type: RuleType, description: string): string | null 
 }
 
 /** Keyed hash of {@link ruleKeyText}, or null when the row is too generic. */
-export function ruleKeyHash(type: RuleType, description: string): string | null {
+function ruleKeyHash(type: RuleType, description: string): string | null {
   const text = ruleKeyText(type, description)
   return text === null ? null : hmacBankPayee(text)
 }
@@ -91,13 +91,20 @@ type LearnInput = SuggestInput & { accountId: number | null; familyId?: number |
  */
 export async function learnFromRows(rows: LearnInput[]): Promise<number> {
   try {
-    // Later rows win within one batch.
+    // Later rows win within one batch (a donor link survives only if all same-category rows agree).
     const latest = new Map<string, RuleTarget & { type: RuleType }>()
     for (const r of rows) {
       if (r.accountId == null) continue
       const key = ruleKeyHash(r.type, r.description)
       if (key === null) continue
-      latest.set(key, { type: r.type, accountId: r.accountId, familyId: r.familyId ?? null, personId: r.personId ?? null })
+      const next = { type: r.type, accountId: r.accountId, familyId: r.familyId ?? null, personId: r.personId ?? null }
+      const seen = latest.get(key)
+      // Same category seen again: keep the donor link only if every row agrees on it.
+      if (seen && seen.accountId === next.accountId && (seen.familyId !== next.familyId || seen.personId !== next.personId)) {
+        next.familyId = null
+        next.personId = null
+      }
+      latest.set(key, next)
     }
     if (latest.size === 0) return 0
     const existing = await prisma.bankImportRule.findMany({ where: { keyHash: { in: Array.from(latest.keys()) } } })
@@ -119,7 +126,7 @@ export async function learnFromRows(rows: LearnInput[]): Promise<number> {
         const linkAgrees = t.familyId === prev.familyId && t.personId === prev.personId
         await prisma.bankImportRule.update({
           where: { keyHash },
-          data: { hits: nextHits, lastUsedAt: now, ...(same && !linkAgrees ? { familyId: null, personId: null } : {}) },
+          data: { hits: nextHits, lastUsedAt: now, ...(!linkAgrees ? { familyId: null, personId: null } : {}) },
         })
       } else {
         await prisma.bankImportRule.update({

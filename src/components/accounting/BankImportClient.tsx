@@ -176,7 +176,14 @@ export function BankImportClient({
     // Freeze the review from confirmation until the request settles, so the
     // server can't import an earlier snapshot than what the operator sees.
     if (importing) return
-    setRows((prev) => prev.map((r, i) => (i === index ? { ...r, ...patch, suggested: false } : r)))
+    setRows((prev) =>
+      prev.map((r, i) => {
+        if (i !== index) return r
+        // A new direction invalidates the category (its account type belongs to the old direction).
+        const flipped = patch.type !== undefined && patch.type !== r.type
+        return { ...r, ...patch, ...(flipped && patch.accountId === undefined ? { accountId: null } : {}), suggested: false }
+      }),
+    )
   }
 
   /** Bulk-set a category on the rows at `indices` (the active filter's rows). */

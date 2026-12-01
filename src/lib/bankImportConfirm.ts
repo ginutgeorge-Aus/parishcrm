@@ -644,6 +644,9 @@ export async function confirmBankImport(rawBody: unknown): Promise<BankImportRes
         return tx.transaction.createMany({ data: plainInputs, skipDuplicates: true })
       })
       imported += count
+      // createMany can't say which rows it skipped; if any were, learn from none of this
+      // batch rather than from rows another import may have inserted.
+      if (count !== plainInputs.length) learnable.length = 0
       // Any row skipped by skipDuplicates lost a same-instant concurrent-insert
       // race on its bankRef — it is a duplicate, not an import. Attribute the gap
       // to duplicates so imported+duplicates still equals toImport.length;

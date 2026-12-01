@@ -6,7 +6,7 @@ if (!process.env.DATABASE_URL) {
 
 import { PrismaClient } from "../src/lib/generated/prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
-import { hmacBankPayee, safeDecrypt } from "../src/lib/cryptoCore"
+import { DECRYPTION_ERROR_PLACEHOLDER, hmacBankPayee, safeDecrypt } from "../src/lib/cryptoCore"
 import { buildRulesFromHistory, ruleKeyText, SEED_MIN_ROWS, SEED_MIN_SHARE, type HistoryRow } from "../src/lib/bankRules"
 import { dbHost, parseScriptArgs, requireConfirmation } from "./lib/script-helpers"
 
@@ -45,12 +45,9 @@ async function loadHistory(): Promise<{ rows: HistoryRow[]; recent: HistoryRow[]
     if (page.length === 0) break
     for (const t of page) {
       afterId = t.id
-      let description: string
-      try {
-        description = safeDecrypt(t.description)
-      } catch {
-        continue
-      }
+      // safeDecrypt returns a placeholder instead of throwing: never learn from it.
+      const description = safeDecrypt(t.description)
+      if (description === DECRYPTION_ERROR_PLACEHOLDER) continue
       const row: HistoryRow = { type: t.type, description, accountId: t.accountId, familyId: t.familyId, personId: t.personId }
       rows.push(row)
       if (t.date >= since) recent.push(row)

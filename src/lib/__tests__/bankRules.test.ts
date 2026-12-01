@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import { prisma } from "@/lib/prisma"
 import { applySuggestion, type RuleTarget } from "@/lib/bankRuleApply"
 import { buildRulesFromHistory, learnFromRows, normalisePayee, ruleKeyText, suggestForRows, type HistoryRow } from "@/lib/bankRules"
@@ -162,6 +163,24 @@ describe("learnFromRows", () => {
     rule.findMany.mockResolvedValue([{ keyHash: "h:EXPENSE|ACME HARDWARE", accountId: 10, familyId: 7, personId: 70, hits: 3 }])
     await learnFromRows([{ ...row, familyId: 8, personId: 80 }])
     expect(rule.update.mock.calls[0][0].data).toMatchObject({ hits: 4, familyId: null, personId: null })
+  })
+
+  it("drops the donor when same-category rows in one batch name different donors", async () => {
+    rule.findMany.mockResolvedValue([])
+    rule.createMany.mockResolvedValue({ count: 1 })
+    await learnFromRows([
+      { ...row, familyId: 7, personId: 70 },
+      { ...row, familyId: 8, personId: 80 },
+    ])
+    expect(rule.createMany.mock.calls[0][0].data[0]).toMatchObject({ accountId: 10, familyId: null, personId: null })
+  })
+
+  it("clears the donor link when a different-category row is absorbed without replacing the rule", async () => {
+    rule.findMany.mockResolvedValue([{ keyHash: "h:EXPENSE|ACME HARDWARE", accountId: 11, familyId: 7, personId: 70, hits: 3 }])
+    await learnFromRows([row])
+    const data = rule.update.mock.calls[0][0].data
+    expect(data).toMatchObject({ hits: 2, familyId: null, personId: null })
+    expect(data.accountId).toBeUndefined()
   })
 
   it("keeps the donor link when rows agree", async () => {
