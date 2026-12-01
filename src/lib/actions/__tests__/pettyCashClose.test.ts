@@ -20,7 +20,7 @@ jest.mock("next/cache", () => ({ revalidatePath: jest.fn(), unstable_cache: (fn:
 jest.mock("next/navigation", () => ({ redirect: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({
   prisma: {
-    pettyCashSession: { findUnique: jest.fn(), updateMany: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
+    pettyCashSession: { findUnique: jest.fn(), updateMany: jest.fn(), update: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     // No auto-opened successor: backs the AUD-3-04 roll-forward lookup.
     auditLog: { findFirst: jest.fn().mockResolvedValue(null) },
     // The close re-reads the session inside the tx (AUD-3-04), so the tx client
@@ -28,7 +28,7 @@ jest.mock("@/lib/prisma", () => ({
     $transaction: jest.fn(async (fn: (tx: unknown) => unknown) => {
       const s = jest.requireMock("@/lib/prisma").prisma.pettyCashSession
       const a = jest.requireMock("@/lib/prisma").prisma.auditLog
-      return fn({ pettyCashSession: { updateMany: s.updateMany, findUnique: s.findUnique, findMany: s.findMany }, auditLog: a, __isTx: true })
+      return fn({ pettyCashSession: { updateMany: s.updateMany, update: s.update, findUnique: s.findUnique, findMany: s.findMany }, auditLog: a, __isTx: true })
     }),
   },
 }))
@@ -200,6 +200,31 @@ test("roll-forward reads only OPEN sessions newer than the closing one", async (
   expect(prisma.pettyCashSession.findMany).toHaveBeenCalledWith(
     expect.objectContaining({ where: { status: "OPEN", id: { gt: 5 } } })
   )
+})
+
+/** Behaviour: findMany honours the `id > closing.id` filter, so a lower-id OPEN session is never rolled into. */
+test("roll-forward ignores a lower-id OPEN session even when it has matching provenance", async () => {
+  const sessions = [{ id: 3, status: "OPEN" }, { id: 9, status: "OPEN" }]
+  const findMany = prisma.pettyCashSession.findMany as jest.Mock
+  findMany.mockImplementationOnce(async ({ where }: { where: { status: string; id: { gt: number } } }) =>
+    sessions.filter((s) => s.status === where.status && s.id > where.id.gt).map((s) => ({ id: s.id }))
+  )
+  const auditMany = jest.fn(async ({ where }: { where: { resourceId: { in: number[] } } }) =>
+    [3, 9].filter((id) => where.resourceId.in.includes(id)).map((id) => ({ resourceId: id, metadata: { carriedFromSessionId: 5 } }))
+  )
+  ;(prisma.auditLog as unknown as { findMany: jest.Mock }).findMany = auditMany
+  mockFind.mockImplementation(async ({ where }: { where: { id: number } }) =>
+    where.id === 9 ? { status: "OPEN", openingBalance: "40.00" } : openSession({ id: 5 })
+  )
+  mockUpdate.mockResolvedValue({ count: 1 })
+  const sessionUpdate = prisma.pettyCashSession.update as jest.Mock
+  try {
+    await closeSession(5, undefined, fd({}))
+  expect(auditMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ resourceId: { in: [9] } }) }))
+  expect(sessionUpdate).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 9 } }))
+  } finally {
+    delete (prisma.auditLog as unknown as { findMany?: jest.Mock }).findMany
+  }
 })
 
 test("concurrent close losing the race is rejected without an audit", async () => {

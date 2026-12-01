@@ -17,6 +17,7 @@ import { getPettyCashDefaultCustodianId } from "./settings"
 import { assertFeature, featureGuard } from "@/lib/featureFlags"
 import { pgIdFormField } from "@/lib/formFieldSchemas"
 import { encrypt } from "@/lib/crypto"
+import { logger } from "@/lib/logger"
 import { serializableWrite } from "@/lib/serializableWrite"
 import type { Prisma } from "@/lib/generated/prisma/client"
 
@@ -387,7 +388,14 @@ async function rollOpeningForward(
     (r) => (r.metadata as { carriedFromSessionId?: unknown } | null)?.carriedFromSessionId === closing.id,
   )
   const nextId = carried?.resourceId
-  if (nextId == null) return null
+  if (nextId == null) {
+    // OPEN successors exist but none was auto-opened from this session: normal for manually opened ones, but also
+    // what an out-of-order id (restore / explicit-id insert) looks like, so leave a trace.
+    if (openIds.length) {
+      logger.info("petty cash roll-forward skipped: no auto-opened successor matched", { closingSessionId: closing.id, openSessionIds: openIds })
+    }
+    return null
+  }
   const next = await tx.pettyCashSession.findUnique({
     where: { id: nextId },
     select: { status: true, openingBalance: true },

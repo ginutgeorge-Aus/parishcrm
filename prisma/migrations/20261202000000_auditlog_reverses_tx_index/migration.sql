@@ -7,6 +7,10 @@
 -- and skip the index.
 -- Prisma cannot model an expression index, so this is raw SQL only; it is not represented in
 -- schema.prisma (see the comment on AuditLog).
-CREATE INDEX "AuditLog_reversesTransactionId_idx"
+-- CONCURRENTLY (#1057): a plain build blocks audit inserts. Postgres rejects it inside a multi-statement
+-- transaction, so this file must stay a SINGLE statement. Do not add statements here. If a build is
+-- interrupted it can leave an INVALID index: run DROP INDEX CONCURRENTLY "AuditLog_reversesTransactionId_idx"
+-- then run `prisma migrate resolve --rolled-back 20261202000000_auditlog_reverses_tx_index` and re-deploy.
+CREATE INDEX CONCURRENTLY "AuditLog_reversesTransactionId_idx"
   ON "AuditLog" ((("metadata" #> ARRAY['reversesTransactionId']::text[])::jsonb))
   WHERE "action" = 'TRANSACTION_CREATED' AND "resourceType" = 'Transaction';

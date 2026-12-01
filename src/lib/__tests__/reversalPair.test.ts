@@ -35,7 +35,7 @@ describe("AuditLog reversesTransactionId index migration (#1046)", () => {
       join(process.cwd(), "prisma/migrations/20261202000000_auditlog_reverses_tx_index/migration.sql"),
       "utf8",
     )
-    expect(sql).toContain(`CREATE INDEX "AuditLog_reversesTransactionId_idx"`)
+    expect(sql).toContain(`CREATE INDEX CONCURRENTLY "AuditLog_reversesTransactionId_idx"`)
     expect(sql).toContain(`("metadata" #> ARRAY['reversesTransactionId']::text[])::jsonb`)
     expect(sql).toContain(`WHERE "action" = 'TRANSACTION_CREATED' AND "resourceType" = 'Transaction'`)
   })
