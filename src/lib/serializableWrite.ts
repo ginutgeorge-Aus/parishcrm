@@ -33,8 +33,9 @@ export function serializationBackoffMs(attempt: number): number {
  *
  * An FK violation (P2003) is retried once — the re-run's validation catches a deleted account. A second P2003 means
  * a reference the body doesn't re-check (fund, party, payment account…) is gone, which no retry can fix, so it
- * returns `gone` instead of a misleading "try again". Likewise a P2003 on the final attempt (even after P2034
- * conflicts) returns `gone`, not `busy`: the terminal failure's category is preserved.
+ * returns `gone` instead of a misleading "try again". A lone P2003 on the final attempt (after P2034 conflicts)
+ * returns `busy`, not `gone`: one FK failure may itself be a symptom of the racing writers, so only a repeated FK
+ * failure is reported as `gone`.
  * @param fn - the validate-then-write body, run against the transaction client
  * @param busy - result returned when every attempt hit a conflict
  * @param gone - result returned when a referenced row stays missing (defaults to `busy`)
@@ -70,9 +71,8 @@ async function runAttempt<T>(
     if (!fk && !isP2034(e)) throw e
     const failures = fkFailures + (fk ? 1 : 0)
     if (fk && failures >= 2) return gone
-    // Out of attempts: keep the category of the terminal failure. An FK violation on the last try (after
-    // earlier P2034s) is a missing reference, not a conflict, so it must not be reported as `busy`.
-    if (attempt >= MAX_TX_ATTEMPTS) return fk ? gone : busy
+    // Out of attempts: a lone FK failure (the repeat case already returned `gone` above) stays `busy`.
+    if (attempt >= MAX_TX_ATTEMPTS) return busy
     // Only an SSI conflict benefits from a pause; an FK retry re-validates against already-committed state.
     if (!fk) await new Promise((resolve) => setTimeout(resolve, serializationBackoffMs(attempt)))
     return runAttempt(fn, busy, gone, attempt + 1, failures)
