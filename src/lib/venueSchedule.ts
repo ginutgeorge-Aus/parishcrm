@@ -37,3 +37,21 @@ export function autoSendLabel(month: string): string {
   const monthName = formatMonthLabel(addMonths(month, 1)).split(" ")[0]
   return `1 ${monthName}, 9:00 AM`
 }
+
+/**
+ * True when an approved month's automatic send window has closed without a send (AUD-4-31): the month was approved,
+ * nothing went out (not sent, not sent-but-unrecorded), and the Sydney date is past day {@link VENUE_JOB_LAST_DAY}
+ * of the following month (or any later month). The job never retries after that, so staff must send by hand.
+ * @param month the invoiced month, "YYYY-MM"
+ * @param approved whether an admin approved the automatic send
+ * @param sent whether a request went out (a SUCCESS or a sent-but-unrecorded marker)
+ * @param now current instant
+ */
+export function autoSendMissed(month: string, approved: boolean, sent: boolean, now: Date): boolean {
+  if (!approved || sent) return false
+  const c = sydneyClock(now)
+  const sendMonth = addMonths(month, 1)
+  const current = c.ymd.slice(0, 7)
+  if (current > sendMonth) return true
+  return current === sendMonth && Number(c.ymd.slice(8, 10)) > VENUE_JOB_LAST_DAY
+}

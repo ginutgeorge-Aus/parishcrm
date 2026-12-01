@@ -120,6 +120,11 @@ export function InvoiceRequestPanel({ defaultMonth, dataVersion = 0, onApproved 
               {preview.warnings.map((w) => <li key={w} className="break-words">{w}</li>)}
             </ul>
           )}
+          {preview.autoSendMissed && (
+            <p role="alert" className="break-words rounded-md border border-destructive/40 bg-muted p-3 text-sm text-destructive">
+              This month was approved but the automatic send did not go out, and the window has closed. Send the request by hand.
+            </p>
+          )}
           {preview.last?.status && (
             <p className="text-sm" aria-live="polite">
               Last request:{" "}

@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma"
 import { logAudit } from "@/lib/audit"
 import { encrypt } from "@/lib/crypto"
-import { sendVenueUsageRequestEmail } from "@/lib/email"
+import { sendVenueUsageRequestEmail, isAmbiguousDeliveryError } from "@/lib/email"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { getEmailTemplate } from "@/lib/emailTemplateStore"
 import { logger } from "@/lib/logger"
@@ -375,6 +375,7 @@ export async function prepareInvoiceRequest(month: string, actor: ActorInfo | nu
  * send's `staleAt`/snapshot; a fenced best-effort write replaces them with this send's values.
  * @param p result of {@link prepareInvoiceRequest}
  * @param ctx month, acting user (null = scheduler), whether the scheduler sent it, whether it is an explicit resend
+ * An ambiguous delivery error (`isAmbiguousDeliveryError`: timeout/reset) is not FAILED: it takes the sent-but-unrecorded path (`recorded: false`, `sentUnrecordedAt` marker, no outcome row) so the venue is not emailed twice.
  * @returns the send status (BUSY = refused before sending; `errorMessage` is the user-facing reason), its error, whether the outcome row was
  *   written (`recorded`), whether the month's CONFIRMED rows changed during the send (`stale`), and the row count and
  *   total hours the request listed (`snapshot`, the same values stored as `sentRowCount`/`sentHours`)
@@ -393,15 +394,23 @@ export async function deliverInvoiceRequest(
   }
   let status: "SUCCESS" | "FAILED" = "SUCCESS"
   let errorMessage: string | null = null
+  let ambiguous = false
   try {
     await sendVenueUsageRequestEmail({
       to: p.to, cc: p.cc.length ? p.cc.join(", ") : undefined, replyTo: p.replyTo || undefined,
       subject: p.subject, html: p.html, text: p.text,
     })
-  } catch {
-    status = "FAILED"
-    // Fixed string: raw SMTP text can echo the recipient address and is stored on the row.
-    errorMessage = "Email send failed"
+  } catch (err) {
+    if (isAmbiguousDeliveryError(err)) {
+      // Delivery unknown (timeout / reset after the request left): the venue may well have the email. Treat as sent but
+      // not recorded (AUD-4-30), so neither the job nor a plain send emails the venue again; never mark it FAILED.
+      ambiguous = true
+      logger.warn("[venueInvoice] send outcome ambiguous; treating as sent but not recorded", { month: ctx.month })
+    } else {
+      status = "FAILED"
+      // Fixed string: raw SMTP text can echo the recipient address and is stored on the row.
+      errorMessage = "Email send failed"
+    }
   }
   const data = {
     sentAt: new Date(), sentTo: encrypt(p.to), status, errorMessage, sentById: ctx.userId, autoSent: ctx.autoSent, sendingAt: null,
@@ -413,7 +422,10 @@ export async function deliverInvoiceRequest(
   const record = () => prisma.venueUsageRequest.upsert({ where: { month: ctx.month }, create: { month: ctx.month, ...data }, update: data })
   let recorded = false
   try {
-    if (status === "SUCCESS") {
+    if (ambiguous) {
+      // No outcome row: the marker below (written before the claim is released) is the record.
+      recorded = false
+    } else if (status === "SUCCESS") {
       recorded = await afterSendWrite("invoice request was SENT but the success was not recorded", ctx.month, record, 2)
     } else {
       if (p.last?.status === "SUCCESS") {
@@ -458,7 +470,7 @@ export async function deliverInvoiceRequest(
   await afterSendWrite("audit write failed", ctx.month, () => logAudit(
     ctx.userId, status === "SUCCESS" ? "VENUE_USAGE_REQUEST_SENT" : "VENUE_USAGE_REQUEST_FAILED", "VenueUsageRequest", undefined,
     {
-      month: ctx.month, rows: snapshot.rowCount, resend: ctx.resend, autoSent: ctx.autoSent, ...(stale ? { stale: true } : {}),
+      month: ctx.month, rows: snapshot.rowCount, resend: ctx.resend, autoSent: ctx.autoSent, ...(stale ? { stale: true } : {}), ...(ambiguous ? { ambiguous: true } : {}),
       // Ties the row to this send, so the notices-only retry can tell a finished stale check from a lost one (#550).
       // When the re-check itself failed, `sentAt` is left out and `recheckFailed` set, so the retry re-derives instead.
       ...(status === "SUCCESS" ? (recheckFailed ? { recheckFailed: true } : { sentAt: data.sentAt.toISOString() }) : {}),

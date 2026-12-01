@@ -9,7 +9,7 @@ jest.mock("@/lib/prisma", () => ({
 }))
 jest.mock("@/lib/crypto", () => ({ encrypt: jest.fn((v: string) => `enc:${v}`) }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
-jest.mock("@/lib/email", () => ({ sendVenueUsageRequestEmail: jest.fn() }))
+jest.mock("@/lib/email", () => ({ sendVenueUsageRequestEmail: jest.fn(), isAmbiguousDeliveryError: jest.fn() }))
 jest.mock("@/lib/churchSettings", () => ({ getChurchSettings: jest.fn() }))
 jest.mock("@/lib/venueUsageSettings", () => ({ readVenueUsageSettings: jest.fn() }))
 jest.mock("@/lib/emailTemplateStore", () => ({ getEmailTemplate: jest.fn() }))
@@ -19,7 +19,7 @@ import { prisma } from "@/lib/prisma"
 import { logAudit } from "@/lib/audit"
 import { encrypt } from "@/lib/crypto"
 import { totalHours } from "@/lib/venueUsage"
-import { sendVenueUsageRequestEmail } from "@/lib/email"
+import { sendVenueUsageRequestEmail, isAmbiguousDeliveryError } from "@/lib/email"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { readVenueUsageSettings } from "@/lib/venueUsageSettings"
 import { getEmailTemplate } from "@/lib/emailTemplateStore"
@@ -177,6 +177,19 @@ describe("deliverInvoiceRequest after the email has gone", () => {
     expect(upsert()).toHaveBeenCalledTimes(3)
     expect(logger.error).toHaveBeenCalledWith(expect.stringMatching(/venueInvoice.*not recorded/), expect.objectContaining({ month: "2026-09", error: "db down" }))
     expect(JSON.stringify((logger.error as jest.Mock).mock.calls)).not.toContain("venue@example.com")
+  })
+
+  it("AUD-4-30: an ambiguous delivery error is not FAILED: it writes the sent-but-unrecorded marker and no outcome row", async () => {
+    ;(sendVenueUsageRequestEmail as jest.Mock).mockRejectedValue(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }))
+    ;(isAmbiguousDeliveryError as jest.Mock).mockReturnValue(true)
+    const um = prisma.venueUsageRequest.updateMany as jest.Mock
+    const r = await deliverInvoiceRequest(await prepare(), { month: "2026-09", userId: 7, autoSent: false, resend: false })
+    expect(r).toMatchObject({ status: "SUCCESS", errorMessage: null, recorded: false })
+    expect(um.mock.calls.some((c) => c[0].data.sentUnrecordedAt instanceof Date && c[0].where.month === "2026-09")).toBe(true)
+    // Only the in-flight claim upsert ran: no FAILED (or SUCCESS) outcome row was written.
+    const written = (prisma.venueUsageRequest.upsert as jest.Mock).mock.calls.map((c) => c[0].update?.status)
+    expect(written).not.toContain("FAILED")
+    expect(written).not.toContain("SUCCESS")
   })
 
   it("writes a sent-but-unrecorded marker when the success write fails, and none when it lands (#857)", async () => {

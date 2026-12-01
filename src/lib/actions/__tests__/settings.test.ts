@@ -17,7 +17,7 @@ jest.mock("next/cache", () => ({
 }))
 jest.mock("@/lib/prisma", () => ({
   prisma: {
-    appSetting: { upsert: jest.fn() },
+    appSetting: { upsert: jest.fn(), findUnique: jest.fn() },
     $transaction: jest.fn((ops: unknown[]) => Promise.all(ops)),
   },
 }))
@@ -221,6 +221,21 @@ describe("upsertSetting — letter keys have a dedicated action", () => {
     const res = await upsertSetting(undefined, fd(key, "x".repeat(5000)))
     expect(res).toEqual({ error: "Invalid setting key" })
     expect(mockUpsert).not.toHaveBeenCalled()
+  })
+})
+
+describe("upsertSetting — venueUsage.enabled needs a contact email (AUD-4-34)", () => {
+  const mockFind = prisma.appSetting.findUnique as jest.Mock
+  it("refuses enabling when no contact email is stored", async () => {
+    mockFind.mockResolvedValue(null)
+    expect(await upsertSetting(undefined, fd("venueUsage.enabled", "true"))).toEqual({ error: "Enter the venue contact email to enable venue usage" })
+    expect(mockUpsert).not.toHaveBeenCalled()
+  })
+  it("allows enabling with a contact email, and disabling without one", async () => {
+    mockFind.mockResolvedValue({ value: "venue@example.com" })
+    expect(await upsertSetting(undefined, fd("venueUsage.enabled", "true"))).toEqual({ success: "Settings saved" })
+    mockFind.mockResolvedValue(null)
+    expect(await upsertSetting(undefined, fd("venueUsage.enabled", "false"))).toEqual({ success: "Settings saved" })
   })
 })
 

@@ -13,7 +13,7 @@ Use it if your congregation meets in a building run by someone else, for example
 
 Go to **App Settings → General → Venue bookings** (`ADMIN` only):
 
-- **Enable venue bookings** adds a **Venue bookings** page to the sidebar for editors. It needs a contact email before it can be enabled.
+- **Enable venue bookings** adds a **Venue bookings** page to the sidebar for editors. It needs a contact email before it can be enabled (the app refuses to enable it without one, from the form or the generic settings action). The form saves all its fields together, so a failed save never leaves a half-updated set.
 - **Venue name**, for example "Example Hall".
 - **Contact name** (used in the greeting) and **Contact email** (where requests are sent).
 - **Invoice request CCs** (optional), up to 10 addresses separated by commas, copied on the monthly invoice request. An invalid address is rejected when you save.
@@ -65,6 +65,8 @@ Details:
 - **A month you sent by hand** is finished for the automatic job: it does not send again or remind the editors for that month. This holds even when the email went out but the app could not record it (the message says so): the app saves a separate "sent" marker, so the automatic job never emails the venue again and the panel shows **Send again** so a resend is a deliberate choice. This protection depends on that marker being saved: if the database is down for both writes, the month is not marked, so check the venue's inbox before sending again.
 - **Any change clears the approval.** Adding, editing, deleting, confirming or cancelling a date in that month removes the approval and shows "Approval cleared — dates changed, please re-approve." Approve again once the month is complete.
 - **Withdraw approval** removes it at any time before the request is sent.
+- **Missed window:** if an approved month was not sent by the end of the 7th, the month's **Request invoice** panel shows a warning to send it by hand.
+- **Unknown delivery:** if the mail server times out or resets while sending, the venue may still have received the email. The app treats it as sent but not recorded: it will not send automatically again, and the message tells you to check the venue's inbox before using **Send again**.
 - **A manual send in progress at that moment** makes the automatic send refuse, with nothing emailed, and try again later. If this is still happening on the 7th, the last day of the window, it is logged as an error: check the month and click **Send request** yourself.
 - **Not approved, or no longer complete:** nothing is sent to the venue. Instead the editors get a reminder email explaining why, and a link to the page, so someone can fix the dates and click **Send request**.
 - **Who is emailed:** active `ADMIN`, `PASTOR` and `OFFICE_ADMIN` users get the sent notice or the reminder, either way.
