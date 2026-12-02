@@ -33,8 +33,12 @@ const mSend = sendPaymentReminderEmail as jest.Mock
 const mEvent = prisma.event.findUnique as jest.Mock
 const mRegs = prisma.registration.findMany as jest.Mock
 
+// The in-memory unrecorded-send map is module state; jump the clock 25h per test so entries from earlier tests expire.
+let fakeNow = Date.now()
 beforeEach(() => {
   jest.clearAllMocks()
+  fakeNow += 25 * 60 * 60 * 1000
+  jest.spyOn(Date, "now").mockImplementation(() => fakeNow)
   mAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
   mCanManage.mockResolvedValue(true)
   mSend.mockResolvedValue(undefined)
@@ -146,6 +150,16 @@ test("counts a delivered email as sent even if its SUCCESS tracking write fails,
   expect(mSend).toHaveBeenCalledTimes(2)
   expect(res).toMatchObject({ sent: 2, failed: 0, skipped: 0 })
   expect(logAudit).toHaveBeenCalledWith(1, "EVENT_PAYMENT_REMINDER_SENT", "Event", 10, { sent: 2, failed: 0, skipped: 0 })
+})
+
+test("a delivered reminder whose SUCCESS row failed to persist still blocks a re-send within the cooldown", async () => {
+  mRegs.mockResolvedValue([pendingRow(7)])
+  ;(prisma.paymentReminderSend.create as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+  expect(await sendPaymentReminders(10, [{ registrationId: 7 }], "Body")).toMatchObject({ sent: 1 })
+  mSend.mockClear()
+  const again = await sendPaymentReminders(10, [{ registrationId: 7 }], "Body")
+  expect(mSend).not.toHaveBeenCalled()
+  expect(again).toMatchObject({ sent: 0, skipped: 1, failed: 0 })
 })
 
 test("a FAILED-row write error does not abort the batch or skip the audit", async () => {
