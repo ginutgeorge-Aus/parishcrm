@@ -1,6 +1,6 @@
 /** @jest-environment node */
 jest.mock("@/lib/featureFlags")
-import { markPaid, cancelRegistration, toggleAttendeeCheckIn, resetEventRegistrations } from "@/lib/actions/registration"
+import { markPaid, cancelRegistration, toggleAttendeeCheckIn, resetEventRegistrations, sendPaymentReminders, lastRemindedAtByRegistration } from "@/lib/actions/registration"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
@@ -401,5 +401,62 @@ describe("resetEventRegistrations", () => {
     expect(await resetEventRegistrations(1)).toEqual({ error: expect.stringContaining("registering for this event right now") })
     expect(prisma.$transaction).toHaveBeenCalledTimes(3)
     expect(logAudit).not.toHaveBeenCalled()
+  })
+})
+
+// AUD-4-13: runtime argument checks (server-action args are only typed, not validated)
+describe("AUD-4-13 runtime argument checks", () => {
+  const bad = [0, -1, 1.5, 2147483648, Number.NaN, "7" as unknown as number, [7] as unknown as number]
+
+  it.each(bad)("markPaid rejects invalid id %p before any DB call", async (v) => {
+    mockSession("ADMIN")
+    expect(await markPaid(v, 1)).toEqual({ error: "Registration not found" })
+    expect(await markPaid(1, v)).toEqual({ error: "Registration not found" })
+    expect(prisma.registration.findUnique).not.toHaveBeenCalled()
+  })
+
+  it.each(bad)("cancelRegistration rejects invalid id %p before any DB call", async (v) => {
+    mockSession("ADMIN")
+    expect(await cancelRegistration(v, 1)).toEqual({ error: "Registration not found" })
+    expect(await cancelRegistration(1, v)).toEqual({ error: "Registration not found" })
+    expect(prisma.registration.findUnique).not.toHaveBeenCalled()
+  })
+
+  it.each([0, -1, 1.5, Number.NaN, 2 ** 31, "3" as unknown as number])("toggleAttendeeCheckIn rejects invalid id %p", async (v) => {
+    mockSession("ADMIN")
+    expect(await toggleAttendeeCheckIn(v, 1, true)).toEqual({ error: "Attendee not found" })
+    expect(await toggleAttendeeCheckIn(1, v, true)).toEqual({ error: "Attendee not found" })
+    expect(prisma.attendee.findUnique).not.toHaveBeenCalled()
+  })
+
+  it("toggleAttendeeCheckIn rejects a non-boolean checkIn flag", async () => {
+    mockSession("ADMIN")
+    expect(await toggleAttendeeCheckIn(1, 1, "false" as unknown as boolean)).toEqual({ error: "Invalid request" })
+    expect(prisma.attendee.findUnique).not.toHaveBeenCalled()
+  })
+
+  it("sendPaymentReminders rejects malformed rows / eventId / message", async () => {
+    mockSession("ADMIN")
+    const notRows = "x" as unknown as { registrationId: number }[]
+    expect(await sendPaymentReminders(1, notRows, "hi")).toEqual({ error: "Invalid request" })
+    expect(await sendPaymentReminders(1, [{ registrationId: "1" as unknown as number }], "hi")).toEqual({ error: "Invalid request" })
+    expect(await sendPaymentReminders(1, [null as unknown as { registrationId: number }], "hi")).toEqual({ error: "Invalid request" })
+    expect(await sendPaymentReminders(0, [{ registrationId: 1 }], "hi")).toEqual({ error: "Invalid request" })
+    expect(await sendPaymentReminders(1, [{ registrationId: 1 }], 5 as unknown as string)).toEqual({ error: "Invalid request" })
+    expect(prisma.event.findUnique).not.toHaveBeenCalled()
+  })
+
+  it("toggleAttendeeCheckIn: EVENT_ORGANISER with out-of-int4 id makes no DB call", async () => {
+    mockSession("EVENT_ORGANISER")
+    expect(await toggleAttendeeCheckIn(1, 2 ** 31, true)).toEqual({ error: "Attendee not found" })
+    expect(await toggleAttendeeCheckIn(2 ** 31, 1, true)).toEqual({ error: "Attendee not found" })
+    expect(prisma.eventManager.findUnique).not.toHaveBeenCalled()
+    expect(prisma.attendee.findUnique).not.toHaveBeenCalled()
+  })
+
+  it.each([0, -1, 2 ** 31, Number.NaN])("lastRemindedAtByRegistration returns {} for invalid eventId %p", async (v) => {
+    mockSession("EVENT_ORGANISER")
+    expect(await lastRemindedAtByRegistration(v)).toEqual({})
+    expect(prisma.eventManager.findUnique).not.toHaveBeenCalled()
   })
 })

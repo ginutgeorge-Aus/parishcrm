@@ -32,6 +32,8 @@ export async function markPaid(registrationId: number, eventId: number): Promise
   const off = await featureGuard("events")
   if (off) return off
 
+  // AUD-4-13: server-action args are typed, not checked at runtime.
+  if (!isValidPgId(registrationId) || !isValidPgId(eventId)) return { error: "Registration not found" }
   const reg = await prisma.registration.findUnique({ where: { id: registrationId }, select: { eventId: true, paymentStatus: true, totalAmount: true } })
   if (reg?.eventId !== eventId) return { error: "Registration not found" }
 
@@ -68,6 +70,8 @@ export async function cancelRegistration(registrationId: number, eventId: number
   const off = await featureGuard("events")
   if (off) return off
 
+  // AUD-4-13: server-action args are typed, not checked at runtime.
+  if (!isValidPgId(registrationId) || !isValidPgId(eventId)) return { error: "Registration not found" }
   const reg = await prisma.registration.findUnique({ where: { id: registrationId }, select: { eventId: true, paymentStatus: true } })
   if (reg?.eventId !== eventId) return { error: "Registration not found" }
 
@@ -105,6 +109,10 @@ export async function toggleAttendeeCheckIn(
   if (!session?.user || !canEditOrOrganise(session.user.role)) return { error: "Unauthorized" }
   const off = await featureGuard("events")
   if (off) return off
+  // AUD-4-13: validate BEFORE canManageEvent, which queries the DB with eventId
+  // for organisers (an out-of-int4 id would throw there).
+  if (!isValidPgId(attendeeId) || !isValidPgId(eventId)) return { error: "Attendee not found" }
+  if (typeof checkIn !== "boolean") return { error: "Invalid request" }
   if (!(await canManageEvent(actorId(session), eventId, session.user.role))) {
     return { error: "Unauthorized" }
   }
@@ -456,6 +464,15 @@ export async function sendPaymentReminders(
   if (Number.isNaN(userId) || !canEditOrOrganise(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("events")
   if (off) return off
+  // AUD-4-13: shape-check the untyped client payload before it reaches the DB.
+  if (
+    !isValidPgId(eventId) ||
+    typeof message !== "string" ||
+    !Array.isArray(rows) ||
+    !rows.every((r) => r !== null && typeof r === "object" && isValidPgId(r.registrationId))
+  ) {
+    return { error: "Invalid request" }
+  }
   if (!(await canManageEvent(userId, eventId, session?.user?.role))) return { error: "Unauthorized" }
   const text = reminderTextSchema.safeParse({ message })
   if (!text.success) return { error: text.error.issues[0].message }
@@ -525,6 +542,7 @@ export async function lastRemindedAtByRegistration(eventId: number): Promise<Rec
   const userId = Number.parseInt(session?.user?.id ?? "", 10)
   if (Number.isNaN(userId) || !canEditOrOrganise(session?.user?.role)) return {}
   await assertFeature("events")
+  if (!isValidPgId(eventId)) return {} // AUD-4-13
   if (!(await canManageEvent(userId, eventId, session?.user?.role))) return {}
   const grouped = await prisma.paymentReminderSend.groupBy({
     by: ["registrationId"],

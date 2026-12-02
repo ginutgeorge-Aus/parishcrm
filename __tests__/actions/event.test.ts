@@ -1531,3 +1531,18 @@ describe("optional event slug", () => {
     expect(data.slug).toBeNull()
   })
 })
+
+// AUD-4-13: boolean flags are checked at runtime
+describe("boolean flag runtime checks (AUD-4-13)", () => {
+  it.each(["true", 1, null, undefined])("publishEvent rejects non-boolean %p", async (v) => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    expect(await publishEvent(1, v as unknown as boolean)).toEqual({ error: "Invalid request" })
+    expect(prisma.event.findUnique).not.toHaveBeenCalled()
+  })
+
+  it.each(["true", 1, null, undefined])("setRegistrationClosed rejects non-boolean %p", async (v) => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    expect(await setRegistrationClosed(1, v as unknown as boolean)).toEqual({ error: "Invalid request" })
+    expect(prisma.event.findUnique).not.toHaveBeenCalled()
+  })
+})
