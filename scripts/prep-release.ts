@@ -10,9 +10,9 @@
 //   3. whatsNew.test.ts — bump the hard-coded WHATS_NEW[0].version assertion
 //
 // Dry-run by default (prints the planned edits); pass --write to apply. The
-// GitHub Actions release workflow calls this with --write, then commits + tags.
+// Run by hand on the release-please PR branch (no workflow calls it); commit the result there.
 // It does NOT decide the version, write the highlight bullets, or deploy — those
-// stay human / the tag-triggered deploy.yml.
+// stay human (release-please cuts the tag; deploy is the ops repo's job).
 
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
