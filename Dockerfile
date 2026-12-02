@@ -53,9 +53,12 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack 
 RUN addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 nextjs
 
-COPY --from=builder --chown=nextjs:nodejs /app/public ./public
-COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
-COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+# App code stays root-owned (AUD-7-17): code execution in the app user cannot rewrite
+# server.js. Only the Next.js cache dir is writable by the runtime user.
+COPY --from=builder /app/public ./public
+COPY --from=builder /app/.next/standalone ./
+COPY --from=builder /app/.next/static ./.next/static
+RUN mkdir -p /app/.next/cache && chown nextjs:nodejs /app/.next/cache
 # Migration CLI + migrations stay root-owned: the app user can run them but not alter them.
 COPY --from=prisma-cli /opt/prisma-cli /opt/prisma-cli
 COPY docker/migrate.sh /app/migrate.sh
