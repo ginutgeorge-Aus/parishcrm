@@ -34,6 +34,7 @@ import { paidEventLacksPaymentMethod, paidEventPaymentError } from "@/lib/eventP
 const SLUG_REQUIRED_WHILE_PUBLISHED = "Slug can't be removed while the event is published. Unpublish first."
 /** Internal marker thrown inside the update txn when the slug/published guard rejects the write. */
 const PUBLISHED_SLUG_GUARD = "PUBLISHED_SLUG_GUARD"
+const PUBLISHED_PAYMENT_GUARD = "PUBLISHED_PAYMENT_GUARD"
 /** Name of the DB CHECK constraint backing the published-requires-slug invariant. */
 const PUBLISHED_SLUG_CONSTRAINT = "Event_published_requires_slug"
 
@@ -136,21 +137,25 @@ export async function updateEvent(id: number, _prev: ActionResult, formData: For
   // Only enforced when this save touches payment fields or would break a
   // compliant event, so an unrelated edit (title typo) on a legacy
   // non-compliant event still saves.
+  const stripeOk = stripeConfigured()
+  /**
+   * True when the submitted payment config leaves a paid event with no way to pay.
+   * Shared by the pre-check and the in-transaction recheck for a concurrent publish.
+   */
+  const submittedLacksPayment = () => paidEventLacksPaymentMethod({
+    ticketPrices: ticketTypes.map((t) => t.price),
+    tierPrices: tiers,
+    tieredPricingEnabled: parsed.tieredPricingEnabled,
+    onlinePaymentEnabled: parsed.onlinePaymentEnabled,
+    stripeConfigured: stripeOk,
+    bankBsb: parsed.bankBsb,
+    bankAccount: parsed.bankAccount,
+  })
   if (exists.isPublished) {
-    const stripeOk = stripeConfigured()
     const oldTiers = Array.isArray(exists.familyPricingTiers)
       ? exists.familyPricingTiers.filter((t): t is number => typeof t === "number")
       : []
-    const lacksNow = paidEventLacksPaymentMethod({
-      ticketPrices: ticketTypes.map((t) => t.price),
-      tierPrices: tiers,
-      tieredPricingEnabled: parsed.tieredPricingEnabled,
-      onlinePaymentEnabled: parsed.onlinePaymentEnabled,
-      stripeConfigured: stripeOk,
-      bankBsb: parsed.bankBsb,
-      bankAccount: parsed.bankAccount,
-    })
-    if (lacksNow) {
+    if (submittedLacksPayment()) {
       const lackedBefore = paidEventLacksPaymentMethod({
         ticketPrices: exists.ticketTypes.map((t) => t.price),
         tierPrices: oldTiers,
@@ -268,6 +273,12 @@ export async function updateEvent(id: number, _prev: ActionResult, formData: For
         where: { id },
         select: { date: true, reminderDaysBefore: true, reminderSentAt: true, kind: true, isPublished: true },
       })
+      // Publish validated the stored config and pins editVersion without bumping it, so
+      // an edit that passed the draft pre-check could otherwise commit after a concurrent
+      // publish and strip the payment method. Recheck against the state read here.
+      if (current?.isPublished && !exists.isPublished && submittedLacksPayment()) {
+        throw new Error(PUBLISHED_PAYMENT_GUARD)
+      }
       const rearmReminder = shouldRearmReminder(current, newData)
       const updateResult = await tx.event.updateMany({
         // Clearing the slug only matches while unpublished, so a concurrent publish
@@ -312,6 +323,9 @@ export async function updateEvent(id: number, _prev: ActionResult, formData: For
       return {
         error: "This event was changed by someone else since you opened it. Reload the page and reapply your edit.",
       }
+    }
+    if (msg === PUBLISHED_PAYMENT_GUARD) {
+      return { error: paidEventPaymentError(parsed.onlinePaymentEnabled, stripeOk) }
     }
     if (msg === PUBLISHED_SLUG_GUARD || msg.includes(PUBLISHED_SLUG_CONSTRAINT)) {
       return { error: SLUG_REQUIRED_WHILE_PUBLISHED }
@@ -533,10 +547,7 @@ export async function publishEvent(id: number, publish: boolean): Promise<Action
   try {
     ;({ count } = await prisma.event.updateMany({
       where: publish ? { id, isPublished: false, slug: { not: null }, editVersion: exists.editVersion } : { id, isPublished: true },
-      // Publishing bumps editVersion so an edit form loaded before the flip (paid ticket,
-      // bank details removed) fails the version check instead of committing on a now-published
-      // event without payment validation. Unpublish leaves it: it cannot invalidate a draft form.
-      data: publish ? { isPublished: true, editVersion: { increment: 1 } } : { isPublished: false },
+      data: { isPublished: publish },
     }))
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e)

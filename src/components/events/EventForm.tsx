@@ -59,8 +59,8 @@ type Props = {
     ticketTypes?: TicketTypeRow[]
     customQuestions?: QuestionRow[]
     organizers?: Organizer[]
-    // Last-seen version for optimistic concurrency. Serialized across
-    // the RSC boundary as a Date or ISO string depending on Next's transport.
+    // Only used to cache-bust the banner/poster preview (not a concurrency token; see
+    // editVersion). Serialized across the RSC boundary as a Date or ISO string.
     updatedAt?: Date | string
     // Edit-guard counter (AUD-4-16); bumped only by edit saves.
     editVersion?: number
