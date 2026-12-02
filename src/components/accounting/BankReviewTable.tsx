@@ -36,6 +36,7 @@ import {
   CommandList,
 } from "@/components/ui/command"
 import { cn } from "@/lib/utils"
+import { fmtAmountString } from "@/lib/formatting"
 import { ReviewSummary } from "./import/ReviewSummary"
 import { ReviewFilterTabs } from "./import/ReviewFilterTabs"
 import { matchesFilter, needsCategory, reviewStats, type ReviewFilter } from "@/lib/bankReviewFilter"
@@ -388,7 +389,7 @@ export function BankReviewTable({
                 <TableCell className="text-right tabular text-sm">
                   {row.ambiguousType && !row.skip ? (
                     <div className="space-y-1">
-                      <div className="tabular font-semibold">${row.amount}</div>
+                      <div className="tabular font-semibold">{fmtAmountString(row.amount)}</div>
                       <Select
                         value=""
                         onValueChange={(v: string) =>
@@ -413,7 +414,7 @@ export function BankReviewTable({
                     </div>
                   ) : (
                     <span className={cn("font-semibold", row.type === "INCOME" ? "text-income" : "text-expense")}>
-                      {row.type === "INCOME" ? "+" : "-"}${row.amount}
+                      {row.type === "INCOME" ? "+" : "-"}{fmtAmountString(row.amount)}
                     </span>
                   )}
                 </TableCell>
@@ -603,7 +604,7 @@ export function BankReviewTable({
                           Remove split
                         </button>
                         <span className={cn("tabular", remainingCents === 0 ? "text-muted-foreground" : "text-destructive")}>
-                          allocated {(allocatedCents / 100).toFixed(2)} / {row.amount}
+                          allocated {(allocatedCents / 100).toFixed(2)} / {fmtAmountString(row.amount)}
                         </span>
                       </div>
                     </div>
@@ -681,7 +682,7 @@ export function BankReviewTable({
                   "shrink-0 tabular text-sm font-semibold whitespace-nowrap",
                   !row.ambiguousType && (row.type === "INCOME" ? "text-income" : "text-expense")
                 )}>
-                  {row.ambiguousType && !row.skip ? `$${row.amount}` : `${row.type === "INCOME" ? "+" : "-"}$${row.amount}`}
+                  {row.ambiguousType && !row.skip ? fmtAmountString(row.amount) : `${row.type === "INCOME" ? "+" : "-"}${fmtAmountString(row.amount)}`}
                 </span>
               </div>
 
@@ -864,7 +865,7 @@ export function BankReviewTable({
                     </button>
                   </div>
                   <div className={cn("tabular text-xs", remainingCents === 0 ? "text-muted-foreground" : "text-destructive")}>
-                    allocated {(allocatedCents / 100).toFixed(2)} / {row.amount}
+                    allocated {(allocatedCents / 100).toFixed(2)} / {fmtAmountString(row.amount)}
                   </div>
                 </div>
               )}

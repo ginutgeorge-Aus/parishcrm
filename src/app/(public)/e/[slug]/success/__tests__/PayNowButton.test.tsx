@@ -67,3 +67,13 @@ it("omits the contact line for a transient 429 rate-limit error", async () => {
   expect(alert).toHaveTextContent("Too many requests")
   expect(alert).not.toHaveTextContent("office@church.test")
 })
+
+it("renders no contact line or empty mailto link when the church email is blank (AUD-8-60)", async () => {
+  mStart.mockResolvedValue({ ok: false, status: 404, error: "Registration not found" })
+  render(<PayNowButton slug="fete" publicToken="tok-42" passCardFee={false} churchEmail="  " />)
+  await userEvent.click(screen.getByRole("button", { name: /pay now by card/i }))
+  const alert = await screen.findByRole("alert")
+  expect(alert).toHaveTextContent("Registration not found")
+  expect(alert).not.toHaveTextContent("Contact us")
+  expect(screen.queryByRole("link")).not.toBeInTheDocument()
+})

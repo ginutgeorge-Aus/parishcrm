@@ -145,3 +145,12 @@ it("blank bank but card works: no office-will-send sentence, reference and Pay b
   expect(text).toContain("FR0001")
   expect(text).toContain("PAY_BUTTON_MARKER")
 })
+
+it("blank church email: omits the contact sentence (AUD-8-60)", async () => {
+  const { getChurchSettings } = jest.requireMock("@/lib/churchSettings") as { getChurchSettings: jest.Mock }
+  getChurchSettings.mockResolvedValueOnce({ name: "Test Church", email: "" })
+  mFind.mockResolvedValue(entry("10.00"))
+  const text = await renderPage()
+  expect(text).not.toContain("Contact us at")
+  expect(text).toContain("PAY_BUTTON_MARKER")
+})
