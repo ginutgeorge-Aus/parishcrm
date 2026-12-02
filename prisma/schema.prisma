@@ -802,7 +802,9 @@ model Registration {
   phone            String?
   customAnswers    Json?
   paymentStatus    PaymentStatus         @default(PENDING)
-  paymentRef       String?
+  // Stripe PaymentIntent id. Unique (AUD-6-11): one card payment backs at most one booking.
+  // NULL (bank transfer / free) is allowed on any number of rows.
+  paymentRef       String?               @unique
   totalAmount      Decimal               @db.Decimal(10, 2)
   createdAt        DateTime              @default(now())
   // Set by the retention purge when this row's PII has been scrubbed.
@@ -823,7 +825,8 @@ model Registration {
   // scalars; every per-event path filters by eventId, and CANCELLED-excluding
   // capacity checks filter (eventId, paymentStatus).
   @@index([eventId, paymentStatus])
-  // Stripe webhook / refund lookups by payment reference (AUD-6-11). Not unique: legacy rows may repeat.
+  // Non-unique paymentRef index from AUD-6-11, now redundant with @unique above. Kept so the unique
+  // migration stays expand-only (migration-safety gate); drop it in a later release.
   @@index([paymentRef])
   // settings page: findMany orderBy createdAt desc take 5 — index avoids full-table sort.
   @@index([createdAt])
@@ -839,6 +842,7 @@ model RegistrationItem {
   unitPrice      Decimal      @db.Decimal(10, 2)
   attendees      Attendee[]
 
+  // DB CHECKs (raw SQL, Prisma can't model them; AUD-6-13): quantity >= 1, unitPrice >= 0.
   // FK indexes. ticketTypeId is aggregated inside the Serializable
   // register hot path; registrationId is the cascade/join key.
   @@index([ticketTypeId])
@@ -908,6 +912,7 @@ model ServiceHeadcount {
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
 
+  // DB CHECK (raw SQL, AUD-6-13): adults >= 0 AND children >= 0.
   @@unique([serviceDate, serviceTypeId])
 }
 
@@ -1496,6 +1501,7 @@ model SundaySchoolExam {
   class      SundaySchoolClass        @relation(fields: [classId, year], references: [id, year], onDelete: Cascade)
   results    SundaySchoolExamResult[]
 
+  // DB CHECK (raw SQL, AUD-6-13): totalMarks > 0.
   // Also unique among live exams via the raw-SQL partial index
   // "SundaySchoolExam_active_unique" ON (classId, year, lower(name), date) WHERE archivedAt IS NULL
   // (migration 20261114100000_exam_unique_active; Prisma can't model it). Actions map its P2002 to the duplicate error.
@@ -1503,7 +1509,8 @@ model SundaySchoolExam {
 }
 
 // One score per child per exam (0..totalMarks). No row = not marked; a "0"
-// score is a real mark.
+// score is a real mark. DB CHECK (raw SQL, AUD-6-13): score >= 0. The upper bound
+// (score <= exam.totalMarks) spans two tables, so only the app enforces it.
 model SundaySchoolExamResult {
   id         Int              @id @default(autoincrement())
   examId     Int
@@ -1634,6 +1641,7 @@ model FundraiserEntry {
   reminderSends      FundraiserReminderSend[]
   checkoutSessions   CheckoutSession[]
 
+  // DB CHECKs (raw SQL, AUD-6-13): quantity >= 1, unitPrice >= 0.
   @@unique([fundraiserId, familyId])
   // fundraiserId lookups use the unique index's leading column; family delete/merge count by familyId.
   @@index([familyId])
