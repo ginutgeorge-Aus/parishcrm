@@ -31,9 +31,10 @@ const COVERAGE_MONTHS = 12
 const MAX_RULES = parseMaxRules()
 
 function parseMaxRules(): number {
-  const arg = process.argv.find((a) => a.startsWith("--max-rules="))
-  if (!arg) return SEED_DEFAULT_MAX_RULES
-  const n = Number(arg.slice("--max-rules=".length))
+  // Absent option -> default; a supplied `--max-rules` without `=N` is an error, not a silent default.
+  const arg = process.argv.find((a) => a === "--max-rules" || a.startsWith("--max-rules="))
+  if (arg === undefined) return SEED_DEFAULT_MAX_RULES
+  const n = arg.startsWith("--max-rules=") && arg.length > "--max-rules=".length ? Number(arg.slice("--max-rules=".length)) : NaN
   if (!Number.isInteger(n) || n < 1) {
     console.error("--max-rules must be a positive integer")
     process.exit(1)
@@ -62,7 +63,9 @@ async function loadHistory(): Promise<{ rows: HistoryRow[]; recent: HistoryRow[]
       const description = safeDecrypt(t.description)
       if (description === DECRYPTION_ERROR_PLACEHOLDER) continue
       const notes = t.notes ? safeDecrypt(t.notes) : null
-      const splitIndex = splitIndexFromNotes(notes === DECRYPTION_ERROR_PLACEHOLDER ? null : notes)
+      // Unreadable non-null notes hide the split parent identity: skip rather than count as a plain row.
+      if (notes === DECRYPTION_ERROR_PLACEHOLDER) continue
+      const splitIndex = splitIndexFromNotes(notes)
       const row: HistoryRow = { type: t.type, description, accountId: t.accountId, familyId: t.familyId, personId: t.personId, splitIndex }
       rows.push(row)
       if (t.date >= since) recent.push(row)
