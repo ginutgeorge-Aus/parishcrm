@@ -14,6 +14,7 @@ import type { PricedRegistration, EventWithTickets } from "@/lib/eventRegistrati
 import { EVENT_CAPACITY_INCLUDE } from "@/lib/eventCapacityInclude"
 import { notifyStripeAlert } from "@/lib/notifications"
 import { completeFundraiserPayment, reverseFundraiserPayment } from "@/lib/fundraiserWebhook"
+import { isP2002 } from "@/lib/validation"
 import { recordWebhookVerificationFailure } from "@/lib/stripeWebhookAlert"
 import { logger } from "@/lib/logger"
 import { logAuditTx } from "@/lib/audit"
@@ -992,10 +993,24 @@ async function completeExistingRegistrationPayment(
   }
 
   // Idempotent flip: only a still-PENDING row transitions.
-  const upd = await prisma.registration.updateMany({
-    where: { id: reg.id, paymentStatus: "PENDING" },
-    data: { paymentStatus: "PAID", paymentRef: paymentIntent ?? undefined },
-  })
+  let upd: { count: number }
+  try {
+    upd = await prisma.registration.updateMany({
+      where: { id: reg.id, paymentStatus: "PENDING" },
+      data: { paymentStatus: "PAID", paymentRef: paymentIntent ?? undefined },
+    })
+  } catch (e) {
+    if (!isP2002(e)) throw e
+    // paymentRef is unique (AUD-6-11): this PaymentIntent is already linked to another booking. Keep the
+    // money (no-refund policy), leave this booking unpaid and ask ops to resolve it by hand.
+    console.error(`Stripe webhook: PI ${paymentIntent ?? "?"} already linked to another registration; registration ${reg.id} left unpaid, money retained`)
+    await notifyStripeAlert(
+      "card pay-now: payment already linked to another booking — money retained",
+      `Registration ${reg.id} (session ${session.id}): the PaymentIntent is already on a different booking. Not marked paid; resolve manually.`,
+    )
+    await prisma.checkoutSession.update({ where: { id: staging.id }, data: { status: "UNFULFILLED" } })
+    return { status: 200 }
+  }
   if (upd.count === 0) {
     // count===0: the flip didn't apply because the row is no longer PENDING. Two
     // cases, distinguished by comparing the stored paymentRef to this delivery's

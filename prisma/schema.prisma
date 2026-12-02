@@ -802,7 +802,8 @@ model Registration {
   phone            String?
   customAnswers    Json?
   paymentStatus    PaymentStatus         @default(PENDING)
-  paymentRef       String?
+  // Stripe PaymentIntent id; unique so one payment links to one booking (AUD-6-11). NULL for bank transfers.
+  paymentRef       String?               @unique
   totalAmount      Decimal               @db.Decimal(10, 2)
   createdAt        DateTime              @default(now())
   // Set by the retention purge when this row's PII has been scrubbed.
@@ -823,8 +824,6 @@ model Registration {
   // scalars; every per-event path filters by eventId, and CANCELLED-excluding
   // capacity checks filter (eventId, paymentStatus).
   @@index([eventId, paymentStatus])
-  // Stripe webhook / refund lookups by payment reference (AUD-6-11). Not unique: legacy rows may repeat.
-  @@index([paymentRef])
   // settings page: findMany orderBy createdAt desc take 5 — index avoids full-table sort.
   @@index([createdAt])
 }
