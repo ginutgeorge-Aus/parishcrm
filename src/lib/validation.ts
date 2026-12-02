@@ -62,6 +62,19 @@ export function parseOptimisticUpdatedAt(formData: FormData): Date | null {
   return typeof seenRaw === "string" && seenRaw && !Number.isNaN(Date.parse(seenRaw)) ? new Date(seenRaw) : null
 }
 
+/**
+ * Parses the hidden "editVersion" form field the event edit forms round-trip (AUD-4-16). Unlike
+ * `updatedAt`, this counter is bumped only by edit saves, so background writes (reminder sweep,
+ * publish and volunteer-link toggles) cannot make an open form look stale. Missing or malformed
+ * (stale form, tampered request) returns null, so each caller keeps its existing fallback.
+ * @param formData - Submitted form.
+ * @returns The last-seen version, or null.
+ */
+export function parseOptimisticEditVersion(formData: FormData): number | null {
+  const raw = formData.get("editVersion")
+  return typeof raw === "string" && /^\d{1,9}$/.test(raw) ? Number(raw) : null
+}
+
 // Shared "possible duplicate" check for manually-keyed ledger entries
 // (transaction.ts::createTransaction, pettyCashExpense.ts::createExpense):
 // candidates are pre-filtered by the caller's own DB query (date/amount/account

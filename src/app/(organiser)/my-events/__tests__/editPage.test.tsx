@@ -20,7 +20,7 @@ import { canManageEvent } from "@/lib/eventManager"
 const event = {
   id: 7, slug: "camp", kind: "one_off", title: "Youth Camp", description: "Fun", category: "youth",
   date: new Date("2026-08-01T00:00:00Z"), endDate: null, recurs: null, recursLabel: null, startTime: null,
-  location: "Hall", organizers: [{ name: "Jo" }], updatedAt: new Date("2026-07-01T00:00:00Z"),
+  location: "Hall", organizers: [{ name: "Jo" }], updatedAt: new Date("2026-07-01T00:00:00Z"), editVersion: 2,
   images: [{ kind: "BANNER" }],
 }
 
@@ -53,7 +53,7 @@ it("renders the details form for a manager, with no money/publish fields", async
   expect(html).toContain("Youth Camp")
   expect(html).toContain('name="title"')
   expect(html).toContain('name="location"')
-  expect(html).toContain('name="updatedAt"')
+  expect(html).toContain('name="editVersion"')
   for (const forbidden of ['name="slug"', 'name="bankBsb"', 'name="registrationDeadline"', "ticketType.", 'name="onlinePaymentEnabled"']) {
     expect(html).not.toContain(forbidden)
   }

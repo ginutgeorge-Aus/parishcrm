@@ -33,7 +33,7 @@ const draft = (over: Record<string, unknown> = {}) => ({
   bankBsb: null, bankAccount: null, onlinePaymentEnabled: false,
   tieredPricingEnabled: false, familyPricingTiers: null,
   ticketTypes: [{ price: "25.00" }],
-  updatedAt: new Date(1000),
+  editVersion: 4,
   ...over,
 })
 
@@ -55,7 +55,7 @@ describe("publishEvent paid-event rule", () => {
     findUnique.mockResolvedValue(draft({ bankBsb: "012-345", bankAccount: "123" }))
     expect(await publishEvent(1, true)).toBeUndefined()
     expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 1, isPublished: false, slug: { not: null }, updatedAt: new Date(1000) },
+      where: { id: 1, isPublished: false, slug: { not: null }, editVersion: 4 },
     }))
   })
   it("reports a changed event when the guarded write matches 0 rows", async () => {
