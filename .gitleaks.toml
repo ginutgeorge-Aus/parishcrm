@@ -7,7 +7,7 @@
 useDefault = true
 
 [allowlist]
-description = "CI/e2e test fixtures + planning docs — deliberate fake credentials, never real secrets"
+description = "CI/e2e test fixtures — deliberate fake credentials, never real secrets"
 # Base64 + plaintext forms of the e2e test ENCRYPTION_KEYs and the placeholder
 # AUTH_SECRETs used in CI. These are fixtures, not live secrets.
 regexes = [
@@ -19,8 +19,4 @@ regexes = [
   # Env var NAMES in test cleanup lists (generic-api-key reads the next
   # quoted string as a value).
   '''^ENCRYPTION_KEY_V\d+$''',
-]
-# Planning docs may contain illustrative example keys, not live secrets.
-paths = [
-  '''docs/superpowers/plans/.*''',
 ]
