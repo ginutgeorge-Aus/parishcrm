@@ -282,6 +282,8 @@ export function mergeDraftSelections(
     return {
       ...r,
       accountId: prev.accountId,
+      // restored selections keep their provenance: a manual pick is not a suggestion
+      suggested: prev.suggested,
       familyId: prev.familyId,
       personId: prev.personId,
       splits: prev.splits,

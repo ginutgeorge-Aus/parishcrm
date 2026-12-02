@@ -236,6 +236,18 @@ describe("approveMembershipApplication — merge", () => {
 })
 
 describe("guards", () => {
+  it.each([[undefined], [null], [{}], [{ mode: "CREATE" }], [{ mode: "evil" }]])("rejects unknown approval opts %j before any read (AUD-5-57)", async (opts) => {
+    const r = await approveMembershipApplication(1, opts as never)
+    expect(r).toEqual({ error: "Invalid approval mode" })
+    expect(prisma.membershipApplication.findUnique).not.toHaveBeenCalled()
+  })
+
+  it.each([[0], [-1], [1.5], [3e9], [NaN]])("rejects merge with invalid familyId %p", async (familyId) => {
+    const r = await approveMembershipApplication(1, { mode: "merge", familyId })
+    expect(r).toEqual({ error: "Invalid family" })
+    expect(prisma.membershipApplication.findUnique).not.toHaveBeenCalled()
+  })
+
   it("rejects a non-editor role", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "3", role: "VIEWER" } })
     const r = await approveMembershipApplication(1, { mode: "create" })

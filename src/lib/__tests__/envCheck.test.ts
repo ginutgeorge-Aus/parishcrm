@@ -21,6 +21,36 @@ describe("E2E_ALLOW_TEST_OVERRIDES is inert", () => {
   })
 })
 
+describe("collectEnvWarnings — Stripe test key in production (AUD-4-22)", () => {
+  const orig = { key: process.env.STRIPE_SECRET_KEY, node: process.env.NODE_ENV, demo: process.env.DEMO_MODE }
+  const has = () => collectEnvWarnings().some((w) => w.includes("is a test key"))
+  const setNodeEnv = (v: string | undefined) =>
+    Object.defineProperty(process.env, "NODE_ENV", { value: v, configurable: true })
+  afterEach(() => {
+    if (orig.key === undefined) delete process.env.STRIPE_SECRET_KEY
+    else process.env.STRIPE_SECRET_KEY = orig.key
+    setNodeEnv(orig.node)
+    if (orig.demo === undefined) delete process.env.DEMO_MODE
+    else process.env.DEMO_MODE = orig.demo
+  })
+  beforeEach(() => {
+    delete process.env.DEMO_MODE
+  })
+  it("warns on sk_test_ under production", () => {
+    process.env.STRIPE_SECRET_KEY = "sk_test_x"
+    setNodeEnv("production")
+    expect(has()).toBe(true)
+  })
+  it("does not warn for a live key or outside production", () => {
+    process.env.STRIPE_SECRET_KEY = "sk_live_x"
+    setNodeEnv("production")
+    expect(has()).toBe(false)
+    process.env.STRIPE_SECRET_KEY = "sk_test_x"
+    setNodeEnv("development")
+    expect(has()).toBe(false)
+  })
+})
+
 describe("collectEnvWarnings — CRON_SECRET", () => {
   const orig = process.env.CRON_SECRET
 

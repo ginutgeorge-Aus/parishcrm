@@ -1,4 +1,4 @@
-import { toStripeAmount, roundCentsForCurrency, CurrencyPrecisionError } from "@/lib/stripeAmount"
+import { toStripeAmount, roundCentsForCurrency, cardOnlyWhenSurcharged, CurrencyPrecisionError } from "@/lib/stripeAmount"
 
 describe("toStripeAmount", () => {
   it("passes two-decimal currencies through as cents", () => {
@@ -30,5 +30,14 @@ describe("roundCentsForCurrency", () => {
     expect(roundCentsForCurrency(1749, "JPY")).toBe(1700)
     expect(roundCentsForCurrency(1750, "JPY")).toBe(1800)
     expect(roundCentsForCurrency(1749, "ISK")).toBe(1700)
+  })
+})
+
+describe("cardOnlyWhenSurcharged", () => {
+  it("restricts to card when a surcharge applies", () => {
+    expect(cardOnlyWhenSurcharged(117)).toEqual({ allowed_payment_method_types: ["card"] })
+  })
+  it("adds nothing without a surcharge", () => {
+    expect(cardOnlyWhenSurcharged(0)).toEqual({})
   })
 })

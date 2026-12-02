@@ -53,6 +53,7 @@ export async function setVolunteerView(id: number, enabled: boolean): Promise<Vo
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid event" }
+  if (typeof enabled !== "boolean") return { error: "Invalid request" } // AUD-4-13
 
   let token: string | null = null
   if (enabled) {
