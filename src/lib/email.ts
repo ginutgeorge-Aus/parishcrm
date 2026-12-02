@@ -133,10 +133,7 @@ export function isTransientSmtpError(err: unknown): boolean {
 // delivery" signal so a human decides, rather than an automatic resend.
 export function isAmbiguousDeliveryError(err: unknown): boolean {
   if (isResendAmbiguous(err)) return true
-  const e = err as { code?: string; command?: string }
-  // nodemailer tags connection-stage failures (connect timeout, TLS handshake, reset while connecting) with
-  // command "CONN": the message was never submitted, so these are definite failures, not ambiguous.
-  if (e?.command === "CONN") return false
+  const e = err as { code?: string }
   return typeof e?.code === "string" && ["ETIMEDOUT", "ECONNRESET", "ESOCKET", "EPIPE"].includes(e.code)
 }
 
