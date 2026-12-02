@@ -194,11 +194,15 @@ it("does NOT refund a GENUINE duplicate second charge (different PI) — keeps m
   persistRegistration.mockResolvedValue({ ok: true, ref: "REG-ORIG", duplicate: true })
   // The existing registration was created by a DIFFERENT PaymentIntent —
   // this is a genuine second charge, not the same session redelivered.
-  prisma.registration.findUnique.mockResolvedValue({ paymentRef: "pi_original" })
+  prisma.registration.findUnique.mockResolvedValue({ id: 99, paymentRef: "pi_original" })
   expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
   expect(refundsCreate).not.toHaveBeenCalled()
   expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("duplicate"))
   expect(notifyStripeAlert).toHaveBeenCalledWith(expect.stringContaining("duplicate charge"), expect.any(String))
+  // AUD-4-21: the alert email names the registration by id, never by its public token.
+  const alertBody = notifyStripeAlert.mock.calls[0][1] as string
+  expect(alertBody).toContain("id 99")
+  expect(alertBody).not.toContain("REG-ORIG")
   errSpy.mockRestore()
 })
 

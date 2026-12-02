@@ -735,7 +735,7 @@ async function finalizeDuplicateOrToken(
   if (result.duplicate) {
     const existingReg = await prisma.registration.findUnique({
       where: { publicToken: result.ref },
-      select: { paymentRef: true },
+      select: { id: true, paymentRef: true },
     })
     sameChargeRedelivered = !!paymentIntent && existingReg?.paymentRef === paymentIntent
     if (!sameChargeRedelivered) {
@@ -744,7 +744,7 @@ async function finalizeDuplicateOrToken(
       )
       await notifyStripeAlert(
         "duplicate charge — second payment retained",
-        `PI ${paymentIntent ?? "?"} (session ${session.id}): a second charge landed for an existing registration (${result.ref}). No new seat; money retained.`,
+        `PI ${paymentIntent ?? "?"} (session ${session.id}): a second charge landed for an existing registration (id ${existingReg?.id ?? "?"}). No new seat; money retained.`,
       )
     }
   }
