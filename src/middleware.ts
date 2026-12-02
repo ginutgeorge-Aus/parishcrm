@@ -21,7 +21,8 @@ import {
 const middlewareJwt: typeof jwtCallback = async (params) => {
   try {
     return await jwtCallback(params)
-  } catch {
+  } catch (err) {
+    console.error("[middleware] session validation failed, keeping token:", err instanceof Error ? err.message : String(err))
     return params.token
   }
 }
