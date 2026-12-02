@@ -368,7 +368,11 @@ const MAX_REMINDER_BATCH_SIZE = 200
 export type ReminderRow = { registrationId: number }
 export type SendRemindersResult =
   | { error: string }
-  | { sent: number; failed: number; errors: { registrationId: number; error: string }[] }
+  | { sent: number; failed: number; skipped: number; errors: { registrationId: number; error: string }[] }
+
+/** Window in which a registration that already got a SUCCESS reminder is not reminded again (AUD-4-11). */
+const REMINDER_COOLDOWN_MS = 24 * 60 * 60 * 1000
+const RECENTLY_REMINDED = "Reminded in the last 24 hours"
 
 // Only the body is operator-authored. The subject is fixed server-side
 // (`Payment pending — <event title>`) — a free-text subject would let PII/amounts
@@ -408,19 +412,26 @@ async function persistReminderSendRow(
   }
 }
 
-// Re-validates and sends one payment reminder, tracking the outcome. Split
-// out of sendPaymentReminders' loop to keep that function's cognitive
-// complexity down — each early return here mirrors a `continue` there.
+/**
+ * Re-validates and sends one payment reminder, tracking the outcome. Split out of sendPaymentReminders' loop to keep
+ * that function's cognitive complexity down: each early return here mirrors a `continue` there.
+ * `skipped: true` marks a not-sent-on-purpose row (reminded within 24h), counted apart from failures.
+ * @param registrationId the registration to remind
+ * @param reg its loaded candidate row, or undefined when missing
+ * @param ctx shared event/message context and the recently-reminded set
+ */
 async function sendOneReminder(
   registrationId: number,
   reg: ReminderCandidate | undefined,
-  ctx: { eventTitle: string; eventSlug: string; base: string; message: string; churchName: string; sentById: number },
-): Promise<{ ok: true } | { ok: false; error: string }> {
+  ctx: { eventTitle: string; eventSlug: string; base: string; message: string; churchName: string; sentById: number; recentlyReminded: Set<number> },
+): Promise<{ ok: true } | { ok: false; error: string; skipped?: true }> {
   if (!reg) return { ok: false, error: "Registration not found" }
   if (reg.paymentStatus !== "PENDING") return { ok: false, error: "No longer pending" }
   if (!owesPayment(reg)) return { ok: false, error: "Nothing owing" }
   const email = reg.email ? safeDecrypt(reg.email) : ""
   if (!isValidEmail(email)) return { ok: false, error: "No valid email" }
+  // A repeat click or overlapping batch must not flood the recipient: skip (not a failure) when a SUCCESS went out in the last 24h.
+  if (ctx.recentlyReminded.has(registrationId)) return { ok: false, error: RECENTLY_REMINDED, skipped: true }
 
   const eventUrl = new URL(`/e/${ctx.eventSlug}/success?ref=${reg.publicToken}`, ctx.base).toString()
   try {
@@ -477,7 +488,7 @@ export async function sendPaymentReminders(
   const text = reminderTextSchema.safeParse({ message })
   if (!text.success) return { error: text.error.issues[0].message }
   if (rows.length > MAX_REMINDER_BATCH_SIZE) return { error: `Max ${MAX_REMINDER_BATCH_SIZE} per batch` }
-  if (rows.length === 0) return { sent: 0, failed: 0, errors: [] }
+  if (rows.length === 0) return { sent: 0, failed: 0, skipped: 0, errors: [] }
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -510,23 +521,30 @@ export async function sendPaymentReminders(
   const churchName = await getChurchName()
   let sent = 0
   let failed = 0
+  let skipped = 0
   const errors: { registrationId: number; error: string }[] = []
 
-  const reminderCtx = { eventTitle: event.title, eventSlug: event.slug, base, message: text.data.message, churchName, sentById }
+  const recent = await prisma.paymentReminderSend.findMany({
+    where: { registrationId: { in: ids }, status: "SUCCESS", sentAt: { gte: new Date(Date.now() - REMINDER_COOLDOWN_MS) } },
+    select: { registrationId: true },
+  })
+  const recentlyReminded = new Set(recent.map((r) => r.registrationId))
+  const reminderCtx = { eventTitle: event.title, eventSlug: event.slug, base, message: text.data.message, churchName, sentById, recentlyReminded }
   for (const registrationId of ids) {
     const outcome = await sendOneReminder(registrationId, byId.get(registrationId), reminderCtx)
     if (outcome.ok) {
       sent++
     } else {
-      failed++
+      if (outcome.skipped) skipped++
+      else failed++
       errors.push({ registrationId, error: outcome.error })
     }
   }
 
-  await logAudit(sentById, "EVENT_PAYMENT_REMINDER_SENT", "Event", eventId, { sent, failed })
+  await logAudit(sentById, "EVENT_PAYMENT_REMINDER_SENT", "Event", eventId, { sent, failed, skipped })
   revalidatePath(`/events/${eventId}/registrations`)
   revalidatePath(`/my-events/${eventId}/registrations`)
-  return { sent, failed, errors }
+  return { sent, failed, skipped, errors }
 }
 
 /**

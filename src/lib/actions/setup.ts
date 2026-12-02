@@ -11,7 +11,7 @@ import { dbRateLimit } from "@/lib/dbRateLimit"
 import { safeEqual } from "@/lib/safeEqual"
 import { resolveClientIp } from "@/lib/clientIp"
 import { isSetupOpen } from "@/lib/setupState"
-import { PASSWORD_REGEX, PASSWORD_MSG } from "@/lib/passwordPolicy"
+import { PASSWORD_MAX_LENGTH, passwordPolicyError } from "@/lib/passwordPolicy"
 import { isP2002, isP2034 } from "@/lib/validation"
 import { UserRole } from "@/lib/generated/prisma/enums"
 import { assertNotDemo } from "@/lib/demoMode"
@@ -27,7 +27,10 @@ const SetupSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(200, "Name is too long"),
   // Shared field: trimmed + lower-cased on write, same as createUser.
   email: userEmailField,
-  password: z.string().max(128, "Password is too long").regex(PASSWORD_REGEX, PASSWORD_MSG),
+  password: z.string().max(PASSWORD_MAX_LENGTH, "Password is too long").superRefine((v, ctx) => {
+    const weak = passwordPolicyError(v)
+    if (weak) ctx.addIssue({ code: "custom", message: weak })
+  }),
 })
 
 export type SetupField = "token" | "name" | "email" | "password" | "confirm"

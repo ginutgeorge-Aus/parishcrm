@@ -14,7 +14,7 @@ import type { VenueUsageSettings } from "@/lib/venueUsageSettings"
 import { assertNotDemo } from "@/lib/demoMode"
 import { isP2025, isValidEmail, isValidPgId } from "@/lib/validation"
 import { bookingRecipients, deliverInvoiceRequest, loadActor, MAX_ROWS_PER_MONTH, MONTH_FULL_ERROR, prepareInvoiceRequest } from "@/lib/venueInvoice"
-import { autoSendLabel } from "@/lib/venueSchedule"
+import { autoSendLabel, autoSendMissed } from "@/lib/venueSchedule"
 import { sydneyTodayYMD } from "@/lib/dates"
 import { buildCancellationEmail, defaultStatusForDate, describeIncomplete, formatMonthLabel, isPastDay, monthRange, normaliseCcList, sundaysInMonth, utcDateToYmd } from "@/lib/venueUsage"
 import type { VenueUsageLine } from "@/lib/venueUsage"
@@ -70,6 +70,8 @@ export type VenueRequestPreview = {
   /** Reasons the month is incomplete (empty when complete). */
   warnings: string[]
   autoSent: boolean
+  /** True when the month was approved but the automatic send window passed without a send: send it by hand. */
+  autoSendMissed: boolean
 }
 
 /** Result of a booking mutation; `approvalCleared` tells the UI to show the re-approve notice, `warning` a non-fatal problem. */
@@ -548,7 +550,8 @@ export async function updateVenueUsageSettings(
     { key: "venueUsage.replyToEmail", value: v.replyToEmail },
     { key: "venueUsage.bookingCcEmails", value: v.bookingCcEmails },
   ]
-  await Promise.all(
+  // One transaction: a failure part-way must not leave e.g. enabled=true with the old contact email (AUD-4-34).
+  await prisma.$transaction(
     entries.map((e) =>
       prisma.appSetting.upsert({ where: { key: e.key }, create: e, update: { value: e.value } }),
     ),
@@ -595,6 +598,7 @@ export async function getVenueRequestPreview(month: string): Promise<VenueReques
     canApprove: isCurrentMonth && p.completeness.complete && !!p.to && p.last?.status !== "SUCCESS" && !p.last?.sentUnrecordedAt,
     warnings: describeIncomplete(p.completeness),
     autoSent: p.last?.autoSent ?? false,
+    autoSendMissed: autoSendMissed(month, !!p.last?.approvedAt, p.last?.status === "SUCCESS" || !!p.last?.sentUnrecordedAt, new Date()),
   }
 }
 

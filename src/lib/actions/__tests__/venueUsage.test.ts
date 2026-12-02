@@ -17,7 +17,7 @@ jest.mock("@/lib/crypto", () => ({
   decrypt: jest.fn((v: string) => v.replace(/^enc:/, "")),
 }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
-jest.mock("@/lib/email", () => ({ sendVenueUsageRequestEmail: jest.fn() }))
+jest.mock("@/lib/email", () => ({ sendVenueUsageRequestEmail: jest.fn(), isAmbiguousDeliveryError: jest.fn() }))
 jest.mock("@/lib/churchSettings", () => ({ getChurchSettings: jest.fn(async () => ({ name: "Example Church" })) }))
 jest.mock("@/lib/venueUsageSettings", () => ({ readVenueUsageSettings: jest.fn() }))
 
@@ -61,7 +61,7 @@ const confirmedRows = [
 beforeEach(() => {
   jest.resetAllMocks()
   ;(assertNotDemo as jest.Mock).mockReturnValue(null)
-  ;(prisma.$transaction as jest.Mock).mockImplementation(async (cb) => cb(prisma))
+  ;(prisma.$transaction as jest.Mock).mockImplementation(async (cb) => (Array.isArray(cb) ? Promise.all(cb) : cb(prisma)))
   ;(prisma.venueUsageRequest.findMany as jest.Mock).mockResolvedValue([])
   ;(encrypt as jest.Mock).mockImplementation((v: string) => `enc:${v}`)
   ;(readVenueUsageSettings as jest.Mock).mockResolvedValue(settings)
@@ -588,6 +588,7 @@ describe("getVenueRequestPreview", () => {
         isCurrentMonth: true, autoSendLabel: "1 November, 9:00 AM", warnings: [], autoSent: false, canApprove: true,
         approval: { approvedAt: "2026-10-24T00:00:00.000Z", approvedBy: "Sam Admin" },
       })
+      expect(p).toMatchObject({ autoSendMissed: false })
       ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValue(rows.slice(1))
       const q = await getVenueRequestPreview("2026-10")
       expect(q).toMatchObject({ canApprove: false })
@@ -644,6 +645,18 @@ describe("updateVenueUsageSettings", () => {
       "venueUsage.contactEmail", "venueUsage.ccEmail", "venueUsage.replyToEmail", "venueUsage.bookingCcEmails",
     ])
     expect((prisma.appSetting.upsert as jest.Mock).mock.calls[0][0].update.value).toBe("true")
+  })
+})
+
+describe("updateVenueUsageSettings atomicity (AUD-4-34)", () => {
+  it("writes every key in one array-form $transaction", async () => {
+    asRole("ADMIN")
+    const f = new FormData()
+    for (const [k, v] of Object.entries({ enabled: "on", venueName: "Example Hall", contactName: "Pat", contactEmail: "venue@example.com", ccEmail: "", replyToEmail: "" })) f.set(k, v)
+    expect(await updateVenueUsageSettings(undefined, f)).toEqual({ success: "Venue usage settings saved" })
+    const arg = (prisma.$transaction as jest.Mock).mock.calls[0][0]
+    expect(Array.isArray(arg)).toBe(true)
+    expect(arg).toHaveLength(7)
   })
 })
 

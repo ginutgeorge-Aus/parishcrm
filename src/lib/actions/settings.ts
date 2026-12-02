@@ -168,7 +168,10 @@ function validateSettingValue(key: string, value: string): { error: string } | {
   return validateChurchInfoSettingValue(key, value)
 }
 
-/** Generic single-key settings write (allowlisted keys). ADMIN; a feature-owned key is refused while its feature is off. */
+/**
+ * Generic single-key settings write (allowlisted keys). ADMIN; a feature-owned key is refused while its feature is off.
+ * Enabling `venueUsage.enabled` is refused while no venue contact email is stored.
+ */
 export async function upsertSetting(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
@@ -189,6 +192,18 @@ export async function upsertSetting(_prev: ActionResultWithSuccess, formData: Fo
   const validated = validateSettingValue(key, rawValue)
   if ("error" in validated) return { error: validated.error }
   const { value } = validated
+
+  // Same rule as the venue settings form (AUD-4-34): the job and send need a contact email, so enabling without one is refused.
+  if (key === "venueUsage.enabled" && value === "true") {
+    const contact = await prisma.appSetting.findUnique({ where: { key: "venueUsage.contactEmail" }, select: { value: true } })
+    if (!contact?.value?.trim()) return { error: "Enter the venue contact email to enable venue usage" }
+  }
+
+  // Blanking the contact email while venue usage is on recreates the same state.
+  if (key === "venueUsage.contactEmail" && !value.trim()) {
+    const on = await prisma.appSetting.findUnique({ where: { key: "venueUsage.enabled" }, select: { value: true } })
+    if (on?.value === "true") return { error: "Venue usage is enabled: keep a contact email or disable it first" }
+  }
 
   await prisma.appSetting.upsert({
     where: { key },

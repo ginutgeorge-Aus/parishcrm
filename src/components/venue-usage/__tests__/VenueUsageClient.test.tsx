@@ -95,7 +95,7 @@ it("clears the approval notice once the month is re-approved", async () => {
   ;(getVenueRequestPreview as jest.Mock).mockResolvedValue({
     month: "2026-10", subject: "s", text: "Hello Pat", to: "venue@example.com", cc: "", replyTo: "o@example.com",
     rowCount: 1, totalHours: 3, blockedReason: null, last: null, isCurrentMonth: true,
-    autoSendLabel: "1 November, 9:00 AM", approval: null, canApprove: true, warnings: [], autoSent: false,
+    autoSendLabel: "1 November, 9:00 AM", approval: null, canApprove: true, warnings: [], autoSent: false, autoSendMissed: false,
   })
   ;(approveVenueMonth as jest.Mock).mockResolvedValue({ success: "Approved" })
   const user = userEvent.setup()

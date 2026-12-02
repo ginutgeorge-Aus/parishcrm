@@ -38,8 +38,8 @@ export function retentionCutoff(now: Date, months: number = RETENTION_MONTHS): D
 
 // An event is past retention once its close instant (endDate wins for
 // multi-day/recurring, else the one-off date) is strictly before the cutoff.
-// Events with neither date set are never "past retention" here; the purge script
-// ages their rows from each row's own createdAt instead (AUD-4-06).
+// Events with neither date set are never "past retention" here; the purge
+// (src/lib/piiPurge.ts) ages their rows from each row's own createdAt instead (AUD-4-06).
 export function isEventPastRetention(
   date: Date | null,
   endDate: Date | null,

@@ -167,6 +167,15 @@ describe("resetPassword", () => {
     expect((await resetPassword(VALID_TOKEN, "weak"))?.error).toContain("Password must be")
   })
 
+  it.each([
+    ["shorter than 10 characters", "Strong1!x", "Password must be"],
+    ["longer than 128 characters", `Aa1!${"x".repeat(125)}`, "Password must be"],
+    ["a common password", "P@ssw0rd2026", "too common"],
+  ])("rejects a new password that is %s, before any DB lookup (AUD-1-10)", async (_label, password, msg) => {
+    expect((await resetPassword(VALID_TOKEN, password))?.error).toContain(msg)
+    expect(mockFindUnique).not.toHaveBeenCalled()
+  })
+
   it("hashes password, clears token, resets lockout on success", async () => {
     mockFindUnique.mockResolvedValue({ id: 1, passwordResetExpires: new Date(Date.now() + 60000) })
     mockUpdateMany.mockResolvedValue({ count: 1 })

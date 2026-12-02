@@ -104,7 +104,7 @@ export function SendPaymentRemindersClient({
         {result && "error" in result ? (
           <p role="alert" className="text-sm text-destructive">{result.error}</p>
         ) : result ? (
-          <p role="status" className="text-sm">Sent {result.sent} · Failed {result.failed}</p>
+          <p role="status" className="text-sm">Sent {result.sent} · Failed {result.failed}{result.skipped > 0 ? ` · Skipped ${result.skipped} (reminded in the last 24 hours)` : ""}</p>
         ) : null}
 
         <DialogFooter>

@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { VENUE_JOB_LAST_DAY, autoSendLabel, venueInvoiceMonth, venueJobWindowOpen } from "@/lib/venueSchedule"
+import { VENUE_JOB_LAST_DAY, autoSendLabel, autoSendMissed, venueInvoiceMonth, venueJobWindowOpen } from "@/lib/venueSchedule"
 
 describe("venueJobWindowOpen (Sydney 1st-7th, from 09:00)", () => {
   it("is closed at 08:59 and open at 09:00 on the 1st (AEDT)", () => {
@@ -41,5 +41,24 @@ describe("autoSendLabel", () => {
   it("names the 1st of the following month", () => {
     expect(autoSendLabel("2026-10")).toBe("1 November, 9:00 AM")
     expect(autoSendLabel("2026-12")).toBe("1 January, 9:00 AM")
+  })
+})
+
+describe("autoSendMissed (AUD-4-31)", () => {
+  const d8 = new Date("2026-11-08T02:00:00Z") // 8 Nov 13:00 AEDT
+  const d7 = new Date("2026-11-07T02:00:00Z") // 7 Nov 13:00 AEDT
+  it("is true for an approved, unsent month once Sydney day > 7 of the next month", () => {
+    expect(autoSendMissed("2026-10", true, false, d8)).toBe(true)
+    expect(autoSendMissed("2026-10", true, false, new Date("2026-12-15T00:00:00Z"))).toBe(true)
+  })
+  it("is false while the window is open, before it, or once sent / unapproved", () => {
+    expect(autoSendMissed("2026-10", true, false, d7)).toBe(false)
+    expect(autoSendMissed("2026-10", true, false, new Date("2026-10-20T00:00:00Z"))).toBe(false)
+    expect(autoSendMissed("2026-10", true, true, d8)).toBe(false)
+    expect(autoSendMissed("2026-10", false, false, d8)).toBe(false)
+  })
+  it("keys off the Sydney date: 7 Nov 23:59 AEDT is still open, 8 Nov 00:00 is missed", () => {
+    expect(autoSendMissed("2026-10", true, false, new Date("2026-11-07T12:59:00Z"))).toBe(false)
+    expect(autoSendMissed("2026-10", true, false, new Date("2026-11-07T13:00:00Z"))).toBe(true)
   })
 })

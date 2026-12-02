@@ -46,10 +46,10 @@ describe("collectEnvErrors — weak/placeholder secrets in production (AUD-1-05)
     process.env.AUTH_SECRET = "short"
     expect(errFor("AUTH_SECRET")).toEqual([])
   })
-  it("does not enforce for the loopback e2e suite", () => {
+  it("still enforces when a stray E2E_ALLOW_TEST_OVERRIDES is set (AUD-7-14)", () => {
     process.env.AUTH_SECRET = "short"
     process.env.E2E_ALLOW_TEST_OVERRIDES = "true"
-    expect(errFor("AUTH_SECRET")).toEqual([])
+    expect(errFor("AUTH_SECRET").length).toBeGreaterThan(0)
   })
   it.each(["CRON_SECRET", "SETUP_TOKEN"])("rejects a weak %s when set, ignores it when unset", (name) => {
     expect(errFor(name)).toEqual([])

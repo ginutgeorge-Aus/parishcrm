@@ -28,11 +28,8 @@ export const authConfig: NextAuthConfig = {
   // Hard-force Secure session cookies in production (AUDIT-011). NextAuth
   // otherwise infers this from the AUTH_URL protocol, so a misconfigured http://
   // AUTH_URL would issue session cookies without the Secure flag / __Secure-
-  // prefix. The e2e suite runs a production build over http://localhost, so it
-  // opts out via E2E_ALLOW_TEST_OVERRIDES (set only by playwright.config.ts).
-  useSecureCookies:
-    process.env.NODE_ENV === "production" &&
-    process.env.E2E_ALLOW_TEST_OVERRIDES !== "true",
+  // prefix. No opt-out: browsers accept Secure cookies on http://localhost.
+  useSecureCookies: process.env.NODE_ENV === "production",
   // No `callbacks.authorized` here: middleware.ts wraps `auth()` in its
   // own callback (`auth((req) => {...})`), so NextAuth only consults
   // `authorized`'s return value when it's a Response — a plain boolean is

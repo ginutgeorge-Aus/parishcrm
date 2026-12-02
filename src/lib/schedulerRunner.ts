@@ -44,6 +44,9 @@ export const DEFAULT_JOBS: Jobs = {
   groupMessages: async (now) => (await import("@/lib/groupMessageDeliver")).runGroupMessageSweep(now),
   // Daily, always on (no env flag): purges ErrorLog + RouteViewDaily older than 90 days (AUD-6-06).
   telemetryPurge: async (now) => (await import("@/lib/telemetryPurge")).runTelemetryPurge(now),
+  // Monthly, on unless PII_PURGE=false: registration + membership-application PII retention purges (AUD-6-17),
+  // once per Sydney month under a DB lease. Shares its rules with scripts/purge-*.ts via piiPurge.ts.
+  piiPurge: async (now) => (await import("@/lib/piiPurgeJob")).runPiiPurgeOncePerMonth(now),
 }
 
 /** True for a gated job's feature-off result — not a success, so the period stays open. */
