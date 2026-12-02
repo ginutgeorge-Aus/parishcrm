@@ -8,12 +8,13 @@ export const authConfig: NextAuthConfig = {
   providers: [],
   pages: { signIn: "/login" },
   // 7-day cookie life, matching auth.ts. Without it the middleware instance re-issues the cookie
-  // with NextAuth's 30-day default (AUD-1-06). Shorter windows are enforced in auth.ts's jwtCallback.
+  // with NextAuth's 30-day default (AUD-1-06). Shorter windows are enforced in jwtCallback
+  // (src/lib/sessionJwt.ts), which both auth.ts and middleware.ts add to this config.
   session: { strategy: "jwt", maxAge: SESSION_MAX_AGE_SECONDS },
   callbacks: {
     // Copy role + id from the JWT onto req.auth.user for middleware. The token
-    // is written by auth.ts's Node jwtCallback (which has DB access); this lean
-    // config has no jwt callback, and NextAuth's default session shaping drops
+    // is written by jwtCallback (src/lib/sessionJwt.ts, DB access), which
+    // middleware.ts adds alongside this callback; NextAuth's default session shaping drops
     // custom claims — so without this, `req.auth.user.role` is undefined in
     // middleware and the EVENT_ORGANISER confinement never fires. Mirrors the
     // session callback in auth.ts.

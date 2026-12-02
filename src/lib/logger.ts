@@ -60,8 +60,7 @@ function emit(level: Level, message: string, fields?: LogFields): void {
     // Persist for the weekly error-issues cron. fields may carry a
     // structured route/errorType; fall back sensibly. Fire-and-forget.
     // Safe for any Node importer of logger.ts — captureError itself guards
-    // the runtime and dynamic-imports prisma, and middleware.ts (Edge) never
-    // imports logger.
+    // the runtime and dynamic-imports prisma.
     captureError({
       errorType: typeof fields?.errorType === "string" ? fields.errorType : "LoggedError",
       message,

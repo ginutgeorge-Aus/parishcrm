@@ -37,6 +37,13 @@ it("shows the notice, not assigned events, while Events and Sunday School are bo
   expect(prisma.eventManager.findMany).not.toHaveBeenCalled()
 })
 
+it.each(["TEACHER", "HEADMASTER", "VIEWER", "AUDITOR"])("bounces a %s to / without querying", async (role) => {
+  withFeatures({ events: true })
+  ;(auth as jest.Mock).mockResolvedValue({ user: { id: "5", role } })
+  await expect(MyEventsPage()).rejects.toThrow("NEXT_REDIRECT /")
+  expect(prisma.eventManager.findMany).not.toHaveBeenCalled()
+})
+
 it("lists assigned events while Events is on", async () => {
   withFeatures({ events: true })
   const html = renderToStaticMarkup(await MyEventsPage())

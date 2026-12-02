@@ -3,12 +3,14 @@ import { redirect } from "next/navigation"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
-import { canEdit } from "@/lib/roleGuard"
+import { canEdit, canEditOrOrganise, isTeacher } from "@/lib/roleGuard"
 
 /** The Sunday School classes this login is assigned to take the roll for. */
 export default async function MyClassesPage() {
   const session = await auth()
   if (!session?.user) redirect("/login")
+  // Same role gate as the (organiser) layout, which does not rerun on client navigation.
+  if (!canEditOrOrganise(session.user.role) && !isTeacher(session.user.role)) redirect("/")
 
   const links = await prisma.sundaySchoolRollMarker.findMany({
     where: { userId: actorId(session), class: { archivedAt: null } },

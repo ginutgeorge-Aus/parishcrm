@@ -1,6 +1,7 @@
 import NextAuth from "next-auth"
 import { NextResponse } from "next/server"
 import { authConfig } from "@/auth.config"
+import { jwtCallback } from "@/lib/sessionJwt"
 import { buildCsp, isPublicPath, SECURITY_HEADERS, EVENT_IMAGE_PATH } from "@/lib/csp"
 import { loginRedirectPath } from "@/lib/safeNext"
 import { publicBodyTooLarge } from "@/lib/bodyLimit"
@@ -12,7 +13,9 @@ import {
   renderMaintenanceHtml,
 } from "@/lib/maintenance"
 
-const { auth } = NextAuth(authConfig)
+// Same jwtCallback as auth.ts, so this first checkpoint rejects logged-out, deactivated
+// and role-changed sessions instead of trusting the cookie signature alone (AUD-1-06).
+const { auth } = NextAuth({ ...authConfig, callbacks: { ...authConfig.callbacks, jwt: jwtCallback } })
 
 // Every response — allow, redirect, or block — carries the per-request CSP
 // (nonce-scoped) and the static SECURITY_HEADERS. Centralised so each call
