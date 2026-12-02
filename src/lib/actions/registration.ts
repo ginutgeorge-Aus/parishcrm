@@ -372,6 +372,25 @@ export type SendRemindersResult =
 
 /** Window in which a registration that already got a SUCCESS reminder is not reminded again (AUD-4-11). */
 const REMINDER_COOLDOWN_MS = 24 * 60 * 60 * 1000
+
+/**
+ * Delivered-but-unrecorded reminders: registrationId to send time (ms). Filled when the email went out but the
+ * SUCCESS row could not be written, so the 24h cooldown still holds for this process (single-instance app).
+ * Best effort only: it does not survive a restart.
+ */
+const unrecordedReminderSends = new Map<number, number>()
+
+/**
+ * Registration ids whose reminder was delivered inside the cooldown but never recorded in the DB.
+ * Prunes expired entries as a side effect.
+ * @param ids candidate registration ids
+ * @returns the ids still inside the cooldown
+ */
+function unrecordedRecentlySent(ids: number[]): number[] {
+  const cutoff = Date.now() - REMINDER_COOLDOWN_MS
+  for (const [id, at] of unrecordedReminderSends) if (at < cutoff) unrecordedReminderSends.delete(id)
+  return ids.filter((id) => unrecordedReminderSends.has(id))
+}
 const RECENTLY_REMINDED = "Reminded in the last 24 hours"
 
 // Only the body is operator-authored. The subject is fixed server-side
@@ -400,15 +419,17 @@ async function persistReminderSendRow(
   sentById: number,
   status: "SUCCESS" | "FAILED",
   errorMessage?: string,
-): Promise<void> {
+): Promise<boolean> {
   try {
     await prisma.paymentReminderSend.create({
       data: { registrationId, sentTo: encrypt(email), sentById, status, errorMessage },
     })
+    return true
   } catch (writeErr) {
     logger.error(`[reminder] failed to persist ${status} paymentReminderSend`, {
       error: writeErr instanceof Error ? writeErr.message : String(writeErr),
     })
+    return false
   }
 }
 
@@ -455,7 +476,9 @@ async function sendOneReminder(
   // here must NOT be caught as a delivery failure (the email already went out)
   // nor abort the batch. Count it as sent regardless, so any retry is driven by
   // real delivery state, never a lost DB write.
-  await persistReminderSendRow(registrationId, email, ctx.sentById, "SUCCESS")
+  // If the row is lost, remember the send in memory so the 24h cooldown still blocks a duplicate email.
+  const recorded = await persistReminderSendRow(registrationId, email, ctx.sentById, "SUCCESS")
+  if (!recorded) unrecordedReminderSends.set(registrationId, Date.now())
   return { ok: true }
 }
 
@@ -528,7 +551,7 @@ export async function sendPaymentReminders(
     where: { registrationId: { in: ids }, status: "SUCCESS", sentAt: { gte: new Date(Date.now() - REMINDER_COOLDOWN_MS) } },
     select: { registrationId: true },
   })
-  const recentlyReminded = new Set(recent.map((r) => r.registrationId))
+  const recentlyReminded = new Set([...recent.map((r) => r.registrationId), ...unrecordedRecentlySent(ids)])
   const reminderCtx = { eventTitle: event.title, eventSlug: event.slug, base, message: text.data.message, churchName, sentById, recentlyReminded }
   for (const registrationId of ids) {
     const outcome = await sendOneReminder(registrationId, byId.get(registrationId), reminderCtx)

@@ -1,6 +1,8 @@
 name: Semgrep
 
-# Repo rules (.semgrep/rules.yml) + community TypeScript/React rules.
+# Repo rules (.semgrep/rules.yml) + community TypeScript/React rules, vendored in
+# .semgrep/registry/ so rule changes need a reviewed PR (AUD-7-23). Refresh:
+#   curl -sf https://semgrep.dev/c/p/typescript -o .semgrep/registry/typescript.yml  (same for react)
 # Findings fail the job and are uploaded to Security → Code scanning.
 on:
   push:
@@ -33,7 +35,7 @@ jobs:
       - name: Scan
         run: >-
           semgrep scan --metrics=off --error
-          --config .semgrep/rules.yml --config p/typescript --config p/react
+          --config .semgrep/rules.yml --config .semgrep/registry/typescript.yml --config .semgrep/registry/react.yml
           --exclude src/lib/generated
           --sarif-output=semgrep.sarif --text
       - if: always()
