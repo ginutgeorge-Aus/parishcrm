@@ -62,6 +62,8 @@ type Props = {
     // Last-seen version for optimistic concurrency. Serialized across
     // the RSC boundary as a Date or ISO string depending on Next's transport.
     updatedAt?: Date | string
+    // Edit-guard counter (AUD-4-16); bumped only by edit saves.
+    editVersion?: number
   }
 }
 
@@ -123,12 +125,8 @@ export function EventForm({ action, defaultValues = {} }: Readonly<Props>) {
 
       {/* Optimistic-concurrency token — the row's last-seen version, so
           the server can reject a save that would clobber a concurrent edit. */}
-      {defaultValues.updatedAt && (
-        <input
-          type="hidden"
-          name="updatedAt"
-          value={typeof defaultValues.updatedAt === "string" ? defaultValues.updatedAt : defaultValues.updatedAt.toISOString()}
-        />
+      {defaultValues.editVersion !== undefined && (
+        <input type="hidden" name="editVersion" value={defaultValues.editVersion} />
       )}
 
       {/* Section 1: Details */}

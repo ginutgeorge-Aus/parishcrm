@@ -643,6 +643,9 @@ model Event {
   reminderDaysBefore    Int?
   reminderSentAt        DateTime?
   reminderClaimedAt     DateTime?
+  // Edit-guard version: bumped only by staff/organiser edit saves, never by background or toggle
+  // writes (unlike updatedAt), so an open edit form is not falsely reported stale (AUD-4-16).
+  editVersion           Int               @default(0)
   createdAt             DateTime          @default(now())
   updatedAt             DateTime          @updatedAt
   ticketTypes           TicketType[]

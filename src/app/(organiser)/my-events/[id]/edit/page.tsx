@@ -42,7 +42,7 @@ export default async function EditManagedEventPage(props: Readonly<Props>) {
     select: {
       id: true, slug: true, kind: true, title: true, description: true, category: true, date: true,
       endDate: true, recurs: true, recursLabel: true, startTime: true, location: true,
-      organizers: true, updatedAt: true, images: { select: { kind: true } },
+      organizers: true, updatedAt: true, editVersion: true, images: { select: { kind: true } },
     },
   })
   if (!event) notFound()
@@ -78,6 +78,7 @@ export default async function EditManagedEventPage(props: Readonly<Props>) {
           hasPoster: event.images.some((i) => i.kind === "POSTER"),
           organizers,
           updatedAt: event.updatedAt,
+          editVersion: event.editVersion,
         }}
       />
     </div>

@@ -472,15 +472,15 @@ describe("updateEvent — optimistic concurrency", () => {
     ;(prisma.ticketType.findMany as jest.Mock).mockResolvedValue([])
   })
 
-  it("returns a conflict error and does not sync when updatedAt is stale (0 rows matched)", async () => {
+  it("returns a conflict error and does not sync when editVersion is stale (0 rows matched)", async () => {
     ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
     const fd = baseForm()
-    fd.set("updatedAt", "2026-01-01T00:00:00.000Z")
+    fd.set("editVersion", "3")
     const result = await updateEvent(1, undefined, fd)
     expect(result?.error).toMatch(/changed by someone else/i)
     expect(prisma.event.updateMany).toHaveBeenCalledWith({
-      where: { id: 1, updatedAt: new Date("2026-01-01T00:00:00.000Z") },
-      data: expect.any(Object),
+      where: { id: 1, editVersion: 3 },
+      data: expect.objectContaining({ editVersion: { increment: 1 } }),
     })
     expect(syncEventToWebsite).not.toHaveBeenCalled()
     expect(redirect).not.toHaveBeenCalled()
@@ -490,32 +490,32 @@ describe("updateEvent — optimistic concurrency", () => {
     const foreign = new Error("STALE_EVENT")
     ;(prisma.event.updateMany as jest.Mock).mockRejectedValue(foreign)
     const fd = baseForm()
-    fd.set("updatedAt", "2026-01-01T00:00:00.000Z")
+    fd.set("editVersion", "3")
     const thrown = await updateEvent(1, undefined, fd).catch((e: unknown) => e)
     expect(thrown).toBe(foreign)
     expect(thrown).not.toBeInstanceOf(StaleEventError)
   })
 
-  it("succeeds and still syncs to the website when updatedAt matches", async () => {
+  it("succeeds and still syncs to the website when editVersion matches", async () => {
     ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
     const fd = baseForm()
-    fd.set("updatedAt", "2026-01-01T00:00:00.000Z")
+    fd.set("editVersion", "3")
     await updateEvent(1, undefined, fd)
     expect(prisma.event.updateMany).toHaveBeenCalledWith({
-      where: { id: 1, updatedAt: new Date("2026-01-01T00:00:00.000Z") },
-      data: expect.any(Object),
+      where: { id: 1, editVersion: 3 },
+      data: expect.objectContaining({ editVersion: { increment: 1 } }),
     })
     expect(syncEventToWebsite).toHaveBeenCalledWith(1)
     expect(redirect).toHaveBeenCalledWith("/events/1/edit?saved=1")
   })
 
-  it("falls back to an unguarded update when no updatedAt is submitted", async () => {
+  it("falls back to an unguarded update when no editVersion is submitted", async () => {
     ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
     const fd = baseForm()
     await updateEvent(1, undefined, fd)
     expect(prisma.event.updateMany).toHaveBeenCalledWith({
       where: { id: 1 },
-      data: expect.any(Object),
+      data: expect.objectContaining({ editVersion: { increment: 1 } }),
     })
     expect(redirect).toHaveBeenCalledWith("/events/1/edit?saved=1")
   })

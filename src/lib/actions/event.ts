@@ -10,7 +10,7 @@ import { redirect } from "next/navigation"
 import { canEdit, isAdmin } from "@/lib/roleGuard"
 import { syncEventToWebsite, syncEventDeletion, resyncAllEvents } from "@/lib/websiteSync"
 import { logAudit } from "@/lib/audit"
-import { parseOptimisticUpdatedAt, isValidPgId, isP2034 } from "@/lib/validation"
+import { parseOptimisticEditVersion, isValidPgId, isP2034 } from "@/lib/validation"
 import { Prisma } from "@/lib/generated/prisma/client"
 import { EventImageKind } from "@/lib/generated/prisma/enums"
 import {
@@ -174,10 +174,10 @@ export async function updateEvent(id: number, _prev: ActionResult, formData: For
   }
 
   // Optimistic concurrency: the edit form submits the row's last-seen
-  // updatedAt. Guard the write on it so two editors saving the same event
+  // editVersion. Guard the write on it so two editors saving the same event
   // can't silently clobber each other — a mismatch matches 0 rows and the
   // caller is told to reload. Same pattern as person.ts::updatePerson.
-  const seenAt = parseOptimisticUpdatedAt(formData)
+  const seenVersion = parseOptimisticEditVersion(formData)
 
   const newData = eventData(parsed, tiers)
 
@@ -272,12 +272,13 @@ export async function updateEvent(id: number, _prev: ActionResult, formData: For
         // between the pre-check and this write cannot leave a published event slug-less.
         where: {
           id,
-          ...(seenAt ? { updatedAt: seenAt } : {}),
+          ...(seenVersion === null ? {} : { editVersion: seenVersion }),
           ...(parsed.slug ? {} : { isPublished: false }),
         },
         data: {
           ...newData,
           ...(rearmReminder ? { reminderSentAt: null } : {}),
+          editVersion: { increment: 1 },
           // Empty array (not undefined) so removing every custom question
           // persists — undefined makes Prisma omit the column, leaving the old
           // questions in the DB. All readers guard with
@@ -493,7 +494,7 @@ export async function publishEvent(id: number, publish: boolean): Promise<Action
   const exists = await prisma.event.findUnique({
     where: { id },
     select: {
-      id: true, slug: true, isPublished: true, updatedAt: true,
+      id: true, slug: true, isPublished: true, editVersion: true,
       bankBsb: true, bankAccount: true, onlinePaymentEnabled: true,
       tieredPricingEnabled: true, familyPricingTiers: true,
       ticketTypes: { select: { price: true } },
@@ -523,13 +524,13 @@ export async function publishEvent(id: number, publish: boolean): Promise<Action
   // `isPublished: !publish` makes the write itself prove a real state change:
   // only the request that actually flipped the flag audits it, so a stale
   // pre-write read can't skip or double an audit row (logAudit itself swallows errors).
-  // Publishing also pins updatedAt to the row we validated: any concurrent save
-  // (e.g. clearing bank details) bumps it, so the write matches 0 rows instead
+  // Publishing also pins editVersion to the row we validated: any concurrent save
+  // (e.g. clearing bank details) increments it, so the write matches 0 rows instead
   // of publishing a paid event that no longer has a payment method.
   let count: number
   try {
     ;({ count } = await prisma.event.updateMany({
-      where: publish ? { id, isPublished: false, slug: { not: null }, updatedAt: exists.updatedAt } : { id, isPublished: true },
+      where: publish ? { id, isPublished: false, slug: { not: null }, editVersion: exists.editVersion } : { id, isPublished: true },
       data: { isPublished: publish },
     }))
   } catch (e: unknown) {
