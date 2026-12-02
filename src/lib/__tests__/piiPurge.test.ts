@@ -44,6 +44,16 @@ describe("purgeRegistrationPii", () => {
     expect(db.checkoutSession.update).not.toHaveBeenCalled()
   })
 
+  it("re-applies the past-event date clause on every walk so a mid-walk date move fences the rows out", async () => {
+    const { db, client } = mockDb({ events: [1], regs: [5], waitlist: [9], checkouts: [3], orphans: 0 })
+    await purgeRegistrationPii(client, { now: NOW, apply: true })
+    const pastWhere = (db.event.findMany.mock.calls as unknown as { where: unknown }[][])[0][0].where
+    for (const model of [db.registration, db.waitlist, db.checkoutSession]) {
+      const arg = (model.findMany.mock.calls as unknown as { where: { event?: unknown } }[][])[0][0]
+      expect(arg.where.event).toEqual(pastWhere)
+    }
+  })
+
   it("apply scrubs each registration in one transaction, clears Json with DbNull, and excludes anonymised rows", async () => {
     const { db, client } = mockDb({ events: [1], regs: [5], waitlist: [9], checkouts: [3], orphans: 2 })
     await purgeRegistrationPii(client, { now: NOW, apply: true })

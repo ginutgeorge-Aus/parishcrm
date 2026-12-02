@@ -63,7 +63,10 @@ async function walkById(
  * more than RETENTION_MONTHS ago, keeping the financial aggregates (item quantity/unitPrice, total, payment
  * status, createdAt). Also scrubs the same events' Waitlist rows and CheckoutSession payloads, and deletes
  * the reminder rows (encrypted recipient) of anonymised registrations (AUD-4-07). Idempotent: each table's
- * `anonymizedAt` marks a scrubbed row and is excluded from the query.
+ * `anonymizedAt` marks a scrubbed row and is excluded from the query. The event ids are snapshotted once, so
+ * every page query re-applies the date clause via the event relation: an event whose date is moved forward
+ * mid-walk drops out of later pages. The fence is at page granularity: rows already fetched in the current
+ * page are still scrubbed (the per-row writes carry no date check).
  * @param db - Prisma client (the app singleton or a script's own client).
  * @param opts - Reference time, dry run vs apply, page size.
  * @returns Counts of rows anonymised (or that would be, in a dry run).
@@ -75,15 +78,13 @@ export async function purgeRegistrationPii(db: PrismaClient, opts: PurgeOptions)
   const cutoff = retentionCutoff(now)
 
   // endDate wins when set (multi-day/recurring), else the one-off date. Events with neither are never purged.
-  const pastEvents = await db.event.findMany({
-    where: {
-      OR: [
-        { endDate: { not: null, lt: cutoff } },
-        { endDate: null, date: { not: null, lt: cutoff } },
-      ],
-    },
-    select: { id: true },
-  })
+  const pastClause = {
+    OR: [
+      { endDate: { not: null, lt: cutoff } },
+      { endDate: null, date: { not: null, lt: cutoff } },
+    ],
+  }
+  const pastEvents = await db.event.findMany({ where: pastClause, select: { id: true } })
   const eventIds = pastEvents.map((e) => e.id)
   const result: RegistrationPurgeResult = { pastEvents: eventIds.length, registrations: 0, attendees: 0, orphanReminders: 0, waitlist: 0, checkouts: 0 }
   if (eventIds.length === 0) return result
@@ -91,7 +92,7 @@ export async function purgeRegistrationPii(db: PrismaClient, opts: PurgeOptions)
   const page = { orderBy: { id: "asc" as const }, take, select: { id: true } }
 
   result.registrations = await walkById(
-    (afterId) => db.registration.findMany({ where: { id: { gt: afterId }, eventId: { in: eventIds }, anonymizedAt: null }, ...page }),
+    (afterId) => db.registration.findMany({ where: { id: { gt: afterId }, eventId: { in: eventIds }, event: pastClause, anonymizedAt: null }, ...page }),
     async (id) => {
       result.attendees += await db.attendee.count({ where: { registrationItem: { registrationId: id } } })
       if (!apply) return
@@ -121,7 +122,7 @@ export async function purgeRegistrationPii(db: PrismaClient, opts: PurgeOptions)
   }
 
   result.waitlist = await walkById(
-    (afterId) => db.waitlist.findMany({ where: { id: { gt: afterId }, eventId: { in: eventIds }, anonymizedAt: null }, ...page }),
+    (afterId) => db.waitlist.findMany({ where: { id: { gt: afterId }, eventId: { in: eventIds }, event: pastClause, anonymizedAt: null }, ...page }),
     async (id) => {
       if (!apply) return
       check()
@@ -130,7 +131,7 @@ export async function purgeRegistrationPii(db: PrismaClient, opts: PurgeOptions)
   )
 
   result.checkouts = await walkById(
-    (afterId) => db.checkoutSession.findMany({ where: { id: { gt: afterId }, eventId: { in: eventIds }, anonymizedAt: null }, ...page }),
+    (afterId) => db.checkoutSession.findMany({ where: { id: { gt: afterId }, eventId: { in: eventIds }, event: pastClause, anonymizedAt: null }, ...page }),
     async (id) => {
       if (!apply) return
       check()
