@@ -85,13 +85,24 @@ export async function purgeRegistrationPii(db: PrismaClient, opts: PurgeOptions)
     select: { id: true },
   })
   const eventIds = pastEvents.map((e) => e.id)
+  // AUD-4-06: events with neither date (recurring) have no anchor, so their rows are aged from their own
+  // createdAt instead; otherwise they would never be anonymised.
+  const undated = await db.event.findMany({ where: { endDate: null, date: null }, select: { id: true } })
+  const undatedIds = undated.map((e) => e.id)
+  /** Where fragment: row belongs to a past-retention event, or to an undated event and is itself past retention. */
+  const inScope = () => ({
+    OR: [
+      { eventId: { in: eventIds } },
+      { eventId: { in: undatedIds }, createdAt: { lt: cutoff } },
+    ],
+  })
   const result: RegistrationPurgeResult = { pastEvents: eventIds.length, registrations: 0, attendees: 0, orphanReminders: 0, waitlist: 0, checkouts: 0 }
-  if (eventIds.length === 0) return result
+  if (eventIds.length === 0 && undatedIds.length === 0) return result
 
   const page = { orderBy: { id: "asc" as const }, take, select: { id: true } }
 
   result.registrations = await walkById(
-    (afterId) => db.registration.findMany({ where: { id: { gt: afterId }, eventId: { in: eventIds }, anonymizedAt: null }, ...page }),
+    (afterId) => db.registration.findMany({ where: { id: { gt: afterId }, ...inScope(), anonymizedAt: null }, ...page }),
     async (id) => {
       result.attendees += await db.attendee.count({ where: { registrationItem: { registrationId: id } } })
       if (!apply) return
@@ -121,7 +132,7 @@ export async function purgeRegistrationPii(db: PrismaClient, opts: PurgeOptions)
   }
 
   result.waitlist = await walkById(
-    (afterId) => db.waitlist.findMany({ where: { id: { gt: afterId }, eventId: { in: eventIds }, anonymizedAt: null }, ...page }),
+    (afterId) => db.waitlist.findMany({ where: { id: { gt: afterId }, ...inScope(), anonymizedAt: null }, ...page }),
     async (id) => {
       if (!apply) return
       check()
@@ -130,7 +141,7 @@ export async function purgeRegistrationPii(db: PrismaClient, opts: PurgeOptions)
   )
 
   result.checkouts = await walkById(
-    (afterId) => db.checkoutSession.findMany({ where: { id: { gt: afterId }, eventId: { in: eventIds }, anonymizedAt: null }, ...page }),
+    (afterId) => db.checkoutSession.findMany({ where: { id: { gt: afterId }, ...inScope(), anonymizedAt: null }, ...page }),
     async (id) => {
       if (!apply) return
       check()
