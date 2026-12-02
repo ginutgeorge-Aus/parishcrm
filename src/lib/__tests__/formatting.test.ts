@@ -1,4 +1,22 @@
-import { maskEmail, safeDobDate, sessionDateFromTitle } from "@/lib/formatting"
+import { maskEmail, safeDobDate, sessionDateFromTitle, contactUsSentence, fmtAmountString } from "@/lib/formatting"
+
+describe("contactUsSentence (AUD-8-60)", () => {
+  it("returns the sentence with the email", () => {
+    expect(contactUsSentence(" office@church.test ")).toBe("Questions? Contact us at office@church.test")
+  })
+  it.each(["", "   ", null, undefined])("returns empty string for %p", (v) => {
+    expect(contactUsSentence(v)).toBe("")
+  })
+})
+
+describe("fmtAmountString (AUD-8-42)", () => {
+  it("adds thousands separator", () => {
+    expect(fmtAmountString("1234.56")).toBe("$1,234.56")
+  })
+  it("returns bad input unchanged", () => {
+    expect(fmtAmountString("abc")).toBe("abc")
+  })
+})
 
 describe("fmtAUD / fmtAUDAccounting currency config", () => {
   const ORIGINAL = { ...process.env }

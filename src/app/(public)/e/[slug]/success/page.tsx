@@ -6,7 +6,7 @@ import { notFound } from "next/navigation"
 import { headers } from "next/headers"
 import { rateLimit } from "@/lib/rateLimit"
 import { rateKeyFromHeaders } from "@/lib/clientIp"
-import { fmtAUD, toCents, centsToNumber } from "@/lib/formatting"
+import { fmtAUD, toCents, centsToNumber, contactUsSentence } from "@/lib/formatting"
 import { buildIcs, googleCalendarUrl } from "@/lib/ics"
 import { QrCode } from "@/components/QrCode"
 import { getChurchSettings } from "@/lib/churchSettings"
@@ -39,8 +39,7 @@ function RateLimitedNotice({ churchEmail }: Readonly<{ churchEmail: string }>) {
         <div aria-hidden="true" className="text-4xl mb-4">⏳</div>
         <h1 className="text-2xl font-bold text-foreground mb-2">Too many requests</h1>
         <p className="text-muted-foreground">
-          Please wait a moment and reload this page. Questions? Contact us at
-          {" "}{churchEmail}
+          Please wait a moment and reload this page. {contactUsSentence(churchEmail)}
         </p>
       </div>
     </div>
@@ -167,7 +166,7 @@ function PendingNotice({ churchEmail, delayed }: Readonly<{ churchEmail: string;
         <p className="text-muted-foreground">
           {delayed
             ? `Your confirmation is taking longer than usual. Some payments take a few days to clear. If you have not received a confirmation email within a few days, contact us at ${churchEmail}`
-            : `Your confirmation is being finalised — check your email shortly. Questions? Contact us at ${churchEmail}`}
+            : `Your confirmation is being finalised — check your email shortly. ${contactUsSentence(churchEmail)}`.trim()}
         </p>
       </div>
     </div>
@@ -184,9 +183,9 @@ function NotFoundNotice({ churchEmail }: Readonly<{ churchEmail: string }>) {
           We couldn&apos;t find a registration for this link. Please check the link from your
           confirmation, or register again.
         </p>
-        <p className="text-xs text-muted-foreground mt-6">
-          Questions? Contact us at {churchEmail}
-        </p>
+        {churchEmail.trim() && (
+          <p className="text-xs text-muted-foreground mt-6">{contactUsSentence(churchEmail)}</p>
+        )}
       </div>
     </div>
   )
@@ -407,8 +406,8 @@ function ContactFooter({ isSettled, churchEmail }: Readonly<{ isSettled: boolean
   return (
     <p className="text-xs text-muted-foreground mt-4 text-center">
       {isSettled
-        ? <>Questions? Contact us at {churchEmail}</>
-        : <>Your spot is held for 7 days pending payment. Questions? Contact us at {churchEmail}</>}
+        ? contactUsSentence(churchEmail)
+        : `Your spot is held for 7 days pending payment. ${contactUsSentence(churchEmail)}`.trim()}
     </p>
   )
 }
