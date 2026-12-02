@@ -145,7 +145,7 @@ Leaving the column in place is also harmless: older code ignores it.
 - test: `npm test -- --no-coverage`
 - deadcode: `npx knip`
 - SBOM: `npm run sbom` (CycloneDX format)
-- licenses: gated in CI by `dependency-review.yml` (allow-list); no local script
+- licenses: gated in CI by `dependency-review.yml` (allow-list), which checks only dependencies added or changed by a PR to `main`, not the whole lockfile. An already-installed disallowed dependency is not caught by this gate; no local script
 
 ## Stripe webhook secret
 
