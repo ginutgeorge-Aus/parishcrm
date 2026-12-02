@@ -85,13 +85,15 @@ async function changedSinceSend(month: string, sentAt: Date, snapshot: { sentRow
 
 /**
  * Withdraw the month's approval so no later run (for example after a restart and lease expiry) can email the venue again.
- * Same effect as `withdrawVenueApproval`, without the audit row. Never throws.
+ * Same effect as `withdrawVenueApproval`, with a `VENUE_APPROVAL_CLEARED` audit row (AUD-4-37). Never throws.
  * @param month "YYYY-MM"
  * @returns whether the write succeeded
  */
 async function closeApproval(month: string): Promise<boolean> {
   try {
-    await prisma.venueUsageRequest.updateMany({ where: { month, approvedAt: { not: null } }, data: { approvedAt: null, approvedById: null } })
+    const cleared = await prisma.venueUsageRequest.updateMany({ where: { month, approvedAt: { not: null } }, data: { approvedAt: null, approvedById: null } })
+    // AUD-4-37: every cleared approval leaves an audit record (logAudit never throws; a failure is only logged).
+    if (cleared.count > 0) await logAudit(null, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", undefined, { month, reason: "sent but not recorded" })
     return true
   } catch (e) {
     logger.error(`[venueInvoiceJob] withdrawing the approval failed: ${e instanceof Error ? e.message : String(e)}`)

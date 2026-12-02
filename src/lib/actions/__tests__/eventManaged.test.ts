@@ -44,7 +44,7 @@ function form(fields: Record<string, string>): FormData {
   for (const [k, v] of Object.entries(fields)) fd.set(k, v)
   return fd
 }
-const base = { title: "New title", category: "youth", date: "2026-08-02T10:00", updatedAt: "2026-08-01T00:00:00.000Z" }
+const base = { title: "New title", category: "youth", date: "2026-08-02T10:00", editVersion: "5" }
 
 async function run(fd: FormData, id = 7) {
   try {
@@ -121,10 +121,10 @@ describe("updateManagedEvent write", () => {
     }))
     expect(out).toBe("NEXT_REDIRECT /my-events/7/edit?saved=1")
     const arg = updateMany.mock.calls[0][0] as { where: Record<string, unknown>; data: Record<string, unknown> }
-    expect(arg.where).toEqual({ id: 7, updatedAt: new Date("2026-08-01T00:00:00.000Z") })
+    expect(arg.where).toEqual({ id: 7, editVersion: 5 })
     expect(Object.keys(arg.data).sort()).toEqual(
       // base moves the date, so the reminder marker is cleared too.
-      ["category", "date", "description", "endDate", "location", "organizers", "recurs", "recursLabel", "reminderSentAt", "startTime", "title"],
+      ["category", "date", "description", "editVersion", "endDate", "location", "organizers", "recurs", "recursLabel", "reminderSentAt", "startTime", "title"],
     )
     expect(arg.data.title).toBe("New title")
   })
@@ -220,10 +220,10 @@ describe("updateManagedEvent write", () => {
     expect(fields).not.toContain("endDate")
   })
 
-  it("guards the write on the last-seen updatedAt", async () => {
-    await run(form({ ...base, updatedAt: "2026-08-01T00:00:00.000Z" }))
+  it("guards the write on the last-seen editVersion", async () => {
+    await run(form({ ...base, editVersion: "5" }))
     const arg = updateMany.mock.calls[0][0] as { where: Record<string, unknown> }
-    expect(arg.where).toEqual({ id: 7, updatedAt: new Date("2026-08-01T00:00:00.000Z") })
+    expect(arg.where).toEqual({ id: 7, editVersion: 5 })
   })
 
   it("skips the write, audit and sync on a no-op save", async () => {
@@ -238,7 +238,7 @@ describe("updateManagedEvent write", () => {
 
   it("reports a stale edit", async () => {
     updateMany.mockResolvedValue({ count: 0 })
-    const out = await run(form({ ...base, updatedAt: "2026-08-01T00:00:00.000Z" }))
+    const out = await run(form({ ...base, editVersion: "5" }))
     expect(out).toEqual({ error: expect.stringContaining("changed by someone else") })
     expect(logAuditTx).not.toHaveBeenCalled()
   })
@@ -246,7 +246,7 @@ describe("updateManagedEvent write", () => {
   it("does not treat a foreign Error with the sentinel text as a stale edit", async () => {
     const foreign = new Error("STALE_EVENT")
     updateMany.mockRejectedValue(foreign)
-    const thrown = await run(form({ ...base, updatedAt: "2026-08-01T00:00:00.000Z" })).catch((e: unknown) => e)
+    const thrown = await run(form({ ...base, editVersion: "5" })).catch((e: unknown) => e)
     expect(thrown).toBe(foreign)
     expect(thrown).not.toBeInstanceOf(StaleEventError)
   })
@@ -258,8 +258,8 @@ describe("updateManagedEvent write", () => {
     expect(updateMany).not.toHaveBeenCalled()
   })
 
-  it("rejects a submit with no updatedAt (no stale-check bypass)", async () => {
-    const { updatedAt: _u, ...noSeen } = base
+  it("rejects a submit with no editVersion (no stale-check bypass)", async () => {
+    const { editVersion: _u, ...noSeen } = base
     expect(await run(form(noSeen))).toEqual({ error: "This form is out of date. Reload the page and try again." })
     expect(updateMany).not.toHaveBeenCalled()
   })

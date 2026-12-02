@@ -17,6 +17,10 @@ All accounting screens live under **Accounting** in the sidebar, visible only to
 | AUDITOR | Yes (read-only) | No | No |
 | VIEWER | No | No | No |
 | EVENT_ORGANISER | No | No | No |
+| HEADMASTER | No | No | No |
+| TEACHER | No | No | No |
+
+OFFICE_ADMIN is read-only for accounting with two deliberate exceptions (confirmed intended): it can record and delete event fundraiser payments (`canManageFundraiser`) and mark event registrations paid (`markPaid`).
 
 This maps to two helper checks used throughout the module: **`canViewAccounting`** (ADMIN, PASTOR, AUDITOR, OFFICE_ADMIN — read paths, reports, transaction list) and **`canAccessAccounting`** (ADMIN, PASTOR only — creating/editing/deleting transactions, petty cash entries, sending receipts). A smaller set of destructive or structural actions (deleting a transaction, editing the chart of accounts, opening balances, the period lock, payment accounts, funds, budgets) are **ADMIN only**.
 

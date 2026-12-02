@@ -100,6 +100,12 @@ describe("email", () => {
       }
     })
 
+    it("keeps CONN-tagged socket errors ambiguous (nodemailer also tags post-DATA socket timeouts CONN)", () => {
+      for (const code of ["ETIMEDOUT", "ECONNRESET", "ESOCKET"]) {
+        expect(isAmbiguousDeliveryError({ code, command: "CONN" })).toBe(true)
+      }
+    })
+
     it("does not retry permanent auth failures", () => {
       expect(isTransientSmtpError({ responseCode: 535 })).toBe(false)
       expect(isAmbiguousDeliveryError({ responseCode: 535 })).toBe(false)
