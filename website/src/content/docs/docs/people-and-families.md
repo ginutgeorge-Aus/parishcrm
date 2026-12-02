@@ -49,6 +49,8 @@ Each person can be tagged with any number of ministry roles: **Staff**, **Volunt
 | `AUDITOR` | No access — people/family pages redirect away (accounting-only role) |
 | `VIEWER` | Read-only list/detail views and the clearance status badge only (never the number or document), no pastoral notes, no edit actions |
 | `EVENT_ORGANISER` | No access to People/Families at all — confined to their own managed events, plus children's names and attendance marks on the Sunday School rolls they're assigned to |
+| `HEADMASTER` | No access to People/Families — confined to `/sunday-school` (children only, all classes) |
+| `TEACHER` | No access to People/Families — confined to `/my-classes` (child names only, assigned classes) |
 
 ### Safeguarding clearances (WWCC and Safe Ministry)
 
