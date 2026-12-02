@@ -32,7 +32,7 @@ these helpers, so the permission boundary lives in one place.
 |------|---------|
 | `ADMIN` | Full access. The only role that can manage other ADMIN or PASTOR accounts, and the only role that can assign either of those roles to someone else. |
 | `PASTOR` | Full content access plus pastoral notes and accounting entry, but cannot manage users. |
-| `OFFICE_ADMIN` | Day-to-day office operations: people/family/event editing, read-only accounting, and user management — except it cannot touch ADMIN, PASTOR or other OFFICE_ADMIN accounts or grant any of those roles (escalation and peer-takeover guard). |
+| `OFFICE_ADMIN` | Day-to-day office operations: people/family/event editing, read-only accounting, and user management. Accounting is read-only except two deliberate exceptions (confirmed intended): it can record and delete event fundraiser payments and mark event registrations paid. User management cannot touch ADMIN, PASTOR or other OFFICE_ADMIN accounts or grant any of those roles (escalation and peer-takeover guard). |
 | `AUDITOR` | Accounting-only, read-only. Deliberately excluded from people/family records so it never sees decrypted member PII. |
 | `VIEWER` | Read-only people/families/events. No pastoral notes, no accounting. |
 | `EVENT_ORGANISER` | No dashboard access at all. Confined by middleware to their own assigned event's management pages, the members of groups linked to their login (`/my-groups`), the roster roles of those groups (`/my-roster`), and (legacy roll-marker logins) the rolls of assigned Sunday School classes (`/my-classes`). They can edit the public details of events they manage at /my-events/[id]/edit. |
@@ -95,6 +95,7 @@ See [User-Management](/parishcrm/docs/user-management/) for details.
 | Safeguarding clearances — status badge only | Yes | Yes | Yes | No | Yes | No | No | No |
 | Accounting — view (transactions, reports, petty cash, Receipt log) | Yes | Yes | Yes | Yes | No | No | No | No |
 | Accounting — mutate (create/edit transactions, reconcile, close petty cash) | Yes | Yes | No | No | No | No | No | No |
+| Event fundraiser payments: record and delete (`canManageFundraiser`); mark event registration paid (`markPaid`) — the only accounting-adjacent writes OFFICE_ADMIN has | Yes | Yes | Yes | No | No | No | No | No |
 | CSV export (accounting) | Yes | Yes | Yes | Yes | No | No | No | No |
 | Invoices & customers — create, edit, send | Yes | Yes | No | No | No | No | No | No |
 | Invoices — view; recipient contact details and PDF download | Yes | Yes | Yes | Names/totals only, no contact or PDF | No | No | No | No |

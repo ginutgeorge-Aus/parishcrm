@@ -77,6 +77,7 @@ one go, for testing an event before it goes live.
 | AUDITOR | No access to event editing |
 | VIEWER | Read-only — can view the events list and registrations, no edits |
 | EVENT_ORGANISER | No access to the main Events admin — see [Event Organisers](/parishcrm/docs/event-organisers/) for their own `/my-events` area |
+| HEADMASTER / TEACHER | No access — confined to Sunday School pages |
 
 ## How it works
 
