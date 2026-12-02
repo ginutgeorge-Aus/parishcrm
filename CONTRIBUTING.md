@@ -84,6 +84,9 @@ git add prisma/                          # commit schema + generated migration t
   `DROP`, `RENAME`, a column `TYPE` change, `TRUNCATE`, `DELETE FROM`, `SET NOT NULL` or
   `ADD COLUMN ... NOT NULL` without a `DEFAULT`. A maintainer adds the
   `destructive-migration` label after checking the deploy order and backup.
+- Give every migration a **unique timestamp** in its folder name (Prisma applies them in name
+  order; a shared timestamp makes the order ambiguous). A data-repair migration that deletes or
+  rewrites rows must also insert an `AuditLog` row for what it changed.
 
 ## Code style
 
