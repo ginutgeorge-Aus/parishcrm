@@ -109,8 +109,11 @@ non-ADMIN action's write simply match nothing, rather than silently succeeding a
 elevated account.
 
 **Password requirements** (self-service reset, admin-set password, and account creation via
-the invite link all share the same rule): minimum 8 characters, at least one uppercase, one
-lowercase, one digit, and one special character.
+the invite link all share the same rule, as does the `create-admin-user` script): 10 to 128
+characters, at least one uppercase, one lowercase, one digit, and one special character, and not
+a well-known password with a number or symbol tacked on (for example `Password123!` or
+`Welcome2026!` are refused). Existing passwords keep working; the rule applies the next time a
+password is set. Sign-in refuses any password longer than 1024 characters.
 
 **Setting a password clears lockouts.** Whenever an admin sets a new password for a user, or
 a user resets their own password, all four lockout counters/timestamps (password and

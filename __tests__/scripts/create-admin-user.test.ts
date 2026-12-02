@@ -52,4 +52,12 @@ describe("create-admin-user script", () => {
     await flush()
     expect(process.exitCode).toBeUndefined()
   })
+
+  it("refuses a password that fails the app policy and creates nothing (AUD-1-10)", async () => {
+    process.env.USER_PASSWORD = "Short1!"
+    await import("../../scripts/create-admin-user")
+    await flush()
+    expect(process.exitCode).toBe(1)
+    expect(create).not.toHaveBeenCalled()
+  })
 })

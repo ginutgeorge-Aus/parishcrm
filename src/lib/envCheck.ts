@@ -5,25 +5,6 @@ import { schedulerEnabled } from "@/lib/schedulerFlag"
 import { isDemoMode } from "@/lib/demoMode"
 import { classifyClientIpHeader } from "@/lib/clientIp"
 
-// Loopback AUTH_URL hosts that identify a non-production (e2e/local) deployment.
-// A real production AUTH_URL is a public domain — a loopback host would break
-// every emitted link (password reset, invites, Stripe redirect) — so loopback is
-// the ONE positive signal that cannot appear in live prod. Fail-closed against
-// this allowlist instead of an allowlist of known prod domains, so a custom,
-// migrated, or misconfigured prod host can never boot with test overrides.
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"])
-
-// True only when AUTH_URL points at a loopback host. Unparseable/absent URLs are
-// treated as not-loopback (a missing AUTH_URL already fails boot above).
-function isLoopbackAuthUrl(url: string | undefined): boolean {
-  if (!url) return false
-  try {
-    return LOOPBACK_HOSTS.has(new URL(url).hostname.toLowerCase())
-  } catch {
-    return false
-  }
-}
-
 const MIN_SECRET_LENGTH = 32
 // The sample value in .env.example — public, so never an acceptable secret.
 const SECRET_PLACEHOLDER = "generate-with-openssl-rand-base64-32"
@@ -31,12 +12,11 @@ const SECRET_PLACEHOLDER = "generate-with-openssl-rand-base64-32"
 /**
  * In production, rejects signing/auth secrets that are the public `.env.example` placeholder or
  * shorter than 32 chars (AUD-1-05). Covers AUTH_SECRET/NEXTAUTH_SECRET always, and CRON_SECRET and
- * SETUP_TOKEN only when set (both are optional). Skipped outside production and for the loopback
- * e2e suite (E2E_ALLOW_TEST_OVERRIDES, itself fail-closed by checkE2EOverridesAllowed).
+ * SETUP_TOKEN only when set (both are optional). Skipped outside production.
  * @returns one error per weak secret; names the variable, never its value
  */
 function checkWeakSecrets(): string[] {
-  if (process.env.NODE_ENV !== "production" || process.env.E2E_ALLOW_TEST_OVERRIDES === "true") return []
+  if (process.env.NODE_ENV !== "production") return []
   const errors: string[] = []
   for (const name of ["AUTH_SECRET", "NEXTAUTH_SECRET", "CRON_SECRET", "SETUP_TOKEN"] as const) {
     const v = process.env[name]
@@ -81,56 +61,26 @@ function checkCryptoKeyring(): string[] {
   }
 }
 
-// DISABLE_OTP silently removes the second factor — dev/e2e only.
-// Playwright must exercise the real production build (`next start` forces
-// NODE_ENV=production), so playwright.config.ts webServer env sets the
-// explicit override below. Never set E2E_ALLOW_TEST_OVERRIDES on a real
-// deployment — it exists solely for the e2e suite.
+// DISABLE_OTP silently removes the second factor — local dev only, never any
+// production build (no override: AUD-7-14 removed the old e2e flag).
 function checkDisableOtp(): string[] {
-  if (
-    process.env.DISABLE_OTP === "true" &&
-    process.env.NODE_ENV === "production" &&
-    process.env.E2E_ALLOW_TEST_OVERRIDES !== "true"
-  ) {
+  if (process.env.DISABLE_OTP === "true" && process.env.NODE_ENV === "production") {
     return ["DISABLE_OTP=true is not allowed in production"]
   }
   return []
 }
 
 // E2E_MOCK_EMAIL swaps the SMTP transport for an in-memory stub that console.logs
-// recipients — must never run in production (AUDIT-005). Exempted for the
-// e2e suite the same way DISABLE_OTP is: the suite runs a production build but
-// sets E2E_ALLOW_TEST_OVERRIDES.
+// recipients — must never run in production (AUDIT-005), with no override.
 function checkMockEmail(): string[] {
-  if (
-    process.env.E2E_MOCK_EMAIL === "true" &&
-    process.env.NODE_ENV === "production" &&
-    process.env.E2E_ALLOW_TEST_OVERRIDES !== "true"
-  ) {
+  if (process.env.E2E_MOCK_EMAIL === "true" && process.env.NODE_ENV === "production") {
     return ["E2E_MOCK_EMAIL=true is not allowed in production"]
   }
   return []
 }
 
-// E2E_ALLOW_TEST_OVERRIDES is the single flag that unlocks FOUR security
-// controls — DISABLE_OTP + per-IP login throttle (src/auth.ts), the
-// auth.config.ts opt-out, and the trustedDevice.ts prod-guard bypass — yet the
-// e2e suite runs a genuine production build (`next start` → NODE_ENV=production),
-// so the flag alone cannot separate e2e from real prod. Fail-CLOSED: allow it
-// ONLY when AUTH_URL is loopback (the e2e/local signal); any other host —
-// including a custom, migrated, or misconfigured prod domain — hard-fails boot
-//.
-function checkE2EOverridesAllowed(): string[] {
-  if (process.env.E2E_ALLOW_TEST_OVERRIDES === "true" && !isLoopbackAuthUrl(process.env.AUTH_URL)) {
-    return [
-      "E2E_ALLOW_TEST_OVERRIDES=true is not allowed unless AUTH_URL is loopback (e2e/local only) — it disables OTP, the login throttle, and trusted-device guards, so it must never run on a real deployment",
-    ]
-  }
-  return []
-}
-
 // OTP emails are login-critical, so mail creds are required unless OTP is
-// explicitly disabled (dev/e2e only — never production). Resend replaces Gmail
+// explicitly disabled (local dev only — never production). Resend replaces Gmail
 // when RESEND_API_KEY is set.
 function checkMailCreds(): string[] {
   if (process.env.DISABLE_OTP === "true" || isDemoMode()) return []
@@ -219,7 +169,6 @@ export function collectEnvErrors(): string[] {
     ...checkCryptoKeyring(),
     ...checkDisableOtp(),
     ...checkMockEmail(),
-    ...checkE2EOverridesAllowed(),
     ...checkMailCreds(),
     ...checkWebsiteSync(),
     ...checkDemoMode(),
@@ -281,17 +230,6 @@ export function collectEnvWarnings(): string[] {
   // and per-recipient throttles; recommend the CAPTCHA.
   if (process.env.NODE_ENV === "production" && process.env.DEMO_MODE !== "true" && !process.env.TURNSTILE_SECRET_KEY) {
     warnings.push("TURNSTILE_SECRET_KEY is not set — public event registration has no CAPTCHA; set it (and TURNSTILE_SITE_KEY) to stop bots using the form to send mail and hold seats")
-  }
-
-  // Belt-and-suspenders for the/ hard guard above. That guard now
-  // fail-closes on any non-loopback host, but keep surfacing the flag on ANY
-  // production build too. In the e2e suite this fires by design (harmless — a
-  // boot-log line, not a crash); on a real deployment it makes a stray value
-  // loud in boot logs.
-  if (process.env.E2E_ALLOW_TEST_OVERRIDES === "true" && process.env.NODE_ENV === "production") {
-    warnings.push(
-      "E2E_ALLOW_TEST_OVERRIDES=true is set under NODE_ENV=production — this disables OTP, the login throttle, and trusted-device guards, and must only ever be the e2e suite",
-    )
   }
 
   // CLIENT_IP_HEADER (src/lib/clientIp.ts) silently falls back to rightmost x-forwarded-for when the

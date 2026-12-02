@@ -19,6 +19,7 @@ import { findUserByEmailInsensitive, normalizeEmail } from "@/lib/userLookup"
 import { REMEMBERED_IDLE_MINUTES, REMEMBERED_MAX_DAYS, SESSION_MAX_AGE_SECONDS } from "@/lib/sessionWindows"
 import { verifyAuthenticationResponse, type AuthenticationResponseJSON } from "@simplewebauthn/server"
 import { consumeChallenge, getRelyingParty } from "@/lib/webauthn"
+import { isPasswordInputTooLong } from "@/lib/passwordPolicy"
 
 // bcrypt hash (cost 12, matching the real hash cost used at
 // signup/reset — src/lib/actions/auth.ts, src/lib/actions/user.ts) for a dummy
@@ -232,11 +233,17 @@ async function completeSecondFactorLogin(user: DbUser, remember: unknown, ip: st
  * Look up a user by email and verify the password, with a dummy bcrypt compare
  * on a miss to keep timing uniform.
  * @param email trimmed email, any case (the lookup matches case-insensitively)
- * @param password submitted plaintext password
+ * @param password submitted plaintext password (over PASSWORD_INPUT_MAX_LENGTH is rejected outright)
  * @param ip client IP for log context, if known
  * @returns the user on success, else null
  */
 async function verifyPassword(email: string, password: string, ip: string | undefined): Promise<DbUser | null> {
+  // No valid password is longer than the policy cap (AUD-1-10): refuse before the lookup and
+  // bcrypt, and without touching lockout counters. Same answer for known and unknown emails.
+  if (isPasswordInputTooLong(password)) {
+    logger.warn("credential login rejected", { reason: "password_too_long", ipPresent: !!ip })
+    return null
+  }
   const user = await findUserByEmailInsensitive(email)
   if (!user) {
     // Burn the same bcrypt cost as the real compare below so this
@@ -300,18 +307,17 @@ async function verifyPassword(email: string, password: string, ip: string | unde
 }
 
 /**
- * Per-IP throttle shared by both providers (the e2e exemption and its rationale are documented at
- * the call site in authorizeCredentials). Keyed on the already-resolved bucket key (IPv4 or IPv6
- * /64); requests with no valid IP share the "unknown" bucket.
+ * Per-IP throttle shared by both providers (rationale at the call site in authorizeCredentials).
+ * Keyed on the already-resolved bucket key (IPv4 or IPv6 /64); requests with no valid IP share the
+ * "unknown" bucket.
  * @param client the `{ ip, key }` from one `clientIpFrom` call for this attempt
  * @param bucket rate-limit key prefix; demo one-click logins use their own
  * @param limit max attempts per minute for this bucket
  * @returns true when the attempt is allowed
  */
 async function loginIpAllowed(client: { ip: string | undefined; key: string }, bucket = "login:ip", limit = 10): Promise<boolean> {
-  if (process.env.E2E_ALLOW_TEST_OVERRIDES === "true") return true
   if (await dbRateLimit(`${bucket}:${client.key}`, limit, 60_000)) return true
-  // Reason-coded so a valid-cred rejection (e2e flake, prod incident) is
+  // Reason-coded so a valid-cred rejection (prod incident) is
   // diagnosable from container logs. No PII beyond the ip already logged.
   logger.warn("credential login rejected", {
     reason: "ip_rate_limited",
@@ -442,17 +448,7 @@ export async function authorizeCredentials(
   // --max-replicas is ever raised, unlike the in-memory rateLimit(). Mirrors
   // the public register route's per-IP cap (10/min) recommended by the audit.
   // No IP (e.g. a direct internal call) skips the check rather than blocking.
-  // The e2e suite drives login from a single runner IP, serially,
-  // dozens of times — it trips its own 10/60s throttle and every later spec's
-  // loginAs is then rejected `ip_rate_limited` (the long-mistaken "auth flake").
-  // Skip the throttle ONLY under E2E_ALLOW_TEST_OVERRIDES.
-  // That flag is the sole e2e-vs-real-prod signal — the suite runs a genuine
-  // production build — so envCheck can't reject the flag itself; it merely uses
-  // it as the exemption key for DISABLE_OTP + E2E_MOCK_EMAIL. The flag already
-  // unlocks disabling OTP (strictly worse than dropping a per-IP rate limit),
-  // so gating the throttle on it adds no new prod exposure; the guarantee that
-  // it is never set on a real deployment is operational, not enforced. Systemic
-  // hardening of the flag against prod misuse is a known follow-up.
+  // There is no test-mode exemption (the old E2E_ALLOW_TEST_OVERRIDES flag was removed, AUD-7-14).
   // Keyed on the resolved bucket key (IPv4 or IPv6 /64), so a request with no
   // valid IP falls back to a shared "unknown" bucket rather than skipping the
   // throttle — matches the sibling limiters (publicFeedback.ts, membership.ts).
@@ -588,13 +584,7 @@ export async function authorizeCredentials(
   // Dev-only bypass: set DISABLE_OTP=true in .env.local to skip OTP during local dev/demo.
   // Never honour it in production even if the flag leaks into the env —
   // belt-and-suspenders behind the boot-time envCheck that already rejects it.
-  // The E2E suite runs a production build (`next start` forces NODE_ENV=production)
-  // but sets E2E_ALLOW_TEST_OVERRIDES=true; envCheck already exempts DISABLE_OTP on
-  // that same flag, so mirror it here or the suite can never pass the login step.
-  if (
-    process.env.DISABLE_OTP === "true" &&
-    (process.env.NODE_ENV !== "production" || process.env.E2E_ALLOW_TEST_OVERRIDES === "true")
-  ) {
+  if (process.env.DISABLE_OTP === "true" && process.env.NODE_ENV !== "production") {
     void logAudit(user.id, "USER_LOGIN", "User", user.id, { via: "otp_disabled" }, ip)
     return { id: String(user.id), name: user.name, email: user.email, role: user.role, remember: credentials.remember === "true" }
   }

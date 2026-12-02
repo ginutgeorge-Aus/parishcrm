@@ -22,6 +22,7 @@ import { logger } from "@/lib/logger"
 import { rateKeyFromHeaders } from "@/lib/clientIp"
 import { assertNotDemo, isDemoMode } from "@/lib/demoMode"
 import { escapeHtml } from "@/lib/escapeHtml"
+import { isPasswordInputTooLong } from "@/lib/passwordPolicy"
 import {
   MAX_PASSKEYS_PER_USER, consumeChallenge, createChallenge, getRelyingParty, normalisePasskeyName,
 } from "@/lib/webauthn"
@@ -98,7 +99,7 @@ export async function startPasskeyRegistration(
   if (!user || user.archivedAt) return UNAUTHORIZED
   // Re-auth: a hijacked session alone must not be able to plant a persistent
   // passkey. Rate-limited above, so this can't be used to guess the password.
-  if (typeof password !== "string" || !password || !(await compare(password, user.passwordHash))) {
+  if (typeof password !== "string" || !password || isPasswordInputTooLong(password) || !(await compare(password, user.passwordHash))) {
     return REAUTH_FAILED
   }
   const existing = await prisma.passkey.findMany({ where: { userId }, select: { credentialId: true, transports: true } })
@@ -202,8 +203,8 @@ export async function removePasskey(id: string): Promise<{ error: string } | { s
 
 /**
  * Starts a usernameless passkey login: issues a WebAuthn challenge the browser answers with any
- * passkey it holds for this relying party. Public (pre-login), per-IP throttled (skipped under
- * E2E_ALLOW_TEST_OVERRIDES), and unavailable in demo mode.
+ * passkey it holds for this relying party. Public (pre-login), per-IP throttled, and unavailable
+ * in demo mode.
  * @returns the challenge id plus request options, or an error message
  */
 export async function startPasskeyLogin(): Promise<
@@ -214,10 +215,7 @@ export async function startPasskeyLogin(): Promise<
   const rp = getRelyingParty()
   if (!rp) return UNAVAILABLE
   const ip = rateKeyFromHeaders(await headers()) // rate-limit bucket key
-  if (
-    process.env.E2E_ALLOW_TEST_OVERRIDES !== "true" &&
-    !(await dbRateLimit(`passkey:login:ip:${ip}`, 10, 60_000))
-  ) {
+  if (!(await dbRateLimit(`passkey:login:ip:${ip}`, 10, 60_000))) {
     return { error: "Too many attempts. Try again shortly." }
   }
   const options = await generateAuthenticationOptions({ rpID: rp.rpID, userVerification: "required", allowCredentials: [] })

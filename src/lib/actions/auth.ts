@@ -4,7 +4,7 @@ import { randomBytes, createHash } from "node:crypto"
 import bcrypt from "bcryptjs"
 import { headers } from "next/headers"
 import { prisma } from "@/lib/prisma"
-import { PASSWORD_REGEX, PASSWORD_MSG } from "@/lib/passwordPolicy"
+import { passwordPolicyError } from "@/lib/passwordPolicy"
 import { sendPasswordResetEmail, sendEmail } from "@/lib/email"
 import { logAudit } from "@/lib/audit"
 import { getChurchName } from "@/lib/emailTemplateStore"
@@ -200,7 +200,7 @@ export async function requestPasswordReset(
  * Completes a password reset from an emailed single-use link: sets the new password, ends every
  * session, drops trusted devices and passkeys, then audits it and notifies the owner.
  * @param token the raw 64-hex reset token from the link
- * @param password the new password (must satisfy PASSWORD_REGEX)
+ * @param password the new password (must pass passwordPolicyError: length, mix, denylist)
  * @returns `{ success: true }`, or `{ error }` for a weak password or an invalid/expired/used link
  */
 export async function resetPassword(
@@ -209,7 +209,8 @@ export async function resetPassword(
 ): Promise<{ success?: true; error?: string }> {
   const demo = assertNotDemo()
   if (demo) return demo
-  if (!PASSWORD_REGEX.test(password)) return { error: PASSWORD_MSG }
+  const weak = typeof password === "string" ? passwordPolicyError(password) : "Password is required"
+  if (weak) return { error: weak }
 
   // Token is a 32-byte hex string (randomBytes(32).toString("hex")). Reject any
   // other shape before the DB lookup — same opaque message, no enumeration.

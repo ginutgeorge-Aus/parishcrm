@@ -134,7 +134,7 @@ describe("env-check", () => {
     expect(collectEnvErrors()).toEqual([])
   })
 
-  it("allows DISABLE_OTP=true in production build with explicit E2E_ALLOW_TEST_OVERRIDES (playwright webServer)", () => {
+  it("still flags DISABLE_OTP=true in production when a stray E2E_ALLOW_TEST_OVERRIDES is set (AUD-7-14)", () => {
     const env = process.env as Record<string, string | undefined>
     const prevNodeEnv = env.NODE_ENV
     const prevAllow = env.E2E_ALLOW_TEST_OVERRIDES
@@ -142,7 +142,7 @@ describe("env-check", () => {
       env.NODE_ENV = "production"
       env.DISABLE_OTP = "true"
       env.E2E_ALLOW_TEST_OVERRIDES = "true"
-      expect(collectEnvErrors()).toEqual([])
+      expect(collectEnvErrors().join()).toMatch(/DISABLE_OTP/)
     } finally {
       env.NODE_ENV = prevNodeEnv
       if (prevAllow === undefined) delete env.E2E_ALLOW_TEST_OVERRIDES
@@ -176,14 +176,14 @@ describe("env-check", () => {
     }
   })
 
-  it("allows E2E_MOCK_EMAIL=true in a prod build with E2E_ALLOW_TEST_OVERRIDES (playwright)", () => {
+  it("still flags E2E_MOCK_EMAIL=true in production when a stray E2E_ALLOW_TEST_OVERRIDES is set (AUD-7-14)", () => {
     const env = process.env as Record<string, string | undefined>
     const prev = { node: env.NODE_ENV, mock: env.E2E_MOCK_EMAIL, allow: env.E2E_ALLOW_TEST_OVERRIDES }
     try {
       env.NODE_ENV = "production"
       env.E2E_MOCK_EMAIL = "true"
       env.E2E_ALLOW_TEST_OVERRIDES = "true"
-      expect(collectEnvErrors()).toEqual([])
+      expect(collectEnvErrors().join()).toMatch(/E2E_MOCK_EMAIL/)
     } finally {
       env.NODE_ENV = prev.node
       if (prev.mock === undefined) delete env.E2E_MOCK_EMAIL

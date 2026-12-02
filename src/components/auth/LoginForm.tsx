@@ -16,6 +16,7 @@ import { safeNextPath } from "@/lib/safeNext"
 import { trustDevice } from "@/lib/actions/trustedDevice"
 import { startPasskeyLogin } from "@/lib/actions/passkey"
 import { browserSupportsWebAuthn, startAuthentication } from "@simplewebauthn/browser"
+import { PASSWORD_INPUT_MAX_LENGTH } from "@/lib/passwordPolicy"
 
 // WebAuthn support never changes during a page's life, so there is nothing to subscribe to.
 const noopSubscribe = () => () => { /* no-op */ }
@@ -400,6 +401,7 @@ export function LoginForm({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
+                  maxLength={PASSWORD_INPUT_MAX_LENGTH}
                   autoComplete="current-password"
                   aria-invalid={error ? true : undefined}
                   aria-describedby={error ? "login-error" : undefined}
