@@ -10,7 +10,7 @@ import { redirect } from "next/navigation"
 import { canEdit, isAdmin } from "@/lib/roleGuard"
 import { syncEventToWebsite, syncEventDeletion, resyncAllEvents } from "@/lib/websiteSync"
 import { logAudit } from "@/lib/audit"
-import { parseOptimisticEditVersion, isValidPgId, isP2034 } from "@/lib/validation"
+import { parseOptimisticEditVersion, parseOptimisticUpdatedAt, isValidPgId, isP2034 } from "@/lib/validation"
 import { Prisma } from "@/lib/generated/prisma/client"
 import { EventImageKind } from "@/lib/generated/prisma/enums"
 import {
@@ -178,6 +178,8 @@ export async function updateEvent(id: number, _prev: ActionResult, formData: For
   // can't silently clobber each other — a mismatch matches 0 rows and the
   // caller is told to reload. Same pattern as person.ts::updatePerson.
   const seenVersion = parseOptimisticEditVersion(formData)
+  // A form opened before the editVersion deploy only carries updatedAt: keep guarding on it.
+  const legacySeenAt = seenVersion === null ? parseOptimisticUpdatedAt(formData) : null
 
   const newData = eventData(parsed, tiers)
 
@@ -272,7 +274,7 @@ export async function updateEvent(id: number, _prev: ActionResult, formData: For
         // between the pre-check and this write cannot leave a published event slug-less.
         where: {
           id,
-          ...(seenVersion === null ? {} : { editVersion: seenVersion }),
+          ...(seenVersion === null ? (legacySeenAt ? { updatedAt: legacySeenAt } : {}) : { editVersion: seenVersion }),
           ...(parsed.slug ? {} : { isPublished: false }),
         },
         data: {

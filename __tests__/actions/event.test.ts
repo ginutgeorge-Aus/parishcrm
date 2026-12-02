@@ -509,7 +509,30 @@ describe("updateEvent — optimistic concurrency", () => {
     expect(redirect).toHaveBeenCalledWith("/events/1/edit?saved=1")
   })
 
-  it("falls back to an unguarded update when no editVersion is submitted", async () => {
+  it("guards on editVersion only, ignoring a submitted updatedAt (background writes bump updatedAt, not editVersion)", async () => {
+    ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    const fd = baseForm()
+    fd.set("editVersion", "3")
+    fd.set("updatedAt", "2020-01-01T00:00:00.000Z")
+    await updateEvent(1, undefined, fd)
+    expect(prisma.event.updateMany).toHaveBeenCalledWith({
+      where: { id: 1, editVersion: 3 },
+      data: expect.any(Object),
+    })
+  })
+
+  it("falls back to the updatedAt guard for a form opened before the editVersion deploy", async () => {
+    ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    const fd = baseForm()
+    fd.set("updatedAt", "2026-01-01T00:00:00.000Z")
+    await updateEvent(1, undefined, fd)
+    expect(prisma.event.updateMany).toHaveBeenCalledWith({
+      where: { id: 1, updatedAt: new Date("2026-01-01T00:00:00.000Z") },
+      data: expect.any(Object),
+    })
+  })
+
+  it("falls back to an unguarded update when neither editVersion nor updatedAt is submitted", async () => {
     ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
     const fd = baseForm()
     await updateEvent(1, undefined, fd)
