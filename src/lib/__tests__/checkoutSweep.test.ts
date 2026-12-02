@@ -17,7 +17,7 @@ it("retries expiry of stale-priced fundraiser checkouts each run (#1006)", async
 
 beforeEach(() => {
   jest.clearAllMocks()
-  prisma.checkoutSession.updateMany.mockResolvedValueOnce({ count: 2 }).mockResolvedValueOnce({ count: 3 }) // scrub runs first, then expire
+  prisma.checkoutSession.updateMany.mockResolvedValueOnce({ count: 2 }).mockResolvedValueOnce({ count: 3 }).mockResolvedValueOnce({ count: 0 }) // scrub, expire, then linked-COMPLETED scrub
 })
 
 it("expires OPEN sessions past expiresAt but keeps the payload so a late Stripe confirmation can still be claimed", async () => {
@@ -49,6 +49,16 @@ it("scrubs the payload of rows expired more than 72h ago", async () => {
   expect(cutoff).toBeLessThanOrEqual(Date.now() - PAYLOAD_GRACE_MS)
   expect(cutoff).toBeGreaterThanOrEqual(before - PAYLOAD_GRACE_MS)
   expect(arg.data).toEqual({ payload: "" }) // PII scrubbed
+})
+
+it("blanks the payload of COMPLETED rows already linked to a registration, after a grace (AUD-4-26)", async () => {
+  prisma.checkoutSession.updateMany.mockReset()
+  prisma.checkoutSession.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 5 })
+  const res = await sweepExpiredCheckouts()
+  expect(res.scrubbed).toBe(5)
+  const arg = prisma.checkoutSession.updateMany.mock.calls[2][0]
+  expect(arg.where).toEqual({ status: "COMPLETED", publicToken: { not: null }, payload: { not: "" }, completedAt: { lt: expect.any(Date) } })
+  expect(arg.data).toEqual({ payload: "" })
 })
 
 it("scrubs before expiring, so rows newly marked EXPIRED this run keep their payload until the next run", async () => {
