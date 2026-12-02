@@ -11,9 +11,13 @@ function pages(ids: number[]) {
     ids.filter((id) => id > a.where.id.gt).slice(0, a.take).map((id) => ({ id })))
 }
 
-function mockDb(opts: { events?: number[]; regs?: number[]; waitlist?: number[]; checkouts?: number[]; apps?: number[]; orphans?: number } = {}) {
+function mockDb(opts: { events?: number[]; undated?: number[]; regs?: number[]; waitlist?: number[]; checkouts?: number[]; apps?: number[]; orphans?: number } = {}) {
   const db = {
-    event: { findMany: jest.fn(async () => (opts.events ?? []).map((id) => ({ id }))) },
+    event: {
+      // The undated-events query has no OR; the past-retention query does.
+      findMany: jest.fn(async (a: { where: { OR?: unknown } }) =>
+        (a.where.OR ? (opts.events ?? []) : (opts.undated ?? [])).map((id) => ({ id }))),
+    },
     registration: { findMany: pages(opts.regs ?? []), update: jest.fn((_a: unknown) => "reg-update") },
     attendee: { count: jest.fn(async () => 2), updateMany: jest.fn((_a: unknown) => "att-update") },
     paymentReminderSend: { deleteMany: jest.fn(async () => ({ count: 0 })), count: jest.fn(async () => opts.orphans ?? 0) },
@@ -47,7 +51,7 @@ describe("purgeRegistrationPii", () => {
   it("apply scrubs each registration in one transaction, clears Json with DbNull, and excludes anonymised rows", async () => {
     const { db, client } = mockDb({ events: [1], regs: [5], waitlist: [9], checkouts: [3], orphans: 2 })
     await purgeRegistrationPii(client, { now: NOW, apply: true })
-    expect(db.registration.findMany.mock.calls[0][0]).toMatchObject({ where: { eventId: { in: [1] }, anonymizedAt: null } })
+    expect(db.registration.findMany.mock.calls[0][0]).toMatchObject({ where: { OR: [{ eventId: { in: [1] } }, { eventId: { in: [] }, createdAt: { lt: expect.any(Date) } }], anonymizedAt: null } })
     expect(db.$transaction).toHaveBeenCalledTimes(1)
     expect(db.paymentReminderSend.deleteMany).toHaveBeenCalledWith({ where: { registrationId: 5 } })
     expect(db.attendee.updateMany.mock.calls[0][0]).toMatchObject({ data: { answers: "DbNull" } })
@@ -55,6 +59,16 @@ describe("purgeRegistrationPii", () => {
     expect(db.paymentReminderSend.deleteMany).toHaveBeenCalledWith({ where: { registration: { anonymizedAt: { not: null } } } })
     expect(db.waitlist.update.mock.calls[0][0]).toMatchObject({ where: { id: 9 } })
     expect(db.checkoutSession.update.mock.calls[0][0]).toMatchObject({ where: { id: 3 } })
+  })
+
+  it("AUD-4-06: purges rows of undated events by their own createdAt", async () => {
+    const { db, client } = mockDb({ undated: [7], regs: [5] })
+    const r = await purgeRegistrationPii(client, { now: NOW, apply: true })
+    expect(r.pastEvents).toBe(0)
+    expect(r.registrations).toBe(1)
+    expect(db.registration.findMany.mock.calls[0][0]).toMatchObject({
+      where: { OR: [{ eventId: { in: [] } }, { eventId: { in: [7] }, createdAt: { lt: expect.any(Date) } }] },
+    })
   })
 })
 

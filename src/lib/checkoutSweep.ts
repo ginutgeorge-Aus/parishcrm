@@ -11,6 +11,9 @@ import { prisma } from "@/lib/prisma"
 // window falls back to `expiresAt`, which the old sweep rewrote the same way.
 export const PAYLOAD_GRACE_MS = 72 * 60 * 60 * 1000
 
+// How long a COMPLETED row whose registration is linked keeps its staged payload (AUD-4-26).
+export const LINKED_PAYLOAD_GRACE_MS = 60 * 60 * 1000
+
 // Prisma filter for an EXPIRED new-registration ticket row that still holds
 // its staged payload: a late paid confirmation can still claim it. Pay-now
 // rows (registrationId set) are excluded here; see payNowLateClaimableWhere.
@@ -74,6 +77,7 @@ export function isLateClaimable(row: { status: string; registrationId: number | 
  * First retries the expiry of live fundraiser checkouts whose price went stale
  * (`expireStaleFundraiserCheckouts`, never throws), so a failed post-commit
  * expiry after a payment or quantity change does not stay payable.
+ * Also blanks the payload of COMPLETED rows already linked to their registration (AUD-4-26).
  * @returns rows newly expired, rows whose payload was scrubbed, and stale
  *   fundraiser checkouts expired in Stripe
  */
@@ -103,5 +107,16 @@ export async function sweepExpiredCheckouts(): Promise<{ expired: number; scrubb
     // Stripe session expiry the sweep only noticed late. expiresAt stays as is.
     data: { status: "EXPIRED", expiredAt: new Date(now) },
   })
-  return { expired: expired.count, scrubbed: scrubbed.count, staleFundraiser }
+  // AUD-4-26: a COMPLETED row whose registration is linked (publicToken written) no longer needs its
+  // encrypted staged copy. Rows still without a token keep it: the stranded-claim recovery reads it.
+  const linked = await prisma.checkoutSession.updateMany({
+    where: {
+      status: "COMPLETED",
+      publicToken: { not: null },
+      payload: { not: "" },
+      completedAt: { lt: new Date(now - LINKED_PAYLOAD_GRACE_MS) },
+    },
+    data: { payload: "" },
+  })
+  return { expired: expired.count, scrubbed: scrubbed.count + linked.count, staleFundraiser }
 }
