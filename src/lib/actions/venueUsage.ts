@@ -299,6 +299,7 @@ export async function updateVenueUsage(id: number, input: VenueUsageInput): Prom
  * Delete a venue usage row (`canEdit`). Clears the approval of the row's month. A live row the venue already
  * knows about is refused: it must be cancelled from the list so the venue is emailed. Deleting a CONFIRMED row of
  * a month whose invoice request was already sent (or is being sent) returns a warning.
+ * Runs Serializable (retried on conflict) so it cannot race an invoice send claim (AUD-4-29).
  * @param id VenueUsage id
  */
 export async function deleteVenueUsage(id: number): Promise<VenueMutationResult> {
@@ -310,7 +311,7 @@ export async function deleteVenueUsage(id: number): Promise<VenueMutationResult>
 
   const userId = actorId(session)
   // Read the row inside the transaction so a concurrent move or delete cannot leave a stale month.
-  const outcome = await prisma.$transaction(async (tx) => {
+  const outcome = await serializableWrite(async (tx) => {
     const existing = await tx.venueUsage.findUnique({
       where: { id }, select: { id: true, date: true, status: true, venueNotifiedAt: true, bookingRequestedAt: true },
     })
@@ -325,6 +326,7 @@ export async function deleteVenueUsage(id: number): Promise<VenueMutationResult>
     return { months, warning: await sentMonthsWarning(tx, existing.status === "CONFIRMED" ? [month] : []) }
   })
   if (!outcome) return { error: "Booking not found" }
+  if ("error" in outcome) return outcome
   if ("cancelViaList" in outcome) return { error: VENUE_KNOWS_CANCEL_ERROR }
   revalidatePath("/venue-usage")
   return mutationOk("Booking deleted", outcome.months, outcome.warning)
@@ -418,7 +420,7 @@ export async function setVenueUsageStatus(
 
   const userId = actorId(session)
   const uniqueIds = Array.from(new Set(ids))
-  const result = await prisma.$transaction(async (tx) => {
+  const result = await serializableWrite(async (tx) => {
     const rows = await tx.venueUsage.findMany({
       where: { id: { in: uniqueIds } },
       select: { id: true, date: true, startTime: true, endTime: true, status: true, venueNotifiedAt: true, bookingRequestedAt: true },
@@ -437,6 +439,7 @@ export async function setVenueUsageStatus(
     return { changed: toChange, cleared: months, warning }
   })
   if (!result) return { error: "Booking not found" }
+  if ("error" in result) return result
   const { changed, cleared, warning } = result
   revalidatePath("/venue-usage")
   if (changed.length === 0) return { error: "No bookings to change" }

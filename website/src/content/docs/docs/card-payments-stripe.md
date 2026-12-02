@@ -20,6 +20,7 @@ registrant is bounced back to the event's success page, which now shows a paid c
 instead of bank-transfer instructions. If the event passes the card processing fee on to the
 payer, the checkout total includes an extra "Card processing fee" line so the amount charged
 matches what's shown at checkout.
+When that fee applies, the Stripe page is limited to card payments (including Apple Pay and Google Pay), so a cheaper method enabled in the Stripe Dashboard is never charged the card fee.
 
 A registrant who registered by bank transfer and later wants to pay by card instead can use the
 **pay now** button that appears on their success/reminder page (also reachable from a payment
@@ -63,7 +64,7 @@ or badly-signed request is rejected without being parsed or logged. Handles:
 | `checkout.session.completed` (payment_status = `paid`) | Claims the staging row (atomic `OPEN`→`COMPLETED`, so a redelivered webhook can't double-process) and creates the `Registration` as `PAID` — or, for a pay-now session, flips the existing `PENDING` registration to `PAID` |
 | `checkout.session.completed` (not yet settled, e.g. a delayed bank-debit method) / `checkout.session.async_payment_succeeded` | Extends the staging row's expiry (and re-opens an expired row that still holds its payload) so the sweep doesn't scrub it before settlement, then completes once success actually fires |
 | `checkout.session.async_payment_failed` | Marks the staging row `EXPIRED` — no registration is created |
-| `charge.refunded` (full) | Resolves the registration by its Stripe PaymentIntent and flips it to `CANCELLED`, freeing the seat |
+| `charge.refunded` (full) | Resolves the registration by its Stripe PaymentIntent and flips it to `CANCELLED`, freeing the seat (audited as `REGISTRATION_CANCELLED_STRIPE`, System actor) |
 | `charge.refunded` (partial) | Left alone — surfaced as an ops alert for manual review, since the parish's refunds are all-or-nothing |
 | `charge.dispute.created` | Same cancel-by-PaymentIntent as a full refund |
 

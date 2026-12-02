@@ -216,3 +216,28 @@ export function maskEmail(email: string): string {
   if (at < 1) return "***"
   return `${email[0]}***${email.slice(at)}`
 }
+
+/**
+ * Public-page contact sentence: "Questions? Contact us at <email>" or "" when the
+ * church email is unset (demo default), so notices never end on a blank address (AUD-8-60).
+ * @param email church contact email from settings (may be empty/whitespace)
+ * @returns the sentence without trailing period, or "" when there is no email
+ */
+export function contactUsSentence(email: string | null | undefined): string {
+  const e = (email ?? "").trim()
+  return e ? `Questions? Contact us at ${e}` : ""
+}
+
+/**
+ * Format a decimal money string (e.g. "1234.56") as `$1,234.56` for bank-import
+ * review rows (AUD-8-42). Input is an UNSIGNED 2dp string; callers add their own
+ * +/- sign, so a leading minus is dropped (Math.abs) to avoid "--$5.00". Extra
+ * decimals are truncated by toCents. Unparseable input is returned unchanged so a
+ * bad row stays visible instead of showing "$NaN".
+ * @param amount unsigned decimal string as held on ReviewRow.amount
+ * @returns formatted currency, or the raw input when it is not a valid amount
+ */
+export function fmtAmountString(amount: string): string {
+  const cents = toCents(amount)
+  return Number.isNaN(cents) ? amount : fmtAUD(Math.abs(cents) / 100)
+}

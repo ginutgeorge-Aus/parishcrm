@@ -1032,6 +1032,22 @@ model PettyCashTransfer {
   @@index([sessionId])
 }
 
+/// Learned "payee text -> category/person" memory for the bank import review.
+/// keyHash is a keyed blind index (hmacBankPayee) over type + normalised
+/// description, so the table holds no payee text. accountId/familyId/personId are
+/// plain ints (no FK): a stale target is ignored at apply time.
+model BankImportRule {
+  id         Int             @id @default(autoincrement())
+  keyHash    String          @unique
+  type       TransactionType
+  accountId  Int
+  familyId   Int?
+  personId   Int?
+  hits       Int             @default(1)
+  lastUsedAt DateTime        @default(now())
+  createdAt  DateTime        @default(now())
+}
+
 model AppSetting {
   key   String @id
   value String

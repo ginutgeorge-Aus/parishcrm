@@ -195,6 +195,8 @@ export async function markInvoicePaid(id: number, input: MarkPaidInput): Promise
   if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("invoices")
   if (off) return off
+  // Allow-list the mode: it is copied into the audit record (AUD-5-57).
+  if (input?.mode !== "link" && input?.mode !== "create") return { error: "Invalid payment mode" }
   const inv = isValidPgId(id) ? await prisma.invoice.findUnique({ where: { id }, omit: { frozenPdf: true } }) : null
   if (!inv) return { error: "Invoice not found" }
   if (inv.status !== InvoiceStatus.SENT) return { error: "Only sent invoices can be marked paid" }

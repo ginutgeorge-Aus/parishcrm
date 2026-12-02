@@ -97,7 +97,7 @@ neutralise spreadsheet formula-injection from attacker-supplied names/answers.
 - `resetEventRegistrations` — see [Events Overview](/parishcrm/docs/events-overview/).
 - `sendPaymentReminders`, `lastRemindedAtByRegistration` — see [Event Reminders](/parishcrm/docs/event-reminders/).
 
-Every mutating action writes an audit-log entry (`REGISTRATION_PAID`, `REGISTRATION_CANCELLED`,
+Every mutating action writes an audit-log entry (`REGISTRATION_PAID`, `REGISTRATION_CANCELLED`, `REGISTRATION_CANCELLED_STRIPE` (Stripe refund/dispute, System actor),
 `EVENT_REGISTRATIONS_RESET`, `EXPORT_CSV`, `EXPORT_EVENT_REGISTRATIONS`, etc.) — never with
 decrypted PII in the metadata, only ids/counts.
 
