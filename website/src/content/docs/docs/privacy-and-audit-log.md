@@ -80,10 +80,12 @@ needs:
   personal data doesn't.
 
 Both purges are idempotent — each table tracks its own "already anonymised" marker so
-re-running the script is a no-op for rows already handled — and dry-run by default, requiring
-`--apply --yes` to actually write. The app's in-process scheduler does not run them, so schedule
-them yourself (monthly is the intent) against the production database, from a checkout at the
-same tag as your deployment:
+re-running is a no-op for rows already handled. The app's in-process scheduler runs both
+purges once a month (see [Scheduled Jobs](/parishcrm/docs/scheduled-jobs/)), so with the
+default setup there is nothing to schedule. If you turned the scheduler off
+(`IN_APP_CRON=false`), or want to preview or run a purge by hand, use the scripts. They share
+the same code, are dry-run by default and need `--apply --yes` to write. Run them against the
+production database from a checkout at the same tag as your deployment:
 
 ```bash
 npx tsx --env-file=.env scripts/purge-registration-pii.ts --apply --yes

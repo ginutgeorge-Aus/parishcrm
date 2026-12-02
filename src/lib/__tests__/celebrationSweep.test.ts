@@ -88,7 +88,8 @@ test("logs a loud error when every due birthday send fails — SMTP-outage signa
 test("both toggles off ⇒ no queries beyond the flag read", async () => {
   const res = await sendDueCelebrations("Bearer s3cret", NOW)
   expect(res.status).toBe(200)
-  expect(res.body).toEqual({ birthdays: { sent: 0, skipped: 0, failed: 0 }, anniversaries: { sent: 0, skipped: 0, failed: 0 } })
+  const zero = { sent: 0, skipped: 0, failed: 0 }
+  expect(res.body).toEqual({ birthdays: zero, anniversaries: zero, catchUp: { birthdays: zero, anniversaries: zero } })
   expect(prisma.person.findMany).not.toHaveBeenCalled()
   expect(prisma.family.findMany).not.toHaveBeenCalled()
   expect(create).not.toHaveBeenCalled()
@@ -267,7 +268,100 @@ test("an already-SENT slot is still a plain skip", async () => {
   updateMany.mockResolvedValue({ count: 0 })
   ;(prisma.celebrationSend.findUnique as jest.Mock).mockResolvedValue({ status: "SENT" })
   const body = await runCelebrationSweep(NOW)
-  expect(body).toEqual({ birthdays: { sent: 0, skipped: 1, failed: 0 }, anniversaries: { sent: 0, skipped: 0, failed: 0 } })
+  expect(body).toMatchObject({ birthdays: { sent: 0, skipped: 1, failed: 0 }, anniversaries: { sent: 0, skipped: 0, failed: 0 } })
+  expect(body.birthdays).not.toHaveProperty("inFlight")
+})
+
+describe("one-day catch-up (AUD-6-09)", () => {
+  const SAM_YESTERDAY = { id: 1, firstName: "Sam", lastName: "X", dateOfBirth: "2000-06-14T00:00:00.000Z", email: "enc:sam@x.com", emailConsent: true, gender: "MALE", family: { name: "Fam" } }
+  const findUnique = prisma.celebrationSend.findUnique as jest.Mock
+  const slot = (personId: number, sendDate: string, action = "BIRTHDAY_EMAIL_SENT") =>
+    ({ where: { personId_action_sendDate: { personId, action, sendDate } }, select: { status: true } })
+
+  test("sends yesterday's unsent birthday under yesterday's slot", async () => {
+    flags.mockResolvedValue({ birthday: true, anniversary: false })
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([SAM_YESTERDAY])
+    findUnique.mockResolvedValue(null) // no slot today
+    const body = await runCelebrationSweep(NOW)
+    expect(body).toMatchObject({ birthdays: { sent: 0 }, catchUp: { birthdays: { sent: 1, skipped: 0, failed: 0 } } })
+    expect(findUnique).toHaveBeenCalledWith(slot(1, "2026-06-15"))
+    expect(create).toHaveBeenCalledWith({ data: { personId: 1, action: "BIRTHDAY_EMAIL_SENT", sendDate: "2026-06-14", status: "PENDING" } })
+    expect(sendEmail).toHaveBeenCalledTimes(1)
+    expect(logAudit).toHaveBeenCalledWith(null, "BIRTHDAY_EMAIL_BATCH_SENT", "Person", undefined, { window: 0, catchUpFor: "2026-06-14", sent: 1, skipped: 0, failed: 0 })
+  })
+
+  test("never resends a slot yesterday already sent (claim collision on a SENT slot)", async () => {
+    flags.mockResolvedValue({ birthday: true, anniversary: false })
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([SAM_YESTERDAY])
+    findUnique.mockImplementation(async (a: { where: { personId_action_sendDate: { sendDate: string } } }) =>
+      a.where.personId_action_sendDate.sendDate === "2026-06-14" ? { status: "SENT" } : null)
+    create.mockRejectedValue(p2002())
+    updateMany.mockResolvedValue({ count: 0 }) // SENT is not reclaimable
+    const body = await runCelebrationSweep(NOW)
+    expect(body).toMatchObject({ catchUp: { birthdays: { sent: 0, skipped: 1, failed: 0 } } })
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  test("retries a slot that failed yesterday (3 failed attempts)", async () => {
+    flags.mockResolvedValue({ birthday: true, anniversary: false })
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([SAM_YESTERDAY])
+    findUnique.mockResolvedValue(null)
+    create.mockRejectedValue(p2002())
+    updateMany.mockResolvedValue({ count: 1 }) // FAILED slot reclaimed
+    const body = await runCelebrationSweep(NOW)
+    expect(body).toMatchObject({ catchUp: { birthdays: { sent: 1 } } })
+    expect(updateMany.mock.calls[0][0].where).toMatchObject({ personId: 1, sendDate: "2026-06-14" })
+    expect(sendEmail).toHaveBeenCalledTimes(1)
+  })
+
+  test("skips a recipient already sent today (manual send) — no claim, no email", async () => {
+    flags.mockResolvedValue({ birthday: true, anniversary: false })
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([SAM_YESTERDAY])
+    findUnique.mockResolvedValue({ status: "SENT" })
+    const body = await runCelebrationSweep(NOW)
+    expect(body).toMatchObject({ catchUp: { birthdays: { sent: 0, skipped: 1 } } })
+    expect(create).not.toHaveBeenCalled()
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  test("a today's slot that FAILED does not block the catch-up", async () => {
+    flags.mockResolvedValue({ birthday: true, anniversary: false })
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([SAM_YESTERDAY])
+    findUnique.mockResolvedValue({ status: "FAILED" })
+    const body = await runCelebrationSweep(NOW)
+    expect(body).toMatchObject({ catchUp: { birthdays: { sent: 1 } } })
+  })
+
+  test("sends yesterday's anniversary with yesterday's years, skipping a spouse already sent today", async () => {
+    flags.mockResolvedValue({ birthday: false, anniversary: true })
+    ;(prisma.family.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: 10, name: "Fam", marriageDate: new Date("2020-06-14T00:00:00.000Z"),
+        people: [
+          { id: 1, firstName: "Sam", role: "HEAD", email: "enc:sam@x.com", emailConsent: true },
+          { id: 2, firstName: "Pat", role: "SPOUSE", email: "enc:pat@x.com", emailConsent: true },
+        ],
+      },
+    ])
+    findUnique.mockImplementation(async (a: { where: { personId_action_sendDate: { personId: number } } }) =>
+      a.where.personId_action_sendDate.personId === 2 ? { status: "SENT" } : null)
+    const body = await runCelebrationSweep(NOW)
+    expect(body).toMatchObject({ anniversaries: { sent: 0 }, catchUp: { anniversaries: { sent: 1, skipped: 1, failed: 0 } } })
+    expect(findUnique).toHaveBeenCalledWith(slot(2, "2026-06-15", "ANNIVERSARY_EMAIL_SENT"))
+    expect(sendEmail).toHaveBeenCalledTimes(1)
+    expect((sendEmail as jest.Mock).mock.calls[0][3]).toContain("6 years")
+    expect(create).toHaveBeenCalledWith({ data: { personId: 1, action: "ANNIVERSARY_EMAIL_SENT", sendDate: "2026-06-14", status: "PENDING" } })
+  })
+
+  test("across a DST change the catch-up still targets the previous Sydney calendar day", async () => {
+    // 2026-10-05 07:30 AEDT (UTC+11), the day after DST starts on 2026-10-04.
+    flags.mockResolvedValue({ birthday: true, anniversary: false })
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([{ ...SAM_YESTERDAY, dateOfBirth: "2000-10-04T00:00:00.000Z" }])
+    findUnique.mockResolvedValue(null)
+    const body = await runCelebrationSweep(new Date("2026-10-04T20:30:00.000Z"))
+    expect(body).toMatchObject({ catchUp: { birthdays: { sent: 1 } } })
+    expect(create).toHaveBeenCalledWith({ data: { personId: 1, action: "BIRTHDAY_EMAIL_SENT", sendDate: "2026-10-04", status: "PENDING" } })
+  })
 })
 
 test("writes no batch audit row when nothing was sent or failed (AUD-6-18)", async () => {
