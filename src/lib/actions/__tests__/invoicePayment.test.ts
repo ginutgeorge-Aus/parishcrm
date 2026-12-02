@@ -53,8 +53,9 @@ beforeEach(() => {
 })
 
 describe("markInvoicePaid — link", () => {
-  it("rejects an unknown mode (AUD-5-57)", async () => {
-    expect(await markInvoicePaid(11, { mode: "x", sendReceipt: false } as never)).toEqual({ error: "Invalid payment mode" })
+  it.each([[undefined], [null], [{}], [{ mode: "LINK" }]])("rejects unknown input %j before any invoice read (AUD-5-57)", async (input) => {
+    expect(await markInvoicePaid(11, input as never)).toEqual({ error: "Invalid payment mode" })
+    expect(prisma.invoice.findUnique).not.toHaveBeenCalled()
   })
   const link = { mode: "link" as const, transactionId: 50, sendReceipt: false }
   it.each(["OFFICE_ADMIN", "AUDITOR", "VIEWER"])("rejects %s", async (r) => {

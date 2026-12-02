@@ -65,7 +65,7 @@ async function loadClearance(clearanceId: string) {
   if (!CUID_ID_RE.test(clearanceId)) return null
   const row = await prisma.personClearance.findUnique({
     where: { id: clearanceId },
-    select: { id: true, personId: true, type: true, number: true, expiresAt: true, updatedAt: true, person: { select: { archivedAt: true } } },
+    select: { id: true, personId: true, type: true, number: true, expiresAt: true, updatedAt: true, person: { select: { archivedAt: true, dateOfBirth: true } } },
   })
   if (!row || row.person.archivedAt) return null
   return row
@@ -224,7 +224,8 @@ export async function upsertClearance(
  * "Checked on OCG portal"). The write is guarded on `seenUpdatedAt` — the
  * `updatedAt` the user saw when the page loaded — so verifying a row that was
  * edited since fails instead of vouching for new content. Refuses an expired
- * clearance, or a WWCC with no number, as bulk verify does.
+ * clearance, or a WWCC with no number or date of birth, as bulk verify does
+ * (expiry is also re-checked in the write).
  * @param clearanceId PersonClearance.id
  * @param seenUpdatedAt ISO `updatedAt` of the row as rendered (required)
  * @param note optional free text, max 500 chars, stored encrypted
@@ -250,13 +251,19 @@ export async function verifyClearance(
   const row = await loadClearance(clearanceId)
   if (!row) return { error: "Not found" }
   // Same refusals as bulk verify (AUD-5-38): an expired record, or a WWCC with no number, cannot be vouched for.
-  if (row.expiresAt && row.expiresAt < sydneyToday()) return { error: "This clearance has expired. Record the renewal instead." }
-  if (row.type === ClearanceType.WWCC && !row.number) return { error: "Add the WWC number before verifying." }
+  const today = sydneyToday()
+  if (row.expiresAt && row.expiresAt < today) return { error: "This clearance has expired. Record the renewal instead." }
+  if (row.type === ClearanceType.WWCC) {
+    const { number: wwcNumber, dobDmy } = wwccPortalFields(row)
+    if (!wwcNumber) return { error: "Add the WWC number before verifying." }
+    if (!dobDmy) return { error: "Add the date of birth before verifying." }
+  }
 
   const actor = actorId(session)
   const verified = await prisma.$transaction(async (tx) => {
     const result = await tx.personClearance.updateMany({
-      where: { id: row.id, updatedAt: seenAt, ...LIVE_PERSON },
+      // Expiry re-applied in the write so a page loaded before Sydney midnight cannot verify a lapsed record.
+      where: { id: row.id, updatedAt: seenAt, ...LIVE_PERSON, OR: [{ expiresAt: null }, { expiresAt: { gte: today } }] },
       data: {
         verifiedAt: new Date(),
         verifiedById: actor,

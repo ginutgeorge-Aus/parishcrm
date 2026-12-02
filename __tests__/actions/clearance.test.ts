@@ -310,7 +310,7 @@ describe("upsertClearance update", () => {
 })
 
 describe("verifyClearance", () => {
-  const row = { id: CID, personId: 3, type: "WWCC", number: "enc:WWC1", expiresAt: null as Date | null, updatedAt: UPDATED, person: { archivedAt: null } }
+  const row = { id: CID, personId: 3, type: "WWCC", number: "enc:WWC1", expiresAt: null as Date | null, updatedAt: UPDATED, person: { archivedAt: null, dateOfBirth: "enc:2010-01-01" as string | null } }
   beforeEach(() => find.mockResolvedValue(row))
 
   it("refuses an expired clearance (AUD-5-38)", async () => {
@@ -325,6 +325,16 @@ describe("verifyClearance", () => {
     expect(r && "error" in r && r.error).toMatch(/WWC number/)
     expect(updateMany).not.toHaveBeenCalled()
   })
+  it("refuses a WWCC with no date of birth", async () => {
+    find.mockResolvedValue({ ...row, person: { archivedAt: null, dateOfBirth: null } })
+    const r = await verifyClearance(CID, SEEN)
+    expect(r && "error" in r && r.error).toMatch(/date of birth/)
+    expect(updateMany).not.toHaveBeenCalled()
+  })
+  it("re-applies the not-expired rule in the write", async () => {
+    await verifyClearance(CID, SEEN)
+    expect(updateMany.mock.calls[0][0].where.OR).toEqual([{ expiresAt: null }, { expiresAt: { gte: expect.any(Date) } }])
+  })
   it("still verifies a non-WWCC clearance with no number", async () => {
     find.mockResolvedValue({ ...row, type: "SAFE_MINISTRY", number: null })
     expect(await verifyClearance(CID, SEEN)).toBeUndefined()
@@ -334,7 +344,7 @@ describe("verifyClearance", () => {
     const r = await verifyClearance(CID, SEEN, "  checked on OCG portal  ")
     expect(r).toBeUndefined()
     const { where, data } = updateMany.mock.calls[0][0]
-    expect(where).toEqual({ id: CID, updatedAt: UPDATED, person: { archivedAt: null } })
+    expect(where).toEqual({ id: CID, updatedAt: UPDATED, person: { archivedAt: null }, OR: [{ expiresAt: null }, { expiresAt: { gte: expect.any(Date) } }] })
     expect(data.verifiedById).toBe(5)
     expect(data.verifiedAt).toBeInstanceOf(Date)
     expect(data.verificationNote).toBe("enc:checked on OCG portal")
@@ -360,7 +370,7 @@ describe("verifyClearance", () => {
     updateMany.mockResolvedValue({ count: 0 })
     const r = await verifyClearance(CID, "2026-09-01T00:00:00.000Z")
     expect(r).toEqual({ error: "This clearance changed. Refresh and try again." })
-    expect(updateMany.mock.calls[0][0].where).toEqual({ id: CID, updatedAt: new Date("2026-09-01T00:00:00.000Z"), person: { archivedAt: null } })
+    expect(updateMany.mock.calls[0][0].where).toMatchObject({ id: CID, updatedAt: new Date("2026-09-01T00:00:00.000Z"), person: { archivedAt: null } })
     expect(logAuditTx).not.toHaveBeenCalled()
   })
   it.each([["empty", ""], ["malformed", "not-a-date"], ["missing", undefined]])(
@@ -424,7 +434,7 @@ describe("unverifyClearance / deleteClearance", () => {
 
 describe("audit write is transactional with the mutation", () => {
   const AUDIT_DOWN = new Error("audit table unavailable")
-  const row = { id: CID, personId: 3, type: "WWCC", number: "enc:WWC1", expiresAt: null, updatedAt: UPDATED, person: { archivedAt: null } }
+  const row = { id: CID, personId: 3, type: "WWCC", number: "enc:WWC1", expiresAt: null, updatedAt: UPDATED, person: { archivedAt: null, dateOfBirth: "enc:2010-01-01" } }
   const existing = { id: CID, number: "enc:WWC0000000E", expiresAt: new Date("2029-03-15T00:00:00.000Z"), verifiedAt: null, updatedAt: UPDATED }
   const txMock = prisma.$transaction as jest.Mock
   beforeEach(() => (logAuditTx as jest.Mock).mockRejectedValue(AUDIT_DOWN))
