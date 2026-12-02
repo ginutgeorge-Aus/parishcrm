@@ -299,4 +299,10 @@ describe("rejectMembershipApplication", () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "3", role: "VIEWER" } })
     expect(await rejectMembershipApplication(1)).toEqual({ error: "Not authorized" })
   })
+
+  it("rejects an unknown approval mode before any read (AUD-5-57)", async () => {
+    const r = await approveMembershipApplication(1, { mode: "evil" } as never)
+    expect(r).toEqual({ error: "Invalid approval mode" })
+    expect(prisma.membershipApplication.findUnique).not.toHaveBeenCalled()
+  })
 })

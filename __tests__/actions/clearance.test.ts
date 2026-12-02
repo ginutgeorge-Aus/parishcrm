@@ -310,8 +310,25 @@ describe("upsertClearance update", () => {
 })
 
 describe("verifyClearance", () => {
-  const row = { id: CID, personId: 3, type: "WWCC", updatedAt: UPDATED, person: { archivedAt: null } }
+  const row = { id: CID, personId: 3, type: "WWCC", number: "enc:WWC1", expiresAt: null as Date | null, updatedAt: UPDATED, person: { archivedAt: null } }
   beforeEach(() => find.mockResolvedValue(row))
+
+  it("refuses an expired clearance (AUD-5-38)", async () => {
+    find.mockResolvedValue({ ...row, expiresAt: new Date("2000-01-01T00:00:00.000Z") })
+    const r = await verifyClearance(CID, SEEN)
+    expect(r && "error" in r && r.error).toMatch(/expired/)
+    expect(updateMany).not.toHaveBeenCalled()
+  })
+  it("refuses a WWCC with no number (AUD-5-38)", async () => {
+    find.mockResolvedValue({ ...row, number: null })
+    const r = await verifyClearance(CID, SEEN)
+    expect(r && "error" in r && r.error).toMatch(/WWC number/)
+    expect(updateMany).not.toHaveBeenCalled()
+  })
+  it("still verifies a non-WWCC clearance with no number", async () => {
+    find.mockResolvedValue({ ...row, type: "SAFE_MINISTRY", number: null })
+    expect(await verifyClearance(CID, SEEN)).toBeUndefined()
+  })
 
   it("marks verified by the actor, encrypts the note, audits, revalidates", async () => {
     const r = await verifyClearance(CID, SEEN, "  checked on OCG portal  ")
@@ -407,7 +424,7 @@ describe("unverifyClearance / deleteClearance", () => {
 
 describe("audit write is transactional with the mutation", () => {
   const AUDIT_DOWN = new Error("audit table unavailable")
-  const row = { id: CID, personId: 3, type: "WWCC", updatedAt: UPDATED, person: { archivedAt: null } }
+  const row = { id: CID, personId: 3, type: "WWCC", number: "enc:WWC1", expiresAt: null, updatedAt: UPDATED, person: { archivedAt: null } }
   const existing = { id: CID, number: "enc:WWC0000000E", expiresAt: new Date("2029-03-15T00:00:00.000Z"), verifiedAt: null, updatedAt: UPDATED }
   const txMock = prisma.$transaction as jest.Mock
   beforeEach(() => (logAuditTx as jest.Mock).mockRejectedValue(AUDIT_DOWN))

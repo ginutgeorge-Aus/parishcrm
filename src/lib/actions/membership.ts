@@ -446,6 +446,8 @@ export async function approveMembershipApplication(
   if (!canEdit(session?.user?.role)) return { error: "Not authorized" }
   const off = await featureGuard("memberships")
   if (off) return off
+  // Allow-list the mode: it is copied into the audit record (AUD-5-57).
+  if (opts?.mode !== "create" && opts?.mode !== "merge") return { error: "Invalid approval mode" }
 
   const app = await prisma.membershipApplication.findUnique({ where: { id } })
   if (!app) return { error: "Application not found" }
