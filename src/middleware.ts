@@ -15,7 +15,17 @@ import {
 
 // Same jwtCallback as auth.ts, so this first checkpoint rejects logged-out, deactivated
 // and role-changed sessions instead of trusting the cookie signature alone (AUD-1-06).
-const { auth } = NextAuth({ ...authConfig, callbacks: { ...authConfig.callbacks, jwt: jwtCallback } })
+// A DB failure (pool exhausted, PG restart, deploy migration) must not make Auth.js delete the session
+// cookie for every signed-in user: on an infrastructure error keep the token as-is. Page and action
+// `auth()` still run the full callback and fail closed. Definite results (null) still revoke.
+const middlewareJwt: typeof jwtCallback = async (params) => {
+  try {
+    return await jwtCallback(params)
+  } catch {
+    return params.token
+  }
+}
+const { auth } = NextAuth({ ...authConfig, callbacks: { ...authConfig.callbacks, jwt: middlewareJwt } })
 
 // Every response — allow, redirect, or block — carries the per-request CSP
 // (nonce-scoped) and the static SECURITY_HEADERS. Centralised so each call

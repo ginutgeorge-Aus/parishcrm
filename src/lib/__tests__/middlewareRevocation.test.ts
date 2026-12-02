@@ -81,6 +81,13 @@ describe("middleware session revocation", () => {
     expect(location(res)).toBe("http://localhost/my-events")
   })
 
+  it("keeps the session when the DB lookup throws (no cookie deletion on an outage)", async () => {
+    const now = Date.now()
+    findUser.mockRejectedValue(new Error("connection refused"))
+    const res = await run(req("/people", { id: "7", role: "ADMIN", loginAt: now, lastActivity: now }))
+    expect(location(res)).toBeNull()
+  })
+
   it("lets a live session through", async () => {
     const now = Date.now()
     findUser.mockResolvedValue({ role: "ADMIN", archivedAt: null, sessionsValidFrom: new Date(now - 60_000) })
