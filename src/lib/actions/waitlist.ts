@@ -8,6 +8,7 @@ import { logAudit } from "@/lib/audit"
 import { actorId } from "@/lib/actor"
 import type { ActionResult } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
+import { isValidPgId } from "@/lib/validation"
 
 /** Mark a waitlist entry notified. Editors only. */
 export async function markWaitlistNotified(
@@ -19,6 +20,10 @@ export async function markWaitlistNotified(
   if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("events")
   if (off) return off
+
+  // AUD-4-13: server-action args are typed, not checked at runtime.
+  if (!isValidPgId(waitlistId) || !isValidPgId(eventId)) return { error: "Waitlist entry not found" }
+  if (typeof notified !== "boolean") return { error: "Invalid request" }
 
   const row = await prisma.waitlist.findUnique({ where: { id: waitlistId }, select: { eventId: true } })
   if (row?.eventId !== eventId) return { error: "Waitlist entry not found" }
