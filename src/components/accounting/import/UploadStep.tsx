@@ -11,12 +11,15 @@ import { MAX_ACCOUNT_TOKEN_LENGTH, bankRefMaskSegment } from "@/lib/bankRefMask"
 import { isAccountFingerprint } from "@/lib/bankImportDraft"
 import type { PaymentAccountLite } from "@/lib/paymentAccounts"
 import { radioGroupKeyDown } from "./radioKeys"
+import type { RuleTarget } from "@/lib/bankRuleApply"
 import { IMPORT_SOURCES, MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL, matchesAccept, type ImportSource } from "@/lib/importSources"
 
 export type UploadResult = {
   rows: ParsedRow[]
   duplicateBankRefs: string[]
   possibleDuplicateBankRefs: string[]
+  /** Learned rule per row (aligned to `rows`); null where no rule applies. */
+  suggestions?: (RuleTarget | null)[]
   period: { from: string; to: string } | null
   /** Last 4 digits of the file's account; "" when none. */
   accountSuffix: string
@@ -127,6 +130,7 @@ export function UploadStep({
         rows: data.rows,
         duplicateBankRefs: data.duplicateBankRefs ?? [],
         possibleDuplicateBankRefs: data.possibleDuplicateBankRefs ?? [],
+        suggestions: Array.isArray(data.suggestions) ? data.suggestions : undefined,
         period: data.period ?? null,
         accountSuffix: typeof data.accountSuffix === "string" && /^\d{4}$/.test(data.accountSuffix) ? data.accountSuffix : "",
         accountToken,
@@ -299,6 +303,7 @@ export function UploadStep({
               rows: parsed.rows,
               duplicateBankRefs: parsed.duplicateBankRefs,
               possibleDuplicateBankRefs: parsed.possibleDuplicateBankRefs,
+              suggestions: parsed.suggestions,
               period: parsed.period,
               accountSuffix: parsed.accountSuffix,
               accountToken: parsed.accountToken,

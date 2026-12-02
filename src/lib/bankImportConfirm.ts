@@ -14,6 +14,7 @@ import { MAX_ACCOUNT_TOKEN_LENGTH, bankRefMaskSegment, unmaskBankRef } from "@/l
 import { unsealAccountNumber } from "@/lib/bankAccountToken"
 import { BANKREF_HASH_ERROR, BankRefHashError, createBankRefHasher, dedupForms } from "@/lib/bankRefHash"
 import { Prisma } from "@/lib/generated/prisma/client"
+import { learnFromRows } from "@/lib/bankRules"
 
 // Discriminated result the confirm route maps to a NextResponse. Transport
 // concerns (auth/role, per-user rate limit, body-size cap, audit log) stay in the
@@ -598,6 +599,8 @@ export async function confirmBankImport(rawBody: unknown): Promise<BankImportRes
   // each involves more than one linked Transaction.
   const plainRows = toImport.filter((r) => !r.fromPettyCash && !r.splits?.length && r.accountId)
   const plainInputs: Prisma.TransactionCreateManyInput[] = []
+  // Rows that actually reach the insert (not duplicates), for rule learning.
+  const learnable: typeof plainRows = []
   for (const row of plainRows) {
     // Dedupe against the DB fetch above and against earlier rows in this same
     // batch (two statement lines can carry the same bankRef) before the insert,
@@ -607,6 +610,7 @@ export async function confirmBankImport(rawBody: unknown): Promise<BankImportRes
       continue
     }
     existingRefs.add(row.bankRef)
+    learnable.push(row)
     plainInputs.push({
       date: new Date(row.date),
       description: encrypt(row.description),
@@ -640,6 +644,9 @@ export async function confirmBankImport(rawBody: unknown): Promise<BankImportRes
         return tx.transaction.createMany({ data: plainInputs, skipDuplicates: true })
       })
       imported += count
+      // createMany can't say which rows it skipped; if any were, learn from none of this
+      // batch rather than from rows another import may have inserted.
+      if (count !== plainInputs.length) learnable.length = 0
       // Any row skipped by skipDuplicates lost a same-instant concurrent-insert
       // race on its bankRef — it is a duplicate, not an import. Attribute the gap
       // to duplicates so imported+duplicates still equals toImport.length;
@@ -867,6 +874,12 @@ export async function confirmBankImport(rawBody: unknown): Promise<BankImportRes
       }
     }
   }
+
+  // Remember the category/member picked per payee so the next import pre-fills it.
+  // Best effort (never throws): the import above has already committed.
+  // Awaited: it never rejects, and on a scale-to-zero instance a floating promise can be
+  // cut off after the response, silently losing the rules.
+  if (imported > 0) await learnFromRows(learnable)
 
   return { ok: true, imported, skipped, duplicates }
 }
