@@ -1207,8 +1207,15 @@ async function checkoutInFlight(pi: string, reason: string): Promise<boolean | "
   // held, or a pay-now row) is in flight too.
   // COMPLETED with no token is mid-persist only briefly. Past REVERSAL_SETTLE_MS the success page treats it as
   // settled too, so a reversal stops 500ing on every Stripe retry for a row that never got its registration (AUD-4-24).
-  const midPersist = staging?.status === "COMPLETED" && !staging.publicToken &&
+  let midPersist = staging?.status === "COMPLETED" && !staging.publicToken &&
     (!staging.completedAt || Date.now() - staging.completedAt.getTime() < REVERSAL_SETTLE_MS)
+  if (staging?.status === "COMPLETED" && !staging.publicToken && !midPersist && staging.completedAt) {
+    // Old, but a stranded claim (payload held, no registration) is reopened by the next completion
+    // retry (AUD-4-17). Acking the reversal now would let that retry book a refunded payment, so keep deferring.
+    midPersist = (await prisma.checkoutSession.count({
+      where: { stripeSessionId: data[0].id, status: "COMPLETED", publicToken: null, registrationId: null, payload: { not: "" } },
+    })) > 0
+  }
   if (staging?.status === "OPEN" || midPersist) return true
   if (staging?.status !== "EXPIRED") return false
   // Count with the shared filter instead of selecting the encrypted payload.

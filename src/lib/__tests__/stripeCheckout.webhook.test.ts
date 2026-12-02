@@ -858,8 +858,18 @@ describe("reversal delivered before its checkout completion", () => {
     errSpy.mockRestore()
   })
 
+  it("keeps deferring an old COMPLETED, tokenless row that still holds a recoverable payload (AUD-4-17 reopen)", async () => {
+    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
+    constructEvent.mockReturnValue(refundEvent())
+    prisma.checkoutSession.findUnique.mockResolvedValue({ status: "COMPLETED", publicToken: null, completedAt: new Date(Date.now() - 11 * 60_000) })
+    prisma.checkoutSession.count.mockResolvedValue(1)
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 500 })
+    errSpy.mockRestore()
+  })
+
   it("treats a COMPLETED, tokenless row claimed over 10 minutes ago as settled (AUD-4-24)", async () => {
     constructEvent.mockReturnValue(refundEvent())
+    prisma.checkoutSession.count.mockResolvedValue(0)
     prisma.checkoutSession.findUnique.mockResolvedValue({ status: "COMPLETED", publicToken: null, completedAt: new Date(Date.now() - 11 * 60_000) })
     expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
     expect(prisma.registration.update).not.toHaveBeenCalled()
