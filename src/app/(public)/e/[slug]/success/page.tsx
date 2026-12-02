@@ -6,7 +6,7 @@ import { notFound } from "next/navigation"
 import { headers } from "next/headers"
 import { rateLimit } from "@/lib/rateLimit"
 import { rateKeyFromHeaders } from "@/lib/clientIp"
-import { fmtAUD, toCents, centsToNumber } from "@/lib/formatting"
+import { fmtAUD, toCents, centsToNumber, contactUsSentence } from "@/lib/formatting"
 import { buildIcs, googleCalendarUrl } from "@/lib/ics"
 import { QrCode } from "@/components/QrCode"
 import { getChurchSettings } from "@/lib/churchSettings"
@@ -39,8 +39,7 @@ function RateLimitedNotice({ churchEmail }: Readonly<{ churchEmail: string }>) {
         <div aria-hidden="true" className="text-4xl mb-4">⏳</div>
         <h1 className="text-2xl font-bold text-foreground mb-2">Too many requests</h1>
         <p className="text-muted-foreground">
-          Please wait a moment and reload this page. Questions? Contact us at
-          {" "}{churchEmail}
+          Please wait a moment and reload this page. {contactUsSentence(churchEmail)}
         </p>
       </div>
     </div>
@@ -143,8 +142,7 @@ function UnfulfilledNotice({ eventTitle, churchEmail }: Readonly<{ eventTitle: s
         <h1 className="text-2xl font-bold text-foreground mb-2">We couldn&apos;t complete your registration</h1>
         <p className="text-muted-foreground">
           Your payment reached us, but we were unable to register you for {eventTitle} — the
-          event may have filled up. You are <strong>not</strong> registered. Please contact us at
-          {" "}{churchEmail} and we&apos;ll sort this out for you.
+          event may have filled up. You are <strong>not</strong> registered. Please contact us{churchEmail.trim() ? ` at ${churchEmail.trim()}` : ""} and we&apos;ll sort this out for you.
         </p>
       </div>
     </div>
@@ -166,8 +164,8 @@ function PendingNotice({ churchEmail, delayed }: Readonly<{ churchEmail: string;
         <h1 className="text-2xl font-bold text-foreground mb-2">Payment received</h1>
         <p className="text-muted-foreground">
           {delayed
-            ? `Your confirmation is taking longer than usual. Some payments take a few days to clear. If you have not received a confirmation email within a few days, contact us at ${churchEmail}`
-            : `Your confirmation is being finalised — check your email shortly. Questions? Contact us at ${churchEmail}`}
+            ? `Your confirmation is taking longer than usual. Some payments take a few days to clear. If you have not received a confirmation email within a few days, contact us${churchEmail.trim() ? ` at ${churchEmail.trim()}` : ""}`
+            : `Your confirmation is being finalised — check your email shortly. ${contactUsSentence(churchEmail)}`.trim()}
         </p>
       </div>
     </div>
@@ -184,9 +182,9 @@ function NotFoundNotice({ churchEmail }: Readonly<{ churchEmail: string }>) {
           We couldn&apos;t find a registration for this link. Please check the link from your
           confirmation, or register again.
         </p>
-        <p className="text-xs text-muted-foreground mt-6">
-          Questions? Contact us at {churchEmail}
-        </p>
+        {churchEmail.trim() && (
+          <p className="text-xs text-muted-foreground mt-6">{contactUsSentence(churchEmail)}</p>
+        )}
       </div>
     </div>
   )
@@ -200,7 +198,7 @@ function CancelledNotice({ eventTitle, churchEmail }: Readonly<{ eventTitle: str
         <h1 className="text-2xl font-bold text-foreground mb-2">Registration cancelled</h1>
         <p className="text-muted-foreground">
           This registration for {eventTitle} has been cancelled. No payment is
-          due. If you believe this is a mistake, please contact us at {churchEmail}.
+          due. If you believe this is a mistake, please contact us{churchEmail.trim() ? ` at ${churchEmail.trim()}` : " at the church office"}.
         </p>
       </div>
     </div>
@@ -404,13 +402,11 @@ function OrganizersList({ organizers }: Readonly<{ organizers: Organizer[] }>) {
 }
 
 function ContactFooter({ isSettled, churchEmail }: Readonly<{ isSettled: boolean; churchEmail: string }>) {
-  return (
-    <p className="text-xs text-muted-foreground mt-4 text-center">
-      {isSettled
-        ? <>Questions? Contact us at {churchEmail}</>
-        : <>Your spot is held for 7 days pending payment. Questions? Contact us at {churchEmail}</>}
-    </p>
-  )
+  const text = isSettled
+    ? contactUsSentence(churchEmail)
+    : `Your spot is held for 7 days pending payment. ${contactUsSentence(churchEmail)}`.trim()
+  if (!text) return null
+  return <p className="text-xs text-muted-foreground mt-4 text-center">{text}</p>
 }
 
 export default async function SuccessPage(props: Readonly<Props>) {
@@ -517,7 +513,7 @@ export default async function SuccessPage(props: Readonly<Props>) {
             <p className="font-semibold">You&apos;re already registered with this email.</p>
             <p className="mt-1">
               This is your existing booking — a new one wasn&apos;t created. To add attendees or
-              change it, contact us at {churchEmail}.
+              change it, contact us{churchEmail.trim() ? ` at ${churchEmail.trim()}` : " at the church office"}.
             </p>
           </div>
         )}
@@ -525,7 +521,7 @@ export default async function SuccessPage(props: Readonly<Props>) {
           <div role="status" className="mb-6 rounded-xl border border-warning/40 bg-warning/10 p-4 text-sm text-warning">
             <p className="font-semibold">A confirmation email may not have been sent.</p>
             <p className="mt-1">
-              Your registration is saved. Keep this page or its check-in code, or contact us at {churchEmail}.
+              Your registration is saved. Keep this page or its check-in code, or contact us{churchEmail.trim() ? ` at ${churchEmail.trim()}` : " at the church office"}.
             </p>
           </div>
         )}

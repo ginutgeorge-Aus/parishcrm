@@ -17,7 +17,7 @@ import { sendMembershipNotificationEmail } from "@/lib/email"
 import { renderMembershipPdf } from "@/lib/pdf/MembershipPdf"
 import { logAudit } from "@/lib/audit"
 import { encryptFamilyFields } from "@/lib/familyFields"
-import { isP2002 } from "@/lib/validation"
+import { isP2002, isValidPgId } from "@/lib/validation"
 import { sydneyToday } from "@/lib/dates"
 import { Prisma } from "@/lib/generated/prisma/client"
 import { membershipSubmitSchema, firstIssueMessage, encryptPayload, readPayload, buildNotesBlock, deriveFamilyName, type MembershipPayload } from "@/lib/membership"
@@ -437,7 +437,11 @@ function approvalErrorResult(e: unknown, attempt: number): ActionResultWithSucce
   return { error: "Another approval just used the same family — please try again." }
 }
 
-/** Approve a pending membership application by creating a family or merging into one. canEdit; Membership forms must be on. */
+/**
+ * Approve a pending membership application by creating a family or merging into one. canEdit; Membership forms must be on.
+ * @param id application id
+ * @param opts `create`, or `merge` into an existing family (id must be a valid Postgres int)
+ */
 export async function approveMembershipApplication(
   id: number,
   opts: { mode: "create" } | { mode: "merge"; familyId: number },
@@ -446,6 +450,9 @@ export async function approveMembershipApplication(
   if (!canEdit(session?.user?.role)) return { error: "Not authorized" }
   const off = await featureGuard("memberships")
   if (off) return off
+  // Allow-list the mode: it is copied into the audit record (AUD-5-57).
+  if (opts?.mode !== "create" && opts?.mode !== "merge") return { error: "Invalid approval mode" }
+  if (opts.mode === "merge" && !isValidPgId(opts.familyId)) return { error: "Invalid family" }
 
   const app = await prisma.membershipApplication.findUnique({ where: { id } })
   if (!app) return { error: "Application not found" }

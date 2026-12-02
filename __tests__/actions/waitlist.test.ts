@@ -73,3 +73,19 @@ describe("markWaitlistNotified", () => {
     expect(logAudit).not.toHaveBeenCalled()
   })
 })
+
+// AUD-4-13: runtime argument checks
+describe("markWaitlistNotified runtime argument checks", () => {
+  it.each([0, -1, 1.5, Number.NaN, 2 ** 31, "2" as unknown as number, [2] as unknown as number])("rejects invalid ids %p", async (v) => {
+    mockSession("ADMIN")
+    expect(await markWaitlistNotified(v, 1, true)).toEqual({ error: "Waitlist entry not found" })
+    expect(await markWaitlistNotified(1, v, true)).toEqual({ error: "Waitlist entry not found" })
+    expect(prisma.waitlist.findUnique).not.toHaveBeenCalled()
+  })
+
+  it("rejects a non-boolean notified flag", async () => {
+    mockSession("ADMIN")
+    expect(await markWaitlistNotified(1, 1, "false" as unknown as boolean)).toEqual({ error: "Invalid request" })
+    expect(prisma.waitlist.findUnique).not.toHaveBeenCalled()
+  })
+})
