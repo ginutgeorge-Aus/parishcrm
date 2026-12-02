@@ -100,6 +100,13 @@ describe("email", () => {
       }
     })
 
+    it("treats connection-stage socket errors (command CONN) as definite failures, not ambiguous", () => {
+      for (const code of ["ETIMEDOUT", "ECONNRESET", "ESOCKET"]) {
+        expect(isAmbiguousDeliveryError({ code, command: "CONN" })).toBe(false)
+      }
+      expect(isAmbiguousDeliveryError({ code: "ESOCKET", command: "DATA" })).toBe(true)
+    })
+
     it("does not retry permanent auth failures", () => {
       expect(isTransientSmtpError({ responseCode: 535 })).toBe(false)
       expect(isAmbiguousDeliveryError({ responseCode: 535 })).toBe(false)
