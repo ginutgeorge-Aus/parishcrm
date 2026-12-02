@@ -58,6 +58,14 @@ describe("publishEvent paid-event rule", () => {
       where: { id: 1, isPublished: false, slug: { not: null }, editVersion: 4 },
     }))
   })
+  it("bumps editVersion on publish so pre-publish edit forms go stale, not on unpublish", async () => {
+    findUnique.mockResolvedValue(draft({ bankBsb: "012-345", bankAccount: "123" }))
+    await publishEvent(1, true)
+    expect(updateMany).toHaveBeenLastCalledWith(expect.objectContaining({ data: { isPublished: true, editVersion: { increment: 1 } } }))
+    findUnique.mockResolvedValue(draft({ isPublished: true }))
+    await publishEvent(1, false)
+    expect(updateMany).toHaveBeenLastCalledWith(expect.objectContaining({ data: { isPublished: false } }))
+  })
   it("reports a changed event when the guarded write matches 0 rows", async () => {
     findUnique.mockResolvedValue(draft({ bankBsb: "012-345", bankAccount: "123" }))
     updateMany.mockResolvedValueOnce({ count: 0 })

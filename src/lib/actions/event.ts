@@ -533,7 +533,10 @@ export async function publishEvent(id: number, publish: boolean): Promise<Action
   try {
     ;({ count } = await prisma.event.updateMany({
       where: publish ? { id, isPublished: false, slug: { not: null }, editVersion: exists.editVersion } : { id, isPublished: true },
-      data: { isPublished: publish },
+      // Publishing bumps editVersion so an edit form loaded before the flip (paid ticket,
+      // bank details removed) fails the version check instead of committing on a now-published
+      // event without payment validation. Unpublish leaves it: it cannot invalidate a draft form.
+      data: publish ? { isPublished: true, editVersion: { increment: 1 } } : { isPublished: false },
     }))
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e)
