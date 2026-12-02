@@ -215,3 +215,9 @@ describe("Sydney today refresh for new bookings (#528)", () => {
     expect(screen.getByLabelText("Status")).toHaveValue("CONFIRMED") // next Sunday is now today
   })
 })
+
+it("labels the purpose field as public, since the public calendar link shows it (AUD-4-35)", () => {
+  setup()
+  expect(screen.getByLabelText("Purpose (optional, shown on the public calendar link)")).toBeInTheDocument()
+  expect(screen.getByLabelText("Notes (optional)")).toBeInTheDocument()
+})
