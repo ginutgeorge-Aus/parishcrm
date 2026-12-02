@@ -599,7 +599,7 @@ export function BankReviewTable({
                           Remove split
                         </button>
                         <span className={cn("tabular", remainingCents === 0 ? "text-muted-foreground" : "text-destructive")}>
-                          allocated {(allocatedCents / 100).toFixed(2)} / {row.amount}
+                          allocated {(allocatedCents / 100).toFixed(2)} / {fmtAmountString(row.amount)}
                         </span>
                       </div>
                     </div>
@@ -855,7 +855,7 @@ export function BankReviewTable({
                     </button>
                   </div>
                   <div className={cn("tabular text-xs", remainingCents === 0 ? "text-muted-foreground" : "text-destructive")}>
-                    allocated {(allocatedCents / 100).toFixed(2)} / {row.amount}
+                    allocated {(allocatedCents / 100).toFixed(2)} / {fmtAmountString(row.amount)}
                   </div>
                 </div>
               )}

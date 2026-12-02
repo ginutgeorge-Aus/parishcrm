@@ -13,8 +13,16 @@ describe("fmtAmountString (AUD-8-42)", () => {
   it("adds thousands separator", () => {
     expect(fmtAmountString("1234.56")).toBe("$1,234.56")
   })
-  it("returns bad input unchanged", () => {
-    expect(fmtAmountString("abc")).toBe("abc")
+  it.each([
+    ["5", "$5.00"],
+    ["0.00", "$0.00"],
+    ["-5.00", "$5.00"],
+    ["12.345", "$12.34"],
+  ])("formats %p as %p (unsigned, 2dp)", (input, out) => {
+    expect(fmtAmountString(input)).toBe(out)
+  })
+  it.each(["abc", "", "1,234"])("returns bad input %p unchanged", (input) => {
+    expect(fmtAmountString(input)).toBe(input)
   })
 })
 

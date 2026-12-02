@@ -142,8 +142,7 @@ function UnfulfilledNotice({ eventTitle, churchEmail }: Readonly<{ eventTitle: s
         <h1 className="text-2xl font-bold text-foreground mb-2">We couldn&apos;t complete your registration</h1>
         <p className="text-muted-foreground">
           Your payment reached us, but we were unable to register you for {eventTitle} — the
-          event may have filled up. You are <strong>not</strong> registered. Please contact us at
-          {" "}{churchEmail} and we&apos;ll sort this out for you.
+          event may have filled up. You are <strong>not</strong> registered. Please contact us{churchEmail.trim() ? ` at ${churchEmail.trim()}` : ""} and we&apos;ll sort this out for you.
         </p>
       </div>
     </div>
@@ -165,7 +164,7 @@ function PendingNotice({ churchEmail, delayed }: Readonly<{ churchEmail: string;
         <h1 className="text-2xl font-bold text-foreground mb-2">Payment received</h1>
         <p className="text-muted-foreground">
           {delayed
-            ? `Your confirmation is taking longer than usual. Some payments take a few days to clear. If you have not received a confirmation email within a few days, contact us at ${churchEmail}`
+            ? `Your confirmation is taking longer than usual. Some payments take a few days to clear. If you have not received a confirmation email within a few days, contact us${churchEmail.trim() ? ` at ${churchEmail.trim()}` : ""}`
             : `Your confirmation is being finalised — check your email shortly. ${contactUsSentence(churchEmail)}`.trim()}
         </p>
       </div>
@@ -199,7 +198,7 @@ function CancelledNotice({ eventTitle, churchEmail }: Readonly<{ eventTitle: str
         <h1 className="text-2xl font-bold text-foreground mb-2">Registration cancelled</h1>
         <p className="text-muted-foreground">
           This registration for {eventTitle} has been cancelled. No payment is
-          due. If you believe this is a mistake, please contact us at {churchEmail}.
+          due. If you believe this is a mistake, please contact us{churchEmail.trim() ? ` at ${churchEmail.trim()}` : " at the church office"}.
         </p>
       </div>
     </div>
@@ -403,13 +402,11 @@ function OrganizersList({ organizers }: Readonly<{ organizers: Organizer[] }>) {
 }
 
 function ContactFooter({ isSettled, churchEmail }: Readonly<{ isSettled: boolean; churchEmail: string }>) {
-  return (
-    <p className="text-xs text-muted-foreground mt-4 text-center">
-      {isSettled
-        ? contactUsSentence(churchEmail)
-        : `Your spot is held for 7 days pending payment. ${contactUsSentence(churchEmail)}`.trim()}
-    </p>
-  )
+  const text = isSettled
+    ? contactUsSentence(churchEmail)
+    : `Your spot is held for 7 days pending payment. ${contactUsSentence(churchEmail)}`.trim()
+  if (!text) return null
+  return <p className="text-xs text-muted-foreground mt-4 text-center">{text}</p>
 }
 
 export default async function SuccessPage(props: Readonly<Props>) {
@@ -516,7 +513,7 @@ export default async function SuccessPage(props: Readonly<Props>) {
             <p className="font-semibold">You&apos;re already registered with this email.</p>
             <p className="mt-1">
               This is your existing booking — a new one wasn&apos;t created. To add attendees or
-              change it, contact us at {churchEmail}.
+              change it, contact us{churchEmail.trim() ? ` at ${churchEmail.trim()}` : " at the church office"}.
             </p>
           </div>
         )}
@@ -524,7 +521,7 @@ export default async function SuccessPage(props: Readonly<Props>) {
           <div role="status" className="mb-6 rounded-xl border border-warning/40 bg-warning/10 p-4 text-sm text-warning">
             <p className="font-semibold">A confirmation email may not have been sent.</p>
             <p className="mt-1">
-              Your registration is saved. Keep this page or its check-in code, or contact us at {churchEmail}.
+              Your registration is saved. Keep this page or its check-in code, or contact us{churchEmail.trim() ? ` at ${churchEmail.trim()}` : " at the church office"}.
             </p>
           </div>
         )}
