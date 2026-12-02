@@ -34,6 +34,22 @@ export type RegistrationPurgeResult = {
 const DEFAULT_BATCH = 100
 
 /**
+ * Event filter for "ended before the retention cutoff". Used for the initial snapshot AND as a relation
+ * fence on every write, so an event whose dates are edited (moved to the future) mid-walk is skipped
+ * instead of having its registrations scrubbed from a stale id snapshot.
+ * @param cutoff - Retention cutoff instant.
+ * @returns Prisma `EventWhereInput`.
+ */
+function pastEventWhere(cutoff: Date) {
+  return {
+    OR: [
+      { endDate: { not: null, lt: cutoff } },
+      { endDate: null, date: { not: null, lt: cutoff } },
+    ],
+  }
+}
+
+/**
  * Walks `fetchPage` by an ascending id cursor and calls `onRow` for each id. Paging by id (not by
  * re-querying `anonymizedAt: null`) keeps the walk identical in dry run and apply: in a dry run nothing
  * is written, so a WHERE on the marker alone would return the same first page forever.
@@ -75,15 +91,7 @@ export async function purgeRegistrationPii(db: PrismaClient, opts: PurgeOptions)
   const cutoff = retentionCutoff(now)
 
   // endDate wins when set (multi-day/recurring), else the one-off date. Events with neither are never purged.
-  const pastEvents = await db.event.findMany({
-    where: {
-      OR: [
-        { endDate: { not: null, lt: cutoff } },
-        { endDate: null, date: { not: null, lt: cutoff } },
-      ],
-    },
-    select: { id: true },
-  })
+  const pastEvents = await db.event.findMany({ where: pastEventWhere(cutoff), select: { id: true } })
   const eventIds = pastEvents.map((e) => e.id)
   const result: RegistrationPurgeResult = { pastEvents: eventIds.length, registrations: 0, attendees: 0, orphanReminders: 0, waitlist: 0, checkouts: 0 }
   if (eventIds.length === 0) return result
@@ -97,18 +105,21 @@ export async function purgeRegistrationPii(db: PrismaClient, opts: PurgeOptions)
       if (!apply) return
       check()
       // Json columns (customAnswers / answers) must be cleared with Prisma.DbNull, not a literal null.
-      await db.$transaction([
+      // Interactive transaction: the registration write is fenced on the event STILL being past retention
+      // (and the row not yet anonymised); 0 rows = event re-dated or row already done, so nothing else is touched.
+      await db.$transaction(async (tx) => {
+        const fenced = await tx.registration.updateMany({
+          where: { id, anonymizedAt: null, event: pastEventWhere(cutoff) },
+          data: { ...anonymisedRegistrationData(now), customAnswers: Prisma.DbNull },
+        })
+        if (fenced.count === 0) return
         // AUD-4-07: the encrypted "reminder sent to" address outlives the anonymised registration otherwise.
-        db.paymentReminderSend.deleteMany({ where: { registrationId: id } }),
-        db.attendee.updateMany({
+        await tx.paymentReminderSend.deleteMany({ where: { registrationId: id } })
+        await tx.attendee.updateMany({
           where: { registrationItem: { registrationId: id } },
           data: { ...anonymisedAttendeeData(), answers: Prisma.DbNull },
-        }),
-        db.registration.update({
-          where: { id },
-          data: { ...anonymisedRegistrationData(now), customAnswers: Prisma.DbNull },
-        }),
-      ])
+        })
+      })
     },
   )
 
@@ -125,7 +136,7 @@ export async function purgeRegistrationPii(db: PrismaClient, opts: PurgeOptions)
     async (id) => {
       if (!apply) return
       check()
-      await db.waitlist.update({ where: { id }, data: anonymisedWaitlistData(now) })
+      await db.waitlist.updateMany({ where: { id, anonymizedAt: null, event: pastEventWhere(cutoff) }, data: anonymisedWaitlistData(now) })
     },
   )
 
@@ -134,7 +145,7 @@ export async function purgeRegistrationPii(db: PrismaClient, opts: PurgeOptions)
     async (id) => {
       if (!apply) return
       check()
-      await db.checkoutSession.update({ where: { id }, data: anonymisedCheckoutSessionData(now) })
+      await db.checkoutSession.updateMany({ where: { id, anonymizedAt: null, event: pastEventWhere(cutoff) }, data: anonymisedCheckoutSessionData(now) })
     },
   )
 
