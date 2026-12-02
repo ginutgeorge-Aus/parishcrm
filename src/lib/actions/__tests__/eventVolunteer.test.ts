@@ -147,3 +147,12 @@ describe("regenerateVolunteerToken", () => {
     expect(await regenerateVolunteerToken(999)).toEqual({ error: "Event not found" })
   })
 })
+
+describe("setVolunteerView runtime flag check (AUD-4-13)", () => {
+  it.each(["true", 1, null, undefined])("rejects non-boolean enabled %p", async (v) => {
+    asRole("ADMIN")
+    expect(await setVolunteerView(1, v as unknown as boolean)).toEqual({ error: "Invalid request" })
+    expect(prisma.event.updateMany).not.toHaveBeenCalled()
+    expect(prisma.event.update).not.toHaveBeenCalled()
+  })
+})

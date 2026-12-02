@@ -1,6 +1,6 @@
 /** @jest-environment node */
 jest.mock("@/lib/featureFlags")
-import { markPaid, cancelRegistration, toggleAttendeeCheckIn, resetEventRegistrations, sendPaymentReminders } from "@/lib/actions/registration"
+import { markPaid, cancelRegistration, toggleAttendeeCheckIn, resetEventRegistrations, sendPaymentReminders, lastRemindedAtByRegistration } from "@/lib/actions/registration"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
@@ -422,7 +422,7 @@ describe("AUD-4-13 runtime argument checks", () => {
     expect(prisma.registration.findUnique).not.toHaveBeenCalled()
   })
 
-  it.each([0, 1.5, "3" as unknown as number])("toggleAttendeeCheckIn rejects invalid id %p", async (v) => {
+  it.each([0, -1, 1.5, Number.NaN, 2 ** 31, "3" as unknown as number])("toggleAttendeeCheckIn rejects invalid id %p", async (v) => {
     mockSession("ADMIN")
     expect(await toggleAttendeeCheckIn(v, 1, true)).toEqual({ error: "Attendee not found" })
     expect(await toggleAttendeeCheckIn(1, v, true)).toEqual({ error: "Attendee not found" })
@@ -444,5 +444,19 @@ describe("AUD-4-13 runtime argument checks", () => {
     expect(await sendPaymentReminders(0, [{ registrationId: 1 }], "hi")).toEqual({ error: "Invalid request" })
     expect(await sendPaymentReminders(1, [{ registrationId: 1 }], 5 as unknown as string)).toEqual({ error: "Invalid request" })
     expect(prisma.event.findUnique).not.toHaveBeenCalled()
+  })
+
+  it("toggleAttendeeCheckIn: EVENT_ORGANISER with out-of-int4 id makes no DB call", async () => {
+    mockSession("EVENT_ORGANISER")
+    expect(await toggleAttendeeCheckIn(1, 2 ** 31, true)).toEqual({ error: "Attendee not found" })
+    expect(await toggleAttendeeCheckIn(2 ** 31, 1, true)).toEqual({ error: "Attendee not found" })
+    expect(prisma.eventManager.findUnique).not.toHaveBeenCalled()
+    expect(prisma.attendee.findUnique).not.toHaveBeenCalled()
+  })
+
+  it.each([0, -1, 2 ** 31, Number.NaN])("lastRemindedAtByRegistration returns {} for invalid eventId %p", async (v) => {
+    mockSession("EVENT_ORGANISER")
+    expect(await lastRemindedAtByRegistration(v)).toEqual({})
+    expect(prisma.eventManager.findUnique).not.toHaveBeenCalled()
   })
 })

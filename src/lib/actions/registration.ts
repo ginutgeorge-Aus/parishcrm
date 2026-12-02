@@ -109,13 +109,13 @@ export async function toggleAttendeeCheckIn(
   if (!session?.user || !canEditOrOrganise(session.user.role)) return { error: "Unauthorized" }
   const off = await featureGuard("events")
   if (off) return off
+  // AUD-4-13: validate BEFORE canManageEvent, which queries the DB with eventId
+  // for organisers (an out-of-int4 id would throw there).
+  if (!isValidPgId(attendeeId) || !isValidPgId(eventId)) return { error: "Attendee not found" }
+  if (typeof checkIn !== "boolean") return { error: "Invalid request" }
   if (!(await canManageEvent(actorId(session), eventId, session.user.role))) {
     return { error: "Unauthorized" }
   }
-
-  // AUD-4-13: runtime argument checks (typed args are not enforced at runtime).
-  if (!isValidPgId(attendeeId) || !isValidPgId(eventId)) return { error: "Attendee not found" }
-  if (typeof checkIn !== "boolean") return { error: "Invalid request" }
 
   // IDOR: the attendee must belong to a registration of this event.
   const attendee = await prisma.attendee.findUnique({
@@ -542,6 +542,7 @@ export async function lastRemindedAtByRegistration(eventId: number): Promise<Rec
   const userId = Number.parseInt(session?.user?.id ?? "", 10)
   if (Number.isNaN(userId) || !canEditOrOrganise(session?.user?.role)) return {}
   await assertFeature("events")
+  if (!isValidPgId(eventId)) return {} // AUD-4-13
   if (!(await canManageEvent(userId, eventId, session?.user?.role))) return {}
   const grouped = await prisma.paymentReminderSend.groupBy({
     by: ["registrationId"],
