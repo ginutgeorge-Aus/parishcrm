@@ -486,6 +486,7 @@ export async function publishEvent(id: number, publish: boolean): Promise<Action
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid event" }
+  if (typeof publish !== "boolean") return { error: "Invalid request" } // AUD-4-13
 
   // Select the slug so the public event page can be revalidated too — publish
   // flips the page between full render and notFound(), so a stale cached
@@ -563,6 +564,7 @@ export async function setRegistrationClosed(id: number, closed: boolean): Promis
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid event" }
+  if (typeof closed !== "boolean") return { error: "Invalid request" } // AUD-4-13
 
   // Select the slug so the public event page can be revalidated too — closing
   // registration must invalidate the cached /e/<slug> render immediately.

@@ -1221,3 +1221,24 @@ describe("setVenueUsageStatus ids shape (AUD-5-58)", () => {
     }
   })
 })
+
+describe("Serializable isolation (AUD-4-29)", () => {
+  const SERIALIZABLE = { isolationLevel: "Serializable" }
+  it("deleteVenueUsage runs Serializable", async () => {
+    asRole("ADMIN")
+    await deleteVenueUsage(5)
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining(SERIALIZABLE))
+  })
+  it("deleteVenueUsage reports busy after repeated P2034 conflicts", async () => {
+    asRole("ADMIN")
+    ;(prisma.$transaction as jest.Mock).mockRejectedValue(Object.assign(new Error("conflict"), { code: "P2034" }))
+    expect(await deleteVenueUsage(5)).toEqual({ error: expect.stringContaining("try again") })
+  })
+  it("setVenueUsageStatus runs Serializable", async () => {
+    asRole("PASTOR")
+    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValue([{ ...confirmedRows[0], id: 1, status: "REQUESTED" }])
+    await setVenueUsageStatus([1], "CONFIRMED")
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining(SERIALIZABLE))
+  })
+})
+

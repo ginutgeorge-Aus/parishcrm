@@ -6,60 +6,47 @@ jest.mock("@/lib/crypto", () => ({ currentKeyId: () => "k1" }))
 
 import { collectEnvErrors, collectEnvWarnings } from "@/lib/envCheck"
 
-describe("collectEnvErrors — E2E_ALLOW_TEST_OVERRIDES prod guard", () => {
-  const orig = { flag: process.env.E2E_ALLOW_TEST_OVERRIDES, url: process.env.AUTH_URL }
-  const MSG = "E2E_ALLOW_TEST_OVERRIDES=true is not allowed"
-
-  const restore = (key: keyof typeof orig, envKey: string) => {
-    if (orig[key] === undefined) delete process.env[envKey]
-    else process.env[envKey] = orig[key] as string
-  }
+// AUD-7-14: the flag was removed, so it neither unlocks anything nor needs its own guard.
+describe("E2E_ALLOW_TEST_OVERRIDES is inert", () => {
+  const orig = process.env.E2E_ALLOW_TEST_OVERRIDES
   afterEach(() => {
-    restore("flag", "E2E_ALLOW_TEST_OVERRIDES")
-    restore("url", "AUTH_URL")
+    if (orig === undefined) delete process.env.E2E_ALLOW_TEST_OVERRIDES
+    else process.env.E2E_ALLOW_TEST_OVERRIDES = orig
   })
 
-  it.each([
-    ["hard-fails when the flag is set and AUTH_URL is the real prod domain", "https://app.example.org", true],
-    ["does NOT fail for the e2e suite (flag set, AUTH_URL localhost)", "http://localhost:3000", false],
-    // fail-closed on ANY non-loopback host, not just the one known prod
-    // domain — a custom/migrated/misconfigured prod host must not boot with the flag.
-    ["hard-fails for a custom/migrated non-loopback prod host", "https://crm.migrated-host.org", true],
-    ["does NOT fail for a loopback IP AUTH_URL (local dev)", "http://127.0.0.1:3000", false],
-  ])("%s", (_name, authUrl, expected) => {
+  it("is not mentioned by any boot error or warning", () => {
     process.env.E2E_ALLOW_TEST_OVERRIDES = "true"
-    process.env.AUTH_URL = authUrl
-    expect(collectEnvErrors().some((e) => e.startsWith(MSG))).toBe(expected)
-  })
-
-  it("does NOT fail when the flag is unset even on the prod domain", () => {
-    delete process.env.E2E_ALLOW_TEST_OVERRIDES
-    process.env.AUTH_URL = "https://app.example.org"
-    expect(collectEnvErrors().some((e) => e.startsWith(MSG))).toBe(false)
+    const all = [...collectEnvErrors(), ...collectEnvWarnings()]
+    expect(all.some((m) => m.includes("E2E_ALLOW_TEST_OVERRIDES"))).toBe(false)
   })
 })
 
-describe("collectEnvWarnings — E2E_ALLOW_TEST_OVERRIDES prod warning", () => {
-  const orig = { flag: process.env.E2E_ALLOW_TEST_OVERRIDES, node: process.env.NODE_ENV }
-  const has = () => collectEnvWarnings().some((w) => w.includes("E2E_ALLOW_TEST_OVERRIDES=true is set under NODE_ENV=production"))
+describe("collectEnvWarnings — Stripe test key in production (AUD-4-22)", () => {
+  const orig = { key: process.env.STRIPE_SECRET_KEY, node: process.env.NODE_ENV, demo: process.env.DEMO_MODE }
+  const has = () => collectEnvWarnings().some((w) => w.includes("is a test key"))
   const setNodeEnv = (v: string | undefined) =>
     Object.defineProperty(process.env, "NODE_ENV", { value: v, configurable: true })
-
   afterEach(() => {
-    if (orig.flag === undefined) delete process.env.E2E_ALLOW_TEST_OVERRIDES
-    else process.env.E2E_ALLOW_TEST_OVERRIDES = orig.flag
+    if (orig.key === undefined) delete process.env.STRIPE_SECRET_KEY
+    else process.env.STRIPE_SECRET_KEY = orig.key
     setNodeEnv(orig.node)
+    if (orig.demo === undefined) delete process.env.DEMO_MODE
+    else process.env.DEMO_MODE = orig.demo
   })
-
-  it("warns when the flag is set under NODE_ENV=production", () => {
-    process.env.E2E_ALLOW_TEST_OVERRIDES = "true"
+  beforeEach(() => {
+    delete process.env.DEMO_MODE
+  })
+  it("warns on sk_test_ under production", () => {
+    process.env.STRIPE_SECRET_KEY = "sk_test_x"
     setNodeEnv("production")
     expect(has()).toBe(true)
   })
-
-  it("does not warn when the flag is unset", () => {
-    delete process.env.E2E_ALLOW_TEST_OVERRIDES
+  it("does not warn for a live key or outside production", () => {
+    process.env.STRIPE_SECRET_KEY = "sk_live_x"
     setNodeEnv("production")
+    expect(has()).toBe(false)
+    process.env.STRIPE_SECRET_KEY = "sk_test_x"
+    setNodeEnv("development")
     expect(has()).toBe(false)
   })
 })

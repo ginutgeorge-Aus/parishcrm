@@ -6,7 +6,7 @@ import type Stripe from "stripe"
 import { prisma } from "@/lib/prisma"
 import { getStripe } from "@/lib/stripe"
 import { toCents } from "@/lib/formatting"
-import { STRIPE_CURRENCY, toStripeAmount, roundCentsForCurrency } from "@/lib/stripeAmount"
+import { STRIPE_CURRENCY, toStripeAmount, roundCentsForCurrency, cardOnlyWhenSurcharged } from "@/lib/stripeAmount"
 import { grossUpTotal } from "@/lib/cardFee"
 import { getCardFeeConfig } from "@/lib/cardFeeSettings"
 import { entryTotals } from "@/lib/fundraiserMath"
@@ -439,6 +439,7 @@ export async function createFundraiserCheckoutSession(
         const session = await stripe.checkout.sessions.create({
           mode: "payment",
           line_items,
+          ...cardOnlyWhenSurcharged(surchargeCents),
           expires_at: Math.floor(expiresAt.getTime() / 1000),
           success_url: `${payUrl}?paid=1`,
           cancel_url: payUrl,

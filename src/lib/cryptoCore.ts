@@ -264,6 +264,12 @@ export function hmacEmail(email: string): string {
   return createHmac("sha256", blindIndexKey("email")).update(email.trim().toLowerCase()).digest("hex")
 }
 
+// blind index over a normalised bank payee string (BankImportRule.keyHash), so the
+// rules table never stores payee text. Same v1-rooted, domain-separated key as above.
+export function hmacBankPayee(normalised: string): string {
+  return createHmac("sha256", blindIndexKey("bank-payee")).update(normalised).digest("hex")
+}
+
 /**
  * Canonical local form of a mobile number for the blind index (AUD-1-12). Strips non-digits, then
  * folds an Australian country code (`+61`, `(+61)`, `0061`, or a bare 11-digit `61...`) to the local `0`

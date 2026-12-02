@@ -12,7 +12,7 @@ export { schedulerEnabled, type Env } from "@/lib/schedulerFlag"
  * period; the clearance digest's and venue invoice's budgets are per Sydney day) until one attempt fully succeeds. This in-memory state only avoids wasted work — the
  * jobs' own DB markers are what prevent duplicate sends after a restart.
  */
-export type JobName = "reminders" | "checkouts" | "celebrations" | "errorDigest" | "clearanceDigest" | "venueInvoice" | "groupMessages" | "telemetryPurge"
+export type JobName = "reminders" | "checkouts" | "celebrations" | "errorDigest" | "clearanceDigest" | "venueInvoice" | "groupMessages" | "telemetryPurge" | "piiPurge"
 type JobState = {
   lastStart: number | null
   lastSuccessKey: string | null // Sydney day / week of the last full success (period jobs only)
@@ -21,7 +21,7 @@ type JobState = {
 }
 export type SchedulerState = Record<JobName, JobState>
 
-const JOB_NAMES: readonly JobName[] = ["reminders", "checkouts", "celebrations", "errorDigest", "clearanceDigest", "venueInvoice", "groupMessages", "telemetryPurge"]
+const JOB_NAMES: readonly JobName[] = ["reminders", "checkouts", "celebrations", "errorDigest", "clearanceDigest", "venueInvoice", "groupMessages", "telemetryPurge", "piiPurge"]
 
 const EVERY_MS = 30 * 60_000
 const CELEBRATIONS_FROM_HOUR = 7
@@ -32,12 +32,12 @@ const MAX_ATTEMPTS_PER_PERIOD = 3
 
 export function initialState(): SchedulerState {
   const fresh = (): JobState => ({ lastStart: null, lastSuccessKey: null, attempts: { key: null, count: 0 }, running: false })
-  return { reminders: fresh(), checkouts: fresh(), celebrations: fresh(), errorDigest: fresh(), clearanceDigest: fresh(), venueInvoice: fresh(), groupMessages: fresh(), telemetryPurge: fresh() }
+  return { reminders: fresh(), checkouts: fresh(), celebrations: fresh(), errorDigest: fresh(), clearanceDigest: fresh(), venueInvoice: fresh(), groupMessages: fresh(), telemetryPurge: fresh(), piiPurge: fresh() }
 }
 
 /**
  * The period a success counts for: Sydney day (celebrations, telemetry purge), Sydney week (error digest),
- * Sydney month (clearance digest, venue invoice), none (interval jobs).
+ * Sydney month (clearance digest, venue invoice, PII purge), none (interval jobs).
  * @param job - Job to key.
  * @param now - Current instant.
  * @returns Period key, or null for interval jobs.
@@ -45,20 +45,20 @@ export function initialState(): SchedulerState {
 export function successKey(job: JobName, now: Date): string | null {
   if (job === "celebrations" || job === "telemetryPurge") return sydneyClock(now).ymd
   if (job === "errorDigest") return sydneyWeekStartYMD(now)
-  if (job === "clearanceDigest" || job === "venueInvoice") return sydneyMonthKey(now)
+  if (job === "clearanceDigest" || job === "venueInvoice" || job === "piiPurge") return sydneyMonthKey(now)
   return null
 }
 
 /**
  * The period the 3-attempt cap counts within. Same as the success period,
- * except the clearance digest and venue invoice (monthly success, open for 7 days) get a fresh
+ * except the monthly jobs (clearance digest, venue invoice, PII purge) get a fresh
  * budget each Sydney day so failures on the 1st cannot burn the whole month.
  * @param job - Job to key.
  * @param now - Current instant.
  * @returns Attempt-budget key, or null for interval jobs.
  */
 function attemptKey(job: JobName, now: Date): string | null {
-  return job === "clearanceDigest" || job === "venueInvoice" ? sydneyClock(now).ymd : successKey(job, now)
+  return job === "clearanceDigest" || job === "venueInvoice" || job === "piiPurge" ? sydneyClock(now).ymd : successKey(job, now)
 }
 
 /**
@@ -73,6 +73,10 @@ function windowOpen(job: JobName, now: Date, env: Env): boolean {
   if (job === "celebrations") return c.hour >= CELEBRATIONS_FROM_HOUR
   // Daily retention purge: always on (no env flag), open all day; in-memory state, so a restart re-runs it (idempotent).
   if (job === "telemetryPurge") return true
+  // Monthly PII retention purge (AUD-6-17): on by default (PII_PURGE=false opts out), open all month, so the
+  // first tick of each Sydney month runs it and a failure retries (3 attempts per Sydney day) until one
+  // succeeds. After a restart the job's own DB month marker turns the re-run into a no-op.
+  if (job === "piiPurge") return env.PII_PURGE !== "false"
   // Monthly: opens on the 1st (Sydney) from 07:00 and stays open to the end of
   // the 7th, so an outage on the 1st catches up; the Sydney-month success key
   // sends once, and the 3-attempt cap applies per Sydney day. Opt-in like the

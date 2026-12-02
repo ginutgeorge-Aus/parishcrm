@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma"
 import { getStripe, STRIPE_API_VERSION } from "@/lib/stripe"
 import { encrypt, decrypt } from "@/lib/crypto"
 import { toCents } from "@/lib/formatting"
-import { STRIPE_CURRENCY, toStripeAmount, roundCentsForCurrency } from "@/lib/stripeAmount"
+import { STRIPE_CURRENCY, toStripeAmount, roundCentsForCurrency, cardOnlyWhenSurcharged } from "@/lib/stripeAmount"
 import { grossUpTotal } from "@/lib/cardFee"
 import { getCardFeeConfig } from "@/lib/cardFeeSettings"
 import { persistRegistration } from "@/lib/eventRegistrationPersist"
@@ -16,6 +16,7 @@ import { notifyStripeAlert } from "@/lib/notifications"
 import { completeFundraiserPayment, reverseFundraiserPayment } from "@/lib/fundraiserWebhook"
 import { recordWebhookVerificationFailure } from "@/lib/stripeWebhookAlert"
 import { logger } from "@/lib/logger"
+import { logAuditTx } from "@/lib/audit"
 import {
   isLateClaimable,
   isPayNowLateClaimable,
@@ -162,6 +163,7 @@ export async function createEventCheckoutSession(
   const session = await stripe.checkout.sessions.create({
     mode: "payment",
     line_items,
+    ...cardOnlyWhenSurcharged(surchargeCents),
     expires_at: Math.floor(expiresAt.getTime() / 1000),
     success_url: `${origin}/e/${slug}/success?token={CHECKOUT_SESSION_ID}`,
     cancel_url: `${origin}/e/${slug}?canceled=1`,
@@ -292,6 +294,7 @@ export async function createExistingRegistrationCheckoutSession(
       const session = await stripe.checkout.sessions.create({
         mode: "payment",
         line_items,
+        ...cardOnlyWhenSurcharged(surchargeCents),
         expires_at: Math.floor(expiresAt.getTime() / 1000),
         success_url: `${origin}/e/${slug}/success?token={CHECKOUT_SESSION_ID}`,
         // Cancel returns to THIS registration's pending success page (bank details +
@@ -1060,9 +1063,9 @@ function piOf(pi: string | { id: string } | null | undefined): string | null {
 
 // Reacts to a Stripe-side reversal (full refund or chargeback): resolves the
 // Registration by its plaintext paymentRef (the PaymentIntent id) and frees the
-// seat by flipping it CANCELLED. No AuditLog — the webhook is not a user action
-// and AuditLog.userId is a non-null FK to User; the console.error is the durable
-// ops signal. Never issues a refund.
+// seat by flipping it CANCELLED. Audited with a null actor (AUD-4-25: AuditLog.userId
+// is nullable, null reads as "System"); the console.error stays as the ops signal.
+// Never issues a refund.
 async function cancelRegistrationByPaymentIntent(pi: string | null, reason: string): Promise<{ status: number }> {
   if (!pi) return { status: 200 }
   const findReg = () =>
@@ -1087,7 +1090,11 @@ async function cancelRegistrationByPaymentIntent(pi: string | null, reason: stri
     if (!reg) return { status: 200 }
   }
   if (reg.paymentStatus === "CANCELLED") return { status: 200 } // already cancelled → no-op
-  await prisma.registration.update({ where: { id: reg.id }, data: { paymentStatus: "CANCELLED" } })
+  // One transaction: the seat is never freed without its audit row (AUD-4-25).
+  await prisma.$transaction(async (tx) => {
+    await tx.registration.update({ where: { id: reg.id }, data: { paymentStatus: "CANCELLED" } })
+    await logAuditTx(tx, null, "REGISTRATION_CANCELLED_STRIPE", "Registration", reg.id, { eventId: reg.eventId, reason })
+  })
   console.error(`Stripe webhook: registration ${reg.id} (event ${reg.eventId}) auto-cancelled by ${reason}`)
   return { status: 200 }
 }

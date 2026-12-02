@@ -5,6 +5,7 @@ import bcrypt from "bcryptjs"
 import { isDemoEmail, DEMO_DOMAIN_RESERVED } from "../src/lib/demoMode"
 import { dbHost } from "./lib/script-helpers"
 import { userIdByEmailSql } from "../src/lib/userEmailSql"
+import { passwordPolicyError } from "../src/lib/passwordPolicy"
 
 const DATABASE_URL = process.env.DATABASE_URL
 if (!DATABASE_URL) throw new Error("DATABASE_URL not set")
@@ -26,6 +27,9 @@ async function main() {
     throw new Error("USER_EMAIL and USER_PASSWORD must be set")
   }
   if (isDemoEmail(email)) throw new Error(DEMO_DOMAIN_RESERVED)
+  // Same rule as every in-app path that sets a password (AUD-1-10).
+  const weak = passwordPolicyError(password)
+  if (weak) throw new Error(weak)
   // Cast via the UserRole enum so every role (incl. AUDITOR) is accepted — the
   // old literal union silently dropped AUDITOR, the one role with no seeded user.
   const role = (process.env.USER_ROLE as UserRole) || UserRole.ADMIN

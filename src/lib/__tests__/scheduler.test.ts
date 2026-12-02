@@ -18,6 +18,8 @@ function state(patch: Partial<Record<keyof SchedulerState, Partial<SchedulerStat
   if (!("groupMessages" in patch)) s.groupMessages.lastStart = Infinity
   // Daily retention purge: always due on a fresh state, so park it unless a test patches it.
   if (!("telemetryPurge" in patch)) s.telemetryPurge.lastStart = Infinity
+  // Monthly PII purge: open all month, so park it the same way.
+  if (!("piiPurge" in patch)) s.piiPurge.lastStart = Infinity
   for (const [k, v] of Object.entries(patch)) Object.assign(s[k as keyof SchedulerState], v)
   return s
 }
@@ -251,5 +253,31 @@ describe("dueJobs — telemetryPurge", () => {
     expect(dueJobs(at(5), s, {})).not.toContain("telemetryPurge")
     const next = new Date(at(3).getTime() + 24 * 60 * MIN)
     expect(dueJobs(next, s, {})).toContain("telemetryPurge")
+  })
+})
+
+describe("dueJobs — piiPurge (monthly, AUD-6-17)", () => {
+  it("is due with no env flags set, at any Sydney hour", () => {
+    expect(dueJobs(at(0), state({ piiPurge: {} }), {})).toContain("piiPurge")
+    expect(dueJobs(at(23), state({ piiPurge: {} }), {})).toContain("piiPurge")
+  })
+  it("is never due with PII_PURGE=false (opt-out)", () => {
+    expect(dueJobs(at(3), state({ piiPurge: {} }), { PII_PURGE: "false" })).not.toContain("piiPurge")
+  })
+  it("keys success by Sydney month, not UTC month", () => {
+    // 2026-07-31T14:30Z is 1 Aug 00:30 AEST.
+    expect(successKey("piiPurge", new Date("2026-07-31T14:30:00Z"))).toBe("2026-08")
+  })
+  it("runs once per Sydney month: not due later the same month, due again next month", () => {
+    const s = state({ piiPurge: { lastSuccessKey: "2026-07" } })
+    s.piiPurge.lastStart = at(3).getTime()
+    expect(dueJobs(new Date("2026-07-20T00:00:00Z"), s, {})).not.toContain("piiPurge")
+    expect(dueJobs(new Date("2026-07-31T14:30:00Z"), s, {})).toContain("piiPurge") // 1 Aug 00:30 AEST
+  })
+  it("caps attempts at 3 per Sydney day, then retries the next day", () => {
+    const s = state({ piiPurge: {} })
+    for (let i = 0; i < 3; i++) recordStart("piiPurge", s, at(3, i))
+    expect(dueJobs(at(5), s, {})).not.toContain("piiPurge")
+    expect(dueJobs(new Date(at(5).getTime() + 24 * 60 * MIN), s, {})).toContain("piiPurge")
   })
 })

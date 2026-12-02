@@ -44,7 +44,7 @@ export function PayNowButton({ slug, publicToken, passCardFee, churchEmail }: Re
       {error && (
         <p role="alert" className="mt-2 text-center text-sm text-destructive">
           {error.message}
-          {error.showContact && (
+          {error.showContact && churchEmail.trim() && (
             <>
               {" "}Questions? Contact us at{" "}
               <a href={`mailto:${churchEmail}`} className="underline">{churchEmail}</a>

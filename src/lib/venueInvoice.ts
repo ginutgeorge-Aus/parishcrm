@@ -235,8 +235,9 @@ type SendClaim = { refused: string } | { refused: null; stamp: Date }
  * - the month's CONFIRMED rows no longer match the version `p` was prepared from (an edit committed after prepare: sending would email old hours);
  * - the transaction kept hitting serialization conflicts (a racing claim, or booking edits of the month).
  *
- * Runs in one Serializable transaction that also re-reads the month's bookings. Booking edits run Serializable and
- * read the request row, so an edit concurrent with the claim forms a read/write cycle with it and Postgres aborts
+ * Runs in one Serializable transaction that also re-reads the month's bookings. Every booking write (create, edit, delete, bulk
+ * status change, add-all) and the month approval runs Serializable and
+ * reads the request row, so an edit concurrent with the claim forms a read/write cycle with it and Postgres aborts
  * one (the edit's retry then sees `sendingAt` and warns). That closes the window where an edit whose snapshot
  * predates the stamp commits after the post-send re-check (#509 #512). Two claims inserting the same new month
  * collide on the unique month, and the loser is refused as busy.

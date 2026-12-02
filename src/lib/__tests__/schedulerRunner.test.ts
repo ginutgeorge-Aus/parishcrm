@@ -17,6 +17,7 @@ function jobs(overrides: Partial<Jobs> = {}): Jobs {
     venueInvoice: jest.fn(async () => ({})),
     groupMessages: jest.fn(async () => ({})),
     telemetryPurge: jest.fn(async () => ({})),
+    piiPurge: jest.fn(async () => ({})),
     ...overrides,
   }
 }
@@ -324,6 +325,15 @@ describe("DEFAULT_JOBS feature gating", () => {
     const { DEFAULT_JOBS, sweeps } = await loadOff()
     await DEFAULT_JOBS.groupMessages(NOW)
     expect(sweeps.runGroupMessageSweep).toHaveBeenCalledWith(NOW)
+  })
+
+  it("piiPurge runs the once-per-month purge even with every feature off (AUD-6-17)", async () => {
+    const out = { registrations: null, membershipApplications: { applications: 0 } }
+    const runPiiPurgeOncePerMonth = jest.fn(async () => out)
+    jest.doMock("@/lib/piiPurgeJob", () => ({ runPiiPurgeOncePerMonth }))
+    const { DEFAULT_JOBS } = await loadOff()
+    expect(await DEFAULT_JOBS.piiPurge(NOW)).toEqual(out)
+    expect(runPiiPurgeOncePerMonth).toHaveBeenCalledWith(NOW)
   })
 })
 

@@ -82,3 +82,13 @@ it("?mail=0 shows the confirmation-not-sent notice; absent or duplicate does not
   expect(await renderPage()).not.toContain("A confirmation email may not have been sent.")
   expect(await renderPage({ mail: "0", dup: "1" })).not.toContain("A confirmation email may not have been sent.")
 })
+
+it("blank church email: no dangling 'Contact us at' and no empty footer paragraph (AUD-8-60)", async () => {
+  const { getChurchSettings } = jest.requireMock("@/lib/churchSettings") as { getChurchSettings: jest.Mock }
+  getChurchSettings.mockResolvedValueOnce({ name: "Test Church", email: "" })
+  ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(event({ bankBsb: "012-345", bankAccount: "99887766" }))
+  const text = await renderPage({ mail: "0" })
+  expect(text).not.toMatch(/contact us at\s*(\.|$)/i)
+  expect(text).not.toContain("Questions? Contact us at")
+  expect(text).toContain("A confirmation email may not have been sent.")
+})

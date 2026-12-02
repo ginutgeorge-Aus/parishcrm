@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto"
 import { revalidatePath } from "next/cache"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
+import { serializableWrite } from "@/lib/serializableWrite"
 import { actorId } from "@/lib/actor"
 import { canEdit } from "@/lib/roleGuard"
 import { logAudit, logAuditTx } from "@/lib/audit"
@@ -226,7 +227,8 @@ export async function sendBookingRequest(ids: number[]): Promise<{ success: stri
 /**
  * Approve the current Sydney month for the automatic invoice request (`canEdit`).
  * Needs a contact email and a complete month; refuses once the request was sent.
- * Completeness is read and the approval written in one transaction; the job re-checks at send time.
+ * Completeness is read and the approval written in one Serializable transaction (retried on conflict), so a booking
+ * change racing the approval cannot leave a stale approval (AUD-4-29); the job re-checks at send time.
  * @param month "YYYY-MM", must be the current Sydney month
  */
 export async function approveVenueMonth(month: string): Promise<{ success: string } | { error: string }> {
@@ -236,7 +238,7 @@ export async function approveVenueMonth(month: string): Promise<{ success: strin
   if (month !== sydneyTodayYMD().slice(0, 7)) return { error: "Only the current month can be approved" }
   if (!g.settings.contactEmail) return { error: "Set the venue contact email in Settings first" }
   const { start, end } = monthRange(month)
-  const outcome = await prisma.$transaction(async (tx) => {
+  const outcome = await serializableWrite(async (tx) => {
     const [rows, request] = await Promise.all([
       tx.venueUsage.findMany({ where: { date: { gte: start, lte: end } }, take: MAX_ROWS_PER_MONTH, select: { date: true, status: true } }),
       tx.venueUsageRequest.findUnique({ where: { month }, select: { status: true } }),
@@ -247,8 +249,8 @@ export async function approveVenueMonth(month: string): Promise<{ success: strin
     await tx.venueUsageRequest.upsert({ where: { month }, create: { month, ...data }, update: data })
     await logAuditTx(tx, g.userId, "VENUE_MONTH_APPROVED", "VenueUsageRequest", undefined, { month })
     return null
-  })
-  if (outcome) return { error: outcome }
+  }, { error: "Another change to the bookings was in progress. Please try again." })
+  if (outcome) return typeof outcome === "string" ? { error: outcome } : outcome
   revalidatePath("/venue-usage")
   return { success: `Approved: the invoice request will be sent on ${autoSendLabel(month)}` }
 }

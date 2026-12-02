@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FormFeedback } from "@/components/ui/FormFeedback"
+import { PASSWORD_HINT, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "@/lib/passwordPolicy"
 
 export function ResetPasswordForm({ token }: Readonly<{ token: string }>) {
   const [state, action, pending] = useActionState(
@@ -44,6 +45,8 @@ export function ResetPasswordForm({ token }: Readonly<{ token: string }>) {
             name="password"
             type={showPw ? "text" : "password"}
             required
+            minLength={PASSWORD_MIN_LENGTH}
+            maxLength={PASSWORD_MAX_LENGTH}
             autoComplete="new-password"
             aria-describedby={invalid ? "password-help reset-error" : "password-help"}
             aria-invalid={invalid}
@@ -60,7 +63,7 @@ export function ResetPasswordForm({ token }: Readonly<{ token: string }>) {
           </button>
         </div>
         <p id="password-help" className="text-xs text-muted-foreground">
-          Min 8 chars with uppercase, lowercase, number, and special character
+          {PASSWORD_HINT}
         </p>
       </div>
       <div className="space-y-1">
@@ -71,6 +74,7 @@ export function ResetPasswordForm({ token }: Readonly<{ token: string }>) {
             name="confirm"
             type={showConfirm ? "text" : "password"}
             required
+            maxLength={PASSWORD_MAX_LENGTH}
             autoComplete="new-password"
             placeholder="Repeat new password"
             aria-invalid={invalid}

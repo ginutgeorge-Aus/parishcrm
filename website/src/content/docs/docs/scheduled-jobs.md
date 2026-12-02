@@ -17,11 +17,12 @@ scheduler.
 | Job | When it runs |
 |---|---|
 | Event reminders, abandoned-checkout cleanup | Every 30 minutes |
-| Birthday/anniversary emails | Once per Sydney day, from 07:00 |
+| Birthday/anniversary emails | Once per Sydney day, from 07:00. Each run also looks back one day: a celebration missed yesterday (the app was down, or all 3 attempts failed) is sent today. Anyone already emailed for it, yesterday or earlier today, is skipped. |
 | Clearance compliance digest | Once per Sydney month, on the 1st from 07:00 (catches up through the 7th if the app was down; at most 3 attempts per day per process; the count resets when the app restarts). Opt-in: needs `CLEARANCE_DIGEST=true`. Emails ADMIN and PASTOR users about people with a ministry role; nothing is sent in a month where every clearance is in order. |
 | Venue invoice request | Once per Sydney month, on the 1st from 09:00 (catches up through the 7th if the app was down; at most 3 attempts per Sydney day, 30 minutes apart, and the budget refreshes each day). Sends last month's invoice request if an admin approved it and the month is still complete, otherwise emails ADMIN, PASTOR and OFFICE_ADMIN users a reminder. Does nothing until Venue bookings is enabled with a contact email. No env flag and no HTTP endpoint; the **Send request** button on the Venue bookings page is the manual route. |
 | Error digest | Once per Sydney week, from Monday 09:00. Opt-in: needs `ERROR_DIGEST=true` plus `GITHUB_TOKEN` and `GITHUB_REPO`. |
 | Data retention purge | At least once per Sydney day (again after an app restart) while the in-app scheduler is on, so it does not run when `IN_APP_CRON=false`. Deletes error-log rows and page-view counters older than 90 days. With `IN_APP_CRON=false`, call `POST /api/cron/error-issues` at least weekly; it runs the same purge whether or not `ERROR_DIGEST` is set. |
+| Personal-data retention purge | Once per Sydney month, from the first tick of the month (at most 3 attempts per Sydney day). A database marker records the finished month, so a restart does not re-run it, and a lease stops two runs overlapping. On by default; `PII_PURGE=false` turns it off. Anonymises event-registration data 6 months after the event and decided membership applications 24 months after the decision; see [Privacy & Audit Log](/parishcrm/docs/privacy-and-audit-log/). No HTTP endpoint: with `IN_APP_CRON=false`, run the `purge-*` scripts monthly instead. |
 
 **Monitoring.** Every tick (5 minutes) the scheduler saves a heartbeat in the
 database, and each job saves the time of its last full success. `GET /api/health`
@@ -102,6 +103,7 @@ environment and your scheduler's `Authorization: Bearer` header.
 | `IN_APP_CRON` | `true`/`false` forces the in-app scheduler on/off. Unset = on in production only. |
 | `ERROR_DIGEST` | `true` enables the weekly error digest (also needs `GITHUB_TOKEN`/`GITHUB_REPO`). |
 | `CLEARANCE_DIGEST` | `true` enables the monthly clearance-compliance digest in the in-app scheduler. The manual endpoint ignores it. |
+| `PII_PURGE` | `false` turns off the monthly personal-data retention purge (on by default). |
 | `CRON_SECRET` | Required for all six endpoints to do anything. Unset = every call returns `503`. |
 | `GITHUB_TOKEN`, `GITHUB_REPO` | Required for `error-issues` to file anything — otherwise it's a harmless no-op call. |
 

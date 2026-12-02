@@ -272,6 +272,14 @@ describe("approveVenueMonth / withdrawVenueApproval", () => {
     expect(prisma.venueUsageRequest.upsert).not.toHaveBeenCalled()
   })
 
+  it("approval runs Serializable so a racing booking change cannot leave a stale approval (AUD-4-29)", async () => {
+    asRole("PASTOR")
+    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValue(completeRows)
+    ;(prisma.venueUsageRequest.findUnique as jest.Mock).mockResolvedValue(null)
+    await approveVenueMonth("2026-10")
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ isolationLevel: "Serializable" }))
+  })
+
   it("records approver and time and audits in the same transaction", async () => {
     asRole("PASTOR")
     ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValue(completeRows)

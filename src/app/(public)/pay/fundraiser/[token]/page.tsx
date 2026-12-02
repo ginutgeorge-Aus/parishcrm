@@ -6,7 +6,7 @@ import { isFeatureOn } from "@/lib/featureFlags"
 import { rateLimit } from "@/lib/rateLimit"
 import { rateKeyFromHeaders } from "@/lib/clientIp"
 import { stripeConfigured } from "@/lib/stripe"
-import { fmtAUD, centsToNumber, toCents } from "@/lib/formatting"
+import { fmtAUD, centsToNumber, toCents, contactUsSentence } from "@/lib/formatting"
 import { hasBankDetails, OFFICE_WILL_SEND_PAYMENT_DETAILS } from "@/lib/eventPaymentRule"
 import { entryTotals } from "@/lib/fundraiserMath"
 import { fundraiserSurchargeCents } from "@/lib/fundraiserCheckout"
@@ -50,7 +50,7 @@ export default async function FundraiserPayPage(props: Readonly<Props>) {
       <div className="max-w-lg mx-auto py-12 px-4">
         <div className="bg-card rounded-2xl border border-border p-8 text-center">
           <h1 className="text-2xl font-bold text-foreground mb-2">Too many requests</h1>
-          <p className="text-muted-foreground">Please wait a moment and reload this page. Questions? Contact us at {churchEmail}</p>
+          <p className="text-muted-foreground">Please wait a moment and reload this page. {contactUsSentence(churchEmail)}</p>
         </div>
       </div>
     )
@@ -127,7 +127,9 @@ export default async function FundraiserPayPage(props: Readonly<Props>) {
 
         {canPayByCard && <PayRemainingButton publicToken={token} feeLabel={feeCents > 0 ? money(feeCents) : null} />}
 
-        <p className="mt-6 text-center text-xs text-muted-foreground">Questions? Contact us at {churchEmail}</p>
+        {churchEmail.trim() && (
+          <p className="mt-6 text-center text-xs text-muted-foreground">{contactUsSentence(churchEmail)}</p>
+        )}
       </div>
     </div>
   )

@@ -106,3 +106,24 @@ export async function isCelebrationUnresolved(
   })
   return row?.status === "PENDING" || row?.status === "FAILED"
 }
+
+/**
+ * Does a held or (possibly) delivered slot — PENDING, SENT or UNKNOWN — exist for this person on `sendDate`?
+ * The catch-up pass (AUD-6-09) checks today's slot before resending yesterday's missed email, so a manual
+ * send made earlier today is not repeated. FAILED does not count: nothing was delivered.
+ * @param personId - Recipient person id.
+ * @param action - Celebration kind.
+ * @param sendDate - Sydney `YYYY-MM-DD` slot day.
+ * @returns True when the slot is held or resolved as (possibly) delivered.
+ */
+export async function hasLiveCelebrationSlot(
+  personId: number,
+  action: CelebrationAction,
+  sendDate: string
+): Promise<boolean> {
+  const row = await prisma.celebrationSend.findUnique({
+    where: { personId_action_sendDate: { personId, action, sendDate } },
+    select: { status: true },
+  })
+  return !!row && row.status !== "FAILED"
+}

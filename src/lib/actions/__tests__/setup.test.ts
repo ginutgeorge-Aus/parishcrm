@@ -172,6 +172,16 @@ describe("createFirstAdmin", () => {
     expect(res).toHaveProperty("error")
     expect(prisma.$transaction).not.toHaveBeenCalled()
   })
+  it("rejects a common password that meets the character rule (AUD-1-10)", async () => {
+    const res = await createFirstAdmin(fd({ ...valid, password: "Password123!" }))
+    expect(res).toMatchObject({ field: "password", error: expect.stringContaining("too common") })
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+  })
+  it("rejects a 9-character password (minimum is 10, AUD-1-10)", async () => {
+    const res = await createFirstAdmin(fd({ ...valid, password: "Str0ng!pa" }))
+    expect(res).toMatchObject({ field: "password" })
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+  })
   it("rejects an invalid email", async () => {
     const res = await createFirstAdmin(fd({ ...valid, email: "nope" }))
     expect(res).toHaveProperty("error")
