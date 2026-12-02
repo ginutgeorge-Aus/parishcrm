@@ -16,7 +16,7 @@ jest.mock("@/lib/prisma", () => ({
   prisma: {
     event: { findUnique: jest.fn() },
     registration: { findMany: jest.fn() },
-    paymentReminderSend: { create: jest.fn(), groupBy: jest.fn() },
+    paymentReminderSend: { create: jest.fn(), groupBy: jest.fn(), findMany: jest.fn() },
   },
 }))
 
@@ -38,6 +38,7 @@ beforeEach(() => {
   mAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
   mCanManage.mockResolvedValue(true)
   mSend.mockResolvedValue(undefined)
+  ;(prisma.paymentReminderSend.findMany as jest.Mock).mockResolvedValue([])
   mEvent.mockResolvedValue({ id: 10, title: "Retreat", slug: "retreat" })
   process.env.AUTH_URL = "https://app.example.org"
 })
@@ -50,7 +51,18 @@ test("AUD-4-02: a PENDING registration with total 0.00 is not emailed and return
   mRegs.mockResolvedValue([{ ...pendingRow(1), totalAmount: "0.00" }])
   const res = await sendPaymentReminders(10, [{ registrationId: 1 }], "Body")
   expect(mSend).not.toHaveBeenCalled()
-  expect(res).toStrictEqual({ sent: 0, failed: 1, errors: [{ registrationId: 1, error: "Nothing owing" }] })
+  expect(res).toStrictEqual({ sent: 0, failed: 1, skipped: 0, errors: [{ registrationId: 1, error: "Nothing owing" }] })
+})
+
+test("AUD-4-11: a registration with a SUCCESS reminder in the last 24h is skipped, not emailed, not counted failed", async () => {
+  mRegs.mockResolvedValue([pendingRow(1), pendingRow(2)])
+  ;(prisma.paymentReminderSend.findMany as jest.Mock).mockResolvedValue([{ registrationId: 1 }])
+  const res = await sendPaymentReminders(10, [{ registrationId: 1 }, { registrationId: 2 }], "Body")
+  expect(mSend).toHaveBeenCalledTimes(1)
+  expect(res).toStrictEqual({ sent: 1, failed: 0, skipped: 1, errors: [{ registrationId: 1, error: "Reminded in the last 24 hours" }] })
+  const where = (prisma.paymentReminderSend.findMany as jest.Mock).mock.calls[0][0].where
+  expect(where).toMatchObject({ registrationId: { in: [1, 2] }, status: "SUCCESS" })
+  expect(where.sentAt.gte).toBeInstanceOf(Date)
 })
 
 test("rejects when caller cannot manage the event", async () => {
@@ -64,12 +76,12 @@ test("sends to PENDING rows scoped to the event and counts sent", async () => {
   mRegs.mockResolvedValue([pendingRow(1), pendingRow(2)])
   const res = await sendPaymentReminders(10, [{ registrationId: 1 }, { registrationId: 2 }], "Body")
   expect(mSend).toHaveBeenCalledTimes(2)
-  expect(res).toMatchObject({ sent: 2, failed: 0 })
+  expect(res).toMatchObject({ sent: 2, failed: 0, skipped: 0 })
   // event-scoped fetch (IDOR guard)
   expect(mRegs).toHaveBeenCalledWith(expect.objectContaining({
     where: expect.objectContaining({ id: { in: [1, 2] }, eventId: 10 }),
   }))
-  expect(logAudit).toHaveBeenCalledWith(1, "EVENT_PAYMENT_REMINDER_SENT", "Event", 10, { sent: 2, failed: 0 })
+  expect(logAudit).toHaveBeenCalledWith(1, "EVENT_PAYMENT_REMINDER_SENT", "Event", 10, { sent: 2, failed: 0, skipped: 0 })
 })
 
 test("links each recipient to their own success page via ?ref=<publicToken>", async () => {
@@ -98,7 +110,7 @@ test("continues the batch on a send failure and records FAILED without leaking t
   mRegs.mockResolvedValue([pendingRow(1), pendingRow(2)])
   mSend.mockRejectedValueOnce(new Error("SMTP 550 anna@x.org rejected"))
   const res = await sendPaymentReminders(10, [{ registrationId: 1 }, { registrationId: 2 }], "Body")
-  expect(res).toMatchObject({ sent: 1, failed: 1 })
+  expect(res).toMatchObject({ sent: 1, failed: 1, skipped: 0 })
   const failWrite = (prisma.paymentReminderSend.create as jest.Mock).mock.calls
     .find((c) => c[0].data.status === "FAILED")
   expect(failWrite[0].data.errorMessage).toBe("Email delivery failed")
@@ -132,8 +144,8 @@ test("counts a delivered email as sent even if its SUCCESS tracking write fails,
   ;(prisma.paymentReminderSend.create as jest.Mock).mockRejectedValueOnce(new Error("db down"))
   const res = await sendPaymentReminders(10, [{ registrationId: 1 }, { registrationId: 2 }], "Body")
   expect(mSend).toHaveBeenCalledTimes(2)
-  expect(res).toMatchObject({ sent: 2, failed: 0 })
-  expect(logAudit).toHaveBeenCalledWith(1, "EVENT_PAYMENT_REMINDER_SENT", "Event", 10, { sent: 2, failed: 0 })
+  expect(res).toMatchObject({ sent: 2, failed: 0, skipped: 0 })
+  expect(logAudit).toHaveBeenCalledWith(1, "EVENT_PAYMENT_REMINDER_SENT", "Event", 10, { sent: 2, failed: 0, skipped: 0 })
 })
 
 test("a FAILED-row write error does not abort the batch or skip the audit", async () => {
@@ -141,8 +153,8 @@ test("a FAILED-row write error does not abort the batch or skip the audit", asyn
   mSend.mockRejectedValueOnce(new Error("SMTP 550 rejected")) // reg1 delivery fails
   ;(prisma.paymentReminderSend.create as jest.Mock).mockRejectedValueOnce(new Error("db down")) // FAILED write fails too
   const res = await sendPaymentReminders(10, [{ registrationId: 1 }, { registrationId: 2 }], "Body")
-  expect(res).toMatchObject({ sent: 1, failed: 1 })
-  expect(logAudit).toHaveBeenCalledWith(1, "EVENT_PAYMENT_REMINDER_SENT", "Event", 10, { sent: 1, failed: 1 })
+  expect(res).toMatchObject({ sent: 1, failed: 1, skipped: 0 })
+  expect(logAudit).toHaveBeenCalledWith(1, "EVENT_PAYMENT_REMINDER_SENT", "Event", 10, { sent: 1, failed: 1, skipped: 0 })
 })
 
 describe("lastRemindedAtByRegistration", () => {

@@ -32,6 +32,7 @@ const preview = {
   canApprove: true,
   warnings: [] as string[],
   autoSent: false,
+  autoSendMissed: false,
 }
 
 beforeEach(() => {
@@ -43,6 +44,16 @@ it("shows warnings above the preview", async () => {
   ;(getVenueRequestPreview as jest.Mock).mockResolvedValue({ ...preview, canApprove: false, warnings: ["1 date is still marked Requested"] })
   render(<InvoiceRequestPanel defaultMonth="2026-10" />)
   expect(await screen.findByText("1 date is still marked Requested")).toBeInTheDocument()
+})
+it("AUD-4-31: warns when the approved month's automatic send window passed unsent", async () => {
+  ;(getVenueRequestPreview as jest.Mock).mockResolvedValue({ ...preview, isCurrentMonth: false, autoSendMissed: true })
+  render(<InvoiceRequestPanel defaultMonth="2026-09" />)
+  expect(await screen.findByText(/automatic send did not go out/i)).toBeInTheDocument()
+})
+it("shows no missed-send warning normally", async () => {
+  render(<InvoiceRequestPanel defaultMonth="2026-10" />)
+  await screen.findByText(/confirmed bookings/i)
+  expect(screen.queryByText(/automatic send did not go out/i)).not.toBeInTheDocument()
 })
 it("hides the automatic-send section for a month that is not the current one", async () => {
   ;(getVenueRequestPreview as jest.Mock).mockResolvedValue({ ...preview, isCurrentMonth: false })

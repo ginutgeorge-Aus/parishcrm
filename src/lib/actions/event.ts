@@ -314,7 +314,7 @@ export async function updateEvent(id: number, _prev: ActionResult, formData: For
       return { error: SLUG_REQUIRED_WHILE_PUBLISHED }
     }
     if (msg.includes("Unique constraint")) return { error: "Slug already in use" }
-    // TICKET_TYPE_IN_USE = pre-checked; Foreign key = race backstop (FK Restrict).
+    // TICKET_TYPE_IN_USE = pre-checked; Foreign key = race backstop (defensive: the schema FK is onDelete: Cascade, not Restrict).
     if (msg === TICKET_TYPE_IN_USE || msg.includes("Foreign key constraint"))
       return { error: "Cannot remove a ticket type that already has registrations" }
     if (msg.startsWith(CAPACITY_BELOW_SOLD)) {

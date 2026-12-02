@@ -11,7 +11,7 @@ jest.mock("@/lib/prisma", () => ({
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn() }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
-jest.mock("@/lib/email", () => ({ sendVenueUsageRequestEmail: jest.fn() }))
+jest.mock("@/lib/email", () => ({ sendVenueUsageRequestEmail: jest.fn(), isAmbiguousDeliveryError: jest.fn() }))
 jest.mock("@/lib/churchSettings", () => ({ getChurchSettings: jest.fn(async () => ({ name: "Example Church" })) }))
 jest.mock("@/lib/venueUsageSettings", () => ({ readVenueUsageSettings: jest.fn() }))
 jest.mock("@/lib/emailTemplateStore", () => ({ getEmailTemplate: jest.fn(async () => undefined) }))

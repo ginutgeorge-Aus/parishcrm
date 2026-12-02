@@ -30,7 +30,8 @@ From an event's registrations page (or an organiser's own event page), staff sel
 owed and a link back to the registrant's own success page (which includes bank-transfer details
 and, if online payment is enabled, a "pay now" button). Each attempt is tracked individually, so
 the UI can show when a given registrant was last reminded, and a failed send doesn't block the
-rest of the batch.
+rest of the batch. A registrant who already received a reminder in the last 24 hours is skipped (not
+emailed again) and reported as **Skipped**, so a repeat click or overlapping batch cannot flood their inbox.
 
 ### Roles
 
