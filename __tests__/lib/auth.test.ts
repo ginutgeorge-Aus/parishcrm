@@ -105,7 +105,8 @@ jest.mock("@/lib/trustedDevice", () => ({
 }))
 
 import { prisma } from "@/lib/prisma"
-import { authorizeCredentials, authorizePasskey, AccountLocked, OtpSent, OtpDeliveryFailed, TotpRequired, jwtCallback } from "@/auth"
+import { authorizeCredentials, authorizePasskey, AccountLocked, OtpSent, OtpDeliveryFailed, TotpRequired } from "@/auth"
+import { jwtCallback } from "@/lib/sessionJwt"
 import { verifySecondFactor } from "@/lib/totpVerify"
 import { hashOtp, sendOtpEmail } from "@/lib/otp"
 import { logAudit } from "@/lib/audit"
@@ -1273,7 +1274,7 @@ describe("jwtCallback — SESSION_IDLE_TIMEOUT_MINUTES guard", () => {
     // Isolate the module so getIdleMs starts with a fresh (empty) idle cache —
     // otherwise an earlier test's cached value masks the appSetting mock.
     await jest.isolateModulesAsync(async () => {
-      const { jwtCallback: freshJwt } = await import("@/auth")
+      const { jwtCallback: freshJwt } = await import("@/lib/sessionJwt")
       const { prisma: freshPrisma } = await import("@/lib/prisma")
       ;(freshPrisma.appSetting.findUnique as jest.Mock).mockResolvedValue({ value: "0" })
       ;(freshPrisma.user.findUnique as jest.Mock).mockResolvedValue({

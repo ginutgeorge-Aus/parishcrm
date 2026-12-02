@@ -6,7 +6,7 @@ import { isDemoMode, isDemoEmail } from "@/lib/demoMode"
 
 // server-enforced logout. Stamps sessionsValidFrom so this user's
 // outstanding tokens (including any captured/stolen copy) stop validating in the
-// jwtCallback immediately, instead of remaining valid until the 24h JWT maxAge.
+// jwtCallback immediately, instead of remaining valid until the 7-day JWT maxAge.
 // This invalidates all of the user's sessions (every device), which is the
 // intended behaviour for an explicit logout. Then clears the cookie + redirects.
 export async function logout(): Promise<void> {

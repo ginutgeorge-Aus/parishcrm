@@ -2,8 +2,7 @@
  * Optional Application Insights telemetry ( observability, health, canary).
  *
  * Activates only when APPLICATIONINSIGHTS_CONNECTION_STRING is set. No-op
- * locally and in the Edge runtime — the monitor SDK is Node-only, so
- * middleware.ts (Edge) never loads it.
+ * locally and in the Edge runtime — the monitor SDK is Node-only.
  *
  * Dynamic import keeps @azure/monitor-opentelemetry out of the Edge bundle and out
  * of any build that doesn't set the connection string.
