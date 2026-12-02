@@ -196,6 +196,7 @@ Lightweight recurring security routine. Match effort to risk + low change rate â
 | Dependabot | Continuous | Automated, set once | GitHub |
 | Health (tsc+lint+test) | Weekly | Before release | `/health` |
 | Web DAST | Monthly | After big feature (auth/events/public pages) | OWASP ZAP on the prod URL |
+| Semgrep pack refresh | Monthly | Vendored packs in `.semgrep/registry/` have no auto-update; refresh via PR | `curl -sf https://semgrep.dev/c/p/typescript -o .semgrep/registry/typescript.yml` (same for `react`), review the diff |
 | Secret/key audit | Quarterly | + suspected leak | manual review of `ENCRYPTION_KEY`, `AUTH_SECRET`, mail creds |
 
 Tracked in GitHub under label `security-cadence`. Reminders fire via scheduled cron.
