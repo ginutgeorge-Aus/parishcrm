@@ -71,7 +71,9 @@ needs:
   accessibility/emergency-contact information) are scrubbed from registrations, the
   waitlist, and any lingering checkout-session payloads for that event. Financial aggregates
   (amounts, quantities, payment status, timestamps) are left untouched, since those are still
-  needed for financial record-keeping.
+  needed for financial record-keeping. Events with no date (recurring) are aged from each
+  registration's own creation date instead. The checkout-session copy of a registrant's
+  details is also blanked about an hour after the registration is saved.
 - **Membership applications** — once an application has been decided (approved or rejected)
   and that decision is older than the retention window, its encrypted payload, signature
   image, and contact details are scrubbed. Applications still awaiting a decision are never

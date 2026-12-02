@@ -60,7 +60,19 @@ async function main() {
   })
   const pastEventIds = pastEvents.map((e) => e.id)
   console.log(`Events past retention: ${pastEventIds.length}`)
-  if (pastEventIds.length === 0) {
+  // AUD-4-06: events with neither date (recurring) have no anchor, so their rows are aged from their own
+  // createdAt instead; otherwise they would never be anonymised.
+  const undated = await prisma.event.findMany({ where: { endDate: null, date: null }, select: { id: true } })
+  const undatedEventIds = undated.map((e) => e.id)
+  console.log(`Undated events (rows aged by createdAt): ${undatedEventIds.length}`)
+  /** Where fragment: row belongs to a past-retention event, or to an undated event and is itself past retention. */
+  const inScope = () => ({
+    OR: [
+      { eventId: { in: pastEventIds } },
+      { eventId: { in: undatedEventIds }, createdAt: { lt: cutoff } },
+    ],
+  })
+  if (pastEventIds.length === 0 && undatedEventIds.length === 0) {
     console.log("Nothing to purge.")
     await prisma.$disconnect()
     return
@@ -74,7 +86,7 @@ async function main() {
   let attendees = 0
   while (true) {
     const rows = await prisma.registration.findMany({
-      where: { id: { gt: afterId }, eventId: { in: pastEventIds }, anonymizedAt: null },
+      where: { id: { gt: afterId }, ...inScope(), anonymizedAt: null },
       orderBy: { id: "asc" },
       take: BATCH,
       select: { id: true },
@@ -129,7 +141,7 @@ async function main() {
   let waitlisted = 0
   while (true) {
     const rows = await prisma.waitlist.findMany({
-      where: { id: { gt: waitlistAfterId }, eventId: { in: pastEventIds }, anonymizedAt: null },
+      where: { id: { gt: waitlistAfterId }, ...inScope(), anonymizedAt: null },
       orderBy: { id: "asc" },
       take: BATCH,
       select: { id: true },
@@ -150,7 +162,7 @@ async function main() {
   let checkouts = 0
   while (true) {
     const rows = await prisma.checkoutSession.findMany({
-      where: { id: { gt: checkoutAfterId }, eventId: { in: pastEventIds }, anonymizedAt: null },
+      where: { id: { gt: checkoutAfterId }, ...inScope(), anonymizedAt: null },
       orderBy: { id: "asc" },
       take: BATCH,
       select: { id: true },

@@ -632,7 +632,9 @@ export async function sendVenueUsageRequest(month: string, resend = false): Prom
   // The invoice has been requested by hand: a pending automatic-send approval is now moot. The email has
   // already gone, so a failure here must not surface as an error (the user would send again).
   try {
-    await prisma.venueUsageRequest.updateMany({ where: { month }, data: { approvedAt: null, approvedById: null } })
+    const cleared = await prisma.venueUsageRequest.updateMany({ where: { month, approvedAt: { not: null } }, data: { approvedAt: null, approvedById: null } })
+    // AUD-4-37: the cleared approval is audited like every other clearing path.
+    if (cleared.count > 0) await logAudit(userId, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", undefined, { month, reason: "sent manually" })
   } catch (e) {
     logger.error("[venueUsage] could not clear approval after manual send", { month, error: e instanceof Error ? e.message : String(e) })
   }
