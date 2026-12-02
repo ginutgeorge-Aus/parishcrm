@@ -145,7 +145,7 @@ Leaving the column in place is also harmless: older code ignores it.
 - test: `npm test -- --no-coverage`
 - deadcode: `npx knip`
 - SBOM: `npm run sbom` (CycloneDX format)
-- license check: `npm run license:check`
+- licenses: gated in CI by `dependency-review.yml` (allow-list); no local script
 
 ## Stripe webhook secret
 

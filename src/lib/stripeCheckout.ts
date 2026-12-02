@@ -479,6 +479,9 @@ export async function handleStripeWebhook(
 // delivery, so it is never reopened.
 const STRANDED_CLAIM_MS = 2 * 60 * 1000
 
+/** A COMPLETED tokenless checkout older than this is settled for reversal handling (matches the success page). */
+const REVERSAL_SETTLE_MS = 10 * 60 * 1000
+
 /**
  * Cut-off time: a COMPLETED claim stamped before this is old enough to be stranded.
  * @returns the cut-off Date
@@ -1131,7 +1134,7 @@ async function checkoutInFlight(pi: string, reason: string): Promise<boolean | "
   if (!data[0]) return false
   const staging = await prisma.checkoutSession.findUnique({
     where: { stripeSessionId: data[0].id },
-    select: { status: true, publicToken: true, fundraiserEntryId: true },
+    select: { status: true, publicToken: true, fundraiserEntryId: true, completedAt: true },
   })
   if (staging?.fundraiserEntryId != null || data[0].metadata?.fundraiserEntryId) {
     if (staging?.status === "OPEN") return true
@@ -1202,7 +1205,11 @@ async function checkoutInFlight(pi: string, reason: string): Promise<boolean | "
   }
   // An EXPIRED row that can still be claimed by a late completion (payload
   // held, or a pay-now row) is in flight too.
-  if (staging?.status === "OPEN" || (staging?.status === "COMPLETED" && !staging.publicToken)) return true
+  // COMPLETED with no token is mid-persist only briefly. Past REVERSAL_SETTLE_MS the success page treats it as
+  // settled too, so a reversal stops 500ing on every Stripe retry for a row that never got its registration (AUD-4-24).
+  const midPersist = staging?.status === "COMPLETED" && !staging.publicToken &&
+    (!staging.completedAt || Date.now() - staging.completedAt.getTime() < REVERSAL_SETTLE_MS)
+  if (staging?.status === "OPEN" || midPersist) return true
   if (staging?.status !== "EXPIRED") return false
   // Count with the shared filter instead of selecting the encrypted payload.
   return (
