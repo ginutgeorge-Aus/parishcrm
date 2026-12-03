@@ -9,6 +9,7 @@ Postgres *delivers* it under parallel load.
 | `invoice-account-races.test.ts` | invoice write vs account retype/delete (Serializable) |
 | `registration-last-seat-race.test.ts` | parallel registrations for the last seat: exactly one wins |
 | `stripe-webhook-race.test.ts` | same signed Stripe event delivered in parallel: one paid registration |
+| `checkout-scrub-claim-race.test.ts` | late paid claim of an EXPIRED checkout vs the sweep payload scrub: one consistent end state (#3369) |
 | `bank-import-race.test.ts` | same bank statement confirmed in parallel: no duplicate transactions |
 | `db-rate-limit-race.test.ts` | `dbRateLimit` burst: exactly `limit` allowed, never more |
 | `login-lockout-race.test.ts` | parallel wrong passwords: exactly 5 compare, account locks, no lost counter |
