@@ -20,8 +20,10 @@ import { logAuditTx } from "@/lib/audit"
 import {
   isLateClaimable,
   isPayNowLateClaimable,
+  isWithinPayloadGrace,
   LATE_CLAIMABLE_WHERE,
   payNowLateClaimableWhere,
+  ticketDeferralWhere,
 } from "@/lib/checkoutSweep"
 import type { Prisma } from "@/lib/generated/prisma/client"
 
@@ -812,7 +814,8 @@ async function completePaidCheckout(
   if (staging.fundraiserEntryId != null || session.metadata?.fundraiserEntryId) {
     return completeFundraiserPayment(session, staging)
   }
-  const lateClaim = isLateClaimable(staging)
+  // Bounded like the reversal deferral (checkoutInFlight): past the grace window a refund may already be acked.
+  const lateClaim = isLateClaimable(staging) && isWithinPayloadGrace(staging)
   // Pay-now row (existing Registration, empty payload) whose session lapsed
   // before a late or retried paid confirmation arrived. It needs no payload,
   // so it can still mark its registration PAID.
@@ -838,7 +841,7 @@ async function completePaidCheckout(
     where: payNowLate
       ? { id: staging.id, ...payNowLateClaimableWhere() }
       : lateClaim
-        ? { id: staging.id, ...LATE_CLAIMABLE_WHERE }
+        ? { id: staging.id, ...ticketDeferralWhere() }
         : { id: staging.id, status: "OPEN" },
     data: { status: "COMPLETED", completedAt: new Date() },
   })
@@ -849,7 +852,7 @@ async function completePaidCheckout(
     // has no registration without a retry or an ops signal.
     const current = await prisma.checkoutSession.findUnique({ where: { id: staging.id } })
     if (current && (current.status === "COMPLETED" || current.status === "UNFULFILLED")) return { status: 200 }
-    if (current && (current.status === "OPEN" || isLateClaimable(current) || isPayNowLateClaimable(current))) return { status: 500 } // claimable again → Stripe redelivers
+    if (current && (current.status === "OPEN" || (isLateClaimable(current) && isWithinPayloadGrace(current)) || isPayNowLateClaimable(current))) return { status: 500 } // claimable again → Stripe redelivers
     const payNow = staging.registrationId != null
     const state = current ? (payNow ? current.status : `${current.status} with its payload gone`) : "gone (deleted mid-claim)"
     await notifyStripeAlert(
@@ -1204,7 +1207,7 @@ async function checkoutInFlight(pi: string, reason: string): Promise<boolean | "
     return false
   }
   // An EXPIRED row that can still be claimed by a late completion (payload
-  // held, or a pay-now row) is in flight too.
+  // held, or a pay-now row) is in flight too, but only inside the 72h grace window (#3369).
   // COMPLETED with no token is mid-persist only briefly. Past REVERSAL_SETTLE_MS the success page treats it as
   // settled too, so a reversal stops 500ing on every Stripe retry for a row that never got its registration (AUD-4-24).
   let midPersist = staging?.status === "COMPLETED" && !staging.publicToken &&
@@ -1223,11 +1226,9 @@ async function checkoutInFlight(pi: string, reason: string): Promise<boolean | "
     (await prisma.checkoutSession.count({
       where: {
         stripeSessionId: data[0].id,
-        // Only the pay-now branch is time-bounded (payNowLateClaimableWhere):
-        // its late claim stops at the grace window, so a reversal must not be
-        // deferred (500) past it. A ticket row's late claim is bounded only by
-        // the payload scrub, so its deferral stays until then.
-        OR: [LATE_CLAIMABLE_WHERE, payNowLateClaimableWhere()],
+        // Both branches are bounded to the 72h grace so a completion that never
+        // arrives cannot 500 the reversal until the scrub (#3369).
+        OR: [ticketDeferralWhere(), payNowLateClaimableWhere()],
       },
     })) > 0
   )

@@ -20,6 +20,42 @@ export const LINKED_PAYLOAD_GRACE_MS = 60 * 60 * 1000
 export const LATE_CLAIMABLE_WHERE = { status: "EXPIRED", registrationId: null, payload: { not: "" } } as const
 
 /**
+ * LATE_CLAIMABLE_WHERE bounded to PAYLOAD_GRACE_MS, for reversal deferral only (#3369).
+ * A refund/dispute for a PaymentIntent whose completion never arrives must not 500
+ * until the scrub for as long as the payload happens to be held (a late sweep keeps
+ * it past the window). Measured like the pay-now bound: `expiredAt`, or `expiresAt`
+ * for rows expired before that column existed. No migration. The late claim in
+ * completePaidCheckout uses the same bound, so a reversal acked past the window
+ * cannot be followed by a claim that books the refunded payment.
+ * @param now epoch ms to measure the window from (default: current time)
+ * @returns Prisma where fragment for an EXPIRED ticket row still inside the grace window
+ */
+export function ticketDeferralWhere(now: number = Date.now()) {
+  return { ...LATE_CLAIMABLE_WHERE, OR: withinGraceWindow(now) }
+}
+
+/**
+ * In-memory twin of ticketDeferralWhere's window: the row is still inside
+ * PAYLOAD_GRACE_MS (measured from expiredAt, else expiresAt).
+ * @param row the staged CheckoutSession expiry fields
+ * @param now epoch ms to measure the window from (default: current time)
+ * @returns whether the row's grace window is still open
+ */
+export function isWithinPayloadGrace(row: { expiresAt: Date; expiredAt?: Date | null }, now: number = Date.now()): boolean {
+  return (row.expiredAt ?? row.expiresAt).getTime() >= now - PAYLOAD_GRACE_MS
+}
+
+/**
+ * Prisma OR fragment shared by the pay-now and ticket bounds: inside the grace window.
+ * @param now epoch ms to measure the window from
+ * @returns the OR clauses over expiredAt (expiresAt for pre-column rows)
+ */
+function withinGraceWindow(now: number) {
+  const cutoff = new Date(now - PAYLOAD_GRACE_MS)
+  return [{ expiredAt: { gte: cutoff } }, { expiredAt: null, expiresAt: { gte: cutoff } }]
+}
+
+/**
  * Pay-now twin of LATE_CLAIMABLE_WHERE: an EXPIRED row tied to an existing
  * Registration. It holds no payload, so late completion needs nothing but the
  * registration itself. Bounded like the ticket path: only while `expiredAt`
@@ -33,10 +69,7 @@ export function payNowLateClaimableWhere(now: number = Date.now()) {
   return {
     status: "EXPIRED" as const,
     registrationId: { not: null },
-    OR: [
-      { expiredAt: { gte: new Date(now - PAYLOAD_GRACE_MS) } },
-      { expiredAt: null, expiresAt: { gte: new Date(now - PAYLOAD_GRACE_MS) } },
-    ],
+    OR: withinGraceWindow(now),
   }
 }
 
@@ -50,7 +83,7 @@ export function isPayNowLateClaimable(
   row: { status: string; registrationId: number | null; expiresAt: Date; expiredAt?: Date | null },
   now: number = Date.now(),
 ): boolean {
-  return row.status === "EXPIRED" && row.registrationId != null && (row.expiredAt ?? row.expiresAt).getTime() >= now - PAYLOAD_GRACE_MS
+  return row.status === "EXPIRED" && row.registrationId != null && isWithinPayloadGrace(row, now)
 }
 
 /**

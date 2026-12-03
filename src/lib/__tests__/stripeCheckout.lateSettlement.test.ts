@@ -55,8 +55,9 @@ function matches(row: Row, where: Record<string, unknown>): boolean {
     if (k === "OR") return (v as Record<string, unknown>[]).some((w) => matches(row, w))
     const actual = (row as unknown as Record<string, unknown>)[k]
     if (v !== null && typeof v === "object") {
-      const f = v as { not?: unknown; lt?: Date }
+      const f = v as { not?: unknown; lt?: Date; gte?: Date }
       if ("not" in f) return actual !== f.not
+      if (f.gte) return actual != null && (actual as Date).getTime() >= f.gte.getTime()
       if (f.lt) return actual != null && (actual as Date).getTime() < f.lt.getTime()
     }
     return actual === v
