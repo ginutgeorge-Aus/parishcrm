@@ -9,12 +9,12 @@ import { revalidatePath } from "next/cache"
 import type { Session } from "next-auth"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
-import { logAudit } from "@/lib/audit"
+import { logAuditGuardedTx } from "@/lib/auditGuard"
 import { assertNotDemo } from "@/lib/demoMode"
 import { prisma } from "@/lib/prisma"
 import { canManageSundaySchool, canMarkSomeSundaySchool } from "@/lib/roleGuard"
 import { canMarkExam } from "@/lib/sundaySchoolAccess"
-import { CLASS_GONE, lockEnrolled, withLiveClass } from "@/lib/sundaySchoolYearLock"
+import { CLASS_GONE, lockEnrolled, withAuditedLiveClass } from "@/lib/sundaySchoolYearLock"
 import { ExamFormSchema, isDateInYear, parseScore } from "@/lib/sundaySchoolExam"
 import { ymdToDbDate } from "@/lib/sundaySchoolRollView"
 import { isP2002, isValidPgId } from "@/lib/validation"
@@ -137,17 +137,18 @@ export async function createExam(classId: number, _prev: ActionResult, formData:
 
   // FOR UPDATE on the class serialises concurrent creates, so two double-submits
   // can't both pass the duplicate check.
-  const r = await orDup(withLiveClass(g.classId, async (tx) => {
+  const r = await orDup(withAuditedLiveClass("createExam", g.classId, async (tx) => {
     const dup = await tx.sundaySchoolExam.count({
       where: { classId: g.classId, year: g.year, name: { equals: form.data.name, mode: "insensitive" }, date: form.data.date, archivedAt: null },
     })
     if (dup > 0) return null
-    return tx.sundaySchoolExam.create({ data: { classId: g.classId, year: g.year, ...form.data }, select: { id: true } })
+    const created = await tx.sundaySchoolExam.create({ data: { classId: g.classId, year: g.year, ...form.data }, select: { id: true } })
+    await logAuditGuardedTx(tx, g.actor, "SS_EXAM_CREATED", ENTITY, created.id, { classId: g.classId, name: form.data.name, totalMarks: form.data.totalMarks })
+    return created
   }, "update"))
   if (r === "dup") return { error: DUPLICATE_EXAM }
-  if (!r.live) return { error: r.error }
+  if ("error" in r) return { error: r.error }
   if (r.value === null) return { error: DUPLICATE_EXAM }
-  await logAudit(g.actor, "SS_EXAM_CREATED", ENTITY, r.value.id, { classId: g.classId, name: form.data.name, totalMarks: form.data.totalMarks })
   revalidateExams(g.classId)
 }
 
@@ -161,7 +162,7 @@ export async function updateExam(id: number, _prev: ActionResult, formData: Form
   const form = parseExamForm(formData, g.year)
   if ("error" in form) return { error: form.error }
 
-  const r = await orDup(withLiveClass(g.classId, async (tx) => {
+  const r = await orDup(withAuditedLiveClass("updateExam", g.classId, async (tx) => {
     // FOR UPDATE on the exam: a concurrent setExamScore (FOR SHARE) either
     // commits first (and its score is counted below) or waits and re-reads the
     // new total.
@@ -176,16 +177,17 @@ export async function updateExam(id: number, _prev: ActionResult, formData: Form
     })
     if (dup > 0) return "dup" as const
     const { count } = await tx.sundaySchoolExam.updateMany({ where: { id, archivedAt: null }, data: form.data })
-    return count === 0 ? ("gone" as const) : ("ok" as const)
+    if (count === 0) return "gone" as const
+    await logAuditGuardedTx(tx, g.actor, "SS_EXAM_UPDATED", ENTITY, id, { classId: g.classId, name: form.data.name, totalMarks: form.data.totalMarks })
+    return "ok" as const
   }, // "update" lock mode: FOR UPDATE on the class serialises concurrent edits
   // and creates, so two of them can't both pass the duplicate check.
   "update"))
   if (r === "dup") return { error: DUPLICATE_EXAM }
-  if (!r.live) return { error: r.error }
+  if ("error" in r) return { error: r.error }
   if (r.value === "over") return { error: "Total marks is below a score already entered" }
   if (r.value === "dup") return { error: DUPLICATE_EXAM }
   if (r.value === "gone") return { error: EXAM_GONE }
-  await logAudit(g.actor, "SS_EXAM_UPDATED", ENTITY, id, { classId: g.classId, name: form.data.name, totalMarks: form.data.totalMarks })
   revalidateExams(g.classId)
 }
 
@@ -193,13 +195,13 @@ export async function updateExam(id: number, _prev: ActionResult, formData: Form
 export async function archiveExam(id: number): Promise<ActionResult> {
   const g = await examGuard(id)
   if ("error" in g) return { error: g.error }
-  const r = await withLiveClass(g.classId, async (tx) => {
+  const r = await withAuditedLiveClass("archiveExam", g.classId, async (tx) => {
     const { count } = await tx.sundaySchoolExam.updateMany({ where: { id, archivedAt: null }, data: { archivedAt: new Date() } })
+    if (count > 0) await logAuditGuardedTx(tx, g.actor, "SS_EXAM_ARCHIVED", ENTITY, id, { classId: g.classId })
     return count
   })
-  if (!r.live) return { error: r.error }
+  if ("error" in r) return { error: r.error }
   if (r.value === 0) return { error: EXAM_GONE }
-  await logAudit(g.actor, "SS_EXAM_ARCHIVED", ENTITY, id, { classId: g.classId })
   revalidateExams(g.classId)
 }
 
@@ -218,9 +220,8 @@ export async function setExamScore(examId: number, personId: number, raw: string
   const score = parseScore(raw, g.totalMarks)
   if (!score.ok) return { error: score.error }
 
-  let previous: string | null = null
   try {
-    const r = await withLiveClass(g.classId, async (tx) => {
+    const r = await withAuditedLiveClass("setExamScore", g.classId, async (tx) => {
       // FOR SHARE on the exam: it may have been archived since the guard, and a
       // concurrent updateExam (FOR UPDATE) may have lowered the total — re-check
       // the score against the committed total while holding the lock.
@@ -235,8 +236,10 @@ export async function setExamScore(examId: number, personId: number, raw: string
       })
       const previous = prior ? prior.score.toString() : null
       if (score.value === null) {
-        await tx.sundaySchoolExamResult.deleteMany({ where: { examId, personId } })
-        return { previous }
+        const { count } = await tx.sundaySchoolExamResult.deleteMany({ where: { examId, personId } })
+        // Nothing to clear: no change, no audit row.
+        if (count > 0) await logAuditGuardedTx(tx, g.actor, "SS_EXAM_SCORE_SET", ENTITY, examId, { personId, previousScore: previous, newScore: null, cleared: true })
+        return
       }
       // FOR SHARE on enrolment + Person: a concurrent move/unenrol/archive waits.
       const enrolled = await lockEnrolled(tx, g.classId, [personId])
@@ -248,15 +251,13 @@ export async function setExamScore(examId: number, personId: number, raw: string
         create: { examId, personId, score: score.value, markedById: g.actor },
         update: { score: score.value, markedById: g.actor },
       })
-      return { previous }
+      await logAuditGuardedTx(tx, g.actor, "SS_EXAM_SCORE_SET", ENTITY, examId, { personId, previousScore: previous, newScore: score.value, cleared: false })
     })
-    if (!r.live) return { error: r.error }
-    previous = r.value?.previous ?? null
+    if ("error" in r) return { error: r.error }
   } catch (e) {
     if (e instanceof ScoreRejected) return { error: e.message }
     if (e instanceof Error && (e.message === EXAM_GONE || e.message === NOT_IN_CLASS)) return { error: e.message }
     throw e
   }
-  await logAudit(g.actor, "SS_EXAM_SCORE_SET", ENTITY, examId, { personId, previousScore: previous, newScore: score.value, cleared: score.value === null })
   revalidateExams(g.classId)
 }

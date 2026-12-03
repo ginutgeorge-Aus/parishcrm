@@ -10,7 +10,7 @@ import type { Session } from "next-auth"
 import type { z } from "zod"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
-import { logAudit } from "@/lib/audit"
+import { auditTxErrorResult, logAuditGuardedTx, runAuditedValue } from "@/lib/auditGuard"
 import { assertNotDemo } from "@/lib/demoMode"
 import { prisma } from "@/lib/prisma"
 import type { Prisma } from "@/lib/generated/prisma/client"
@@ -18,7 +18,7 @@ import { canManageSundaySchool, isAdmin } from "@/lib/roleGuard"
 import { isP2002, isP2034, isValidPgId, MIN_YEAR, MAX_YEAR } from "@/lib/validation"
 import { ClassFormSchema, currentSchoolYear, planRollover } from "@/lib/sundaySchool"
 import { enrolCandidateWhere } from "@/lib/sundaySchoolAccess"
-import { holdYear, isYearLockedTx, lockLiveClass, lockStateError, withLiveClass, YEAR_LOCKED } from "@/lib/sundaySchoolYearLock"
+import { holdYear, isYearLockedTx, lockLiveClass, lockStateError, withAuditedLiveClass, YEAR_LOCKED } from "@/lib/sundaySchoolYearLock"
 import type { ActionResult, ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
 
@@ -26,6 +26,7 @@ const MAX_BATCH = 200
 const PERSON_GONE = "Person not found"
 const NOT_TEACHER = "Tag this person as a Sunday school teacher first"
 const ENTITY = "SundaySchoolClass"
+const BUSY = "Another change was in progress. Please try again."
 const DUPLICATE_CLASS = "A class with this name and location already exists for that year (it may be archived)"
 
 type Guard = { error: string } | { session: Session | null }
@@ -96,15 +97,18 @@ export async function createClass(year: number, _prev: ActionResult, formData: F
       await tx.$executeRaw`LOCK TABLE "SundaySchoolClass" IN SHARE ROW EXCLUSIVE MODE`
       // A rollover that committed first has locked the year; refuse the add.
       if (await isYearLockedTx(tx, year)) throw new Error(YEAR_LOCKED)
-      return (await tx.sundaySchoolClass.create({ data: { year, ...form.data }, select: { id: true } })).id
+      const created = await tx.sundaySchoolClass.create({ data: { year, ...form.data }, select: { id: true } })
+      await logAuditGuardedTx(tx, actorId(g.session), "SS_CLASS_CREATED", ENTITY, created.id, { year, ...form.data })
+      return created.id
       // May queue behind a rollover (itself up to 60s), so outlast it.
     }, { timeout: 90_000 })
   } catch (e) {
     if (e instanceof Error && e.message === YEAR_LOCKED) return { error: YEAR_LOCKED }
     if (isP2002(e)) return { error: DUPLICATE_CLASS }
+    const mapped = auditTxErrorResult(e, "createClass", BUSY)
+    if (mapped) return mapped
     throw e
   }
-  await logAudit(actorId(g.session), "SS_CLASS_CREATED", ENTITY, id, { year, ...form.data })
   revalidatePath("/sunday-school")
   redirect(`/sunday-school/${id}`)
 }
@@ -119,13 +123,15 @@ export async function updateClass(id: number, _prev: ActionResult, formData: For
   try {
     // Under the class + year-lock check: a class archived or locked since
     // editableClass() is left untouched.
-    const r = await withLiveClass(id, (tx) => tx.sundaySchoolClass.updateMany({ where: { id, archivedAt: null }, data: form.data }), "update")
-    if (!r.live) return { error: r.error }
+    const r = await withAuditedLiveClass("updateClass", id, async (tx) => {
+      await tx.sundaySchoolClass.updateMany({ where: { id, archivedAt: null }, data: form.data })
+      await logAuditGuardedTx(tx, actorId(g.session), "SS_CLASS_UPDATED", ENTITY, id, form.data)
+    }, "update")
+    if ("error" in r) return { error: r.error }
   } catch (e) {
     if (isP2002(e)) return { error: DUPLICATE_CLASS }
     throw e
   }
-  await logAudit(actorId(g.session), "SS_CLASS_UPDATED", ENTITY, id, form.data)
   revalidatePath("/sunday-school")
   revalidatePath(`/sunday-school/${id}`)
   redirect(`/sunday-school/${id}`)
@@ -136,9 +142,11 @@ export async function archiveClass(id: number): Promise<ActionResult> {
   const g = await editableClass(id)
   if ("error" in g) return { error: g.error }
   // Archived by someone else, or year locked, since editableClass(): no row changed, no audit.
-  const r = await withLiveClass(id, (tx) => tx.sundaySchoolClass.updateMany({ where: { id, archivedAt: null }, data: { archivedAt: new Date() } }), "update")
-  if (!r.live) return { error: r.error }
-  await logAudit(actorId(g.session), "SS_CLASS_ARCHIVED", ENTITY, id)
+  const r = await withAuditedLiveClass("archiveClass", id, async (tx) => {
+    await tx.sundaySchoolClass.updateMany({ where: { id, archivedAt: null }, data: { archivedAt: new Date() } })
+    await logAuditGuardedTx(tx, actorId(g.session), "SS_CLASS_ARCHIVED", ENTITY, id, {})
+  }, "update")
+  if ("error" in r) return { error: r.error }
   revalidatePath("/sunday-school")
   revalidatePath(`/sunday-school/${id}`)
 }
@@ -158,7 +166,7 @@ export async function addTeacher(classId: number, personId: number): Promise<Act
   if (!person) return { error: NOT_TEACHER }
 
   try {
-    const r = await withLiveClass(classId, async (tx) => {
+    const r = await withAuditedLiveClass("addTeacher", classId, async (tx) => {
       // Re-check the tag under FOR SHARE: an untag (UPDATE on Person) waits for
       // this insert, or the insert is refused if the untag committed first.
       // nosemgrep: crm-no-raw-sql — row/table lock; Prisma has no locking API
@@ -167,15 +175,15 @@ export async function addTeacher(classId: number, personId: number): Promise<Act
           AND 'SUNDAY_SCHOOL_TEACHER' = ANY("ministryRoles") FOR SHARE`
       if (ok.length === 0) throw new Error(NOT_TEACHER)
       await tx.sundaySchoolTeacher.create({ data: { classId, personId } })
+      await logAuditGuardedTx(tx, actorId(g.session), "SS_TEACHER_ADDED", ENTITY, classId, { personId })
     })
-    if (!r.live) return { error: r.error }
+    if ("error" in r) return { error: r.error }
   } catch (e) {
     if (e instanceof Error && e.message === NOT_TEACHER) return { error: NOT_TEACHER }
     // Already assigned (unique classId_personId) — idempotent, nothing changed so no audit row (AUD-5-35).
     if (!isP2002(e)) throw e
     return
   }
-  await logAudit(actorId(g.session), "SS_TEACHER_ADDED", ENTITY, classId, { personId })
   revalidatePath(`/sunday-school/${classId}`)
   revalidatePath("/sunday-school")
 }
@@ -185,11 +193,14 @@ export async function removeTeacher(classId: number, personId: number): Promise<
   const g = await editableClass(classId)
   if ("error" in g) return { error: g.error }
   if (!isValidPgId(personId)) return { error: "Invalid person" }
-  const r = await withLiveClass(classId, (tx) => tx.sundaySchoolTeacher.deleteMany({ where: { classId, personId } }))
-  if (!r.live) return { error: r.error }
-  // Nothing removed (no such link): no audit row (AUD-5-35).
-  if (r.value.count === 0) return
-  await logAudit(actorId(g.session), "SS_TEACHER_REMOVED", ENTITY, classId, { personId })
+  const r = await withAuditedLiveClass("removeTeacher", classId, async (tx) => {
+    const { count } = await tx.sundaySchoolTeacher.deleteMany({ where: { classId, personId } })
+    // Nothing removed (no such link): no audit row (AUD-5-35).
+    if (count > 0) await logAuditGuardedTx(tx, actorId(g.session), "SS_TEACHER_REMOVED", ENTITY, classId, { personId })
+    return count
+  })
+  if ("error" in r) return { error: r.error }
+  if (r.value === 0) return
   revalidatePath(`/sunday-school/${classId}`)
   revalidatePath("/sunday-school")
 }
@@ -287,6 +298,7 @@ export async function enrolChildren(classId: number, personIds: number[]): Promi
           update: { classId },
         })
       }
+      await logAuditGuardedTx(tx, actorId(g.session), "SS_ENROLLED", ENTITY, classId, { personIds: ids, moved: movedFrom.length })
       return "ok" as const
       // Up to MAX_BATCH sequential upserts — Prisma's 5s default is too tight.
     }, { timeout: 30_000 })
@@ -295,9 +307,10 @@ export async function enrolChildren(classId: number, personIds: number[]): Promi
     if (e instanceof Error && e.message === PERSON_GONE) return { error: PERSON_GONE }
     // Two editors enrolling the same child at once: both upserts take the insert path.
     if (isP2002(e)) return { error: "Someone else just changed these enrolments — try again" }
+    const mapped = auditTxErrorResult(e, "enrolChildren", "Someone else just changed these enrolments — try again")
+    if (mapped) return mapped
     throw e
   }
-  await logAudit(actorId(g.session), "SS_ENROLLED", ENTITY, classId, { personIds: ids, moved: movedFrom.length })
   revalidatePath(`/sunday-school/${classId}`)
   for (const m of new Set(movedFrom.map((e) => e.classId))) revalidatePath(`/sunday-school/${m}`)
   revalidatePath("/sunday-school")
@@ -310,9 +323,14 @@ export async function unenrolChild(classId: number, personId: number): Promise<A
   const g = await editableClass(classId)
   if ("error" in g) return { error: g.error }
   if (!isValidPgId(personId)) return { error: "Invalid person" }
-  const r = await withLiveClass(classId, (tx) => tx.sundaySchoolEnrolment.deleteMany({ where: { classId, personId } }))
-  if (!r.live) return { error: r.error }
-  await logAudit(actorId(g.session), "SS_UNENROLLED", ENTITY, classId, { personId })
+  const r = await withAuditedLiveClass("unenrolChild", classId, async (tx) => {
+    const { count } = await tx.sundaySchoolEnrolment.deleteMany({ where: { classId, personId } })
+    // Nothing removed (no such enrolment): no audit row, like removeTeacher.
+    if (count > 0) await logAuditGuardedTx(tx, actorId(g.session), "SS_UNENROLLED", ENTITY, classId, { personId })
+    return count
+  })
+  if ("error" in r) return { error: r.error }
+  if (r.value === 0) return
   revalidatePath(`/sunday-school/${classId}`)
   revalidatePath("/sunday-school")
 }
@@ -337,11 +355,11 @@ export async function rolloverYear(fromYear: number): Promise<ActionResultWithSu
   if ((await prisma.sundaySchoolClass.count({ where: { year: toYear } })) > 0) return { error: ALREADY_ROLLED }
   const NO_SOURCE = `No classes in ${fromYear} to roll over`
   const TARGET_LOCKED = `${toYear} is locked — unlock it before rolling over into it`
-  let newIds: Map<number, number>
   let plan: ReturnType<typeof planRollover> = { classes: [], placements: [], unplaced: [] }
   let placed = 0
+  let needPlacing = 0
   try {
-    newIds = await prisma.$transaction(async (tx) => {
+    await prisma.$transaction(async (tx) => {
       // Waits for in-flight writes into fromYear; later ones queue and then
       // see the lock row written below (see holdYear). toYear too, so a
       // concurrent lock of the target year can't slip in. Ascending order.
@@ -398,27 +416,27 @@ export async function rolloverYear(fromYear: number): Promise<ActionResultWithSu
       // Close the source year in the same transaction: edits that were waiting
       // on the table lock then see the lock row and are refused. Idempotent.
       await tx.sundaySchoolYearLock.upsert({ where: { year: fromYear }, create: { year: fromYear }, update: {} })
+      // Planned moves skipped by skipDuplicates (child already enrolled in toYear)
+      // are not placed by us either — count them as needing a hand.
+      needPlacing = plan.unplaced.length + (plan.placements.length - placed)
+      await logAuditGuardedTx(tx, actorId(g.session), "SS_ROLLOVER", ENTITY, Math.min(...map.values()), {
+        fromYear, classes: plan.classes.length, placed, unplaced: needPlacing,
+      })
       return map
       // LOCK TABLE may wait out an in-flight enrol batch (30s timeout) first.
     }, { isolationLevel: "ReadCommitted", timeout: 60_000 })
   } catch (e) {
     if (e instanceof Error && (e.message === ALREADY_ROLLED || e.message === NO_SOURCE || e.message === YEAR_LOCKED || e.message === TARGET_LOCKED)) return { error: e.message }
     // Deadlock/serialization failure (P2034): a concurrent write collided with the lock.
-    if (isP2034(e)) {
-      return { error: `${toYear} was changed by someone else during roll over — try again` }
-    }
+    const busy = `${toYear} was changed by someone else during roll over — try again`
+    if (isP2034(e)) return { error: busy }
+    const mapped = auditTxErrorResult(e, "rolloverYear", busy)
+    if (mapped) return mapped
     // A concurrent rollover, or an archived toYear class with the same name and location.
     if (isP2002(e)) return { error: `${toYear} already has a class with the same name and location (it may be archived) — rename or remove it first` }
     throw e
   }
 
-  // Planned moves skipped by skipDuplicates (child already enrolled in toYear)
-  // are not placed by us either — count them as needing a hand.
-  const needPlacing = plan.unplaced.length + (plan.placements.length - placed)
-  const firstId = Math.min(...newIds.values())
-  await logAudit(actorId(g.session), "SS_ROLLOVER", ENTITY, firstId, {
-    fromYear, classes: plan.classes.length, placed, unplaced: needPlacing,
-  })
   revalidatePath("/sunday-school")
   return {
     success: `Created ${plan.classes.length} classes for ${toYear}; moved ${children(placed)}; ${needPlacing} need placing by hand`,
@@ -445,19 +463,21 @@ export async function lockSundaySchoolYear(year: number): Promise<ActionResultWi
   if (year >= currentSchoolYear()) return { error: "Only a past school year can be locked" }
 
   const NO_CLASSES = `No classes in ${year} to lock`
-  const count = await prisma.$transaction(async (tx) => {
+  const out = await runAuditedValue("lockSundaySchoolYear", () => prisma.$transaction(async (tx) => {
     await holdYear(tx, year, "exclusive")
     // nosemgrep: crm-no-raw-sql — table lock; Prisma has no locking API
     await tx.$executeRaw`LOCK TABLE "SundaySchoolClass", "SundaySchoolTeacher", "SundaySchoolEnrolment" IN SHARE ROW EXCLUSIVE MODE`
     // Under the table lock, so a concurrent archive can't empty the year after this check.
     if ((await tx.sundaySchoolClass.count({ where: { year, archivedAt: null } })) === 0) return null
     // skipDuplicates = ON CONFLICT DO NOTHING; count 0 = it was already locked.
-    return (await tx.sundaySchoolYearLock.createMany({ data: [{ year }], skipDuplicates: true })).count
+    const { count: written } = await tx.sundaySchoolYearLock.createMany({ data: [{ year }], skipDuplicates: true })
+    if (written > 0) await logAuditGuardedTx(tx, actorId(session), "SS_YEAR_LOCKED", ENTITY, undefined, { year })
+    return written
     // LOCK TABLE may wait out an in-flight enrol batch, like rolloverYear.
-  }, { timeout: 60_000 })
-  if (count === null) return { error: NO_CLASSES }
-  if (count === 0) return { error: `${year} is already locked` }
-  await logAudit(actorId(session), "SS_YEAR_LOCKED", ENTITY, undefined, { year })
+  }, { timeout: 60_000 }), `${year} was changed by someone else — try again`)
+  if ("error" in out) return { error: out.error }
+  if (out.value === null) return { error: NO_CLASSES }
+  if (out.value === 0) return { error: `${year} is already locked` }
   revalidatePath("/sunday-school")
   return { success: `Locked ${year}` }
 }
@@ -476,9 +496,13 @@ export async function unlockSundaySchoolYear(year: number): Promise<ActionResult
   if (off) return off
   if (!Number.isInteger(year) || year < MIN_YEAR || year > MAX_YEAR) return { error: "Invalid school year" }
 
-  const { count } = await prisma.sundaySchoolYearLock.deleteMany({ where: { year } })
-  if (count === 0) return { error: `${year} is not locked` }
-  await logAudit(actorId(session), "SS_YEAR_UNLOCKED", ENTITY, undefined, { year })
+  const out = await runAuditedValue("unlockSundaySchoolYear", () => prisma.$transaction(async (tx) => {
+    const { count } = await tx.sundaySchoolYearLock.deleteMany({ where: { year } })
+    if (count > 0) await logAuditGuardedTx(tx, actorId(session), "SS_YEAR_UNLOCKED", ENTITY, undefined, { year })
+    return count
+  }), `${year} was changed by someone else — try again`)
+  if ("error" in out) return { error: out.error }
+  if (out.value === 0) return { error: `${year} is not locked` }
   revalidatePath("/sunday-school")
   return { success: `Unlocked ${year}` }
 }

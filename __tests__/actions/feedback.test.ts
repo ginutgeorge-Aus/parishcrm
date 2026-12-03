@@ -2,21 +2,26 @@
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/github", () => ({ createIssue: jest.fn(), getIssue: jest.fn() }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(undefined) }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(undefined), logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/prisma", () => ({
-  prisma: { report: { create: jest.fn(), findMany: jest.fn(), update: jest.fn() } },
+  prisma: (() => {
+    const m = { report: { create: jest.fn(), findMany: jest.fn(), update: jest.fn() }, $transaction: jest.fn() }
+    m.$transaction.mockImplementation((fn: (tx: typeof m) => unknown) => fn(m))
+    return m
+  })(),
 }))
 
 import { submitFeedback, syncMyReports } from "@/lib/actions/feedback"
 import { auth } from "@/auth"
 import { createIssue, getIssue } from "@/lib/github"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
+import { AUDIT_FAILED_ERROR } from "@/lib/auditGuard"
 import { prisma } from "@/lib/prisma"
 
 const mockAuth = auth as jest.Mock
 const mockCreateIssue = createIssue as jest.Mock
 const mockGetIssue = getIssue as jest.Mock
-const mockLogAudit = logAudit as jest.Mock
+const mockLogAudit = logAuditTx as jest.Mock
 const mockReportCreate = prisma.report.create as jest.Mock
 const mockReportFindMany = prisma.report.findMany as jest.Mock
 const mockReportUpdate = prisma.report.update as jest.Mock
@@ -82,7 +87,7 @@ describe("submitFeedback", () => {
         pageUrl: "/families",
       },
     })
-    expect(mockLogAudit).toHaveBeenCalledWith(12, "FEEDBACK_SUBMITTED", "Report", 99, {
+    expect(mockLogAudit).toHaveBeenCalledWith(prisma, 12, "FEEDBACK_SUBMITTED", "Report", 99, {
       type: "BUG",
       pageUrl: "/families",
     })
@@ -146,6 +151,12 @@ describe("submitFeedback", () => {
     expect(result).toEqual({ error: "Could not file report. Try again later." })
     expect(mockReportCreate).not.toHaveBeenCalled()
     expect(mockLogAudit).not.toHaveBeenCalled()
+  })
+
+  it("returns the audit error when the in-transaction audit write fails (issue already filed)", async () => {
+    mockAuth.mockResolvedValue(session({ id: "14" }))
+    mockLogAudit.mockRejectedValueOnce(new Error("db down"))
+    expect(await submitFeedback(bugInput)).toEqual({ error: AUDIT_FAILED_ERROR })
   })
 
   it("rate-limits after 5 submits in the window for one user", async () => {

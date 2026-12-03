@@ -15,13 +15,15 @@ jest.mock("@/lib/prisma", () => {
   return { prisma: m }
 })
 jest.mock("@/lib/sundaySchoolAccess", () => ({ canMarkExam: jest.fn() }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
+import { AUDIT_FAILED_ERROR } from "@/lib/auditGuard"
+import { revalidatePath } from "next/cache"
 import { canMarkExam } from "@/lib/sundaySchoolAccess"
 import { createExam, updateExam, archiveExam, setExamScore } from "@/lib/actions/sundaySchoolExam"
 
@@ -69,14 +71,15 @@ describe("setExamScore", () => {
       create: { examId: 9, personId: 3, score: "0", markedById: 1 },
       update: { score: "0", markedById: 1 },
     }))
-    expect(logAudit).toHaveBeenCalledWith(1, "SS_EXAM_SCORE_SET", "SundaySchoolExam", 9, { personId: 3, previousScore: null, newScore: "0", cleared: false })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_EXAM_SCORE_SET", "SundaySchoolExam", 9, { personId: 3, previousScore: null, newScore: "0", cleared: false })
   })
   it("audits the previous and new score on overwrite and clear", async () => {
     p.sundaySchoolExamResult.findUnique.mockResolvedValue({ score: { toString: () => "40.00" } })
+    p.sundaySchoolExamResult.deleteMany.mockResolvedValue({ count: 1 })
     await setExamScore(9, 3, "55")
-    expect(logAudit).toHaveBeenLastCalledWith(1, "SS_EXAM_SCORE_SET", "SundaySchoolExam", 9, { personId: 3, previousScore: "40.00", newScore: "55", cleared: false })
+    expect(logAuditTx).toHaveBeenLastCalledWith(expect.anything(), 1, "SS_EXAM_SCORE_SET", "SundaySchoolExam", 9, { personId: 3, previousScore: "40.00", newScore: "55", cleared: false })
     await setExamScore(9, 3, "")
-    expect(logAudit).toHaveBeenLastCalledWith(1, "SS_EXAM_SCORE_SET", "SundaySchoolExam", 9, { personId: 3, previousScore: "40.00", newScore: null, cleared: true })
+    expect(logAuditTx).toHaveBeenLastCalledWith(expect.anything(), 1, "SS_EXAM_SCORE_SET", "SundaySchoolExam", 9, { personId: 3, previousScore: "40.00", newScore: null, cleared: true })
   })
   it("refuses a non-string score instead of clearing the mark (AUD-5-28)", async () => {
     for (const bad of [null, undefined, 5, {}, ["1"]]) {
@@ -91,7 +94,18 @@ describe("setExamScore", () => {
     }
     expect(p.sundaySchoolExamResult.upsert).not.toHaveBeenCalled()
   })
+  it("clearing a score that does not exist writes no audit row", async () => {
+    p.sundaySchoolExamResult.deleteMany.mockResolvedValue({ count: 0 })
+    expect(await setExamScore(9, 3, "")).toBeUndefined()
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+  it("returns the audit error when the score audit write fails", async () => {
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await setExamScore(9, 3, "55")).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
   it("blank clears (deletes the row)", async () => {
+    p.sundaySchoolExamResult.deleteMany.mockResolvedValue({ count: 1 })
     expect(await setExamScore(9, 3, "")).toBeUndefined()
     expect(p.sundaySchoolExamResult.deleteMany).toHaveBeenCalledWith({ where: { examId: 9, personId: 3 } })
     expect(p.sundaySchoolExamResult.upsert).not.toHaveBeenCalled()
@@ -107,7 +121,7 @@ describe("setExamScore", () => {
     locks([3], false, "10.00")
     expect(await setExamScore(9, 3, "50")).toEqual({ error: "Score cannot be more than the total (10.00)" })
     expect(p.sundaySchoolExamResult.upsert).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
     const examLock = p.$queryRaw.mock.calls.map(([sql]) => (sql as TemplateStringsArray).join("?"))
       .find((q) => q.includes('FROM "SundaySchoolExam"'))
     expect(examLock).toContain("FOR SHARE")
@@ -121,7 +135,7 @@ describe("setExamScore", () => {
     locks([])
     expect(await setExamScore(9, 3, "5")).toEqual({ error: "Child is not in this class" })
     expect(p.sundaySchoolExamResult.upsert).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("rejects a locked year", async () => {
     locks([3], true)
@@ -159,7 +173,21 @@ describe("createExam / updateExam / archiveExam", () => {
     expect(p.sundaySchoolExam.create).toHaveBeenCalledWith(expect.objectContaining({
       data: { classId: 4, year: 2026, name: "Term 1", date: new Date("2026-03-01T00:00:00.000Z"), totalMarks: "100" },
     }))
-    expect(logAudit).toHaveBeenCalledWith(1, "SS_EXAM_CREATED", "SundaySchoolExam", 9, expect.any(Object))
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_EXAM_CREATED", "SundaySchoolExam", 9, expect.any(Object))
+  })
+  it("create, update and archive return the audit error when the audit write fails", async () => {
+    for (let i = 0; i < 3; i++) (logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    p.sundaySchoolExam.updateMany.mockResolvedValue({ count: 1 })
+    expect(await createExam(4, undefined, form())).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(await updateExam(9, undefined, form())).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(await archiveExam(9)).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+  it("update and archive write no audit row when the guarded update matches 0 rows", async () => {
+    p.sundaySchoolExam.updateMany.mockResolvedValue({ count: 0 })
+    expect(await updateExam(9, undefined, form())).toEqual({ error: "Exam not found" })
+    expect(await archiveExam(9)).toEqual({ error: "Exam not found" })
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("normalises a leading-zero total", async () => {
     expect(await createExam(4, undefined, form({ totalMarks: "0000100" }))).toBeUndefined()
@@ -172,7 +200,7 @@ describe("createExam / updateExam / archiveExam", () => {
       where: { classId: 4, year: 2026, name: { equals: "Term 1", mode: "insensitive" }, date: new Date("2026-03-01T00:00:00.000Z"), archivedAt: null },
     })
     expect(p.sundaySchoolExam.create).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
     const classLock = p.$queryRaw.mock.calls.map(([sql]) => (sql as TemplateStringsArray).join("?"))
       .find((q) => q.includes('FROM "SundaySchoolClass"'))
     expect(classLock).toContain("FOR UPDATE")
@@ -207,12 +235,12 @@ describe("createExam / updateExam / archiveExam", () => {
   it("create maps a unique-index violation (P2002) to the duplicate error", async () => {
     p.sundaySchoolExam.create.mockRejectedValue(Object.assign(new Error("unique"), { code: "P2002" }))
     expect(await createExam(4, undefined, form())).toEqual({ error: "This class already has an exam with that name on that date" })
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("update maps a unique-index violation (P2002) to the duplicate error", async () => {
     p.sundaySchoolExam.updateMany.mockRejectedValue(Object.assign(new Error("unique"), { code: "P2002" }))
     expect(await updateExam(9, undefined, form())).toEqual({ error: "This class already has an exam with that name on that date" })
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("create rethrows non-unique errors", async () => {
     p.sundaySchoolExam.create.mockRejectedValue(new Error("boom"))
@@ -221,7 +249,7 @@ describe("createExam / updateExam / archiveExam", () => {
   it("update rethrows non-unique errors", async () => {
     p.sundaySchoolExam.updateMany.mockRejectedValue(new Error("boom"))
     await expect(updateExam(9, undefined, form())).rejects.toThrow("boom")
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("update rejects a duplicate name+date on another exam (excludes itself)", async () => {
     p.sundaySchoolExam.count.mockResolvedValue(1)
@@ -230,13 +258,13 @@ describe("createExam / updateExam / archiveExam", () => {
       where: { id: { not: 9 }, classId: 4, year: 2026, name: { equals: "Term 1", mode: "insensitive" }, date: new Date("2026-03-01T00:00:00.000Z"), archivedAt: null },
     })
     expect(p.sundaySchoolExam.updateMany).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("update and archive succeed and audit; locked year refused", async () => {
     expect(await updateExam(9, undefined, form())).toBeUndefined()
     expect(await archiveExam(9)).toBeUndefined()
-    expect(logAudit).toHaveBeenCalledWith(1, "SS_EXAM_UPDATED", "SundaySchoolExam", 9, expect.any(Object))
-    expect(logAudit).toHaveBeenCalledWith(1, "SS_EXAM_ARCHIVED", "SundaySchoolExam", 9, expect.any(Object))
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_EXAM_UPDATED", "SundaySchoolExam", 9, expect.any(Object))
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_EXAM_ARCHIVED", "SundaySchoolExam", 9, expect.any(Object))
     jest.clearAllMocks()
     locks([3], true)
     expect(await archiveExam(9)).toEqual({ error: LOCKED })

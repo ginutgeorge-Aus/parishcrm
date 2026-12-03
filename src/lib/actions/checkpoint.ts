@@ -8,7 +8,7 @@ import { isAdmin } from "@/lib/roleGuard"
 import { findCheckpoint } from "@/lib/testCheckpoints"
 import { createIssue } from "@/lib/github"
 import { escapeMarkdown } from "@/lib/feedbackIssue"
-import { logAudit } from "@/lib/audit"
+import { logAuditGuardedTx, runAuditedWrite } from "@/lib/auditGuard"
 import type { ActionResultWithSuccess } from "./types"
 import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
 import { zoneLabel } from "@/lib/dates"
@@ -25,13 +25,15 @@ export async function markWorking(checkpointId: string): Promise<ActionResultWit
   const userId = Number.parseInt(session!.user!.id, 10)
   if (Number.isNaN(userId)) return { error: "Unauthorized" }
   const now = new Date()
-  await prisma.checkpointResult.upsert({
-    where: { checkpointId },
-    create: { checkpointId, status: "WORKING", testedById: userId, testedAt: now },
-    update: { status: "WORKING", testedById: userId, testedAt: now },
-  })
-
-  await logAudit(userId, "CHECKPOINT_VERIFIED", "CheckpointResult", undefined, { checkpointId })
+  const failed = await runAuditedWrite("markWorking", () => prisma.$transaction(async (tx) => {
+    await tx.checkpointResult.upsert({
+      where: { checkpointId },
+      create: { checkpointId, status: "WORKING", testedById: userId, testedAt: now },
+      update: { status: "WORKING", testedById: userId, testedAt: now },
+    })
+    await logAuditGuardedTx(tx, userId, "CHECKPOINT_VERIFIED", "CheckpointResult", undefined, { checkpointId })
+  }))
+  if (failed) return failed
   revalidatePath("/verify")
   return { success: "Marked working" }
 }
@@ -84,36 +86,39 @@ export async function markBroken(
   }
 
   const now = new Date()
-  await prisma.report.create({
-    data: {
-      userId,
-      type: "BUG",
-      title,
-      summary: cleanNote,
-      issueNumber: issue.number,
-      pageUrl: "/verify",
-    },
-  })
-  await prisma.checkpointResult.upsert({
-    where: { checkpointId },
-    create: {
-      checkpointId,
-      status: "BROKEN",
-      testedById: userId,
-      testedAt: now,
-      issueNumber: issue.number,
-      note: cleanNote,
-    },
-    update: {
-      status: "BROKEN",
-      testedById: userId,
-      testedAt: now,
-      issueNumber: issue.number,
-      note: cleanNote,
-    },
-  })
-
-  await logAudit(userId, "CHECKPOINT_FAILED", "Report", issue.number, { checkpointId })
+  // The GitHub issue is already filed; the local rows and their audit row commit together.
+  const failed = await runAuditedWrite("markBroken", () => prisma.$transaction(async (tx) => {
+    await tx.report.create({
+      data: {
+        userId,
+        type: "BUG",
+        title,
+        summary: cleanNote,
+        issueNumber: issue.number,
+        pageUrl: "/verify",
+      },
+    })
+    await tx.checkpointResult.upsert({
+      where: { checkpointId },
+      create: {
+        checkpointId,
+        status: "BROKEN",
+        testedById: userId,
+        testedAt: now,
+        issueNumber: issue.number,
+        note: cleanNote,
+      },
+      update: {
+        status: "BROKEN",
+        testedById: userId,
+        testedAt: now,
+        issueNumber: issue.number,
+        note: cleanNote,
+      },
+    })
+    await logAuditGuardedTx(tx, userId, "CHECKPOINT_FAILED", "Report", issue.number, { checkpointId })
+  }))
+  if (failed) return failed
   revalidatePath("/verify")
   return { success: `Filed as issue #${issue.number}` }
 }

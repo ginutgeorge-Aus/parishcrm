@@ -6,7 +6,7 @@ import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
 import { createIssue, getIssue } from "@/lib/github"
 import { issueStateToStatus, MAX_LISTED_REPORTS } from "@/lib/reportStatus"
-import { logAudit } from "@/lib/audit"
+import { logAuditGuardedTx, runAuditedWrite } from "@/lib/auditGuard"
 import { rateLimit } from "@/lib/rateLimit"
 import { escapeMarkdown, escapeLine, buildIssueTitle, buildIssueBody } from "@/lib/feedbackIssue"
 import type { ReportType } from "@/lib/generated/prisma/enums"
@@ -130,11 +130,14 @@ export async function submitFeedback(input: FeedbackInput): Promise<FeedbackResu
     return { error: "Could not file report. Try again later." }
   }
 
-  await prisma.report.create({
-    data: { userId, type, title, summary, issueNumber: issue.number, pageUrl: pageUrl ?? null },
-  })
-
-  await logAudit(userId, "FEEDBACK_SUBMITTED", "Report", issue.number, { type, pageUrl })
+  // The GitHub issue is already filed; the local row and its audit row commit together.
+  const failed = await runAuditedWrite("submitFeedback", () => prisma.$transaction(async (tx) => {
+    await tx.report.create({
+      data: { userId, type, title, summary, issueNumber: issue.number, pageUrl: pageUrl ?? null },
+    })
+    await logAuditGuardedTx(tx, userId, "FEEDBACK_SUBMITTED", "Report", issue.number, { type, pageUrl })
+  }))
+  if (failed) return failed
 
   return { success: `Reported as issue #${issue.number}` }
 }

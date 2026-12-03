@@ -2,18 +2,24 @@ import { markWorking, markBroken } from "@/lib/actions/checkpoint"
 import { TEST_CHECKPOINTS } from "@/lib/testCheckpoints"
 import { prisma } from "@/lib/prisma"
 import { auth } from "@/auth"
+import { revalidatePath } from "next/cache"
 import { createIssue } from "@/lib/github"
+import { logAuditTx } from "@/lib/audit"
+import { AUDIT_FAILED_ERROR } from "@/lib/auditGuard"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/github", () => ({ createIssue: jest.fn() }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
-jest.mock("@/lib/prisma", () => ({
-  prisma: {
+jest.mock("@/lib/prisma", () => {
+  const m = {
     checkpointResult: { upsert: jest.fn() },
     report: { create: jest.fn() },
-  },
-}))
+    $transaction: jest.fn(),
+  }
+  m.$transaction.mockImplementation((fn: (tx: typeof m) => unknown) => fn(m))
+  return { prisma: m }
+})
 
 const mockAuth = auth as jest.Mock
 const mockCreateIssue = createIssue as jest.Mock
@@ -49,6 +55,19 @@ describe("markWorking", () => {
         update: expect.objectContaining({ status: "WORKING", testedById: 1 }),
       }),
     )
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "CHECKPOINT_VERIFIED", "CheckpointResult", undefined, { checkpointId: validId })
+  })
+
+  it("returns the audit error (nothing saved) when the in-transaction audit write fails", async () => {
+    mockUpsert.mockResolvedValue({})
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await markWorking(validId)).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
+  it("maps a serialization conflict to a retry message", async () => {
+    ;(prisma.$transaction as jest.Mock).mockRejectedValueOnce({ code: "P2034" })
+    expect(await markWorking(validId)).toEqual({ error: "Another change was in progress. Please try again." })
   })
 })
 
@@ -86,6 +105,14 @@ describe("markBroken", () => {
         update: expect.objectContaining({ status: "BROKEN", issueNumber: 42 }),
       }),
     )
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "CHECKPOINT_FAILED", "Report", 42, { checkpointId: validId })
+  })
+
+  it("returns the audit error when the in-transaction audit write fails after the issue is filed", async () => {
+    mockCreateIssue.mockResolvedValue({ number: 42 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await markBroken(validId, "button does nothing")).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(revalidatePath).not.toHaveBeenCalled()
   })
 
   it("writes nothing when issue filing fails", async () => {

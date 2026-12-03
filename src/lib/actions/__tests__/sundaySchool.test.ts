@@ -18,14 +18,15 @@ jest.mock("@/lib/prisma", () => {
     typeof arg === "function" ? (arg as (tx: typeof m) => unknown)(m) : Promise.all(arg as unknown[]))
   return { prisma: m }
 })
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("next/navigation", () => ({ redirect: jest.fn(() => { throw new Error("NEXT_REDIRECT") }) }))
 
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
+import { AUDIT_FAILED_ERROR } from "@/lib/auditGuard"
 import { assertNotDemo } from "@/lib/demoMode"
 import { redirect } from "next/navigation"
 import { revalidatePath } from "next/cache"
@@ -68,7 +69,7 @@ describe("lockSundaySchoolYear", () => {
       expect(await lockSundaySchoolYear(2025)).toEqual({ error: "Unauthorized" })
       expect(prisma.$transaction).not.toHaveBeenCalled()
       expect(prisma.sundaySchoolYearLock.createMany).not.toHaveBeenCalled()
-      expect(logAudit).not.toHaveBeenCalled()
+      expect(logAuditTx).not.toHaveBeenCalled()
     })
   it("rejects an invalid year and the live demo", async () => {
     as(UserRole.ADMIN)
@@ -85,7 +86,7 @@ describe("lockSundaySchoolYear", () => {
     expect(sql).toContain('LOCK TABLE "SundaySchoolClass", "SundaySchoolTeacher", "SundaySchoolEnrolment" IN SHARE ROW EXCLUSIVE MODE')
     expect(prisma.sundaySchoolYearLock.createMany).toHaveBeenCalledWith({ data: [{ year: 2025 }], skipDuplicates: true })
     expect((prisma.$transaction as jest.Mock).mock.calls[0][1]).toEqual({ timeout: 60_000 })
-    expect(logAudit).toHaveBeenCalledWith(1, "SS_YEAR_LOCKED", "SundaySchoolClass", undefined, { year: 2025 })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_YEAR_LOCKED", "SundaySchoolClass", undefined, { year: 2025 })
     expect(revalidatePath).toHaveBeenCalledWith("/sunday-school")
   })
   it("refuses the current or a future year, which the page never offers", async () => {
@@ -102,13 +103,13 @@ describe("lockSundaySchoolYear", () => {
     expect((prisma.sundaySchoolClass.count as jest.Mock).mock.invocationCallOrder[0])
       .toBeGreaterThan((prisma.$executeRaw as jest.Mock).mock.invocationCallOrder[0])
     expect(prisma.sundaySchoolYearLock.createMany).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("reports an already-locked year without auditing", async () => {
     as(UserRole.ADMIN)
     ;(prisma.sundaySchoolYearLock.createMany as jest.Mock).mockResolvedValue({ count: 0 })
     expect(await lockSundaySchoolYear(2025)).toEqual({ error: "2025 is already locked" })
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })
 
@@ -118,7 +119,7 @@ describe("unlockSundaySchoolYear", () => {
       as(role)
       expect(await unlockSundaySchoolYear(2026)).toEqual({ error: "Unauthorized" })
       expect(prisma.sundaySchoolYearLock.deleteMany).not.toHaveBeenCalled()
-      expect(logAudit).not.toHaveBeenCalled()
+      expect(logAuditTx).not.toHaveBeenCalled()
     })
   it("rejects an invalid year", async () => {
     as(UserRole.ADMIN)
@@ -135,14 +136,14 @@ describe("unlockSundaySchoolYear", () => {
     ;(prisma.sundaySchoolYearLock.deleteMany as jest.Mock).mockResolvedValue({ count: 1 })
     expect(await unlockSundaySchoolYear(2026)).toEqual({ success: "Unlocked 2026" })
     expect(prisma.sundaySchoolYearLock.deleteMany).toHaveBeenCalledWith({ where: { year: 2026 } })
-    expect(logAudit).toHaveBeenCalledWith(1, "SS_YEAR_UNLOCKED", "SundaySchoolClass", undefined, { year: 2026 })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_YEAR_UNLOCKED", "SundaySchoolClass", undefined, { year: 2026 })
     expect(revalidatePath).toHaveBeenCalledWith("/sunday-school")
   })
   it("reports a year that is not locked, without auditing", async () => {
     as(UserRole.ADMIN)
     ;(prisma.sundaySchoolYearLock.deleteMany as jest.Mock).mockResolvedValue({ count: 0 })
     expect(await unlockSundaySchoolYear(2026)).toEqual({ error: "2026 is not locked" })
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })
 
@@ -153,7 +154,7 @@ describe("year lock (rolled-over year)", () => {
     expect(await updateClass(1, undefined, form({ name: "X", level: "1" }))).toEqual({ error: LOCKED })
     expect(await archiveClass(1)).toEqual({ error: LOCKED })
     expect(prisma.sundaySchoolClass.updateMany).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("refuses enrol, unenrol and teacher changes", async () => {
     as(UserRole.ADMIN); liveClass()
@@ -168,7 +169,7 @@ describe("year lock (rolled-over year)", () => {
     expect(prisma.sundaySchoolEnrolment.deleteMany).not.toHaveBeenCalled()
     expect(prisma.sundaySchoolTeacher.create).not.toHaveBeenCalled()
     expect(prisma.sundaySchoolTeacher.deleteMany).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("takes FOR UPDATE (not FOR SHARE) on the class row when updating the class itself", async () => {
     as(UserRole.ADMIN); liveClass()
@@ -281,7 +282,7 @@ describe("createClass", () => {
     expect(prisma.sundaySchoolClass.create).toHaveBeenCalledWith({
       data: { year: 2026, name: "Kindy", level: 0, location: "Hall" }, select: { id: true },
     })
-    expect(logAudit).toHaveBeenCalledWith(1, "SS_CLASS_CREATED", "SundaySchoolClass", 5, expect.any(Object))
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_CLASS_CREATED", "SundaySchoolClass", 5, expect.any(Object))
     expect(redirect).toHaveBeenCalledWith("/sunday-school/5")
   })
   it("takes the rollover table lock before inserting, so the two never interleave", async () => {
@@ -309,7 +310,7 @@ describe("updateClass / archiveClass", () => {
     raw.cls = []
     expect(await updateClass(1, undefined, form({ name: "Years 1–2", level: "1" }))).toEqual({ error: "Class not found" })
     expect(prisma.sundaySchoolClass.updateMany).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("archives instead of deleting", async () => {
     as(UserRole.ADMIN)
@@ -319,14 +320,14 @@ describe("updateClass / archiveClass", () => {
     expect(prisma.sundaySchoolClass.updateMany).toHaveBeenCalledWith({
       where: { id: 1, archivedAt: null }, data: { archivedAt: expect.any(Date) },
     })
-    expect(logAudit).toHaveBeenCalledWith(1, "SS_CLASS_ARCHIVED", "SundaySchoolClass", 1)
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_CLASS_ARCHIVED", "SundaySchoolClass", 1, {})
   })
   it("does not audit an archive that changed no row", async () => {
     as(UserRole.ADMIN)
     liveClass()
     raw.cls = []
     expect(await archiveClass(1)).toEqual({ error: "Class not found" })
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })
 
@@ -348,7 +349,7 @@ describe("addTeacher", () => {
     ;(prisma.sundaySchoolTeacher.create as jest.Mock).mockRejectedValue({ code: "P2002" })
     expect(await addTeacher(1, 5)).toBeUndefined()
     // Nothing changed, so no audit row (AUD-5-35).
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })
 
@@ -477,7 +478,7 @@ describe("enrolChildren", () => {
     raw.cls = []
     expect(await enrolChildren(1, [2])).toEqual({ error: "Class not found" })
     expect(prisma.sundaySchoolEnrolment.upsert).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("refuses when a person is archived before the enrolment transaction", async () => {
     as(UserRole.ADMIN)
@@ -487,7 +488,7 @@ describe("enrolChildren", () => {
     raw.people = [{ id: 2 }]
     expect(await enrolChildren(1, [2, 3])).toEqual({ error: "Person not found" })
     expect(prisma.sundaySchoolEnrolment.upsert).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("maps a concurrent enrol race to a retry message", async () => {
     as(UserRole.ADMIN)
@@ -521,12 +522,14 @@ describe("enrolChildren", () => {
 describe("unenrolChild / removeTeacher success paths", () => {
   it("deletes the enrolment and audits", async () => {
     as(UserRole.ADMIN); liveClass()
+    ;(prisma.sundaySchoolEnrolment.deleteMany as jest.Mock).mockResolvedValue({ count: 1 })
     await unenrolChild(1, 5)
     expect(prisma.sundaySchoolEnrolment.deleteMany).toHaveBeenCalledWith({ where: { classId: 1, personId: 5 } })
-    expect(logAudit).toHaveBeenCalledWith(1, "SS_UNENROLLED", "SundaySchoolClass", 1, { personId: 5 })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_UNENROLLED", "SundaySchoolClass", 1, { personId: 5 })
   })
   it("gives the live-class transaction room to queue behind a rollover", async () => {
     as(UserRole.ADMIN); liveClass()
+    ;(prisma.sundaySchoolEnrolment.deleteMany as jest.Mock).mockResolvedValue({ count: 1 })
     await unenrolChild(1, 5)
     expect((prisma.$transaction as jest.Mock).mock.calls[0][1]).toEqual({ timeout: 90_000 })
   })
@@ -536,7 +539,7 @@ describe("unenrolChild / removeTeacher success paths", () => {
     raw.person = []
     expect(await addTeacher(1, 7)).toEqual({ error: "Tag this person as a Sunday school teacher first" })
     expect(prisma.sundaySchoolTeacher.create).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("refuses to unenrol, add or remove a teacher once the class was archived mid-request", async () => {
     as(UserRole.ADMIN); liveClass()
@@ -548,20 +551,127 @@ describe("unenrolChild / removeTeacher success paths", () => {
     expect(prisma.sundaySchoolTeacher.create).not.toHaveBeenCalled()
     expect(prisma.sundaySchoolEnrolment.deleteMany).not.toHaveBeenCalled()
     expect(prisma.sundaySchoolTeacher.deleteMany).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("writes no audit row when the teacher link did not exist (AUD-5-35)", async () => {
     as(UserRole.ADMIN); liveClass()
     ;(prisma.sundaySchoolTeacher.deleteMany as jest.Mock).mockResolvedValue({ count: 0 })
     expect(await removeTeacher(1, 7)).toBeUndefined()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("deletes the teacher link and audits", async () => {
     as(UserRole.ADMIN); liveClass()
     ;(prisma.sundaySchoolTeacher.deleteMany as jest.Mock).mockResolvedValue({ count: 1 })
     await removeTeacher(1, 7)
     expect(prisma.sundaySchoolTeacher.deleteMany).toHaveBeenCalledWith({ where: { classId: 1, personId: 7 } })
-    expect(logAudit).toHaveBeenCalledWith(1, "SS_TEACHER_REMOVED", "SundaySchoolClass", 1, { personId: 7 })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_TEACHER_REMOVED", "SundaySchoolClass", 1, { personId: 7 })
+  })
+})
+
+describe("audit in the same transaction (#3283)", () => {
+  const failAudit = (n = 1) => { for (let i = 0; i < n; i++) (logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down")) }
+  const rolloverFixtures = () => {
+    ;(prisma.sundaySchoolClass.count as jest.Mock).mockResolvedValue(0)
+    ;(prisma.sundaySchoolClass.findMany as jest.Mock).mockResolvedValue([
+      { id: 1, name: "Kindy", level: 0, location: "", teachers: [], enrolments: [] },
+    ])
+    ;(prisma.sundaySchoolClass.createManyAndReturn as jest.Mock).mockResolvedValue([{ id: 101, name: "Kindy", location: "" }])
+  }
+
+  it("createClass returns the audit error and does not redirect", async () => {
+    as(UserRole.ADMIN)
+    ;(prisma.sundaySchoolClass.create as jest.Mock).mockResolvedValue({ id: 5 })
+    failAudit()
+    expect(await createClass(2026, undefined, form({ name: "Kindy", level: "0" }))).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(redirect).not.toHaveBeenCalled()
+  })
+  it("createClass maps a serialization conflict to a retry message", async () => {
+    as(UserRole.ADMIN)
+    ;(prisma.sundaySchoolClass.create as jest.Mock).mockResolvedValue({ id: 5 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce({ code: "P2034" })
+    expect(await createClass(2026, undefined, form({ name: "Kindy", level: "0" }))).toEqual({ error: "Another change was in progress. Please try again." })
+  })
+  it("updateClass and archiveClass return the audit error", async () => {
+    as(UserRole.ADMIN); liveClass()
+    ;(prisma.sundaySchoolClass.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    failAudit(2)
+    expect(await updateClass(1, undefined, form({ name: "Kindy", level: "0" }))).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(await archiveClass(1)).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+  it("addTeacher returns the audit error", async () => {
+    as(UserRole.ADMIN); liveClass()
+    ;(prisma.person.findFirst as jest.Mock).mockResolvedValue({ id: 5 })
+    ;(prisma.sundaySchoolTeacher.create as jest.Mock).mockResolvedValue({})
+    failAudit()
+    expect(await addTeacher(1, 5)).toEqual({ error: AUDIT_FAILED_ERROR })
+  })
+  it("addTeacher audits on the transaction after the insert", async () => {
+    as(UserRole.ADMIN); liveClass()
+    ;(prisma.person.findFirst as jest.Mock).mockResolvedValue({ id: 5 })
+    ;(prisma.sundaySchoolTeacher.create as jest.Mock).mockResolvedValue({})
+    expect(await addTeacher(1, 5)).toBeUndefined()
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_TEACHER_ADDED", "SundaySchoolClass", 1, { personId: 5 })
+  })
+  it("removeTeacher and unenrolChild return the audit error", async () => {
+    as(UserRole.ADMIN); liveClass()
+    ;(prisma.sundaySchoolTeacher.deleteMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(prisma.sundaySchoolEnrolment.deleteMany as jest.Mock).mockResolvedValue({ count: 1 })
+    failAudit(2)
+    expect(await removeTeacher(1, 7)).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(await unenrolChild(1, 5)).toEqual({ error: AUDIT_FAILED_ERROR })
+  })
+  it("unenrolChild writes no audit row when no enrolment existed", async () => {
+    as(UserRole.ADMIN); liveClass()
+    ;(prisma.sundaySchoolEnrolment.deleteMany as jest.Mock).mockResolvedValue({ count: 0 })
+    expect(await unenrolChild(1, 5)).toBeUndefined()
+    expect(logAuditTx).not.toHaveBeenCalled()
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+  it("enrolChildren returns the audit error, or a retry message on P2034", async () => {
+    as(UserRole.ADMIN); liveClass()
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([{ id: 2 }])
+    ;(prisma.sundaySchoolEnrolment.findMany as jest.Mock).mockResolvedValue([])
+    failAudit()
+    expect(await enrolChildren(1, [2])).toEqual({ error: AUDIT_FAILED_ERROR })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce({ code: "P2034" })
+    expect(await enrolChildren(1, [2])).toEqual({ error: "Someone else just changed these enrolments — try again" })
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+  it("rolloverYear returns the audit error or the busy message on P2034", async () => {
+    as(UserRole.ADMIN)
+    rolloverFixtures()
+    failAudit()
+    expect(await rolloverYear(2026)).toEqual({ error: AUDIT_FAILED_ERROR })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce({ code: "P2034" })
+    expect(await rolloverYear(2026)).toEqual({ error: "2027 was changed by someone else during roll over — try again" })
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+  it("lockSundaySchoolYear and unlockSundaySchoolYear return the audit error", async () => {
+    as(UserRole.ADMIN)
+    ;(prisma.sundaySchoolClass.count as jest.Mock).mockResolvedValue(1)
+    ;(prisma.sundaySchoolYearLock.createMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(prisma.sundaySchoolYearLock.deleteMany as jest.Mock).mockResolvedValue({ count: 1 })
+    failAudit(2)
+    expect(await lockSundaySchoolYear(2025)).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(await unlockSundaySchoolYear(2025)).toEqual({ error: AUDIT_FAILED_ERROR })
+  })
+  it("lock and unlock map a serialization conflict to a retry message", async () => {
+    as(UserRole.ADMIN)
+    ;(prisma.sundaySchoolClass.count as jest.Mock).mockResolvedValue(1)
+    ;(prisma.sundaySchoolYearLock.createMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(prisma.sundaySchoolYearLock.deleteMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(logAuditTx as jest.Mock).mockRejectedValue({ code: "P2034" })
+    expect(await lockSundaySchoolYear(2025)).toEqual({ error: "2025 was changed by someone else — try again" })
+    expect(await unlockSundaySchoolYear(2025)).toEqual({ error: "2025 was changed by someone else — try again" })
+    ;(logAuditTx as jest.Mock).mockReset().mockResolvedValue(undefined)
+  })
+  it("lockSundaySchoolYear writes no audit row when the year was already locked", async () => {
+    as(UserRole.ADMIN)
+    ;(prisma.sundaySchoolClass.count as jest.Mock).mockResolvedValue(1)
+    ;(prisma.sundaySchoolYearLock.createMany as jest.Mock).mockResolvedValue({ count: 0 })
+    expect(await lockSundaySchoolYear(2025)).toEqual({ error: "2025 is already locked" })
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })
 
@@ -619,7 +729,7 @@ describe("rolloverYear", () => {
     expect(prisma.sundaySchoolEnrolment.createMany).toHaveBeenCalledWith({
       data: [{ classId: 102, personId: 10, year: 2027 }], skipDuplicates: true,
     })
-    expect(logAudit).toHaveBeenCalledWith(1, "SS_ROLLOVER", "SundaySchoolClass", 101, {
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_ROLLOVER", "SundaySchoolClass", 101, {
       fromYear: 2026, classes: 2, placed: 1, unplaced: 1,
     })
     expect(r).toEqual({ success: "Created 2 classes for 2027; moved 1 child; 1 need placing by hand" })
