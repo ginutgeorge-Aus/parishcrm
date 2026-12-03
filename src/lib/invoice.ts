@@ -134,16 +134,14 @@ export function parseInvoiceDraft(formData: FormData): { data: InvoiceDraftInput
 }
 
 /** Keyset position in the invoice list (`issueDate desc, id desc`). */
-/** `issueDate` is `YYYY-MM-DD`, or a full ISO timestamp when the stored value isn't UTC midnight. */
+/** `issueDate` is `YYYY-MM-DD`; a legacy full ISO timestamp from an in-flight URL is still accepted on parse. */
 export type InvoiceCursor = { issueDate: string; id: number }
 
 /**
- * The cursor form of a stored `issueDate`: `YYYY-MM-DD` at UTC midnight (every app write), else the
- * full ISO timestamp, so keyset pagination never truncates a time and skips same-day rows.
+ * The cursor form of a stored `issueDate`: `YYYY-MM-DD`. The column is a DATE, so it never carries a time.
  */
 export function invoiceCursorDate(d: Date): string {
-  const iso = d.toISOString()
-  return iso.endsWith("T00:00:00.000Z") ? iso.slice(0, 10) : iso
+  return d.toISOString().slice(0, 10)
 }
 
 /** Encode a list position as `<date>_id` for the `after`/`before` URL params. */
@@ -152,8 +150,8 @@ export function formatInvoiceCursor(c: InvoiceCursor): string {
 }
 
 /**
- * Strictly parse a `YYYY-MM-DD_id` or `<ISO timestamp>_id` cursor; anything malformed or out of
- * range yields null (caller falls back to page 1).
+ * Strictly parse a `YYYY-MM-DD_id` cursor, or a legacy `<ISO timestamp>_id` one from an in-flight
+ * URL; anything malformed or out of range yields null (caller falls back to page 1).
  */
 export function parseInvoiceCursor(raw: unknown): InvoiceCursor | null {
   if (typeof raw !== "string") return null
