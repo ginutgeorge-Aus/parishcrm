@@ -1,6 +1,6 @@
 /** @jest-environment node */
 jest.mock("@/lib/generated/prisma/client", () => ({ Prisma: { DbNull: "DbNull" } }))
-import { purgeMembershipApplicationPii, purgeRegistrationPii, runPiiPurgeJob } from "@/lib/piiPurge"
+import { purgeMembershipApplicationPii, purgeRegistrationPii, purgeVenueUsageText, runPiiPurgeJob } from "@/lib/piiPurge"
 import type { PrismaClient } from "@/lib/generated/prisma/client"
 
 const NOW = new Date("2026-07-01T00:00:00Z")
@@ -24,6 +24,7 @@ function mockDb(opts: { events?: number[]; undated?: number[]; regs?: number[]; 
     waitlist: { findMany: pages(opts.waitlist ?? []), updateMany: jest.fn(async (_a: unknown) => ({})) },
     checkoutSession: { findMany: pages(opts.checkouts ?? []), updateMany: jest.fn(async (_a: unknown) => ({})) },
     membershipApplication: { findMany: pages(opts.apps ?? []), update: jest.fn(async (_a: unknown) => ({})) },
+    venueUsage: { count: jest.fn(async () => 3), updateMany: jest.fn(async (_a: unknown) => ({ count: 2 })) },
     $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(db)),
   } as Record<string, any>
   return { db, client: db as unknown as PrismaClient }
@@ -123,14 +124,43 @@ describe("beforeWrite (lease check)", () => {
   })
 })
 
+describe("purgeVenueUsageText", () => {
+  it("apply blanks purpose and notes on bookings older than 24 months", async () => {
+    const { db, client } = mockDb()
+    const beforeWrite = jest.fn()
+    expect(await purgeVenueUsageText(client, { now: NOW, apply: true, beforeWrite })).toEqual({ rows: 2 })
+    expect(beforeWrite).toHaveBeenCalledTimes(1)
+    const arg = db.venueUsage.updateMany.mock.calls[0][0]
+    expect(arg.data).toEqual({ purpose: null, notes: null })
+    expect(arg.where.date.lt).toEqual(new Date("2024-07-01T00:00:00Z"))
+    expect(arg.where.OR).toEqual([{ purpose: { not: null } }, { notes: { not: null } }])
+  })
+
+  it("dry run counts and writes nothing", async () => {
+    const { db, client } = mockDb()
+    const beforeWrite = jest.fn()
+    expect(await purgeVenueUsageText(client, { now: NOW, apply: false, beforeWrite })).toEqual({ rows: 3 })
+    expect(db.venueUsage.updateMany).not.toHaveBeenCalled()
+    expect(beforeWrite).not.toHaveBeenCalled()
+  })
+})
+
 describe("runPiiPurgeJob (monthly scheduler job)", () => {
   it("applies both purges and returns counts only", async () => {
     const { db, client } = mockDb({ events: [1], regs: [5], apps: [4] })
     const r = await runPiiPurgeJob(client, NOW)
     expect(r.registrations).toMatchObject({ registrations: 1 })
     expect(r.membershipApplications).toEqual({ applications: 1 })
+    expect(r.venueUsage).toEqual({ rows: 2 })
     expect(db.$transaction).toHaveBeenCalled()
     expect(db.membershipApplication.update).toHaveBeenCalled()
+  })
+
+  it("rethrows a venue purge failure after the other purges ran", async () => {
+    const { db, client } = mockDb({ apps: [4] })
+    db.venueUsage.updateMany.mockRejectedValue(new Error("venue down"))
+    await expect(runPiiPurgeJob(client, NOW)).rejects.toThrow("venue down")
+    expect(db.membershipApplication.update).toHaveBeenCalledTimes(1)
   })
 
   it("still runs the membership purge when the registration purge fails, then rethrows", async () => {

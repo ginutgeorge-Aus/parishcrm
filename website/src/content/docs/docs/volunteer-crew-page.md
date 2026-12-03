@@ -59,6 +59,9 @@ calculation, the same rule used everywhere else capacity is shown.
 - The page sets `robots: { index: false, follow: false }` and is always rendered dynamically
   (never cached/pre-rendered), so a leaked link can't end up indexed or served stale by a search
   engine or CDN cache.
+- The link expires on its own: for a one-off event, about 36 hours after its end date (or date) the
+  page returns 404, because it lists registrant names and amounts. Recurring events keep the link
+  until it is turned off.
 - Regenerating the token is the recovery path for a leaked link — the old token stops resolving
   to anything immediately.
 - Turning the feature off (rather than just not sharing the link) is the only way to fully

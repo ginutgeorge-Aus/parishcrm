@@ -287,11 +287,15 @@ export function VenueUsageClient({ month, today, serverNow, nextSunday, defaultR
             <Input id="vu-end" type="time" required disabled={timesLocked} value={form.endTime} onChange={(e) => set("endTime", e.target.value)} />
           </div>
           <div className="space-y-1.5 sm:col-span-2">
-            <Label htmlFor="vu-purpose">Purpose (optional)</Label>
+            <Label htmlFor="vu-purpose">Purpose (optional, public)</Label>
             <Input
               id="vu-purpose" maxLength={200} placeholder="e.g. Sunday service"
               value={form.purpose} onChange={(e) => set("purpose", e.target.value)}
+              aria-describedby="vu-purpose-help"
             />
+            <p id="vu-purpose-help" className="text-xs text-muted-foreground">
+              Visible on the public calendar link. Do not enter personal names.
+            </p>
           </div>
           <div className="space-y-1.5 sm:col-span-2">
             <Label htmlFor="vu-notes">Notes (optional)</Label>
