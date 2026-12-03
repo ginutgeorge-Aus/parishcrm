@@ -61,11 +61,13 @@ it("shows 'asked on' only for confirmed requests; a claimed row stays venue-know
   const asked = new Date("2026-10-20T01:00:00Z")
   ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce([
     { ...base, id: 1, date: new Date("2026-11-01T00:00:00Z"), bookingRequestedAt: asked, bookingClaimedAt: null },
-    { ...base, id: 2, date: new Date("2026-11-08T00:00:00Z"), bookingRequestedAt: asked, bookingClaimedAt: asked },
+    { ...base, id: 2, date: new Date("2026-11-08T00:00:00Z"), bookingRequestedAt: asked, bookingClaimedAt: new Date() },
+    // Expired unconfirmed claim: the email never went, so the venue does not know and nothing is in progress (#1139).
+    { ...base, id: 3, date: new Date("2026-11-15T00:00:00Z"), bookingRequestedAt: asked, bookingClaimedAt: asked },
   ])
   ;(readCalendarToken as jest.Mock).mockResolvedValue(null)
-  const rows = (await clientProps("PASTOR")).rows as { id: number; bookingRequestedAt: string | null; venueKnows: boolean }[]
-  expect(rows.map((r) => [r.id, r.bookingRequestedAt, r.venueKnows])).toEqual([[1, asked.toISOString(), true], [2, null, true]])
+  const rows = (await clientProps("PASTOR")).rows as { id: number; bookingRequestedAt: string | null; venueKnows: boolean; bookingInProgress: boolean }[]
+  expect(rows.map((r) => [r.id, r.bookingRequestedAt, r.venueKnows, r.bookingInProgress])).toEqual([[1, asked.toISOString(), true, false], [2, null, true, true], [3, null, false, false]])
   expect((prisma.venueUsage.findMany as jest.Mock).mock.calls[0][0].select).toMatchObject({ bookingClaimedAt: true })
   expect(JSON.stringify(rows)).not.toContain("bookingClaimedAt")
 })

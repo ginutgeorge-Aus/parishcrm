@@ -29,6 +29,8 @@ export type VenueUsageRowView = {
   notes: string | null
   /** ISO date-time the row was included in a booking request to the venue, if any. */
   bookingRequestedAt: string | null
+  /** True while a booking request holds a live claim on this row (its email may be going out now). */
+  bookingInProgress?: boolean
   /** True once the venue has been asked about this row: its date and times are then locked. */
   venueKnows: boolean
 }

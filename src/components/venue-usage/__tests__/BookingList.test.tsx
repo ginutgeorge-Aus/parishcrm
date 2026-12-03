@@ -32,6 +32,11 @@ it("shows 'asked on' only for requested rows that were included in a request, an
   expect(screen.getAllByText(/asked on/i)).toHaveLength(1)
   expect(screen.getAllByRole("button", { name: /^cancel$/i })).toHaveLength(2)
 })
+it("shows 'request in progress' for a row whose booking request is still sending (#1139)", () => {
+  const inFlight = [{ ...rows[0], bookingInProgress: true, venueKnows: true }, rows[2]]
+  render(<BookingList rows={inFlight} onEdit={jest.fn()} onResult={jest.fn()} />)
+  expect(screen.getAllByText(/request in progress/i)).toHaveLength(1)
+})
 it("bulk 'Mark confirmed' sends the selected ids", async () => {
   const user = userEvent.setup()
   const onResult = setup()

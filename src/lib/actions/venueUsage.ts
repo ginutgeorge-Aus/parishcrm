@@ -18,7 +18,7 @@ import { isP2025, isValidEmail, isValidPgId } from "@/lib/validation"
 import { bookingRecipients, deliverInvoiceRequest, loadActor, MAX_ROWS_PER_MONTH, MONTH_FULL_ERROR, prepareInvoiceRequest } from "@/lib/venueInvoice"
 import { autoSendLabel, autoSendMissed } from "@/lib/venueSchedule"
 import { sydneyTodayYMD } from "@/lib/dates"
-import { buildCancellationEmail, defaultStatusForDate, describeIncomplete, formatMonthLabel, isPastDay, monthRange, normaliseCcList, sundaysInMonth, utcDateToYmd } from "@/lib/venueUsage"
+import { BOOKING_CLAIM_LEASE_MS, buildCancellationEmail, defaultStatusForDate, describeIncomplete, formatMonthLabel, isPastDay, monthRange, normaliseCcList, sundaysInMonth, utcDateToYmd, venueKnowsRow } from "@/lib/venueUsage"
 import type { VenueUsageLine } from "@/lib/venueUsage"
 import type { Prisma } from "@/lib/generated/prisma/client"
 import { readVenueUsageSettings } from "@/lib/venueUsageSettings"
@@ -236,13 +236,13 @@ export async function updateVenueUsage(id: number, input: VenueUsageInput): Prom
   let sawUnclaimedTimingEdit = false
   // Read the row inside the transaction so the old month is the one actually being replaced.
   const outcome = await serializableWrite(async (tx) => {
-    const existing = await tx.venueUsage.findUnique({ where: { id }, select: { id: true, date: true, startTime: true, endTime: true, status: true, venueNotifiedAt: true, bookingRequestedAt: true } })
+    const existing = await tx.venueUsage.findUnique({ where: { id }, select: { id: true, date: true, startTime: true, endTime: true, status: true, venueNotifiedAt: true, bookingRequestedAt: true, bookingClaimedAt: true } })
     if (!existing) return { notFound: true } as const
     const oldYmd = utcDateToYmd(existing.date)
     const dateChanged = oldYmd !== date
     const timesChanged = existing.startTime !== rest.startTime || existing.endTime !== rest.endTime
     const timingChanged = dateChanged || timesChanged
-    const venueKnows = existing.venueNotifiedAt !== null || existing.bookingRequestedAt !== null
+    const venueKnows = venueKnowsRow(existing, new Date())
     const pastDay = isPastDay(oldYmd, sydneyTodayYMD())
     // Past the day, a known row may have its hours corrected (date stays locked); the asked-on stamp is kept.
     const hoursCorrected = venueKnows && !dateChanged && timesChanged && pastDay
@@ -261,7 +261,7 @@ export async function updateVenueUsage(id: number, input: VenueUsageInput): Prom
     const guardUnclaimed = timingChanged && !venueKnows
     try {
       await tx.venueUsage.update({
-        where: { id, ...(guardUnclaimed ? { bookingRequestedAt: null, venueNotifiedAt: null } : {}) },
+        where: { id, ...(guardUnclaimed ? { venueNotifiedAt: null, OR: [{ bookingRequestedAt: null }, { bookingClaimedAt: { lt: new Date(Date.now() - BOOKING_CLAIM_LEASE_MS) } }] } : {}) },
         data: { ...rest, date: ymdToUtcDate(date), ...(reopened ? { bookingRequestedAt: null, bookingClaimId: null, bookingClaimedAt: null } : {}) },
         select: { id: true },
       })
@@ -317,11 +317,11 @@ export async function deleteVenueUsage(id: number): Promise<VenueMutationResult>
   // Read the row inside the transaction so a concurrent move or delete cannot leave a stale month.
   const outcome = await serializableWrite(async (tx) => {
     const existing = await tx.venueUsage.findUnique({
-      where: { id }, select: { id: true, date: true, status: true, venueNotifiedAt: true, bookingRequestedAt: true },
+      where: { id }, select: { id: true, date: true, status: true, venueNotifiedAt: true, bookingRequestedAt: true, bookingClaimedAt: true },
     })
     if (!existing) return null
     // A live row the venue knows about must be cancelled through the list, which emails the venue.
-    const venueKnows = existing.venueNotifiedAt !== null || existing.bookingRequestedAt !== null
+    const venueKnows = venueKnowsRow(existing, new Date())
     if (venueKnows && existing.status !== "CANCELLED") return { cancelViaList: true } as const
     await tx.venueUsage.delete({ where: { id } })
     const month = monthOfDate(existing.date)
@@ -427,7 +427,7 @@ export async function setVenueUsageStatus(
   const result = await serializableWrite(async (tx) => {
     const rows = await tx.venueUsage.findMany({
       where: { id: { in: uniqueIds } },
-      select: { id: true, date: true, startTime: true, endTime: true, status: true, venueNotifiedAt: true, bookingRequestedAt: true },
+      select: { id: true, date: true, startTime: true, endTime: true, status: true, venueNotifiedAt: true, bookingRequestedAt: true, bookingClaimedAt: true },
     })
     if (rows.length !== uniqueIds.length) return null
     const toChange = rows.filter((r) => r.status !== status)
@@ -451,7 +451,7 @@ export async function setVenueUsageStatus(
   const base = mutationOk(`${status === "CANCELLED" ? "Cancelled" : "Confirmed"} ${changed.length} ${noun}`, cleared, warning) as Extract<VenueMutationResult, { success: string }>
   if (!emailVenue) return base
   // Only tell the venue about dates they knew: included in a sent booking request (ever), claimed by a request (fallback if the notified stamp failed), or previously confirmed.
-  const known = changed.filter((r) => r.venueNotifiedAt !== null || r.bookingRequestedAt !== null || r.status === "CONFIRMED")
+  const known = changed.filter((r) => venueKnowsRow(r, new Date()) || r.status === "CONFIRMED")
   if (known.length === 0) {
     return { ...base, success: `${base.success}. The venue was not emailed: none of these dates had been shared with them.` }
   }

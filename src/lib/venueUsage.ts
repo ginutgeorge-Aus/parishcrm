@@ -566,3 +566,33 @@ export function describeIncomplete(c: MonthCompleteness): string[] {
   if (c.confirmedCount === 0) reasons.push("No confirmed bookings in this month")
   return reasons
 }
+
+/**
+ * How long a booking request's claim holds before its dates may be asked again (AUD-4-28). A request that crashed
+ * between the claim and the send no longer locks its dates as "asked" forever. Far longer than one email send takes.
+ */
+export const BOOKING_CLAIM_LEASE_MS = 10 * 60_000
+
+/**
+ * True while a booking request holds a live (unexpired, unconfirmed) claim on a row: its email may be going out now.
+ * @param claimedAt the row's `bookingClaimedAt`
+ * @param now the time to measure the lease against
+ */
+export function isClaimInFlight(claimedAt: Date | null, now: Date): boolean {
+  return claimedAt !== null && claimedAt.getTime() >= now.getTime() - BOOKING_CLAIM_LEASE_MS
+}
+
+/**
+ * Whether the venue may already know about a row: it was notified, or a booking request confirmed or is still
+ * sending it. An expired claim whose email never went does not count (#1139).
+ * @param row the row's notification and claim stamps
+ * @param now the time to measure the claim lease against
+ */
+export function venueKnowsRow(
+  row: { venueNotifiedAt: Date | null; bookingRequestedAt: Date | null; bookingClaimedAt: Date | null },
+  now: Date,
+): boolean {
+  if (row.venueNotifiedAt !== null) return true
+  if (row.bookingRequestedAt === null) return false
+  return !row.bookingClaimedAt || isClaimInFlight(row.bookingClaimedAt, now)
+}

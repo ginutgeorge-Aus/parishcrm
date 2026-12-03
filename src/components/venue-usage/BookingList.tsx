@@ -135,6 +135,9 @@ export function BookingList({ rows, onEdit, onResult }: Readonly<{
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">{label}</span>
                     <Badge variant={STATUS_VARIANT[r.status]}>{STATUS_LABEL[r.status]}</Badge>
+                    {r.status === "REQUESTED" && r.bookingInProgress && (
+                      <span className="text-xs text-muted-foreground">request in progress</span>
+                    )}
                     {r.status === "REQUESTED" && r.bookingRequestedAt && (
                       <span className="text-xs text-muted-foreground">
                         asked on {formatSydneyDate(new Date(r.bookingRequestedAt))}

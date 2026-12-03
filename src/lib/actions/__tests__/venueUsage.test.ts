@@ -158,7 +158,7 @@ describe("usage row CRUD", () => {
     const unclaimed = { id: 5, date: new Date("2099-09-06T00:00:00Z"), startTime: "17:00", endTime: "20:30", status: "REQUESTED", venueNotifiedAt: null, bookingRequestedAt: null }
     ;(prisma.venueUsage.findUnique as jest.Mock).mockResolvedValueOnce(unclaimed)
     expect(await updateVenueUsage(5, { ...validInput, date: "2099-09-06", startTime: "18:00", endTime: "21:00", status: "REQUESTED" })).toEqual({ success: "Booking updated" })
-    expect((prisma.venueUsage.update as jest.Mock).mock.calls[0][0].where).toEqual({ id: 5, bookingRequestedAt: null, venueNotifiedAt: null })
+    expect((prisma.venueUsage.update as jest.Mock).mock.calls[0][0].where).toEqual({ id: 5, venueNotifiedAt: null, OR: [{ bookingRequestedAt: null }, { bookingClaimedAt: { lt: expect.any(Date) } }] })
 
     ;(prisma.venueUsage.update as jest.Mock).mockClear()
     ;(logAuditTx as jest.Mock).mockClear()

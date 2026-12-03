@@ -20,7 +20,7 @@ import { MAX_ROWS_PER_MONTH, bookingRecipients, loadActor } from "@/lib/venueInv
 import { UNSENT_FILTER } from "@/lib/venueApproval"
 import { autoSendLabel } from "@/lib/venueSchedule"
 import {
-  buildBookingRequestEmail, formatUsageLine, isValidMonth, monthCompleteness, monthRange, utcDateToYmd,
+  BOOKING_CLAIM_LEASE_MS, buildBookingRequestEmail, formatUsageLine, isValidMonth, monthCompleteness, monthRange, utcDateToYmd,
 } from "@/lib/venueUsage"
 
 /** One not-yet-asked REQUESTED date the secretary can tick for the booking request. */
@@ -51,13 +51,6 @@ async function gate() {
   if (!settings.enabled) return { error: "Venue usage is not enabled" } as const
   return { session, settings, userId: actorId(session) } as const
 }
-
-/**
- * How long a booking request's claim holds before the dates may be asked again (AUD-4-28). A request that crashed
- * between the claim and the send (or before the post-send confirm write landed) no longer locks its dates as "asked"
- * forever. Far longer than one email send takes.
- */
-const BOOKING_CLAIM_LEASE_MS = 10 * 60_000
 
 /**
  * Rows a booking request may claim: never asked, or asked by a request whose claim lease expired unconfirmed.
@@ -171,10 +164,12 @@ async function bestEffortWrite(write: () => Promise<unknown>, failure: string): 
  * @param claimId the unique fence value this run wrote
  */
 async function confirmClaim(ids: number[], claimId: string): Promise<void> {
-  await bestEffortWrite(
-    () => prisma.venueUsage.updateMany({ where: { id: { in: ids }, bookingClaimId: claimId }, data: { bookingClaimedAt: null } }),
-    "Venue booking request sent but claim not confirmed; the dates can be asked again after the lease expires",
-  )
+  await bestEffortWrite(async () => {
+    const confirmed = await prisma.venueUsage.updateMany({ where: { id: { in: ids }, bookingClaimId: claimId }, data: { bookingClaimedAt: null } })
+    if (confirmed.count !== ids.length) {
+      console.error(`Venue booking request sent but only ${confirmed.count} of ${ids.length} claims confirmed; the lease was lost, so another request may have claimed the dates`)
+    }
+  }, "Venue booking request sent but claim not confirmed; the dates can be asked again after the lease expires")
 }
 
 /**
@@ -252,6 +247,12 @@ export async function sendBookingRequest(ids: number[]): Promise<{ success: stri
       select: { id: true, date: true, startTime: true, endTime: true, status: true },
     })
     if (claimed.length !== claimedIds.length) throw new Error("claimed rows changed")
+    // Renew the lease right before the send so its full length covers the send; a count mismatch means another
+    // request reclaimed an expired lease, so this one must not email the same dates twice (#1139).
+    const renewed = await prisma.venueUsage.updateMany({
+      where: { id: { in: claimedIds }, bookingClaimId: claimId }, data: { bookingClaimedAt: new Date() },
+    })
+    if (renewed.count !== claimedIds.length) throw new Error("claim lease lost")
     // Reference list of confirmed bookings is read after the claim so it is as fresh as the requested rows.
     const booked = await loadBooked()
     const { to, cc, replyTo } = bookingRecipients(g.settings, actor)

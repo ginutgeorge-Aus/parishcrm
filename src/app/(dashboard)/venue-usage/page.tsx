@@ -4,7 +4,7 @@ import { canEdit, isAdmin } from "@/lib/roleGuard"
 import { prisma } from "@/lib/prisma"
 import { nowMs, sydneyTodayYMD } from "@/lib/dates"
 import { readVenueUsageSettings } from "@/lib/venueUsageSettings"
-import { isValidMonth, monthRange, nextSundayYMD, previousMonth, utcDateToYmd } from "@/lib/venueUsage"
+import { isClaimInFlight, isValidMonth, monthRange, nextSundayYMD, previousMonth, utcDateToYmd, venueKnowsRow } from "@/lib/venueUsage"
 import { readCalendarToken } from "@/lib/venueCalendarToken"
 import { MAX_ROWS_PER_MONTH } from "@/lib/venueInvoice"
 import { VenueUsageClient } from "@/components/venue-usage/VenueUsageClient"
@@ -28,6 +28,7 @@ export default async function VenueUsagePage(
   const month = rawMonth && isValidMonth(rawMonth) ? rawMonth : today.slice(0, 7)
   const { start, end } = monthRange(month)
 
+  const nowDate = new Date(nowMs())
   const rows = await prisma.venueUsage.findMany({
     where: { date: { gte: start, lte: end } },
     orderBy: [{ date: "asc" }, { startTime: "asc" }],
@@ -52,12 +53,13 @@ export default async function VenueUsagePage(
         defaultRequestMonth={previousMonth(today)}
         calendarActive={token !== null}
         canResetCalendar={isAdmin(session?.user?.role)}
-        rows={rows.map(({ venueNotifiedAt, bookingClaimedAt, ...r }) => ({
+        rows={rows.map(({ venueNotifiedAt, bookingClaimedAt: bookingClaimed, ...r }) => ({
           ...r,
           date: utcDateToYmd(r.date),
           // "asked on" only once the request was confirmed sent; an unconfirmed claim still locks edits (AUD-4-28).
-          bookingRequestedAt: bookingClaimedAt === null ? (r.bookingRequestedAt?.toISOString() ?? null) : null,
-          venueKnows: venueNotifiedAt !== null || r.bookingRequestedAt !== null,
+          bookingRequestedAt: bookingClaimed === null ? (r.bookingRequestedAt?.toISOString() ?? null) : null,
+          bookingInProgress: isClaimInFlight(bookingClaimed, nowDate),
+          venueKnows: venueKnowsRow({ venueNotifiedAt, bookingRequestedAt: r.bookingRequestedAt, bookingClaimedAt: bookingClaimed }, nowDate),
         }))}
       />
     </div>
