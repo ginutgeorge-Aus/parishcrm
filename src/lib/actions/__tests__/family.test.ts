@@ -142,7 +142,13 @@ beforeEach(() => {
   })
 })
 
+/** Run write transactions directly against the shared mock client (create/update paths). */
+function directTx() {
+  ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: unknown) => unknown) => fn(prisma))
+}
+
 describe("createFamily", () => {
+  beforeEach(directTx)
   it("rejects a non-editor role before any DB write", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "VIEWER" } })
     const r = await createFamily(undefined, form(VALID))
@@ -180,7 +186,7 @@ describe("createFamily", () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
     ;(prisma.family.create as jest.Mock).mockResolvedValue({ id: 7 })
     await expect(createFamily(undefined, form(VALID))).rejects.toThrow("NEXT_REDIRECT")
-    expect(logAudit).toHaveBeenCalledWith(1, "FAMILY_CREATED", "Family", 7, { monthlyDues: null })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "FAMILY_CREATED", "Family", 7, { monthlyDues: null })
   })
 
   it("keeps a blank submitted dues field as no obligation", async () => {
@@ -210,6 +216,7 @@ describe("createFamily", () => {
 })
 
 describe("updateFamily", () => {
+  beforeEach(directTx)
   it("rejects a non-editor role", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "AUDITOR" } })
     const r = await updateFamily(3, undefined, form(VALID))
@@ -774,5 +781,31 @@ describe("previewMerge / mergeFamilies", () => {
     expect(inviteUpdate).toHaveBeenCalledWith({ where: { familyId: 1 }, data: { familyId: 2 } })
     expect(submissionUpdate).toHaveBeenCalledWith({ where: { familyId: 1 }, data: { familyId: 2 } })
     expect(familyDelete).toHaveBeenCalledWith({ where: { id: 1 } })
+  })
+})
+
+describe("createFamily / updateFamily audit failure", () => {
+  beforeEach(() => {
+    directTx()
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.family.create as jest.Mock).mockResolvedValue({ id: 7 })
+    ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({ id: 3, archivedAt: null })
+    ;(prisma.family.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+  })
+
+  it("createFamily returns the audit error (nothing saved) when the audit write fails", async () => {
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await createFamily(undefined, form(VALID))).toEqual({ error: AUDIT_FAILED_ERROR })
+  })
+
+  it("updateFamily returns the audit error when the audit write fails", async () => {
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await updateFamily(3, undefined, form(VALID))).toEqual({ error: AUDIT_FAILED_ERROR })
+  })
+
+  it("updateFamily writes no audit row when the guarded update matches 0 rows", async () => {
+    ;(prisma.family.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
+    await updateFamily(3, undefined, form(VALID))
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })

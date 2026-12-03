@@ -11,6 +11,7 @@ import { isValidPgId } from "@/lib/validation"
 import { encrypt, safeDecrypt } from "@/lib/crypto"
 import { encryptPersonFields } from "@/lib/personFields"
 import { logAudit } from "@/lib/audit"
+import { logAuditGuardedTx, auditTxErrorResult } from "@/lib/auditGuard"
 import { generateInviteToken, hashInviteToken } from "@/lib/familyUpdateToken"
 import { FamilyUpdatePayloadSchema, type FamilyUpdateMember, type FamilyUpdatePayload } from "@/lib/familyUpdatePayload"
 import { encryptFamilyFields } from "@/lib/familyFields"
@@ -103,6 +104,7 @@ export async function sendFamilyUpdateInvite(
     where: { familyId, status: "SENT", id: { lt: created.id } }, data: { status: "REVOKED" },
   })
 
+  // Audit-only: the invite email already left, so an audit failure must not roll back the supersede.
   await logAudit(actorId(session), "FAMILY_INVITE_SENT", "Family", familyId)
   revalidatePath(`/families/${familyId}`)
   return { success: "Invite sent" }
@@ -368,14 +370,16 @@ export async function approveFamilyUpdate(submissionId: number): Promise<ActionR
       if (claimed.count === 0) throw new AlreadyReviewedError()
       await tx.family.update({ where: { id: submission.familyId }, data: famData })
       await applyFamilyUpdateMembers(tx, submission.familyId, decoded.data.members)
+      await logAuditGuardedTx(tx, actorId(session), "FAMILY_UPDATE_APPROVED", "Family", submission.familyId, { submissionId })
     })
   } catch (e: unknown) {
+    const audited = auditTxErrorResult(e, "approveFamilyUpdate", "Another change was in progress. Please try again.")
+    if (audited) return audited
     const message = mapApprovalError(e)
     if (message) return { error: message }
     throw e
   }
 
-  await logAudit(actorId(session), "FAMILY_UPDATE_APPROVED", "Family", submission.familyId, { submissionId })
   revalidatePath(`/families/${submission.familyId}`)
   revalidatePath("/families/updates")
   return { success: "Changes applied" }
@@ -421,11 +425,15 @@ export async function rejectFamilyUpdate(submissionId: number, note?: string): P
       where: { id: submission.inviteId },
       data: { status: "REVOKED" },
     })
+    await logAuditGuardedTx(tx, actorId(session), "FAMILY_UPDATE_REJECTED", "Family", submission.familyId, { submissionId })
     return updated.count
+  }).catch((e: unknown) => {
+    const audited = auditTxErrorResult(e, "rejectFamilyUpdate", "Another change was in progress. Please try again.")
+    if (audited) return audited
+    throw e
   })
+  if (typeof claimed === "object") return claimed
   if (claimed === 0) return { error: "This submission has already been reviewed." }
-
-  await logAudit(actorId(session), "FAMILY_UPDATE_REJECTED", "Family", submission.familyId, { submissionId })
   // Revalidate the family detail page too (parity with approveFamilyUpdate) so
   // its pending-submission indicator clears immediately after a rejection.
   revalidatePath(`/families/${submission.familyId}`)

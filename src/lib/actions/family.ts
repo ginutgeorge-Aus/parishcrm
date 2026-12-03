@@ -10,14 +10,14 @@ import { canEdit, isAdmin } from "@/lib/roleGuard"
 import { toCents } from "@/lib/formatting"
 import { encryptFamilyFields, FAMILY_ENCRYPTED_KEYS } from "@/lib/familyFields"
 import { splitDecryptionPlaceholders } from "@/lib/cryptoCore"
-import { logAudit, logAuditManyTx, logAuditTx } from "@/lib/audit"
+import { logAuditManyTx, logAuditTx } from "@/lib/audit"
 import { MONEY_DECIMAL_RE, isP2003, isP2034, parseOptimisticUpdatedAt } from "@/lib/validation"
 import { retentionFloor } from "@/lib/retention"
 import {
   countReassignSteps, planFundraiserReassign, reassignFundraiserEntriesTx, unlinkFundraiserEntriesTx,
   type FundraiserReassignCounts, type FundraiserReassignResult,
 } from "@/lib/fundraiserFamilyLink"
-import { AuditWriteError, auditWriteFailedResult } from "@/lib/auditGuard"
+import { AuditWriteError, auditWriteFailedResult, auditTxErrorResult, logAuditGuardedTx } from "@/lib/auditGuard"
 import { expireOpenFundraiserCheckouts } from "@/lib/fundraiserCheckout"
 import { isFeatureOn } from "@/lib/featureFlags"
 import { lockMergeSubmissions } from "@/lib/familySubmissionLock"
@@ -91,9 +91,15 @@ export async function createFamily(
 
   let newId: number
   try {
-    const family = await prisma.family.create({ data: createData })
-    newId = family.id
+    // Audit row commits with the create (AuditWriteError rolls it back).
+    newId = await prisma.$transaction(async (tx) => {
+      const family = await tx.family.create({ data: createData })
+      await logAuditGuardedTx(tx, actorId(session), "FAMILY_CREATED", "Family", family.id, { monthlyDues: createData.monthlyDues })
+      return family.id
+    })
   } catch (e: unknown) {
+    const audited = auditTxErrorResult(e, "createFamily", "Another change was in progress. Please try again.")
+    if (audited) return audited
     const msg = e instanceof Error ? e.message : ""
     if (msg.includes("Unique constraint") && msg.includes("memberNo"))
       return { error: "Member number already in use" }
@@ -101,14 +107,6 @@ export async function createFamily(
       return { error: "A family with this name already exists" }
     throw e
   }
-
-  await logAudit(
-    actorId(session),
-    "FAMILY_CREATED",
-    "Family",
-    newId,
-    { monthlyDues: createData.monthlyDues }
-  )
 
   revalidatePath("/families")
   redirect(`/families/${newId}`)
@@ -149,11 +147,18 @@ export async function updateFamily(
   const seenAt = parseOptimisticUpdatedAt(formData)
   let result
   try {
-    result = await prisma.family.updateMany({
-      where: seenAt ? { id, updatedAt: seenAt } : { id },
-      data: updateData,
+    // Audit row commits with the update; a stale-version write (count 0) writes none.
+    result = await prisma.$transaction(async (tx) => {
+      const res = await tx.family.updateMany({
+        where: seenAt ? { id, updatedAt: seenAt } : { id },
+        data: updateData,
+      })
+      if (res.count > 0) await logAuditGuardedTx(tx, actorId(session), "FAMILY_UPDATED", "Family", id, { monthlyDues: updateData.monthlyDues })
+      return res
     })
   } catch (e: unknown) {
+    const audited = auditTxErrorResult(e, "updateFamily", "Another change was in progress. Please try again.")
+    if (audited) return audited
     const msg = e instanceof Error ? e.message : ""
     if (msg.includes("Unique constraint") && msg.includes("memberNo"))
       return { error: "Member number already in use" }
@@ -166,14 +171,6 @@ export async function updateFamily(
       error: "This family was changed by someone else since you opened it. Reload the page and reapply your edit.",
     }
   }
-
-  await logAudit(
-    actorId(session),
-    "FAMILY_UPDATED",
-    "Family",
-    id,
-    { monthlyDues: updateData.monthlyDues }
-  )
 
   revalidatePath("/families")
   revalidatePath(`/families/${id}`)

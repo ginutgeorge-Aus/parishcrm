@@ -3,7 +3,8 @@ import { createPerson, updatePerson, deletePerson } from "@/lib/actions/person"
 import { prisma } from "@/lib/prisma"
 import { auth } from "@/auth"
 import { revalidatePath } from "next/cache"
-import { logAudit, logAuditManyTx, logAuditTx } from "@/lib/audit"
+import { logAuditManyTx, logAuditTx } from "@/lib/audit"
+import { AUDIT_FAILED_ERROR } from "@/lib/auditGuard"
 
 // Locks in the guards person.ts fixed by hand with no regression net: the
 // canEdit/isAdmin role gates, the family-scope IDOR checks, the
@@ -57,6 +58,8 @@ const tx = { ...prisma, person: { ...prisma.person, delete: personDeleteTx } }
 
 beforeEach(() => {
   jest.clearAllMocks()
+  // Default write transaction runs against the shared mock client; delete/merge tests override it.
+  ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: unknown) => unknown) => fn(prisma))
   // deletePerson's linked-record guard — default to no linked
   // records so existing delete tests that don't care about the guard pass.
   // Guard's count+delete run inside a Serializable $transaction. The callback
@@ -362,7 +365,7 @@ describe("updatePerson — ministry roles", () => {
     await expect(
       updatePerson(3, 5, undefined, form({ ...VALID, ministryRoles: ["VOLUNTEER"] }))
     ).rejects.toThrow("NEXT_REDIRECT")
-    expect(logAudit).toHaveBeenCalledWith(1, "PERSON_UPDATED", "Person", 3, {
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "PERSON_UPDATED", "Person", 3, {
       familyId: 5,
       ministryRoles: ["VOLUNTEER"],
     })
@@ -428,5 +431,37 @@ describe("updatePerson — unreadable-value placeholder is never written back", 
     const data = await save({ notes: "hello", pastoralNotes: "care" })
     expect(data.notes).toBe("enc:hello")
     expect(data.pastoralNotes).toBe("enc:care")
+  })
+})
+
+describe("person create/update audit in the write transaction", () => {
+  beforeEach(() => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({ id: 5, archivedAt: null })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5, archivedAt: null })
+    ;(prisma.person.create as jest.Mock).mockResolvedValue({ id: 9 })
+    ;(prisma.person.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+  })
+
+  it("createPerson writes PERSON_CREATED on the tx client", async () => {
+    await expect(createPerson(5, undefined, form(VALID))).rejects.toThrow("NEXT_REDIRECT")
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "PERSON_CREATED", "Person", 9, { familyId: 5 })
+  })
+
+  it("createPerson returns the audit error when the audit write fails", async () => {
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await createPerson(5, undefined, form(VALID))).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
+  it("updatePerson returns the audit error when the audit write fails", async () => {
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await updatePerson(3, 5, undefined, form(VALID))).toEqual({ error: AUDIT_FAILED_ERROR })
+  })
+
+  it("updatePerson writes no audit row when the guarded update matches 0 rows", async () => {
+    ;(prisma.person.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
+    await updatePerson(3, 5, undefined, form(VALID))
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })

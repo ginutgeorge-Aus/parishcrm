@@ -2,6 +2,8 @@ jest.mock("@/lib/featureFlags")
 import { approveFamilyUpdate, rejectFamilyUpdate, sendFamilyUpdateInvite, submitFamilyUpdate } from "@/lib/actions/familyUpdate"
 import { prisma } from "@/lib/prisma"
 import { sendFamilyUpdateInviteEmail } from "@/lib/email"
+import { logAuditTx } from "@/lib/audit"
+import { AUDIT_FAILED_ERROR } from "@/lib/auditGuard"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({
@@ -23,7 +25,7 @@ jest.mock("@/lib/crypto", () => ({
   hmacEmail: jest.fn((v: string) => `hash:${v.trim().toLowerCase()}`),
   hmacMobile: jest.fn((v: string) => `mhash:${v.trim()}`),
 }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn() }))
 jest.mock("@/lib/formToken", () => ({ verifyFormToken: jest.fn(() => "ok") }))
 jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn(() => true) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
@@ -479,5 +481,33 @@ describe("sendFamilyUpdateInvite malformed args (AUD-5-58)", () => {
     expect(await sendFamilyUpdateInvite(1, { a: 1 } as unknown as string)).toEqual({ error: "A valid email address is required" })
     expect(prisma.family.findUnique).not.toHaveBeenCalled()
     expect(featureGuard).not.toHaveBeenCalled()
+  })
+
+})
+
+describe("review audit in the write transaction", () => {
+  it("audits FAMILY_UPDATE_REJECTED in the same transaction and rolls back when that write fails", async () => {
+    mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.familyUpdateSubmission.findUnique as jest.Mock).mockResolvedValue({ id: 3, familyId: 1, inviteId: 9, status: "PENDING" })
+    ;(prisma.familyUpdateSubmission.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn) => fn(prisma))
+    await rejectFamilyUpdate(3)
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "FAMILY_UPDATE_REJECTED", "Family", 1, { submissionId: 3 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await rejectFamilyUpdate(3)).toEqual({ error: AUDIT_FAILED_ERROR })
+  })
+
+  it("approveFamilyUpdate audits in the transaction and returns the audit error when that write fails", async () => {
+    mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.familyUpdateSubmission.findUnique as jest.Mock).mockResolvedValue({
+      id: 3, familyId: 1, status: "PENDING",
+      payload: { family: { address: null, suburb: null, state: null, postcode: null, homePhone: null }, members: [{ personId: 5, firstName: "Jon", lastName: "Smith" }] },
+    })
+    ;(prisma.familyUpdateSubmission.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn) => fn(prisma))
+    await approveFamilyUpdate(3)
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "FAMILY_UPDATE_APPROVED", "Family", 1, { submissionId: 3 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await approveFamilyUpdate(3)).toEqual({ error: AUDIT_FAILED_ERROR })
   })
 })

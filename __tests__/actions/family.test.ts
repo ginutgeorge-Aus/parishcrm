@@ -147,7 +147,7 @@ describe("createFamily", () => {
 
     await createFamily(undefined, makeFormData({ name: "Smith", status: "ACTIVE", memberNo: "C35", monthlyDues: "25" }))
 
-    expect(mockAudit).toHaveBeenCalledWith({
+    expect(mockTxAudit).toHaveBeenCalledWith({
       data: expect.objectContaining({
         userId: 3,
         action: "FAMILY_CREATED",
@@ -278,7 +278,7 @@ describe("updateFamily", () => {
 
     await updateFamily(5, undefined, makeFormData({ name: "Jones", status: "ACTIVE", memberNo: "G36", monthlyDues: "40" }))
 
-    expect(mockAudit).toHaveBeenCalledWith({
+    expect(mockTxAudit).toHaveBeenCalledWith({
       data: expect.objectContaining({
         userId: 3,
         action: "FAMILY_UPDATED",

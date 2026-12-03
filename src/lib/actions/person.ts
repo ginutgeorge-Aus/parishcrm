@@ -10,7 +10,8 @@ import { Prisma } from "@/lib/generated/prisma/client"
 import { canEdit, isAdmin, canSeePastoralNotes } from "@/lib/roleGuard"
 import { encryptPersonFields, PERSON_ENCRYPTED_KEYS } from "@/lib/personFields"
 import { splitDecryptionPlaceholders } from "@/lib/cryptoCore"
-import { logAudit, logAuditManyTx, logAuditTx } from "@/lib/audit"
+import { logAuditManyTx, logAuditTx } from "@/lib/audit"
+import { logAuditGuardedTx, auditTxErrorResult } from "@/lib/auditGuard"
 import { blockYearClosers, lockedYearRefs } from "@/lib/sundaySchoolYearLock"
 import { parseOptimisticUpdatedAt, isP2003, isP2034 } from "@/lib/validation"
 import { parseMinistryRoles } from "@/lib/ministryRoles"
@@ -111,14 +112,20 @@ export async function createPerson(
   // mirroring family.ts's unique-constraint handling.
   let person
   try {
-    person = await prisma.person.create({ data: { ...createData, ministryRoles, familyId, consentUpdatedAt: new Date() } })
+    // Audit row commits with the create (AuditWriteError rolls it back).
+    person = await prisma.$transaction(async (tx) => {
+      const created = await tx.person.create({ data: { ...createData, ministryRoles, familyId, consentUpdatedAt: new Date() } })
+      await logAuditGuardedTx(tx, actorId(session), "PERSON_CREATED", "Person", created.id, { familyId })
+      return created
+    })
   } catch (e: unknown) {
+    const audited = auditTxErrorResult(e, "createPerson", "Another change was in progress. Please try again.")
+    if (audited) return audited
     if (typeof e === "object" && e !== null && "code" in e && (e as { code?: unknown }).code === "P2002") {
       return { error: "A person with this name already exists in this family" }
     }
     throw e
   }
-  await logAudit(actorId(session), "PERSON_CREATED", "Person", person.id, { familyId })
   revalidatePath(`/families/${familyId}`)
   redirect(`/families/${familyId}`)
 }
@@ -177,11 +184,18 @@ export async function updatePerson(
   // instead of a generic 500, mirroring family.ts / createPerson above.
   let result
   try {
-    result = await prisma.person.updateMany({
-      where: seenAt ? { id, updatedAt: seenAt } : { id },
-      data: { ...updateData, ministryRoles, consentUpdatedAt: new Date() },
+    // Audit row commits with the update; a stale-version write (count 0) writes none.
+    result = await prisma.$transaction(async (tx) => {
+      const res = await tx.person.updateMany({
+        where: seenAt ? { id, updatedAt: seenAt } : { id },
+        data: { ...updateData, ministryRoles, consentUpdatedAt: new Date() },
+      })
+      if (res.count > 0) await logAuditGuardedTx(tx, actorId(session), "PERSON_UPDATED", "Person", id, { familyId, ministryRoles })
+      return res
     })
   } catch (e: unknown) {
+    const audited = auditTxErrorResult(e, "updatePerson", "Another change was in progress. Please try again.")
+    if (audited) return audited
     if (typeof e === "object" && e !== null && "code" in e && (e as { code?: unknown }).code === "P2002") {
       return { error: "A person with this name already exists in this family" }
     }
@@ -192,7 +206,6 @@ export async function updatePerson(
       error: "This person was changed by someone else since you opened it. Reload the page and reapply your edit.",
     }
   }
-  await logAudit(actorId(session), "PERSON_UPDATED", "Person", id, { familyId, ministryRoles })
   revalidatePath(`/people/${id}`)
   // the family detail page also renders this person's name/dob/email/
   // mobile — createPerson and deletePerson both revalidate it, updatePerson
