@@ -11,7 +11,7 @@ import { sendRegistrationConfirmationEmail } from "@/lib/email"
 import { buildIcs, googleCalendarUrl } from "@/lib/ics"
 import type { Organizer } from "@/lib/eventOrganizers"
 import { getChurchSettings } from "@/lib/churchSettings"
-import { isP2034 } from "@/lib/validation"
+import { isP2002, isP2034 } from "@/lib/validation"
 import type { PaymentStatus } from "@/lib/generated/prisma/enums"
 import type { EventWithTickets, PricedRegistration } from "@/lib/eventRegistrationPricing"
 
@@ -211,6 +211,16 @@ async function persistRegistrationRow(
       )
       return { ok: true, publicToken: result.publicToken, duplicate: result.duplicate }
     } catch (e) {
+      // paymentRef is unique (AUD-6-11): a second row for the same PaymentIntent is the same charge
+      // arriving twice (or a second booking for one payment). Hand back the booking that already holds it
+      // as a duplicate so the webhook treats it as a redelivery and nothing is written twice.
+      if (isP2002(e) && payment.paymentRef) {
+        const holder = await prisma.registration.findUnique({
+          where: { paymentRef: payment.paymentRef },
+          select: { publicToken: true },
+        })
+        if (holder) return { ok: true, publicToken: holder.publicToken, duplicate: true }
+      }
       const mapped = classifyPersistTxnError(e)
       if (mapped !== "retry") return mapped
       if (attempt < MAX_TX_ATTEMPTS) continue
