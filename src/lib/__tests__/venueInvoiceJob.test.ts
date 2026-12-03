@@ -1,7 +1,7 @@
 /** @jest-environment node */
 jest.mock("@/lib/prisma", () => ({
   prisma: {
-    venueUsageRequest: { upsert: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn() },
+    venueUsageRequest: { upsert: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     venueUsage: { findMany: jest.fn() },
     user: { findMany: jest.fn() },
     auditLog: { findFirst: jest.fn() },
@@ -491,8 +491,9 @@ it("a month sent but unrecorded whose completion write fails withdraws the appro
     if (a.data.reminderSentAt) throw new Error("db blip")
     return { count: 1 }
   })
+  ;(prisma.venueUsageRequest.findMany as jest.Mock).mockResolvedValue([{ id: 3 }])
   expect(await runVenueInvoiceJob(OPEN)).toEqual({ sent: 1, notified: 2, failed: 1, inFlight: 0 })
   expect(updateMany()).toHaveBeenCalledWith({ where: { month: "2026-10", approvedAt: { not: null } }, data: { approvedAt: null, approvedById: null } })
-  expect(logAudit).toHaveBeenCalledWith(null, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", undefined, { month: "2026-10", reason: "sent but not recorded" })
+  expect(logAudit).toHaveBeenCalledWith(null, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", 3, { month: "2026-10", reason: "sent but not recorded" })
   expect(releases()).toHaveLength(0)
 })

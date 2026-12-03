@@ -105,4 +105,18 @@ describe("middleware session revocation", () => {
     const res = await run(req("/people", { id: "7", role: "ADMIN", remember: true, loginAt, lastActivity: now - 60_000 }))
     expect(location(res)).toBeNull()
   })
+
+  it("#1099: a public path skips the user lookup entirely", async () => {
+    const now = Date.now()
+    const res = await run(req("/login", { id: "7", role: "ADMIN", loginAt: now, lastActivity: now }))
+    expect(location(res)).toBeNull()
+    expect(findUser).not.toHaveBeenCalled()
+  })
+
+  it("#1099: an authed app route still runs the user lookup", async () => {
+    const now = Date.now()
+    findUser.mockResolvedValue({ role: "ADMIN", archivedAt: null, sessionsValidFrom: null })
+    await run(req("/people", { id: "7", role: "ADMIN", loginAt: now, lastActivity: now }))
+    expect(findUser).toHaveBeenCalledTimes(1)
+  })
 })

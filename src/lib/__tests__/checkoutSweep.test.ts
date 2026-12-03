@@ -57,7 +57,7 @@ it("blanks the payload of COMPLETED rows already linked to a registration, after
   const res = await sweepExpiredCheckouts()
   expect(res.scrubbed).toBe(5)
   const arg = prisma.checkoutSession.updateMany.mock.calls[2][0]
-  expect(arg.where).toEqual({ status: "COMPLETED", publicToken: { not: null }, payload: { not: "" }, completedAt: { lt: expect.any(Date) } })
+  expect(arg.where).toEqual({ status: "COMPLETED", publicToken: { not: null }, payload: { not: "" }, OR: [{ completedAt: { lt: expect.any(Date) } }, { completedAt: null, createdAt: { lt: expect.any(Date) } }] })
   expect(arg.data).toEqual({ payload: "" })
 })
 

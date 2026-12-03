@@ -52,16 +52,23 @@ function pastEventWhere(cutoff: Date) {
 
 /**
  * Write fence for one row: its event is still past retention, OR its event is undated (AUD-4-06) and the row
- * itself is past retention by createdAt. Not yet anonymised.
+ * itself is past retention by createdAt. Not yet anonymised. For registrations, an undated event's PENDING
+ * (unpaid) row is never in scope: retention starts once it resolves (paid, cancelled or expired), because the
+ * event is still running and the registrant may yet pay (#1099).
  * @param cutoff - Retention cutoff instant.
+ * @param skipPendingUndated - True for the Registration model (the only one with `paymentStatus`).
  * @returns Prisma where fragment shared by registration, waitlist and checkout-session models.
  */
-function stillPastRetention(cutoff: Date) {
+function stillPastRetention(cutoff: Date, skipPendingUndated = false) {
   return {
     anonymizedAt: null,
     OR: [
       { event: pastEventWhere(cutoff) },
-      { event: { endDate: null, date: null }, createdAt: { lt: cutoff } },
+      {
+        event: { endDate: null, date: null },
+        createdAt: { lt: cutoff },
+        ...(skipPendingUndated ? { paymentStatus: { not: "PENDING" as const } } : {}),
+      },
     ],
   }
 }
@@ -114,11 +121,19 @@ export async function purgeRegistrationPii(db: PrismaClient, opts: PurgeOptions)
   // createdAt instead; otherwise they would never be anonymised.
   const undated = await db.event.findMany({ where: { endDate: null, date: null }, select: { id: true } })
   const undatedIds = undated.map((e) => e.id)
-  /** Where fragment: row belongs to a past-retention event, or to an undated event and is itself past retention. */
-  const inScope = () => ({
+  /**
+   * Where fragment: row belongs to a past-retention event, or to an undated event and is itself past retention.
+   * @param skipPendingUndated - Registration model only: leave PENDING rows of undated events alone.
+   */
+  const inScope = (skipPendingUndated = false) => ({
     OR: [
       { eventId: { in: eventIds } },
-      { eventId: { in: undatedIds }, createdAt: { lt: cutoff } },
+      {
+        eventId: { in: undatedIds },
+        createdAt: { lt: cutoff },
+        // #1099: an undated event's unpaid registration is kept (with its reminder rows) until it resolves.
+        ...(skipPendingUndated ? { paymentStatus: { not: "PENDING" as const } } : {}),
+      },
     ],
   })
   const result: RegistrationPurgeResult = { pastEvents: eventIds.length, registrations: 0, attendees: 0, orphanReminders: 0, waitlist: 0, checkouts: 0 }
@@ -127,7 +142,7 @@ export async function purgeRegistrationPii(db: PrismaClient, opts: PurgeOptions)
   const page = { orderBy: { id: "asc" as const }, take, select: { id: true } }
 
   result.registrations = await walkById(
-    (afterId) => db.registration.findMany({ where: { id: { gt: afterId }, ...inScope(), anonymizedAt: null }, ...page }),
+    (afterId) => db.registration.findMany({ where: { id: { gt: afterId }, ...inScope(true), anonymizedAt: null }, ...page }),
     async (id) => {
       result.attendees += await db.attendee.count({ where: { registrationItem: { registrationId: id } } })
       if (!apply) return
@@ -137,7 +152,7 @@ export async function purgeRegistrationPii(db: PrismaClient, opts: PurgeOptions)
       // (and the row not yet anonymised); 0 rows = event re-dated or row already done, so nothing else is touched.
       await db.$transaction(async (tx) => {
         const fenced = await tx.registration.updateMany({
-          where: { id, ...stillPastRetention(cutoff) },
+          where: { id, ...stillPastRetention(cutoff, true) },
           data: { ...anonymisedRegistrationData(now), customAnswers: Prisma.DbNull },
         })
         if (fenced.count === 0) return

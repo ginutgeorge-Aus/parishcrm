@@ -41,7 +41,15 @@ function withSecurityHeaders<T extends NextResponse>(res: T, csp: string): T {
 // CSP nonce can be applied everywhere. Auth redirects, previously
 // handled by the matcher excluding public routes, are done inline via
 // isPublicPath.
-export default auth(async (req) => {
+type MiddlewareRequest = Parameters<Parameters<typeof auth>[0]>[0]
+
+/**
+ * The middleware body. Receives the request with `req.auth` already resolved (or null for a public path
+ * that skipped the session lookup, see the default export).
+ * @param req - Incoming request.
+ * @returns The response to send (pass-through, redirect, 413 or 503).
+ */
+async function handle(req: MiddlewareRequest) {
   const { pathname } = req.nextUrl
 
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64")
@@ -145,7 +153,25 @@ export default auth(async (req) => {
     res.headers.set("Cross-Origin-Resource-Policy", "cross-origin")
   }
   return res
-})
+}
+
+const authed = auth(handle)
+
+/**
+ * Entry point. Public paths (login, public event pages, public APIs) need no session, so they skip the
+ * `jwtCallback` user lookup and the `lastActivity` slide entirely (#1099: it doubled auth DB load and kept
+ * idle sessions alive on anonymous-style requests). Every other path goes through the full session check.
+ * @param req - Incoming request.
+ * @param ctx - Next event context, forwarded to the Auth.js wrapper.
+ * @returns The middleware response.
+ */
+export default function middleware(req: MiddlewareRequest, ctx: Parameters<typeof authed>[1]) {
+  if (isPublicPath(req.nextUrl.pathname)) {
+    ;(req as { auth: unknown }).auth = null
+    return handle(req)
+  }
+  return authed(req, ctx)
+}
 
 export const config = {
   runtime: "nodejs",

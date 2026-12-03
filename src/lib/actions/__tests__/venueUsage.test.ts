@@ -494,12 +494,13 @@ describe("sendVenueUsageRequest", () => {
   it("clears the month's approval after a successful manual send, not after a failure", async () => {
     asRole("ADMIN")
     ;(prisma.venueUsageRequest.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(prisma.venueUsageRequest.findMany as jest.Mock).mockResolvedValue([{ id: 4 }])
     await sendVenueUsageRequest("2026-09")
     expect(prisma.venueUsageRequest.updateMany).toHaveBeenCalledWith({
       where: { month: "2026-09", approvedAt: { not: null } },
       data: { approvedAt: null, approvedById: null },
     })
-    expect(logAuditTx).toHaveBeenCalledWith(prisma, 7, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", undefined, { month: "2026-09", reason: "sent manually" })
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 7, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", 4, { month: "2026-09", reason: "sent manually" })
     jest.clearAllMocks()
     ;(sendVenueUsageRequestEmail as jest.Mock).mockRejectedValueOnce(new Error("smtp"))
     await sendVenueUsageRequest("2026-09")

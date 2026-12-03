@@ -52,7 +52,7 @@ describe("purgeRegistrationPii", () => {
   it("apply scrubs each registration in one transaction, clears Json with DbNull, and excludes anonymised rows", async () => {
     const { db, client } = mockDb({ events: [1], regs: [5], waitlist: [9], checkouts: [3], orphans: 2 })
     await purgeRegistrationPii(client, { now: NOW, apply: true })
-    expect(db.registration.findMany.mock.calls[0][0]).toMatchObject({ where: { OR: [{ eventId: { in: [1] } }, { eventId: { in: [] }, createdAt: { lt: expect.any(Date) } }], anonymizedAt: null } })
+    expect(db.registration.findMany.mock.calls[0][0]).toMatchObject({ where: { OR: [{ eventId: { in: [1] } }, { eventId: { in: [] }, createdAt: { lt: expect.any(Date) }, paymentStatus: { not: "PENDING" } }], anonymizedAt: null } })
     expect(db.$transaction).toHaveBeenCalledTimes(1)
     expect(db.paymentReminderSend.deleteMany).toHaveBeenCalledWith({ where: { registrationId: 5 } })
     expect(db.attendee.updateMany.mock.calls[0][0]).toMatchObject({ data: { answers: "DbNull" } })
@@ -79,12 +79,30 @@ describe("purgeRegistrationPii", () => {
     expect(r.pastEvents).toBe(0)
     expect(r.registrations).toBe(1)
     expect(db.registration.findMany.mock.calls[0][0]).toMatchObject({
-      where: { OR: [{ eventId: { in: [] } }, { eventId: { in: [7] }, createdAt: { lt: expect.any(Date) } }] },
+      where: { OR: [{ eventId: { in: [] } }, { eventId: { in: [7] }, createdAt: { lt: expect.any(Date) }, paymentStatus: { not: "PENDING" } }] },
     })
     // the write fence must also admit undated-event rows, or they would never be scrubbed
     expect(db.registration.updateMany.mock.calls[0][0].where.OR).toContainEqual({
-      event: { endDate: null, date: null }, createdAt: { lt: expect.any(Date) },
+      event: { endDate: null, date: null }, createdAt: { lt: expect.any(Date) }, paymentStatus: { not: "PENDING" },
     })
+  })
+
+  it("#1099: undated events keep PENDING registrations (read scope and write fence) so their reminder rows survive too", async () => {
+    const { db, client } = mockDb({ undated: [7], regs: [5] })
+    await purgeRegistrationPii(client, { now: NOW, apply: true })
+    const read = db.registration.findMany.mock.calls[0][0].where.OR
+    expect(read).toContainEqual(expect.objectContaining({ eventId: { in: [7] }, paymentStatus: { not: "PENDING" } }))
+    const fence = db.registration.updateMany.mock.calls[0][0].where.OR
+    expect(fence).toContainEqual(expect.objectContaining({ event: { endDate: null, date: null }, paymentStatus: { not: "PENDING" } }))
+    // dated past events are unaffected: no paymentStatus condition on that branch
+    expect(fence[0]).toEqual({ event: expect.any(Object) })
+  })
+
+  it("#1099: waitlist and checkout scopes carry no paymentStatus filter (those models have none)", async () => {
+    const { db, client } = mockDb({ undated: [7], waitlist: [9], checkouts: [3] })
+    await purgeRegistrationPii(client, { now: NOW, apply: true })
+    expect(JSON.stringify(db.waitlist.findMany.mock.calls[0][0])).not.toContain("paymentStatus")
+    expect(JSON.stringify(db.checkoutSession.updateMany.mock.calls[0][0])).not.toContain("paymentStatus")
   })
 })
 
