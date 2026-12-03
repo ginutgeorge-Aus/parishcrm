@@ -431,7 +431,7 @@ model ReceiptSend {
   sentAt        DateTime    @default(now())
   sentById      Int
   sentBy        User        @relation(fields: [sentById], references: [id])
-  status        String
+  status        String // DB CHECK (raw SQL, AUD-6-14): "SUCCESS" | "FAILED"
   errorMessage  String?
 
   // FK + audit indexes. Postgres does not auto-index FK scalars: the
@@ -490,6 +490,7 @@ model CelebrationSend {
   // "UNKNOWN" (terminal, non-retryable: the mail may already be out but
   // the reservation can't be confirmed SENT, e.g. an ambiguous post-submission
   // SMTP error or a delivery whose SENT write failed; never reclaimed).
+  // DB CHECK (raw SQL, AUD-6-14): PENDING | SENT | FAILED | UNKNOWN.
   status    String   @default("PENDING")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1164,7 +1165,7 @@ model DgrReceipt {
   donorEmail   String
   lines        Json
   totalAmount  Decimal   @db.Decimal(10, 2)
-  status       String    @default("DRAFT")
+  status       String    @default("DRAFT") // DB CHECK (raw SQL, AUD-6-14): DGR_STATUS in src/lib/dgr.ts
   sentAt       DateTime?
   sentById     Int?
   sentBy       User?     @relation("DgrReceiptSentBy", fields: [sentById], references: [id])
@@ -1763,7 +1764,7 @@ model GroupMessageRecipient {
   id        Int          @id @default(autoincrement())
   messageId Int
   personId  Int
-  status    String       @default("PENDING")
+  status    String       @default("PENDING") // DB CHECK (raw SQL, AUD-6-14): PENDING | SENT | FAILED | UNKNOWN
   attempts  Int          @default(0)
   /// Lease clock for an in-flight claim: a PENDING row with a fresh claimedAt is being sent right now.
   claimedAt DateTime?
