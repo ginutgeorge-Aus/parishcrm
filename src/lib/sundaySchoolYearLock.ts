@@ -83,7 +83,7 @@ export function lockStateError(state: Exclude<ClassLockState, "ok">): string {
  * @param fn the write, run inside the locked transaction
  * @param mode "update" when `fn` updates the class row itself
  */
-export async function withLiveClass<T>(
+async function withLiveClass<T>(
   classId: number,
   fn: (tx: Prisma.TransactionClient) => Promise<T>,
   mode: "share" | "update" = "share",
