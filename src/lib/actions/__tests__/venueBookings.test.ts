@@ -251,9 +251,11 @@ describe("sendBookingRequest", () => {
     ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce(bookedRows)
     ;(prisma.venueUsage.updateMany as jest.Mock).mockResolvedValue({ count: 2 })
     ;(prisma.venueUsage.count as jest.Mock).mockResolvedValue(1)
-    expect(await sendBookingRequest([1, 2])).toEqual({ error: "Could not send the email. Check email settings and try again." })
+    expect(await sendBookingRequest([1, 2])).toEqual({ error: "Those dates were already requested. Refresh the page." })
     expect(sendVenueUsageRequestEmail).not.toHaveBeenCalled()
-    expect(logAudit).toHaveBeenCalledWith(7, "VENUE_BOOKING_REQUEST_FAILED", "VenueUsage", undefined, expect.anything())
+    const countWhere = (prisma.venueUsage.count as jest.Mock).mock.calls[0][0].where
+    expect(countWhere.bookingClaimedAt.gte).toEqual(new Date("2026-10-25T01:51:00Z"))
+    expect(logAudit).toHaveBeenCalledWith(7, "VENUE_BOOKING_REQUEST_LEASE_LOST", "VenueUsage", undefined, expect.anything())
   })
 
   it("warns when the confirm write matches fewer rows than were claimed (lease lost mid-send)", async () => {

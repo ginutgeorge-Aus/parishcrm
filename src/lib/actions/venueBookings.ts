@@ -55,6 +55,9 @@ async function gate() {
   return { session, settings, userId: actorId(session) } as const
 }
 
+/** Time the lease must still have left at the pre-send check, so an SMTP send can finish inside it. */
+const SEND_LEASE_MARGIN_MS = 60_000
+
 /**
  * Rows a booking request may claim: never asked, or asked by a request whose claim lease expired unconfirmed.
  * @param now the claim time the lease is measured from
@@ -64,10 +67,13 @@ function askableFilter(now: Date) {
   return { OR: [{ bookingRequestedAt: null }, { bookingClaimedAt: { lt: new Date(now.getTime() - BOOKING_CLAIM_LEASE_MS) } }] }
 }
 
-/** REQUESTED, askable rows dated today (Sydney) or later (all months), oldest first. A past date is never asked for. */
-function loadCandidates() {
+/**
+ * REQUESTED, askable rows dated today (Sydney) or later (all months), oldest first. A past date is never asked for.
+ * @param now the lease clock
+ */
+function loadCandidates(now: Date) {
   return prisma.venueUsage.findMany({
-    where: { status: "REQUESTED", ...askableFilter(new Date()), date: { gte: sydneyToday() } },
+    where: { status: "REQUESTED", ...askableFilter(now), date: { gte: sydneyToday() } },
     orderBy: [{ date: "asc" }, { startTime: "asc" }],
     take: MAX_ROWS_PER_MONTH,
     select: { id: true, date: true, startTime: true, endTime: true, purpose: true },
@@ -91,8 +97,9 @@ function loadBooked() {
 export async function getBookingRequestPreview(ids?: number[]): Promise<BookingRequestPreview | { error: string }> {
   const g = await gate()
   if (g.error !== undefined) return { error: g.error }
+  const now = new Date() // one clock for every lease boundary below, so a row falls in exactly one bucket
   const [candidates, asked, inProgress, booked, actor, church, template] = await Promise.all([
-    loadCandidates(),
+    loadCandidates(now),
     prisma.venueUsage.findMany({
       // Confirmed sends only: a claim still in flight (or expired unconfirmed) is not "asked" (AUD-4-28).
       where: { status: "REQUESTED", bookingRequestedAt: { not: null }, bookingClaimedAt: null, date: { gte: sydneyToday() } },
@@ -102,7 +109,7 @@ export async function getBookingRequestPreview(ids?: number[]): Promise<BookingR
     }),
     // A claim inside its lease is a send in flight: neither a candidate nor "asked" yet (AUD-4-28 follow-up).
     prisma.venueUsage.findMany({
-      where: { status: "REQUESTED", bookingClaimedAt: { gte: new Date(Date.now() - BOOKING_CLAIM_LEASE_MS) }, date: { gte: sydneyToday() } },
+      where: { status: "REQUESTED", bookingClaimedAt: { gte: new Date(now.getTime() - BOOKING_CLAIM_LEASE_MS) }, date: { gte: sydneyToday() } },
       orderBy: [{ date: "asc" }, { startTime: "asc" }],
       take: MAX_ROWS_PER_MONTH,
       select: { id: true, date: true },
@@ -252,6 +259,7 @@ export async function sendBookingRequest(ids: number[]): Promise<{ success: stri
     if (claim.count > 0) await releaseClaim(claimedIds, claimId)
     return { error: "Those dates were already requested. Refresh the page." }
   }
+  let leaseLost = false
   try {
     // Build the email from the rows as they are NOW the claim is held: an edit that committed between the first
     // read and the claim (before the venue-known lock applied) is otherwise emailed with its old date or times.
@@ -268,13 +276,20 @@ export async function sendBookingRequest(ids: number[]): Promise<{ success: stri
       churchName: church.name, venueName: g.settings.venueName, contactName: g.settings.contactName,
       requested: claimed, booked, senderName: actor.name, template,
     })
-    // Lease check just before the send: a slow build (>BOOKING_CLAIM_LEASE_MS) may have let another request re-claim these rows.
-    const held = await prisma.venueUsage.count({ where: { id: { in: claimedIds }, bookingClaimId: claimId } })
-    if (held !== claimedIds.length) throw new Error("booking claim lease lost before send")
+    // Lease check just before the send: the claim must still carry our id AND still be inside its lease, else another
+    // request may already be free to re-claim (and send) these rows while ours is mid-send.
+    const held = await prisma.venueUsage.count({
+      where: { id: { in: claimedIds }, bookingClaimId: claimId, bookingClaimedAt: { gte: new Date(Date.now() - BOOKING_CLAIM_LEASE_MS + SEND_LEASE_MARGIN_MS) } },
+    })
+    if (held !== claimedIds.length) {
+      leaseLost = true
+      throw new Error("booking claim lease lost before send")
+    }
     await sendVenueUsageRequestEmail({ to, cc: cc.length ? cc.join(", ") : undefined, replyTo: replyTo || undefined, ...mail })
   } catch {
     await releaseClaim(claimedIds, claimId)
-    await auditBookingRequest(g.userId, "VENUE_BOOKING_REQUEST_FAILED", claimedIds)
+    await auditBookingRequest(g.userId, leaseLost ? "VENUE_BOOKING_REQUEST_LEASE_LOST" : "VENUE_BOOKING_REQUEST_FAILED", claimedIds)
+    if (leaseLost) return { error: "Those dates were already requested. Refresh the page." }
     return { error: "Could not send the email. Check email settings and try again." }
   }
   await confirmClaim(claimedIds, claimId)

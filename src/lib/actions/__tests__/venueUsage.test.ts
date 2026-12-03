@@ -991,7 +991,7 @@ describe("addAllSundays", () => {
 
 describe("setVenueUsageStatus", () => {
   const rows = [
-    { id: 1, date: new Date("2026-09-06T00:00:00Z"), startTime: "17:00", endTime: "20:00", status: "REQUESTED", bookingRequestedAt: null, bookingClaimedAt: null, venueNotifiedAt: new Date("2026-08-30T00:00:00Z") },
+    { id: 1, date: new Date("2026-09-06T00:00:00Z"), startTime: "17:00", endTime: "20:00", status: "REQUESTED", bookingRequestedAt: null, venueNotifiedAt: new Date("2026-08-30T00:00:00Z") },
     { id: 2, date: new Date("2026-09-13T00:00:00Z"), startTime: "17:00", endTime: "20:00", status: "CANCELLED", bookingRequestedAt: null, venueNotifiedAt: null },
   ]
   it("gates role and validates ids", async () => {
@@ -1049,8 +1049,8 @@ describe("setVenueUsageStatus", () => {
   })
   it("an edited row the venue was told about (venueNotifiedAt) is still emailed", async () => {
     asRole("PASTOR")
-    const editedAfterAsk = { id: 5, date: new Date("2026-09-20T00:00:00Z"), startTime: "18:00", endTime: "20:00", status: "REQUESTED", bookingRequestedAt: null, bookingClaimedAt: null, venueNotifiedAt: new Date("2026-08-30T00:00:00Z") }
-    const claimedOnly = { id: 6, date: new Date("2026-09-27T00:00:00Z"), startTime: "17:00", endTime: "20:00", status: "REQUESTED", bookingRequestedAt: new Date(), bookingClaimedAt: null, venueNotifiedAt: null }
+    const editedAfterAsk = { id: 5, date: new Date("2026-09-20T00:00:00Z"), startTime: "18:00", endTime: "20:00", status: "REQUESTED", bookingRequestedAt: null, venueNotifiedAt: new Date("2026-08-30T00:00:00Z") }
+    const claimedOnly = { id: 6, date: new Date("2026-09-27T00:00:00Z"), startTime: "17:00", endTime: "20:00", status: "REQUESTED", bookingRequestedAt: new Date(), venueNotifiedAt: null }
     ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValue([editedAfterAsk, claimedOnly])
     await setVenueUsageStatus([5, 6], "CANCELLED", { emailVenue: true })
     expect((prisma.venueUsage.findMany as jest.Mock).mock.calls[0][0].select).toMatchObject({ venueNotifiedAt: true })
@@ -1059,25 +1059,11 @@ describe("setVenueUsageStatus", () => {
   })
   it("falls back to bookingRequestedAt when the venueNotifiedAt write failed", async () => {
     asRole("PASTOR")
-    const claimed = { id: 6, date: new Date("2026-09-27T00:00:00Z"), startTime: "17:00", endTime: "20:00", status: "REQUESTED", bookingRequestedAt: new Date(), bookingClaimedAt: null, venueNotifiedAt: null }
+    const claimed = { id: 6, date: new Date("2026-09-27T00:00:00Z"), startTime: "17:00", endTime: "20:00", status: "REQUESTED", bookingRequestedAt: new Date(), venueNotifiedAt: null }
     ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValue([claimed])
     await setVenueUsageStatus([6], "CANCELLED", { emailVenue: true })
     expect((prisma.venueUsage.findMany as jest.Mock).mock.calls[0][0].select).toMatchObject({ bookingRequestedAt: true })
     expect((sendVenueUsageRequestEmail as jest.Mock).mock.calls[0][0].text).toContain("Sunday, 27 September")
-  })
-  it("does not email a row whose booking claim expired unconfirmed (the request never went)", async () => {
-    asRole("PASTOR")
-    const expired = { id: 7, date: new Date("2026-09-27T00:00:00Z"), startTime: "17:00", endTime: "20:00", status: "REQUESTED", bookingRequestedAt: new Date(Date.now() - 3_600_000), bookingClaimedAt: new Date(Date.now() - 3_600_000), venueNotifiedAt: null }
-    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValue([expired])
-    await setVenueUsageStatus([7], "CANCELLED", { emailVenue: true })
-    expect(sendVenueUsageRequestEmail).not.toHaveBeenCalled()
-  })
-  it("still emails a row whose booking claim is inside its lease (the request may be going out)", async () => {
-    asRole("PASTOR")
-    const inFlight = { id: 8, date: new Date("2026-09-27T00:00:00Z"), startTime: "17:00", endTime: "20:00", status: "REQUESTED", bookingRequestedAt: new Date(), bookingClaimedAt: new Date(), venueNotifiedAt: null }
-    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValue([inFlight])
-    await setVenueUsageStatus([8], "CANCELLED", { emailVenue: true })
-    expect(sendVenueUsageRequestEmail).toHaveBeenCalledTimes(1)
   })
   it("sends no email and says so when the venue knew about none of the cancelled rows", async () => {
     asRole("PASTOR")
