@@ -26,6 +26,7 @@ import { logger } from "@/lib/logger"
 
 import type { ActionResult } from "./types"
 import { assertFeature, featureGuard } from "@/lib/featureFlags"
+import { guardedAction, pgIdArg } from "@/lib/guardedAction"
 
 /** Mark a registration paid. Editors only. */
 export async function markPaid(registrationId: number, eventId: number): Promise<ActionResult> {
@@ -106,6 +107,84 @@ export async function cancelRegistration(registrationId: number, eventId: number
     return { error: "Registration not found" }
   }
   revalidatePath(`/events/${eventId}/registrations`)
+}
+
+const REACTIVATE_FULL = "REACTIVATE_FULL"
+
+/**
+ * Reactivate a CANCELLED registration (AUD-4-12). Editors only; the page also
+ * gates the button on `canEdit`. Re-checks capacity for every capacity-limited
+ * ticket type on the registration (cancelled rows free their seats, so another
+ * sign-up may have taken them) and rejects when it no longer fits.
+ *
+ * Status after reactivation is always PENDING (staff re-confirm with Mark Paid:
+ * a leftover `paymentRef` may belong to a refunded or charged-back payment).
+ * No email is sent and nothing is refunded or charged.
+ * @param registrationId - Registration.id
+ * @param eventId - Event.id the registration must belong to (IDOR guard)
+ * @returns `{ error }` on denial, not found, not cancelled, or event full; otherwise undefined.
+ */
+export async function reactivateRegistration(registrationId: number, eventId: number): Promise<ActionResult> {
+  return guardedAction(
+    { guard: canEdit, feature: "events", args: z.tuple([pgIdArg, pgIdArg]) },
+    [registrationId, eventId],
+    async ({ session }, [registrationId, eventId]) => {
+      const reg = await prisma.registration.findUnique({
+        where: { id: registrationId },
+        select: { eventId: true, paymentStatus: true, paymentRef: true, anonymizedAt: true },
+      })
+      if (reg?.eventId !== eventId) return { error: "Registration not found" }
+      // Already active: idempotent no-op (no re-write, no duplicate audit).
+      if (reg.paymentStatus !== "CANCELLED") return
+      // A purged registration has no contact details left; it cannot be revived.
+      if (reg.anonymizedAt) return { error: "This registration's details were purged and it cannot be reactivated" }
+
+      // Always PENDING: the prior payment state is not recorded, and a leftover paymentRef
+      // can belong to a refunded or charged-back payment (Stripe cancels keep it). Staff
+      // re-confirm with Mark Paid.
+      const nextStatus = "PENDING"
+      try {
+        const run = await runAuditedValue("reactivateRegistration", () => prisma.$transaction(async (tx) => {
+          const items = await tx.registrationItem.findMany({
+            where: { registrationId },
+            select: { quantity: true, ticketTypeId: true, ticketType: { select: { name: true, capacity: true } } },
+          })
+          for (const item of items) {
+            const cap = item.ticketType.capacity
+            if (cap == null) continue
+            // This registration is CANCELLED, so the aggregate excludes its own seats.
+            const agg = await tx.registrationItem.aggregate({
+              where: { ticketTypeId: item.ticketTypeId, registration: { paymentStatus: { not: "CANCELLED" } } },
+              _sum: { quantity: true },
+            })
+            if ((agg._sum.quantity ?? 0) + item.quantity > cap) throw new Error(`${REACTIVATE_FULL}:${item.ticketType.name}`)
+          }
+          const r = await tx.registration.updateMany({
+            // anonymizedAt: null — a purge committing after the outer read must not be revived.
+            where: { id: registrationId, eventId, paymentStatus: "CANCELLED", anonymizedAt: null },
+            data: { paymentStatus: nextStatus },
+          })
+          if (r.count > 0) await logAuditGuardedTx(tx, actorId(session), "REGISTRATION_REACTIVATED", "Registration", registrationId, { eventId, paymentStatus: nextStatus })
+          return r
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }))
+        if ("error" in run) return run
+        if (run.value.count === 0) {
+          // Lost a race: reactivated (or deleted) concurrently.
+          const cur = await prisma.registration.findUnique({ where: { id: registrationId }, select: { paymentStatus: true, anonymizedAt: true } })
+          if (cur?.anonymizedAt) return { error: "This registration's details were purged and it cannot be reactivated" }
+          if (cur && cur.paymentStatus !== "CANCELLED") return
+          return { error: cur ? "Registration changed, please reload and try again" : "Registration not found" }
+        }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e)
+        if (msg.startsWith(`${REACTIVATE_FULL}:`)) {
+          return { error: `Cannot reactivate: ${msg.slice(REACTIVATE_FULL.length + 1)} is full` }
+        }
+        throw e
+      }
+      revalidatePath(`/events/${eventId}/registrations`)
+    },
+  )
 }
 
 /** Check an attendee in or out. Editors or the event's assigned organiser only. */

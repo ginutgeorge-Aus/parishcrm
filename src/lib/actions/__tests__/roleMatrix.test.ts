@@ -666,6 +666,7 @@ receiptSettings.resetReceiptSettings:isAdmin
 reconciliation.saveStatementBalance:canAccessAccounting
 registration.markPaid:canEdit
 registration.cancelRegistration:canEdit
+registration.reactivateRegistration:canEdit
 registration.toggleAttendeeCheckIn:canEditOrOrganise
 registration.resetEventRegistrations:isAdmin
 registration.getRegistrationDetail:canEditOrOrganise,canViewPeople

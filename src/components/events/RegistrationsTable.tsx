@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { paymentMethodOf } from "@/lib/paymentMethod"
-import { markPaid, cancelRegistration } from "@/lib/actions/registration"
+import { markPaid, cancelRegistration, reactivateRegistration } from "@/lib/actions/registration"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { DeleteConfirmButton } from "@/components/shared/DeleteConfirmButton"
@@ -48,7 +48,7 @@ function RegistrationRowActions({ reg, eventId }: Readonly<{ reg: Reg; eventId: 
               return result?.error ? { error: result.error } : undefined
             }}
             title="Mark as paid?"
-            description={`Mark ${reg.firstName} ${reg.lastName}'s ${fmtAUD(Number.parseFloat(reg.totalAmount.toString()))} as paid? There is no "mark unpaid"; the only way back is to cancel the registration, which cannot be undone.`}
+            description={`Mark ${reg.firstName} ${reg.lastName}'s ${fmtAUD(Number.parseFloat(reg.totalAmount.toString()))} as paid? There is no "mark unpaid"; the only way back is to cancel the registration (it can then be reactivated as unpaid).`}
             triggerLabel="Mark Paid"
             triggerSize="xs"
             triggerClassName="text-income hover:text-income"
@@ -60,12 +60,32 @@ function RegistrationRowActions({ reg, eventId }: Readonly<{ reg: Reg; eventId: 
           <DeleteConfirmButton
             onConfirm={() => cancelRegistration(reg.id, eventId)}
             title="Cancel this registration?"
-            description={`This cancels ${reg.firstName} ${reg.lastName}'s registration and cannot be undone from here.`}
+            description={
+              `This cancels ${reg.firstName} ${reg.lastName}'s registration. It can be reactivated later if the event still has room.` +
+              (reg.paymentRef
+                ? " Warning: a card payment is still held for this registration. Cancelling does not refund it; refund it in Stripe if needed."
+                : "")
+            }
             triggerLabel="Cancel"
             triggerSize="xs"
             triggerClassName="text-muted-foreground hover:text-destructive"
             confirmLabel="Cancel registration"
             pendingLabel="Cancelling…"
+          />
+        )}
+        {reg.paymentStatus === "CANCELLED" && (
+          <DeleteConfirmButton
+            onConfirm={async () => {
+              const result = await reactivateRegistration(reg.id, eventId)
+              return result?.error ? { error: result.error } : undefined
+            }}
+            title="Reactivate this registration?"
+            description={`This restores ${reg.firstName} ${reg.lastName}'s registration if the event still has room. It returns as unpaid. No email is sent and nothing is charged or refunded.`}
+            triggerLabel="Reactivate"
+            triggerSize="xs"
+            triggerClassName="text-muted-foreground hover:text-foreground"
+            confirmLabel="Reactivate"
+            pendingLabel="Reactivating…"
           />
         )}
       </div>

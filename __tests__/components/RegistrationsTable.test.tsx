@@ -1,11 +1,12 @@
 import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { RegistrationsTable } from "@/components/events/RegistrationsTable"
-import { cancelRegistration } from "@/lib/actions/registration"
+import { cancelRegistration, reactivateRegistration } from "@/lib/actions/registration"
 
 jest.mock("@/lib/actions/registration", () => ({
   markPaid: jest.fn().mockResolvedValue({}),
   cancelRegistration: jest.fn().mockResolvedValue({}),
+  reactivateRegistration: jest.fn().mockResolvedValue(undefined),
 }))
 
 const reg = (id: number, status: string, paymentRef: string | null = null) => ({
@@ -32,6 +33,40 @@ describe("RegistrationsTable Cancel confirmation", () => {
     expect(cancelRegistration).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole("button", { name: "Cancel registration" }))
     expect(cancelRegistration).toHaveBeenCalledWith(1, 9)
+  })
+})
+
+describe("RegistrationsTable cancel warning and reactivate (AUD-4-12)", () => {
+  beforeEach(() => jest.clearAllMocks())
+
+  it("warns that a card payment is still held when cancelling a registration with paymentRef", async () => {
+    render(<RegistrationsTable registrations={[reg(1, "PAID", "pi_abc")] as never} eventId={9} canEdit />)
+    await userEvent.click(within(screen.getByRole("table")).getByRole("button", { name: "Cancel" }))
+    expect(screen.getByText(/card payment is still held/i)).toBeInTheDocument()
+  })
+
+  it("shows no card warning when there is no paymentRef", async () => {
+    render(<RegistrationsTable registrations={[reg(1, "PENDING")] as never} eventId={9} canEdit />)
+    await userEvent.click(within(screen.getByRole("table")).getByRole("button", { name: "Cancel" }))
+    expect(screen.queryByText(/card payment is still held/i)).not.toBeInTheDocument()
+  })
+
+  it("offers Reactivate only on cancelled rows and fires only after confirm", async () => {
+    render(<RegistrationsTable registrations={[reg(2, "CANCELLED")] as never} eventId={9} canEdit />)
+    await userEvent.click(screen.getByRole("button", { name: "Cancelled" }))
+    const table = screen.getByRole("table")
+    expect(within(table).queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument()
+    await userEvent.click(within(table).getByRole("button", { name: "Reactivate" }))
+    expect(reactivateRegistration).not.toHaveBeenCalled()
+    const buttons = screen.getAllByRole("button", { name: "Reactivate" })
+    await userEvent.click(buttons[buttons.length - 1])
+    expect(reactivateRegistration).toHaveBeenCalledWith(2, 9)
+  })
+
+  it("does not render Reactivate when canEdit is false", async () => {
+    render(<RegistrationsTable registrations={[reg(2, "CANCELLED")] as never} eventId={9} canEdit={false} />)
+    await userEvent.click(screen.getByRole("button", { name: "Cancelled" }))
+    expect(screen.queryByRole("button", { name: "Reactivate" })).not.toBeInTheDocument()
   })
 })
 

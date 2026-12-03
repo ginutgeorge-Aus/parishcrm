@@ -49,9 +49,14 @@ from whether a Stripe payment reference is present).
 - **Cancel** — moves a registration (pending or already paid) to `CANCELLED`, freeing its ticket
   capacity. Cancelling a paid registration is the normal path for a staff-approved refund done
   outside the app (the no-refund policy in [Card Payments Stripe](/parishcrm/docs/card-payments-stripe/) is about the app never
-  *initiating* a Stripe refund itself, not staff never cancelling a booking).
+  *initiating* a Stripe refund itself, not staff never cancelling a booking). Cancelling a card-paid
+  registration shows a warning: the card payment is still held and is not refunded automatically.
+- **Reactivate** — restores a `CANCELLED` registration. It re-checks capacity for each
+  capacity-limited ticket type and is refused when the event is full. The registration returns to
+  `PENDING` (re-confirm with Mark Paid; a leftover card payment may have been refunded). No email
+  is sent and nothing is charged or refunded. Registrations whose details were purged cannot be reactivated.
 
-Both actions are guarded against racing a concurrent change (e.g. a Stripe webhook settling the
+All three actions are guarded against racing a concurrent change (e.g. a Stripe webhook settling the
 same registration at the same moment) — a lost race re-derives the correct outcome instead of
 overwriting it.
 
@@ -88,7 +93,7 @@ neutralise spreadsheet formula-injection from attacker-supplied names/answers.
 
 ### Server actions (`src/lib/actions/registration.ts`)
 
-- `markPaid`, `cancelRegistration` — `canEdit`-gated, each re-reads the current status and
+- `markPaid`, `cancelRegistration`, `reactivateRegistration` — `canEdit`-gated, each re-reads the current status and
   applies a guarded conditional update (only if the row is still in the expected source state)
   rather than an unconditional write, closing a race window against a concurrent webhook or
   another staff member.
@@ -97,7 +102,7 @@ neutralise spreadsheet formula-injection from attacker-supplied names/answers.
 - `resetEventRegistrations` — see [Events Overview](/parishcrm/docs/events-overview/).
 - `sendPaymentReminders`, `lastRemindedAtByRegistration` — see [Event Reminders](/parishcrm/docs/event-reminders/).
 
-Every mutating action writes an audit-log entry (`REGISTRATION_PAID`, `REGISTRATION_CANCELLED`, `REGISTRATION_CANCELLED_STRIPE` (Stripe refund/dispute, System actor),
+Every mutating action writes an audit-log entry (`REGISTRATION_PAID`, `REGISTRATION_CANCELLED`, `REGISTRATION_REACTIVATED`, `REGISTRATION_CANCELLED_STRIPE` (Stripe refund/dispute, System actor),
 `EVENT_REGISTRATIONS_RESET`, `EXPORT_CSV`, `EXPORT_EVENT_REGISTRATIONS`, etc.) — never with
 decrypted PII in the metadata, only ids/counts.
 
