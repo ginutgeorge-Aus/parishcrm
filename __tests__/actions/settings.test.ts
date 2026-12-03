@@ -26,7 +26,10 @@ import { revalidatePath, revalidateTag, updateTag } from "next/cache"
 import { logAuditTx } from "@/lib/audit"
 
 const mockAuth = auth as jest.Mock
-const mockUpsert = prisma.appSetting.upsert as jest.Mock
+// The mutation and its audit row must go through the transaction client, not the root client.
+const txUpsert = jest.fn().mockResolvedValue({})
+const txClient = { appSetting: { upsert: txUpsert } }
+const mockUpsert = txUpsert
 const mockFindUnique = prisma.appSetting.findUnique as jest.Mock
 const mockRevalidate = revalidatePath as jest.Mock
 const mockRevalidateTag = revalidateTag as jest.Mock
@@ -40,8 +43,8 @@ function makeFormData(key: string, value: string) {
   return fd
 }
 
-// Actions write the mutation + audit row in one transaction; the mock tx is the client itself.
-;(prisma as unknown as { $transaction: jest.Mock }).$transaction = jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma))
+// Actions write the mutation + audit row in one transaction, on a tx client distinct from the root client.
+;(prisma as unknown as { $transaction: jest.Mock }).$transaction = jest.fn(async (fn: (tx: unknown) => unknown) => fn(txClient))
 
 describe("upsertSetting", () => {
   beforeEach(() => {
@@ -153,7 +156,14 @@ describe("upsertSetting", () => {
   it("audits the key only — never the raw value", async () => {
     mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
     await upsertSetting(undefined, makeFormData("ownerNotificationEmail", "owner@example.com"))
-    expect(mockLogAudit).toHaveBeenCalledWith(prisma, 1, "SETTING_UPDATED", "AppSetting", undefined, { key: "ownerNotificationEmail" })
+    expect(mockLogAudit).toHaveBeenCalledWith(txClient, 1, "SETTING_UPDATED", "AppSetting", undefined, { key: "ownerNotificationEmail" })
+  })
+
+  it("writes through the transaction client, never the root client", async () => {
+    mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
+    await upsertSetting(undefined, makeFormData("ownerNotificationEmail", "owner@example.com"))
+    expect(txUpsert).toHaveBeenCalledTimes(1)
+    expect(prisma.appSetting.upsert).not.toHaveBeenCalled()
   })
 
   it("returns the audit-failed error (not a 500) when the in-transaction audit write fails", async () => {
@@ -226,7 +236,7 @@ describe("updateChurchInfo", () => {
       churchForm({ churchName: "Example Church", churchAddress: "1 St", churchABN: "12 345 678 901", churchEmail: "office@example.com" })
     )
     expect(mockLogAudit).toHaveBeenCalledWith(
-      prisma,
+      txClient,
       1,
       "SETTING_UPDATED",
       "AppSetting",
@@ -330,14 +340,14 @@ describe("updatePettyCashCustodian", () => {
     mockAuth.mockResolvedValue({ user: { role: "PASTOR", id: "1" } })
     const res = await updatePettyCashCustodian(undefined, fd("5"))
     expect(res).toEqual({ error: "Unauthorized" })
-    expect(prisma.appSetting.upsert).not.toHaveBeenCalled()
+    expect(mockUpsert).not.toHaveBeenCalled()
   })
 
   it("saves a valid existing person id", async () => {
     mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
     ;(prisma.person.findFirst as jest.Mock).mockResolvedValue({ id: 5 })
     const res = await updatePettyCashCustodian(undefined, fd("5"))
-    expect(prisma.appSetting.upsert).toHaveBeenCalledWith(
+    expect(mockUpsert).toHaveBeenCalledWith(
       expect.objectContaining({ where: { key: "pettyCashDefaultCustodianId" } })
     )
     expect(res).toEqual({ success: expect.any(String) })
@@ -346,7 +356,7 @@ describe("updatePettyCashCustodian", () => {
   it("clears the setting when custodianId is blank", async () => {
     mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
     const res = await updatePettyCashCustodian(undefined, fd(""))
-    expect(prisma.appSetting.upsert).toHaveBeenCalledWith(
+    expect(mockUpsert).toHaveBeenCalledWith(
       expect.objectContaining({ where: { key: "pettyCashDefaultCustodianId" }, create: { key: "pettyCashDefaultCustodianId", value: "" } })
     )
     expect(res).toEqual({ success: expect.any(String) })
@@ -357,7 +367,7 @@ describe("updatePettyCashCustodian", () => {
     ;(prisma.person.findFirst as jest.Mock).mockResolvedValue(null)
     const res = await updatePettyCashCustodian(undefined, fd("999"))
     expect(res).toEqual({ error: "Selected person not found" })
-    expect(prisma.appSetting.upsert).not.toHaveBeenCalled()
+    expect(mockUpsert).not.toHaveBeenCalled()
   })
 
   it("rejects an archived person id", async () => {
@@ -370,7 +380,7 @@ describe("updatePettyCashCustodian", () => {
     expect(prisma.person.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 5, archivedAt: null } })
     )
-    expect(prisma.appSetting.upsert).not.toHaveBeenCalled()
+    expect(mockUpsert).not.toHaveBeenCalled()
   })
 
   it("rejects a non-numeric id", async () => {
@@ -419,7 +429,7 @@ describe("upsertSetting emailFooter", () => {
   it("saves a valid footer and audits the key only", async () => {
     await upsertSetting(undefined, makeFormData("emailFooter", "Sent by {churchName}"))
     expect(mockUpsert).toHaveBeenCalledWith(expect.objectContaining({ update: { value: "Sent by {churchName}" } }))
-    expect(mockLogAudit).toHaveBeenCalledWith(prisma, 1, "SETTING_UPDATED", "AppSetting", undefined, { key: "emailFooter" })
+    expect(mockLogAudit).toHaveBeenCalledWith(txClient, 1, "SETTING_UPDATED", "AppSetting", undefined, { key: "emailFooter" })
     expect(mockRevalidate).toHaveBeenCalledWith("/settings")
   })
 })

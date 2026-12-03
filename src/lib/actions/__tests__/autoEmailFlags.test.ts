@@ -120,3 +120,18 @@ test("a write where nothing committed logs no audit", async () => {
   await updateAutoEmailFlags(undefined, new FormData())
   expect(logAuditTx).not.toHaveBeenCalled()
 })
+
+test.each([
+  ["an audit write failure", new Error("fk"), "audit log"],
+  ["a serialization conflict", Object.assign(new Error("conflict"), { code: "P2034" }), "try again"],
+])("%s keeps its specific message and still returns the stored flags", async (_n, reason, text) => {
+  const { logAuditTx } = jest.requireMock("@/lib/audit") as { logAuditTx: jest.Mock }
+  ;(prisma.appSetting.upsert as jest.Mock).mockResolvedValue({})
+  logAuditTx.mockRejectedValueOnce(reason)
+  ;(prisma.appSetting.findMany as jest.Mock).mockResolvedValue([])
+  const fd = new FormData()
+  fd.set("autoBirthdayEmail", "true")
+  fd.set("only", "autoBirthdayEmail")
+  const res = await updateAutoEmailFlags(undefined, fd)
+  expect(res).toEqual({ error: expect.stringContaining(text), flags: { birthday: false, anniversary: false } })
+})

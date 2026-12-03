@@ -10,7 +10,7 @@ import { isValidPgId, isP2002 } from "@/lib/validation"
 import type { ActionResult } from "./types"
 import { assertNotDemo } from "@/lib/demoMode"
 import { featureGuard } from "@/lib/featureFlags"
-import { logAuditGuardedTx, AuditWriteError, auditWriteFailedResult, runAuditedWrite } from "@/lib/auditGuard"
+import { logAuditGuardedTx, auditTxErrorResult, runAuditedWrite } from "@/lib/auditGuard"
 import { actorId } from "@/lib/actor"
 
 // --- Service types ---
@@ -48,7 +48,8 @@ export async function createServiceType(
       return row
     })
   } catch (e) {
-    if (e instanceof AuditWriteError) return auditWriteFailedResult(e, "createServiceType")
+    const audited = auditTxErrorResult(e, "createServiceType", "Another change was in progress. Please try again.")
+    if (audited) return audited
     if (isP2002(e)) return { error: "Service type already exists" }
     throw e
   }
@@ -98,7 +99,8 @@ export async function deleteServiceType(id: number): Promise<ActionResult> {
       await logAuditGuardedTx(tx, actorId(session), "SERVICE_TYPE_DELETED", "ServiceType", id, {})
     })
   } catch (e) {
-    if (e instanceof AuditWriteError) return auditWriteFailedResult(e, "deleteServiceType")
+    const audited = auditTxErrorResult(e, "deleteServiceType", "Another change was in progress. Please try again.")
+    if (audited) return audited
     if (e && typeof e === "object" && "code" in e && e.code === "P2003")
       return { error: "Cannot delete — records use this service type" }
     throw e

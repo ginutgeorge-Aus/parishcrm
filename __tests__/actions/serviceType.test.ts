@@ -137,6 +137,15 @@ describe("createServiceType dedupe and audit placement", () => {
   })
 })
 
+describe("createServiceType serialization conflict", () => {
+  it("maps a P2034 from the audit write to a retry message", async () => {
+    mockAuth.mockResolvedValue(ADMIN)
+    stCreate.mockResolvedValue({ id: 9 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "P2034" }))
+    expect(await createServiceType(undefined, fd({ name: "Evening" }))).toEqual({ error: expect.stringContaining("try again") })
+  })
+})
+
 describe("audit failure inside the write transaction", () => {
   it.each([
     ["toggle", async () => { stFindUnique.mockResolvedValue({ id: 9, isActive: true }); return toggleServiceTypeActive(9) }],

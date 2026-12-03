@@ -6,7 +6,7 @@ import { testSendRecipient } from "@/lib/actorEmail"
 import { isAdmin, canEdit, canViewAccounting } from "@/lib/roleGuard"
 import { prisma } from "@/lib/prisma"
 import { logAudit } from "@/lib/audit"
-import { logAuditGuardedTx, runAuditedWrite } from "@/lib/auditGuard"
+import { logAuditGuardedTx, runAuditedWrite, auditTxErrorResult } from "@/lib/auditGuard"
 import { revalidatePath, updateTag } from "next/cache"
 import { z } from "zod"
 
@@ -552,7 +552,9 @@ export async function updateAutoEmailFlags(_prev: ActionResultWithSuccess, formD
     })
     // One upsert may have committed while another failed: report what is actually stored.
     const flags = await readAutoEmailFlags().catch(() => undefined)
-    return { error: "Could not save the automatic email setting", flags }
+    // A rolled-back audit write (or serialization conflict) keeps its specific message.
+    const mapped = results.flatMap((r) => (r.status === "rejected" ? [auditTxErrorResult(r.reason, "updateAutoEmailFlags", "Another change was in progress. Please try again.")] : [])).find((m) => m !== null)
+    return { error: mapped?.error ?? "Could not save the automatic email setting", flags }
   }
 
   return { success: "Automated email settings saved" }
