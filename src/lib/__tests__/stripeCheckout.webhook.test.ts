@@ -553,7 +553,7 @@ it("still alerts for an unstaged paid session with no metadata and no payment_li
 it("creates the registration (no alert) when a PAID webhook lands late on an EXPIRED row whose payload the sweep kept", async () => {
   constructEvent.mockReturnValue(completedEvent("cs_1", "pi_late"))
   prisma.checkoutSession.findUnique.mockResolvedValue({
-    id: 5, eventId: 7, status: "EXPIRED", registrationId: null, surchargeCents: 0,
+    id: 5, eventId: 7, status: "EXPIRED", registrationId: null, surchargeCents: 0, expiresAt: new Date(),
     payload: "enc:" + JSON.stringify({ firstName: "A", totalAmount: 20, items: [], capacityChecks: [] }),
   })
   prisma.event.findUnique.mockResolvedValue({ id: 7, ticketTypes: [] })
@@ -562,7 +562,10 @@ it("creates the registration (no alert) when a PAID webhook lands late on an EXP
   // Atomic claim from EXPIRED, guarded on the payload still being present (a
   // concurrent 72h scrub must make the claim lose).
   expect(prisma.checkoutSession.updateMany).toHaveBeenCalledWith({
-    where: { id: 5, status: "EXPIRED", registrationId: null, payload: { not: "" } },
+    where: {
+      id: 5, status: "EXPIRED", registrationId: null, payload: { not: "" },
+      OR: [{ expiredAt: { gte: expect.any(Date) } }, { expiredAt: null, expiresAt: { gte: expect.any(Date) } }],
+    },
     data: { status: "COMPLETED", completedAt: expect.any(Date) },
   })
   expect(persistRegistration).toHaveBeenCalledWith(expect.anything(), expect.anything(),
@@ -573,7 +576,7 @@ it("creates the registration (no alert) when a PAID webhook lands late on an EXP
 })
 
 describe("late EXPIRED claim that loses the race", () => {
-  const stale = { id: 5, eventId: 7, status: "EXPIRED", registrationId: null, surchargeCents: 0, payload: "enc:{}" }
+  const stale = { id: 5, eventId: 7, status: "EXPIRED", registrationId: null, surchargeCents: 0, payload: "enc:{}", expiresAt: new Date() }
   beforeEach(() => {
     constructEvent.mockReturnValue(completedEvent("cs_1", "pi_late"))
     prisma.checkoutSession.updateMany.mockResolvedValue({ count: 0 })
@@ -598,6 +601,19 @@ describe("late EXPIRED claim that loses the race", () => {
     expect(persistRegistration).not.toHaveBeenCalled()
     expect(notifyStripeAlert).toHaveBeenCalledWith(expect.stringContaining("no longer claimable"), expect.any(String))
   })
+})
+
+it("does NOT late-claim a ticket row EXPIRED longer than the 72h grace even though its payload is held (#3369)", async () => {
+  const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
+  constructEvent.mockReturnValue(completedEvent("cs_1", "pi_late"))
+  prisma.checkoutSession.findUnique.mockResolvedValue({
+    id: 5, eventId: 7, status: "EXPIRED", registrationId: null, surchargeCents: 0, payload: "enc:{}",
+    expiresAt: new Date(Date.now() - 80 * 60 * 60 * 1000), expiredAt: null,
+  })
+  await handleStripeWebhook("{}", "sig")
+  expect(prisma.checkoutSession.updateMany).not.toHaveBeenCalled()
+  expect(persistRegistration).not.toHaveBeenCalled()
+  errSpy.mockRestore()
 })
 
 it("claims an EXPIRED pay-now row (registrationId set) and marks its registration PAID — late confirmation", async () => {
@@ -734,7 +750,8 @@ it("does NOT create a registration when payment_status is not 'paid' (async meth
     where: {
       stripeSessionId: "cs_async",
       OR: [
-        { status: "EXPIRED", registrationId: null, payload: { not: "" } },
+        // bounded to the grace window (#3369): ticketDeferralWhere, not bare LATE_CLAIMABLE_WHERE
+        expect.objectContaining({ status: "EXPIRED", registrationId: null, payload: { not: "" }, OR: expect.any(Array) }),
         expect.objectContaining({ status: "EXPIRED", registrationId: { not: null } }),
       ],
     },
@@ -910,7 +927,7 @@ describe("reversal delivered before its checkout completion", () => {
     errSpy.mockRestore()
   })
 
-  it("bounds only the pay-now branch of the deferral to the 72h grace (#3369)", async () => {
+  it("bounds both branches of the deferral to the 72h grace (#3369)", async () => {
     const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
     constructEvent.mockReturnValue(refundEvent())
     prisma.checkoutSession.findUnique.mockResolvedValue({ status: "EXPIRED", publicToken: null })
@@ -918,21 +935,22 @@ describe("reversal delivered before its checkout completion", () => {
     expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
     const where = prisma.checkoutSession.count.mock.calls[0][0].where
     expect(where.stripeSessionId).toBe("cs_early")
-    expect(where.expiresAt).toBeUndefined() // no bound on the ticket branch
-    expect(where.OR[0]).toEqual({ status: "EXPIRED", registrationId: null, payload: { not: "" } })
+    expect(where.OR[0]).toMatchObject({ status: "EXPIRED", registrationId: null, payload: { not: "" } })
+    const ticketCutoff = where.OR[0].OR[0].expiredAt.gte.getTime()
+    expect(Math.abs(ticketCutoff - (Date.now() - 72 * 60 * 60 * 1000))).toBeLessThan(5000)
+    expect(where.OR[0].OR[1]).toEqual({ expiredAt: null, expiresAt: { gte: expect.any(Date) } })
     const cutoff = where.OR[1].OR[0].expiredAt.gte.getTime()
     expect(where.OR[1].registrationId).toEqual({ not: null })
     expect(Math.abs(cutoff - (Date.now() - 72 * 60 * 60 * 1000))).toBeLessThan(5000)
     errSpy.mockRestore()
   })
 
-  it("still defers a ticket row past expiresAt while its payload is held (late completion could build a refunded booking)", async () => {
+  it("defers a ticket row inside the grace window while its payload is held (late completion could build a refunded booking)", async () => {
     const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
     constructEvent.mockReturnValue(refundEvent())
     prisma.checkoutSession.findUnique.mockResolvedValue({ status: "EXPIRED", publicToken: null })
-    prisma.checkoutSession.count.mockResolvedValue(1) // ticket row, payload held, expiresAt long past
+    prisma.checkoutSession.count.mockResolvedValue(1) // ticket row, payload held, inside grace
     expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 500 })
-    expect(prisma.checkoutSession.count.mock.calls[0][0].where.expiresAt).toBeUndefined()
     errSpy.mockRestore()
   })
 

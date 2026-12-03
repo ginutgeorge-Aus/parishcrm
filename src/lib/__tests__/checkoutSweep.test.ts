@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { sweepExpiredCheckouts, PAYLOAD_GRACE_MS } from "@/lib/checkoutSweep"
+import { sweepExpiredCheckouts, PAYLOAD_GRACE_MS, isWithinPayloadGrace, ticketDeferralWhere, LATE_CLAIMABLE_WHERE } from "@/lib/checkoutSweep"
 
 jest.mock("@/lib/prisma", () => ({ prisma: { checkoutSession: { updateMany: jest.fn() } } }))
 const { prisma } = require("@/lib/prisma")
@@ -101,5 +101,30 @@ describe("pay-now late-claim time bound (#3371)", () => {
         { expiredAt: null, expiresAt: { gte: new Date(now - PAYLOAD_GRACE_MS) } },
       ],
     })
+  })
+})
+
+describe("ticketDeferralWhere (#3369)", () => {
+  const now = Date.UTC(2026, 11, 3, 12, 0, 0)
+
+  it("keeps the unbounded claim filter and adds an inclusive 72h bound on expiredAt, expiresAt for legacy rows", () => {
+    const w = ticketDeferralWhere(now)
+    expect(w).toMatchObject(LATE_CLAIMABLE_WHERE)
+    const cutoff = new Date(now - PAYLOAD_GRACE_MS)
+    expect(w.OR).toEqual([{ expiredAt: { gte: cutoff } }, { expiredAt: null, expiresAt: { gte: cutoff } }])
+  })
+
+  it("boundary: exactly 72h old is inside, 1ms older is outside; legacy rows fall back to expiresAt", () => {
+    const edge = new Date(now - PAYLOAD_GRACE_MS)
+    expect(ticketDeferralWhere(now).OR[0].expiredAt!.gte.getTime()).toBe(edge.getTime())
+    expect(isWithinPayloadGrace({ expiresAt: new Date(0), expiredAt: edge }, now)).toBe(true)
+    expect(isWithinPayloadGrace({ expiresAt: new Date(0), expiredAt: new Date(edge.getTime() - 1) }, now)).toBe(false)
+    expect(isWithinPayloadGrace({ expiresAt: edge, expiredAt: null }, now)).toBe(true)
+    expect(isWithinPayloadGrace({ expiresAt: new Date(edge.getTime() - 1) }, now)).toBe(false)
+  })
+
+  it("defaults to the current time", () => {
+    const cutoff = ticketDeferralWhere().OR[0].expiredAt!.gte.getTime()
+    expect(Math.abs(cutoff - (Date.now() - PAYLOAD_GRACE_MS))).toBeLessThan(5000)
   })
 })
