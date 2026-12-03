@@ -92,9 +92,14 @@ async function changedSinceSend(month: string, sentAt: Date, snapshot: { sentRow
  */
 async function closeApproval(month: string): Promise<boolean> {
   try {
-    const cleared = await prisma.venueUsageRequest.updateMany({ where: { month, approvedAt: { not: null } }, data: { approvedAt: null, approvedById: null } })
+    // #1099: select the ids first so each audit row names its resource (cf. clearApprovalTx).
+    const approved = await prisma.venueUsageRequest.findMany({ where: { month, approvedAt: { not: null } }, select: { id: true } })
+    // Clear by id so a row approved after the select is left alone (no clear without an audit row).
+    const cleared = await prisma.venueUsageRequest.updateMany({ where: { id: { in: approved.map((a) => a.id) } }, data: { approvedAt: null, approvedById: null } })
     // AUD-4-37: every cleared approval leaves an audit record (logAudit never throws; a failure is only logged).
-    if (cleared.count > 0) await logAudit(null, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", undefined, { month, reason: "sent but not recorded" })
+    if (cleared.count > 0) {
+      for (const { id } of approved) await logAudit(null, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", id, { month, reason: "sent but not recorded" })
+    }
     return true
   } catch (e) {
     logger.error(`[venueInvoiceJob] withdrawing the approval failed: ${e instanceof Error ? e.message : String(e)}`)

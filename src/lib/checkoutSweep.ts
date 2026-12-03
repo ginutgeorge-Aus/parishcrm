@@ -151,7 +151,11 @@ export async function sweepExpiredCheckouts(): Promise<{ expired: number; scrubb
       status: "COMPLETED",
       publicToken: { not: null },
       payload: { not: "" },
-      completedAt: { lt: new Date(now - LINKED_PAYLOAD_GRACE_MS) },
+      // completedAt can be null on older rows (`lt` skips null), so fall back to createdAt (#1099).
+      OR: [
+        { completedAt: { lt: new Date(now - LINKED_PAYLOAD_GRACE_MS) } },
+        { completedAt: null, createdAt: { lt: new Date(now - LINKED_PAYLOAD_GRACE_MS) } },
+      ],
     },
     data: { payload: "" },
   })

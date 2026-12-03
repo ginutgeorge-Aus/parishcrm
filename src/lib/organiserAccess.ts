@@ -23,19 +23,16 @@ export function isOrganiserAllowedPath(pathname: string): boolean {
 
 /**
  * Paths every confined login (EVENT_ORGANISER, TEACHER, HEADMASTER) needs:
- * auth, framework assets, health, and public pages — minus the public event
- * register/waitlist APIs (public to anonymous visitors, but a confined login
- * uses the web UI, not those endpoints directly).
+ * auth, framework assets, health, and public pages. Public paths skip the session
+ * check in middleware (#1099), so a confined role never reaches this on one in
+ * practice; the check stays as defense in depth.
  * @param pathname request pathname
  */
 function isConfinedInfraPath(pathname: string): boolean {
   if (pathname === "/api/auth" || pathname.startsWith("/api/auth/")) return true
   if (pathname.startsWith("/_next")) return true
   if (pathname === "/api/health") return true
-  if (isPublicPath(pathname)) {
-    return !(pathname.startsWith("/api/events/") && (pathname.endsWith("/register") || pathname.endsWith("/waitlist")))
-  }
-  return false
+  return isPublicPath(pathname)
 }
 
 /**

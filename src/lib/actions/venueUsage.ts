@@ -642,8 +642,12 @@ export async function sendVenueUsageRequest(month: string, resend = false): Prom
   try {
     // AUD-4-37: the cleared approval is audited like every other clearing path, in the same transaction as the clear.
     await prisma.$transaction(async (tx) => {
-      const cleared = await tx.venueUsageRequest.updateMany({ where: { month, approvedAt: { not: null } }, data: { approvedAt: null, approvedById: null } })
-      if (cleared.count > 0) await logAuditGuardedTx(tx, userId, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", undefined, { month, reason: "sent manually" })
+      // #1099: select the ids first so each audit row names its resource (cf. clearApprovalTx).
+      const approved = await tx.venueUsageRequest.findMany({ where: { month, approvedAt: { not: null } }, select: { id: true } })
+      const cleared = await tx.venueUsageRequest.updateMany({ where: { id: { in: approved.map((a) => a.id) } }, data: { approvedAt: null, approvedById: null } })
+      if (cleared.count > 0) {
+        for (const { id } of approved) await logAuditGuardedTx(tx, userId, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", id, { month, reason: "sent manually" })
+      }
     })
   } catch (e) {
     logger.error("[venueUsage] could not clear approval after manual send", { month, error: e instanceof Error ? e.message : String(e) })
