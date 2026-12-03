@@ -1,6 +1,7 @@
 "use server"
 
 import { randomUUID } from "node:crypto"
+import { SendOutcome } from "@/lib/generated/prisma/enums"
 import { revalidatePath } from "next/cache"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
@@ -244,7 +245,7 @@ export async function approveVenueMonth(month: string): Promise<{ success: strin
       tx.venueUsage.findMany({ where: { date: { gte: start, lte: end } }, take: MAX_ROWS_PER_MONTH, select: { date: true, status: true } }),
       tx.venueUsageRequest.findUnique({ where: { month }, select: { status: true } }),
     ])
-    if (request?.status === "SUCCESS") return "The invoice request for this month was already sent"
+    if (request?.status === SendOutcome.SUCCESS) return "The invoice request for this month was already sent"
     if (!monthCompleteness(month, rows).complete) return "The month is not complete yet"
     const data = { approvedAt: new Date(), approvedById: g.userId }
     await tx.venueUsageRequest.upsert({ where: { month }, create: { month, ...data }, update: data })

@@ -1,4 +1,5 @@
 import { notFound, redirect } from "next/navigation"
+import { SendOutcome } from "@/lib/generated/prisma/enums"
 import Link from "next/link"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
@@ -135,7 +136,7 @@ export default async function FamilyGivingPage(props: Readonly<Props>) {
             </TableHeader>
             <TableBody>
               {decrypted.map((t) => {
-                const receiptSent = t.receiptSends.some((r) => r.status === "SUCCESS")
+                const receiptSent = t.receiptSends.some((r) => r.status === SendOutcome.SUCCESS)
                 return (
                   <TableRow key={t.id}>
                     <TableCell className="text-sm whitespace-nowrap">

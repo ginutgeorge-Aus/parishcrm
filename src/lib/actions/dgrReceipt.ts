@@ -4,6 +4,7 @@ import { z } from "zod"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { actorId } from "@/lib/actor"
+import type { DgrReceiptStatus } from "@/lib/generated/prisma/enums"
 import { logger } from "@/lib/logger"
 import { logAudit } from "@/lib/audit"
 import { logAuditGuardedTx, auditTxErrorResult, AuditWriteError, auditWriteFailedResult } from "@/lib/auditGuard"
@@ -364,7 +365,7 @@ const SEND_STALE_ERROR = "This receipt was edited while it was being prepared. R
  *   our read; editing a FAILED row resets it to DRAFT), not-found when the row is gone, the
  *   "already sent" error when it is now SENT, else the "already being sent" error.
  */
-async function claimLostError(id: number, readStatus: string): Promise<{ error: string }> {
+async function claimLostError(id: number, readStatus: DgrReceiptStatus): Promise<{ error: string }> {
   const now = await prisma.dgrReceipt.findUnique({ where: { id }, select: { status: true } })
   if (!now) return { error: "Receipt not found." }
   if (now.status === DGR_STATUS.SENT) return { error: SEND_SENT_ERROR }
@@ -466,7 +467,7 @@ export async function sendDgrReceipt(id: number, confirmedEmail?: string | null)
   const claimAt = new Date()
   // Claim only the status this document was built from: if a parallel send moved the row
   // (e.g. DRAFT to UNKNOWN with its own stored PDF) after our read, we must not email a different document.
-  const claimable: string[] = [DGR_STATUS.DRAFT, DGR_STATUS.FAILED, DGR_STATUS.UNKNOWN, DGR_STATUS.SENDING]
+  const claimable: DgrReceiptStatus[] = [DGR_STATUS.DRAFT, DGR_STATUS.FAILED, DGR_STATUS.UNKNOWN, DGR_STATUS.SENDING]
   if (!claimable.includes(row.status)) return { error: SEND_RACE_ERROR }
   // Claim only the content this document was built from (#914): an edit landing between the
   // read and the claim must not let us freeze and email the old copy. updateDgrReceipt is the
@@ -603,7 +604,7 @@ export type DgrReceiptListRow = {
   /** Decrypted; shown only in the send-confirm dialog to accounting users. */
   donorEmail: string | null
   total: number
-  status: string
+  status: DgrReceiptStatus
   sentAt: Date | null
 }
 

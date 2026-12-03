@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma"
+import { SendOutcome } from "@/lib/generated/prisma/enums"
 import { logAudit } from "@/lib/audit"
 import { sendEmail } from "@/lib/email"
 import { getChurchName } from "@/lib/emailTemplateStore"
@@ -212,7 +213,7 @@ async function work(month: string, claimAt: Date): Promise<VenueJobResult> {
   let isInvoiceNotice = false
   let sentUnrecorded = false
   let mail: { subject: string; html: string; text: string }
-  if (request?.status === "SUCCESS") {
+  if (request?.status === SendOutcome.SUCCESS) {
     if (!request.autoSent) {
       // Sent by hand: close the month for the job (reminderSentAt), else every tick of days 1-7 re-claims it.
       // A failed write only means the next tick retries it, so release the claim then.
@@ -259,7 +260,7 @@ async function work(month: string, claimAt: Date): Promise<VenueJobResult> {
         await releaseClaim(month, claimAt)
         return { ...ZERO, inFlight: 1 }
       }
-      if (result.status === "FAILED") {
+      if (result.status === SendOutcome.FAILED) {
         await releaseClaim(month, claimAt)
         return { ...ZERO, failed: 1 }
       }
@@ -279,7 +280,7 @@ async function work(month: string, claimAt: Date): Promise<VenueJobResult> {
   // mailing so staff get no "still incomplete" reminder for a month that is already done.
   if (!isInvoiceNotice) {
     const latest = await prisma.venueUsageRequest.findUnique({ where: { month }, select: { status: true, reminderSentAt: true, sentUnrecordedAt: true } })
-    if (latest?.reminderSentAt || latest?.status === "SUCCESS" || latest?.sentUnrecordedAt) {
+    if (latest?.reminderSentAt || latest?.status === SendOutcome.SUCCESS || latest?.sentUnrecordedAt) {
       if (!(await markMonthDone(month, claimAt))) await releaseClaim(month, claimAt)
       return ZERO
     }

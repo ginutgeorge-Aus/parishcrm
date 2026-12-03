@@ -1,4 +1,5 @@
 import { sendEmail, isAmbiguousDeliveryError } from "@/lib/email"
+import { DeliveryStatus } from "@/lib/generated/prisma/enums"
 import { logger } from "@/lib/logger"
 import { resolveCelebrationSend, type CelebrationAction } from "@/lib/celebrationClaim"
 
@@ -31,13 +32,13 @@ export async function deliverCelebration(
   try {
     await sendEmail(to, subject, html, text)
   } catch (err) {
-    await resolveCelebrationSend(personId, action, sendDate, isAmbiguousDeliveryError(err) ? "UNKNOWN" : "FAILED")
+    await resolveCelebrationSend(personId, action, sendDate, isAmbiguousDeliveryError(err) ? DeliveryStatus.UNKNOWN : DeliveryStatus.FAILED)
     return false
   }
   try {
-    await resolveCelebrationSend(personId, action, sendDate, "SENT")
+    await resolveCelebrationSend(personId, action, sendDate, DeliveryStatus.SENT)
   } catch {
-    await resolveCelebrationSend(personId, action, sendDate, "UNKNOWN").catch(() => {})
+    await resolveCelebrationSend(personId, action, sendDate, DeliveryStatus.UNKNOWN).catch(() => {})
     logger.error(`[celebration] ${action} to person ${personId} delivered but could not record SENT — marked UNKNOWN to prevent resend`)
   }
   return true

@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation"
+import { SendOutcome } from "@/lib/generated/prisma/enums"
 import Link from "next/link"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
@@ -64,7 +65,7 @@ export default async function ReceiptAuditPage(props: Readonly<Props>) {
   const toParsed = parseISODate(searchParams.to)
   const toDate = toParsed ? endOfDayUTC(toParsed) : endOfDayUTC(sydneyToday())
 
-  const statusFilter = searchParams.status === "SUCCESS" || searchParams.status === "FAILED"
+  const statusFilter = searchParams.status === SendOutcome.SUCCESS || searchParams.status === SendOutcome.FAILED
     ? searchParams.status
     : undefined
 
@@ -188,7 +189,7 @@ export default async function ReceiptAuditPage(props: Readonly<Props>) {
                 <span className="text-xs text-muted-foreground">
                   {formatSydneyDateTime(s.sentAt)} · {s.sentBy.name}
                 </span>
-                <Badge variant={s.status === "SUCCESS" ? "default" : "destructive"}>
+                <Badge variant={s.status === SendOutcome.SUCCESS ? "default" : "destructive"}>
                   {s.status}
                 </Badge>
               </div>
@@ -234,7 +235,7 @@ export default async function ReceiptAuditPage(props: Readonly<Props>) {
                   </td>
                   <td className="px-4 py-2 text-muted-foreground">{s.sentBy.name}</td>
                   <td className="px-4 py-2">
-                    <Badge variant={s.status === "SUCCESS" ? "default" : "destructive"}>
+                    <Badge variant={s.status === SendOutcome.SUCCESS ? "default" : "destructive"}>
                       {s.status}
                     </Badge>
                   </td>

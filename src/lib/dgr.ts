@@ -3,22 +3,17 @@ import { currentFYYear, fyDateRange } from "@/lib/fiscalYear"
 import { FY_START_MONTH } from "@/lib/appConfig"
 import { applyVars } from "@/lib/emailTemplates"
 import type { ReceiptSettings } from "@/lib/receiptSettings"
+import { DgrReceiptStatus } from "@/lib/generated/prisma/enums"
 
 export type DgrLine = { date: string; amount: number; method: string }
 
 /**
- * DgrReceipt.status values (a String column, not a DB enum). UNKNOWN = the
+ * DgrReceipt.status values (the DgrReceiptStatus DB enum). UNKNOWN = the
  * mail provider may have accepted the email before the connection dropped
  * (isAmbiguousDeliveryError): treated like SENT for edit and delete, but a
  * resend of the same, unchanged receipt is allowed after staff check.
  */
-export const DGR_STATUS = {
-  DRAFT: "DRAFT",
-  SENDING: "SENDING",
-  SENT: "SENT",
-  FAILED: "FAILED",
-  UNKNOWN: "UNKNOWN",
-} as const
+export const DGR_STATUS = DgrReceiptStatus
 
 /**
  * A SENDING claim older than this is treated as a crashed send: possibly
@@ -34,7 +29,7 @@ export const DGR_SEND_STALE_MS = 15 * 60 * 1000
  * @param sentAt claim time while SENDING
  * @param now current time
  */
-function isDgrSendStale(status: string, sentAt: Date | null | undefined, now: Date = new Date()): boolean {
+function isDgrSendStale(status: DgrReceiptStatus, sentAt: Date | null | undefined, now: Date = new Date()): boolean {
   if (status !== DGR_STATUS.SENDING) return false
   return !sentAt || now.getTime() - sentAt.getTime() > DGR_SEND_STALE_MS
 }
@@ -47,7 +42,7 @@ function isDgrSendStale(status: string, sentAt: Date | null | undefined, now: Da
  * @param sentAt claim time while SENDING
  * @param now current time
  */
-export function isDgrPossiblyDelivered(status: string, sentAt: Date | null | undefined, now: Date = new Date()): boolean {
+export function isDgrPossiblyDelivered(status: DgrReceiptStatus, sentAt: Date | null | undefined, now: Date = new Date()): boolean {
   return status === DGR_STATUS.UNKNOWN || isDgrSendStale(status, sentAt, now)
 }
 
@@ -61,7 +56,7 @@ export function isDgrPossiblyDelivered(status: string, sentAt: Date | null | und
  * @param now current time
  */
 export function dgrSendAction(
-  status: string,
+  status: DgrReceiptStatus,
   sentAt: Date | null | undefined,
   now: Date = new Date(),
 ): { canSend: boolean; sendVerb: "Send" | "Resend" } {
@@ -75,7 +70,7 @@ export function dgrSendAction(
  * could leave two different documents under one number.
  * @param status receipt status
  */
-export function isDgrReceiptEditable(status: string): boolean {
+export function isDgrReceiptEditable(status: DgrReceiptStatus): boolean {
   return status === DGR_STATUS.DRAFT || status === DGR_STATUS.FAILED
 }
 
@@ -84,7 +79,7 @@ export function isDgrReceiptEditable(status: string): boolean {
  * destructive, UNKNOWN outline (needs a staff check), anything else secondary.
  * @param status receipt status
  */
-export function dgrStatusBadgeVariant(status: string): "default" | "destructive" | "outline" | "secondary" {
+export function dgrStatusBadgeVariant(status: DgrReceiptStatus): "default" | "destructive" | "outline" | "secondary" {
   if (status === DGR_STATUS.SENT) return "default"
   if (status === DGR_STATUS.FAILED) return "destructive"
   if (status === DGR_STATUS.UNKNOWN) return "outline"
@@ -96,7 +91,7 @@ export function dgrStatusBadgeVariant(status: string): "default" | "destructive"
  * While SENDING it is the claim time, and UNKNOWN may not have been delivered.
  * @param status receipt status
  */
-export function dgrShowsSentAt(status: string): boolean {
+export function dgrShowsSentAt(status: DgrReceiptStatus): boolean {
   return status === DGR_STATUS.SENT
 }
 
@@ -105,7 +100,7 @@ export function dgrShowsSentAt(status: string): boolean {
  * failure. SENDING and UNKNOWN may have reached the donor; SENT has.
  * @param status receipt status
  */
-export function isDgrReceiptDeletable(status: string): boolean {
+export function isDgrReceiptDeletable(status: DgrReceiptStatus): boolean {
   return status === DGR_STATUS.DRAFT || status === DGR_STATUS.FAILED
 }
 

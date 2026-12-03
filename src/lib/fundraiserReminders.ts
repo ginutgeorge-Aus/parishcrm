@@ -1,4 +1,5 @@
 import "server-only"
+import { SendOutcome } from "@/lib/generated/prisma/enums"
 import { prisma } from "@/lib/prisma"
 import { safeDecrypt } from "@/lib/crypto"
 import { entryTotals } from "@/lib/fundraiserMath"
@@ -129,7 +130,7 @@ export async function planReminders(fundraiserId: number): Promise<ReminderPlan>
     loadReminderCandidates(fundraiserId),
     loadRecentlyRemindedIds(fundraiserId),
     prisma.fundraiserReminderSend.aggregate({
-      where: { status: "SUCCESS", entry: { fundraiserId } },
+      where: { status: SendOutcome.SUCCESS, entry: { fundraiserId } },
       _max: { sentAt: true },
     }),
   ])
@@ -148,7 +149,7 @@ export async function planReminders(fundraiserId: number): Promise<ReminderPlan>
 export async function loadRecentlyRemindedIds(fundraiserId: number): Promise<Set<number>> {
   const rows = await prisma.fundraiserReminderSend.findMany({
     where: {
-      status: { in: ["PENDING", "SUCCESS"] },
+      status: { in: [SendOutcome.PENDING, SendOutcome.SUCCESS] },
       sentAt: { gte: new Date(Date.now() - REMINDER_DEDUPE_MS) },
       entry: { fundraiserId },
     },
@@ -195,7 +196,7 @@ export function partitionReminders<C extends { entryId: number; remainingCents: 
 export async function orderLeastRecentlyReminded<C extends { entryId: number }>(fundraiserId: number, due: readonly C[]): Promise<C[]> {
   const rows = await prisma.fundraiserReminderSend.groupBy({
     by: ["entryId"],
-    where: { status: { in: ["SUCCESS", "FAILED"] }, entryId: { in: due.map((c) => c.entryId) }, entry: { fundraiserId } },
+    where: { status: { in: [SendOutcome.SUCCESS, SendOutcome.FAILED] }, entryId: { in: due.map((c) => c.entryId) }, entry: { fundraiserId } },
     _max: { sentAt: true },
   })
   const last = new Map(rows.map((r) => [r.entryId, r._max.sentAt?.getTime() ?? 0]))

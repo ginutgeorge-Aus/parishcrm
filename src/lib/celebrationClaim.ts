@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma"
+import { DeliveryStatus } from "@/lib/generated/prisma/enums"
 import { isP2002 } from "@/lib/validation"
 
 // Recipients audited per-Person under these actions; mirrors the AuditLog
@@ -40,7 +41,7 @@ export async function claimCelebrationSend(
   sendDate: string
 ): Promise<boolean> {
   try {
-    await prisma.celebrationSend.create({ data: { personId, action, sendDate, status: "PENDING" } })
+    await prisma.celebrationSend.create({ data: { personId, action, sendDate, status: DeliveryStatus.PENDING } })
     return true
   } catch (e) {
     if (!isP2002(e)) throw e
@@ -58,9 +59,9 @@ export async function claimCelebrationSend(
         personId,
         action,
         sendDate,
-        OR: [{ status: "FAILED" }, { status: "PENDING", updatedAt: { lt: staleBefore } }],
+        OR: [{ status: DeliveryStatus.FAILED }, { status: DeliveryStatus.PENDING, updatedAt: { lt: staleBefore } }],
       },
-      data: { status: "PENDING" },
+      data: { status: DeliveryStatus.PENDING },
     })
     return reclaimed.count > 0
   }
@@ -81,7 +82,7 @@ export async function resolveCelebrationSend(
   personId: number,
   action: CelebrationAction,
   sendDate: string,
-  status: "SENT" | "FAILED" | "UNKNOWN"
+  status: Exclude<DeliveryStatus, typeof DeliveryStatus.PENDING>
 ): Promise<void> {
   await prisma.celebrationSend.update({
     where: { personId_action_sendDate: { personId, action, sendDate } },
@@ -104,7 +105,7 @@ export async function isCelebrationUnresolved(
     where: { personId_action_sendDate: { personId, action, sendDate } },
     select: { status: true },
   })
-  return row?.status === "PENDING" || row?.status === "FAILED"
+  return row?.status === DeliveryStatus.PENDING || row?.status === DeliveryStatus.FAILED
 }
 
 /**
@@ -125,5 +126,5 @@ export async function hasLiveCelebrationSlot(
     where: { personId_action_sendDate: { personId, action, sendDate } },
     select: { status: true },
   })
-  return !!row && row.status !== "FAILED"
+  return !!row && row.status !== DeliveryStatus.FAILED
 }

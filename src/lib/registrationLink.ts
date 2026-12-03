@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto"
 import type { Prisma } from "@/lib/generated/prisma/client"
+import { SendOutcome } from "@/lib/generated/prisma/enums"
 
 /** How long a registration receipt / pay-now link stays valid after registration (or after the last staff reminder). */
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000
@@ -53,7 +54,7 @@ export function registrationLinkWhere(publicToken: string, eventId: number): Pri
     eventId,
     OR: [
       { createdAt: { gte: linkFloor } },
-      { paymentReminders: { some: { status: "SUCCESS", sentAt: { gte: linkFloor } } } },
+      { paymentReminders: { some: { status: SendOutcome.SUCCESS, sentAt: { gte: linkFloor } } } },
     ],
   }
 }

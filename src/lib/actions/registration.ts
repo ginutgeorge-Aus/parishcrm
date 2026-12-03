@@ -1,6 +1,7 @@
 "use server"
 
 import { LATE_CLAIMABLE_WHERE, payNowLateClaimableWhere } from "@/lib/checkoutSweep"
+import { SendOutcome } from "@/lib/generated/prisma/enums"
 import { z } from "zod"
 import { auth } from "@/auth"
 import { paymentMethodOf } from "@/lib/paymentMethod"
@@ -427,15 +428,23 @@ type ReminderCandidate = {
   publicToken: string
 }
 
-// Persists one PaymentReminderSend tracking row. A failure here must not abort
-// the batch or be mistaken for a delivery failure — log and carry on (mirrors
-// receipt.ts). Split out of sendPaymentReminders since it's called from both
-// the success and failure paths below.
+/**
+ * Persists one PaymentReminderSend tracking row. A failure here must not abort
+ * the batch or be mistaken for a delivery failure — log and carry on (mirrors
+ * receipt.ts). Split out of sendPaymentReminders since it's called from both
+ * the success and failure paths below.
+ * @param registrationId registration reminded
+ * @param email recipient email (plaintext; encrypted here)
+ * @param sentById acting user id
+ * @param status send outcome (SendOutcome.SUCCESS or SendOutcome.FAILED)
+ * @param errorMessage fixed failure text, never raw SMTP output
+ * @returns whether the row was written
+ */
 async function persistReminderSendRow(
   registrationId: number,
   email: string,
   sentById: number,
-  status: "SUCCESS" | "FAILED",
+  status: typeof SendOutcome.SUCCESS | typeof SendOutcome.FAILED,
   errorMessage?: string,
 ): Promise<boolean> {
   try {
@@ -487,7 +496,7 @@ async function sendOneReminder(
     // nodemailer/SMTP messages embed the recipient address. Log
     // a stable message + the non-PII registrationId only.
     logger.error("[reminder] sendPaymentReminders failed", { registrationId })
-    await persistReminderSendRow(registrationId, email, ctx.sentById, "FAILED", "Email delivery failed")
+    await persistReminderSendRow(registrationId, email, ctx.sentById, SendOutcome.FAILED, "Email delivery failed")
     return { ok: false, error: "Email delivery failed" }
   }
   // Delivered. Persist the SUCCESS row separately — a tracking-write failure
@@ -495,7 +504,7 @@ async function sendOneReminder(
   // nor abort the batch. Count it as sent regardless, so any retry is driven by
   // real delivery state, never a lost DB write.
   // If the row is lost, remember the send in memory so the 24h cooldown still blocks a duplicate email.
-  const recorded = await persistReminderSendRow(registrationId, email, ctx.sentById, "SUCCESS")
+  const recorded = await persistReminderSendRow(registrationId, email, ctx.sentById, SendOutcome.SUCCESS)
   if (!recorded) unrecordedReminderSends.set(registrationId, Date.now())
   return { ok: true }
 }
@@ -566,7 +575,7 @@ export async function sendPaymentReminders(
   const errors: { registrationId: number; error: string }[] = []
 
   const recent = await prisma.paymentReminderSend.findMany({
-    where: { registrationId: { in: ids }, status: "SUCCESS", sentAt: { gte: new Date(Date.now() - REMINDER_COOLDOWN_MS) } },
+    where: { registrationId: { in: ids }, status: SendOutcome.SUCCESS, sentAt: { gte: new Date(Date.now() - REMINDER_COOLDOWN_MS) } },
     select: { registrationId: true },
   })
   const recentlyReminded = new Set([...recent.map((r) => r.registrationId), ...unrecordedRecentlySent(ids)])
@@ -606,7 +615,7 @@ export async function lastRemindedAtByRegistration(eventId: number): Promise<Rec
   if (!(await canManageEvent(userId, eventId, session?.user?.role))) return {}
   const grouped = await prisma.paymentReminderSend.groupBy({
     by: ["registrationId"],
-    where: { status: "SUCCESS", registration: { eventId, paymentStatus: "PENDING" } },
+    where: { status: SendOutcome.SUCCESS, registration: { eventId, paymentStatus: "PENDING" } },
     _max: { sentAt: true },
   })
   const out: Record<number, string> = {}

@@ -1,4 +1,5 @@
 import { notFound, redirect } from "next/navigation"
+import { SendOutcome } from "@/lib/generated/prisma/enums"
 import Link from "next/link"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
@@ -178,7 +179,7 @@ export default async function TransactionDetailPage(props: Readonly<Props>) {
                     </td>
                     <td className="px-4 py-2 text-muted-foreground">{rs.sentBy.name}</td>
                     <td className="px-4 py-2">
-                      <Badge variant={rs.status === "SUCCESS" ? "default" : "destructive"}>
+                      <Badge variant={rs.status === SendOutcome.SUCCESS ? "default" : "destructive"}>
                         {rs.status}
                       </Badge>
                     </td>

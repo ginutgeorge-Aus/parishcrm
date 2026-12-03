@@ -1,6 +1,7 @@
 "use server"
 
 import { randomInt } from "node:crypto"
+import { SendOutcome } from "@/lib/generated/prisma/enums"
 import { auth } from "@/auth"
 import type { Session } from "next-auth"
 import { CheckoutStatus, FundraiserPaymentMethod } from "@/lib/generated/prisma/enums"
@@ -784,11 +785,11 @@ async function claimReminder(entryId: number, sentTo: string, sentById: number):
   const since = new Date(Date.now() - REMINDER_DEDUPE_MS)
   const res = await serializableWrite<{ id: number } | null>(async (tx) => {
     const recent = await tx.fundraiserReminderSend.count({
-      where: { entryId, sentAt: { gte: since }, status: { in: ["PENDING", "SUCCESS"] } },
+      where: { entryId, sentAt: { gte: since }, status: { in: [SendOutcome.PENDING, SendOutcome.SUCCESS] } },
     })
     if (recent > 0) return null
     return tx.fundraiserReminderSend.create({
-      data: { entryId, sentTo, sentById, status: "PENDING" },
+      data: { entryId, sentTo, sentById, status: SendOutcome.PENDING },
       select: { id: true },
     })
   }, CLAIM_BUSY)
@@ -878,7 +879,7 @@ export async function sendFundraiserReminders(fundraiserId: number): Promise<Sen
       return
     }
     const feeCents = fee ? surchargeCentsFor(c.remainingCents, fee) : 0
-    let status: "SUCCESS" | "FAILED" = "SUCCESS"
+    let status: typeof SendOutcome.SUCCESS | typeof SendOutcome.FAILED = SendOutcome.SUCCESS
     let errorMessage: string | undefined
     try {
       await sendFundraiserReminderEmail(c.recipient, {
@@ -899,7 +900,7 @@ export async function sendFundraiserReminders(fundraiserId: number): Promise<Sen
       })
       sent++
     } catch {
-      status = "FAILED"
+      status = SendOutcome.FAILED
       errorMessage = "Email delivery failed"
       failed++
       logger.error("[fundraiser-reminder] send failed", { entryId: c.entryId })

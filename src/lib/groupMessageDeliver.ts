@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma"
+import { DeliveryStatus } from "@/lib/generated/prisma/enums"
 import { decrypt } from "@/lib/crypto"
 import { logger } from "@/lib/logger"
 import { sendEmail, isAmbiguousDeliveryError, alertOwnerEmailFailure } from "@/lib/email"
@@ -31,7 +32,7 @@ export type DeliverCounts = { sent: number; failed: number; unknown: number; inF
 /** Consecutive clean failures after which a pass stops (SMTP is down), leaving the rest queued for the next sweep. */
 export const MAX_CONSECUTIVE_FAILURES = 3
 
-type Status = "SENT" | "FAILED" | "UNKNOWN"
+type Status = Exclude<DeliveryStatus, typeof DeliveryStatus.PENDING>
 
 /**
  * Prisma filter for recipients a pass must look at: queued rows, retryable FAILED
@@ -43,8 +44,8 @@ function openRecipientWhere(now: Date) {
   const staleBefore = new Date(now.getTime() - GROUP_MESSAGE_LEASE_MS)
   return {
     OR: [
-      { status: "FAILED", attempts: { lt: MAX_DELIVERY_ATTEMPTS } },
-      { status: "PENDING", OR: [{ claimedAt: null }, { claimedAt: { lt: staleBefore } }] },
+      { status: DeliveryStatus.FAILED, attempts: { lt: MAX_DELIVERY_ATTEMPTS } },
+      { status: DeliveryStatus.PENDING, OR: [{ claimedAt: null }, { claimedAt: { lt: staleBefore } }] },
     ],
   }
 }
@@ -64,18 +65,18 @@ export async function claimGroupRecipient(id: number): Promise<boolean> {
   const at = new Date()
   const staleBefore = new Date(at.getTime() - GROUP_MESSAGE_LEASE_MS)
   await prisma.groupMessageRecipient.updateMany({
-    where: { id, status: "PENDING", claimedAt: { lt: staleBefore } },
-    data: { status: "UNKNOWN" },
+    where: { id, status: DeliveryStatus.PENDING, claimedAt: { lt: staleBefore } },
+    data: { status: DeliveryStatus.UNKNOWN },
   })
   const r = await prisma.groupMessageRecipient.updateMany({
     where: {
       id,
       OR: [
-        { status: "FAILED", attempts: { lt: MAX_DELIVERY_ATTEMPTS } },
-        { status: "PENDING", claimedAt: null },
+        { status: DeliveryStatus.FAILED, attempts: { lt: MAX_DELIVERY_ATTEMPTS } },
+        { status: DeliveryStatus.PENDING, claimedAt: null },
       ],
     },
-    data: { status: "PENDING", claimedAt: at, attempts: { increment: 1 } },
+    data: { status: DeliveryStatus.PENDING, claimedAt: at, attempts: { increment: 1 } },
   })
   return r.count > 0
 }
@@ -148,10 +149,10 @@ async function sendClaimed(
   if (!person || person.archivedAt || !person.emailConsent || !to || person.groupMemberships.length === 0) {
     // Terminal: burn the remaining attempts so the sweep never picks it up again.
     try {
-      await prisma.groupMessageRecipient.update({ where: { id: recipientId }, data: { status: "FAILED", attempts: MAX_DELIVERY_ATTEMPTS } })
+      await prisma.groupMessageRecipient.update({ where: { id: recipientId }, data: { status: DeliveryStatus.FAILED, attempts: MAX_DELIVERY_ATTEMPTS } })
     } catch (err) {
       // Nothing was sent: release the claim as retryable FAILED so it is not later closed as an Unconfirmed (UNKNOWN) delivery, then stop the pass.
-      await resolveGroupRecipient(recipientId, "FAILED").catch(() => {})
+      await resolveGroupRecipient(recipientId, DeliveryStatus.FAILED).catch(() => {})
       throw err
     }
     return "SKIPPED"
@@ -162,19 +163,19 @@ async function sendClaimed(
   } catch (err) {
     const ambiguous = isAmbiguousDeliveryError(err)
     onError(err, ambiguous)
-    const status: Status = ambiguous ? "UNKNOWN" : "FAILED"
+    const status: Status = ambiguous ? DeliveryStatus.UNKNOWN : DeliveryStatus.FAILED
     await resolveGroupRecipient(recipientId, status)
     return status
   }
   try {
-    await resolveGroupRecipient(recipientId, "SENT")
+    await resolveGroupRecipient(recipientId, DeliveryStatus.SENT)
   } catch {
     // If this write fails too the row stays PENDING; its lease expires and the next claim closes it as UNKNOWN (never resent).
-    await resolveGroupRecipient(recipientId, "UNKNOWN").catch(() => {})
+    await resolveGroupRecipient(recipientId, DeliveryStatus.UNKNOWN).catch(() => {})
     logger.error(`[groupMessage] recipient ${recipientId} delivered but could not record SENT — marked UNKNOWN to prevent resend`)
-    return "UNKNOWN"
+    return DeliveryStatus.UNKNOWN
   }
-  return "SENT"
+  return DeliveryStatus.SENT
 }
 
 /**
@@ -249,7 +250,7 @@ export async function deliverGroupMessage(messageId: number): Promise<DeliverCou
     const settled = await Promise.allSettled(chunk.map(async (r) => {
       if (!(await claimGroupRecipient(r.id))) {
         // A stale PENDING claim was just closed as UNKNOWN by the claim; only a live claim elsewhere is in flight.
-        return r.status === "PENDING" && r.claimedAt && r.claimedAt < staleBefore ? "STALE" as const : "INFLIGHT" as const
+        return r.status === DeliveryStatus.PENDING && r.claimedAt && r.claimedAt < staleBefore ? "STALE" as const : "INFLIGHT" as const
       }
       return sendClaimed(r.id, byId.get(r.personId), ctx, onError)
     }))
@@ -258,11 +259,11 @@ export async function deliverGroupMessage(messageId: number): Promise<DeliverCou
       const outcome = s.value
       if (outcome === "STALE") { counts.unknown++; continue }
       if (outcome === "INFLIGHT") { counts.inFlight++; continue }
-      if (outcome === "SENT") counts.sent++
-      else if (outcome === "UNKNOWN") { counts.unknown++; sawAmbiguous = true } // a send happened (ambiguous error or unrecorded SENT)
+      if (outcome === DeliveryStatus.SENT) counts.sent++
+      else if (outcome === DeliveryStatus.UNKNOWN) { counts.unknown++; sawAmbiguous = true } // a send happened (ambiguous error or unrecorded SENT)
       else counts.failed++
       // Only a real send failure counts toward the streak (a skipped, no-longer-mailable person is not an SMTP problem).
-      streak = outcome === "FAILED" ? streak + 1 : outcome === "SKIPPED" ? streak : 0
+      streak = outcome === DeliveryStatus.FAILED ? streak + 1 : outcome === "SKIPPED" ? streak : 0
       // Record the crossing here: a later SENT in the same chunk resets the streak before the post-chunk check.
       if (streak >= MAX_CONSECUTIVE_FAILURES) crossed = true
     }
@@ -291,12 +292,12 @@ export async function deliverGroupMessage(messageId: number): Promise<DeliverCou
 export async function closeStaleRecipients(now: Date): Promise<number> {
   const oldMessage = { createdAt: { lt: new Date(now.getTime() - RETRY_WINDOW_MS) } }
   const neverSent = await prisma.groupMessageRecipient.updateMany({
-    where: { status: "PENDING", claimedAt: null, message: oldMessage },
-    data: { status: "FAILED", attempts: MAX_DELIVERY_ATTEMPTS },
+    where: { status: DeliveryStatus.PENDING, claimedAt: null, message: oldMessage },
+    data: { status: DeliveryStatus.FAILED, attempts: MAX_DELIVERY_ATTEMPTS },
   })
   const staleClaim = await prisma.groupMessageRecipient.updateMany({
-    where: { status: "PENDING", claimedAt: { lt: new Date(now.getTime() - GROUP_MESSAGE_LEASE_MS) }, message: oldMessage },
-    data: { status: "UNKNOWN" },
+    where: { status: DeliveryStatus.PENDING, claimedAt: { lt: new Date(now.getTime() - GROUP_MESSAGE_LEASE_MS) }, message: oldMessage },
+    data: { status: DeliveryStatus.UNKNOWN },
   })
   const closed = neverSent.count + staleClaim.count
   if (closed > 0) {

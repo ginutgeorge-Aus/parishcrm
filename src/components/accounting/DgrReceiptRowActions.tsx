@@ -6,6 +6,7 @@ import { sendDgrReceipt, deleteDgrReceipt } from "@/lib/actions/dgrReceipt";
 import { Button } from "@/components/ui/button";
 import { DeleteConfirmButton } from "@/components/shared/DeleteConfirmButton";
 import { isDgrReceiptEditable, isDgrReceiptDeletable } from "@/lib/dgr";
+import type { DgrReceiptStatus } from "@/lib/generated/prisma/enums";
 
 type Props = {
   id: number;
@@ -13,7 +14,7 @@ type Props = {
   /** Donor name + email, shown in the send confirm. */
   donorName?: string;
   donorEmail?: string | null;
-  status: string;
+  status: DgrReceiptStatus;
   /** Computed on the server (dgrSendAction) so a skewed browser clock cannot show or hide Send/Resend. */
   canSend: boolean;
   sendVerb: "Send" | "Resend";

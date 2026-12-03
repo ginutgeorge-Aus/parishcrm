@@ -1,10 +1,11 @@
 import type { Prisma } from "@/lib/generated/prisma/client"
+import { SendOutcome } from "@/lib/generated/prisma/enums"
 import { logAuditManyTx } from "@/lib/audit"
 import { utcDateToYmd } from "@/lib/venueUsage"
 
 /** Requests that have not been successfully sent. `status` can be null (never sent) or FAILED; SQL `!=` skips NULLs, hence the OR. */
 export const UNSENT_FILTER = {
-  OR: [{ status: null }, { status: { not: "SUCCESS" } }],
+  OR: [{ status: null }, { status: { not: SendOutcome.SUCCESS } }],
 } satisfies Prisma.VenueUsageRequestWhereInput
 
 /** How long a job's `reminderClaimedAt` claim holds before another run may take it over (re-exported by venueInvoiceJob). */
@@ -35,11 +36,11 @@ export async function sentOrSendingMonthsTx(tx: Prisma.TransactionClient, months
   if (unique.length === 0) return { sent: [], sending: [] }
   const cutoff = new Date(now.getTime() - VENUE_SENDING_WARNING_TTL_MS)
   const rows = await tx.venueUsageRequest.findMany({
-    where: { month: { in: unique }, OR: [{ status: "SUCCESS" }, { sentUnrecordedAt: { not: null } }, { sendingAt: { gte: cutoff } }] },
+    where: { month: { in: unique }, OR: [{ status: SendOutcome.SUCCESS }, { sentUnrecordedAt: { not: null } }, { sendingAt: { gte: cutoff } }] },
     select: { month: true, status: true, sendingAt: true, sentUnrecordedAt: true },
   })
   const sending = rows.filter((r) => r.sendingAt !== null && r.sendingAt >= cutoff)
-  const sent = rows.filter((r) => !sending.includes(r) && (r.status === "SUCCESS" || !!r.sentUnrecordedAt))
+  const sent = rows.filter((r) => !sending.includes(r) && (r.status === SendOutcome.SUCCESS || !!r.sentUnrecordedAt))
   return { sent: sent.map((r) => r.month).sort(), sending: sending.map((r) => r.month).sort() }
 }
 
