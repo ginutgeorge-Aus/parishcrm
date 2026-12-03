@@ -1,6 +1,6 @@
 /** @jest-environment node */
 jest.mock("@/lib/featureFlags")
-import { markPaid, cancelRegistration, toggleAttendeeCheckIn, resetEventRegistrations, sendPaymentReminders, lastRemindedAtByRegistration } from "@/lib/actions/registration"
+import { markPaid, cancelRegistration, reactivateRegistration, toggleAttendeeCheckIn, resetEventRegistrations, sendPaymentReminders, lastRemindedAtByRegistration } from "@/lib/actions/registration"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
@@ -11,6 +11,7 @@ jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({
   prisma: {
+    registrationItem: { findMany: jest.fn(), aggregate: jest.fn() },
     registration: {
       update: jest.fn(),
       updateMany: jest.fn(),
@@ -190,6 +191,99 @@ describe("cancelRegistration", () => {
     ;(prisma.registration.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
     const result = await cancelRegistration(1, 1)
     expect(result).toBeUndefined()
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+})
+
+describe("reactivateRegistration (AUD-4-12)", () => {
+  const cancelled = (extra: object = {}) => ({ eventId: 1, paymentStatus: "CANCELLED", paymentRef: null, anonymizedAt: null, ...extra })
+
+  it("returns error for VIEWER and never touches the DB", async () => {
+    mockSession("VIEWER")
+    expect(await reactivateRegistration(1, 1)).toEqual({ error: "Unauthorized" })
+    expect(prisma.registration.findUnique).not.toHaveBeenCalled()
+  })
+
+  it("IDOR guard: registration of another event is not found", async () => {
+    mockSession("ADMIN")
+    ;(prisma.registration.findUnique as jest.Mock).mockResolvedValue(cancelled({ eventId: 99 }))
+    expect(await reactivateRegistration(1, 1)).toEqual({ error: "Registration not found" })
+    expect(prisma.registration.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("is a no-op when not cancelled (no write, no audit)", async () => {
+    mockSession("ADMIN")
+    ;(prisma.registration.findUnique as jest.Mock).mockResolvedValue(cancelled({ paymentStatus: "PENDING" }))
+    expect(await reactivateRegistration(1, 1)).toBeUndefined()
+    expect(prisma.registration.updateMany).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+
+  it("reactivates to PENDING (no card payment), audits, revalidates", async () => {
+    mockSession("PASTOR")
+    ;(prisma.registration.findUnique as jest.Mock).mockResolvedValue(cancelled())
+    ;(prisma.registrationItem.findMany as jest.Mock).mockResolvedValue([
+      { quantity: 2, ticketTypeId: 5, ticketType: { name: "Adult", capacity: 10 } },
+    ])
+    ;(prisma.registrationItem.aggregate as jest.Mock).mockResolvedValue({ _sum: { quantity: 8 } })
+    ;(prisma.registration.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    expect(await reactivateRegistration(1, 1)).toBeUndefined()
+    expect(prisma.registration.updateMany).toHaveBeenCalledWith({
+      where: { id: 1, eventId: 1, paymentStatus: "CANCELLED" },
+      data: { paymentStatus: "PENDING" },
+    })
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "REGISTRATION_REACTIVATED", "Registration", 1, { eventId: 1, paymentStatus: "PENDING" })
+    expect(revalidatePath).toHaveBeenCalledWith("/events/1/registrations")
+  })
+
+  it("restores PENDING (never PAID) even when a paymentRef remains, since it may be refunded", async () => {
+    mockSession("ADMIN")
+    ;(prisma.registration.findUnique as jest.Mock).mockResolvedValue(cancelled({ paymentRef: "pi_x" }))
+    ;(prisma.registrationItem.findMany as jest.Mock).mockResolvedValue([])
+    ;(prisma.registration.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    await reactivateRegistration(1, 1)
+    expect(prisma.registration.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { paymentStatus: "PENDING" } }))
+  })
+
+  it("rejects when the event is now full and writes nothing", async () => {
+    mockSession("ADMIN")
+    ;(prisma.registration.findUnique as jest.Mock).mockResolvedValue(cancelled())
+    ;(prisma.registrationItem.findMany as jest.Mock).mockResolvedValue([
+      { quantity: 3, ticketTypeId: 5, ticketType: { name: "Adult", capacity: 10 } },
+    ])
+    ;(prisma.registrationItem.aggregate as jest.Mock).mockResolvedValue({ _sum: { quantity: 8 } })
+    expect(await reactivateRegistration(1, 1)).toEqual({ error: "Cannot reactivate: Adult is full" })
+    expect(prisma.registration.updateMany).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+
+  it("skips the capacity check for unlimited ticket types", async () => {
+    mockSession("ADMIN")
+    ;(prisma.registration.findUnique as jest.Mock).mockResolvedValue(cancelled())
+    ;(prisma.registrationItem.findMany as jest.Mock).mockResolvedValue([
+      { quantity: 50, ticketTypeId: 5, ticketType: { name: "Adult", capacity: null } },
+    ])
+    ;(prisma.registration.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    expect(await reactivateRegistration(1, 1)).toBeUndefined()
+    expect(prisma.registrationItem.aggregate).not.toHaveBeenCalled()
+  })
+
+  it("refuses a purged (anonymised) registration", async () => {
+    mockSession("ADMIN")
+    ;(prisma.registration.findUnique as jest.Mock).mockResolvedValue(cancelled({ anonymizedAt: new Date() }))
+    const r = await reactivateRegistration(1, 1)
+    expect(r?.error).toMatch(/purged/)
+    expect(prisma.registration.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("lost race: concurrently reactivated is a no-op", async () => {
+    mockSession("ADMIN")
+    ;(prisma.registration.findUnique as jest.Mock)
+      .mockResolvedValueOnce(cancelled())
+      .mockResolvedValueOnce({ paymentStatus: "PENDING" })
+    ;(prisma.registrationItem.findMany as jest.Mock).mockResolvedValue([])
+    ;(prisma.registration.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
+    expect(await reactivateRegistration(1, 1)).toBeUndefined()
     expect(logAuditTx).not.toHaveBeenCalled()
   })
 })
