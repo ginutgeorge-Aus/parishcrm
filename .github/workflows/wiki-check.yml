@@ -4,7 +4,7 @@ name: Wiki check
 # changes, and flags feat PRs (and new source files) the docs don't explain yet.
 # On the release-please PR it covers everything since the last tag — the
 # pre-release docs checklist.
-# Never fails; read the job summary.
+# Advisory except one hard failure: a docs page citing a file that no longer exists. Read the job summary.
 on:
   pull_request:
     branches: [main]
