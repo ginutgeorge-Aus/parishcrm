@@ -10,6 +10,7 @@ import { actorId } from "@/lib/actor"
 import { testSendRecipient } from "@/lib/actorEmail"
 import { isAdmin } from "@/lib/roleGuard"
 import { logAudit } from "@/lib/audit"
+import { logAuditGuardedTx, runAuditedWrite } from "@/lib/auditGuard"
 import {
   DEFAULT_EMAIL_TEMPLATES,
   EMAIL_TEMPLATE_KEYS,
@@ -177,13 +178,16 @@ export async function updateEmailTemplate(_prev: ActionResultWithSuccess, formDa
   if (!parsed.success) return { error: parsed.error.issues[0].message }
   const { key, subject, intro, body, signoff } = parsed.data
   const updatedBy = actorId(session)
-  await prisma.emailTemplate.upsert({
-    where: { key },
-    create: { key, subject, intro, body, signoff, updatedBy },
-    update: { subject, intro, body, signoff, updatedBy },
-  })
-  // Log the key only — template values can be long; never log raw values.
-  await logAudit(updatedBy, "SETTING_UPDATED", "EmailTemplate", undefined, { template: key })
+  const failed = await runAuditedWrite("updateEmailTemplate", () => prisma.$transaction(async (tx) => {
+    await tx.emailTemplate.upsert({
+      where: { key },
+      create: { key, subject, intro, body, signoff, updatedBy },
+      update: { subject, intro, body, signoff, updatedBy },
+    })
+    // Log the key only — template values can be long; never log raw values.
+    await logAuditGuardedTx(tx, updatedBy, "SETTING_UPDATED", "EmailTemplate", undefined, { template: key })
+  }))
+  if (failed) return failed
   revalidatePath("/settings/email")
   return { success: "Template saved" }
 }
@@ -199,12 +203,15 @@ export async function resetEmailTemplate(key: EmailTemplateKey): Promise<ActionR
   if (!KEY_SET.has(key)) return { error: "Invalid template" }
   const def = DEFAULT_EMAIL_TEMPLATES[key]
   const updatedBy = actorId(session)
-  await prisma.emailTemplate.upsert({
-    where: { key },
-    create: { key, ...def, updatedBy },
-    update: { ...def, updatedBy },
-  })
-  await logAudit(updatedBy, "SETTING_UPDATED", "EmailTemplate", undefined, { template: key, reset: true })
+  const failed = await runAuditedWrite("resetEmailTemplate", () => prisma.$transaction(async (tx) => {
+    await tx.emailTemplate.upsert({
+      where: { key },
+      create: { key, ...def, updatedBy },
+      update: { ...def, updatedBy },
+    })
+    await logAuditGuardedTx(tx, updatedBy, "SETTING_UPDATED", "EmailTemplate", undefined, { template: key, reset: true })
+  }))
+  if (failed) return failed
   revalidatePath("/settings/email")
   return { success: "Template reset to default" }
 }
@@ -244,6 +251,7 @@ export async function sendTestEmail(key: EmailTemplateKey, draft: EmailTemplateF
   } catch {
     return { error: "Failed to send test email — check email configuration" }
   }
+  // Audit-only event (email send, no DB mutation), so logAudit stays.
   await logAudit(actorId(session), "EMAIL_TEMPLATE_TEST_SENT", "EmailTemplate", undefined, { template: key })
   return { success: `Test email sent to ${to}` }
 }

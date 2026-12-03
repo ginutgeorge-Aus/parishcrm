@@ -4,7 +4,7 @@ import sharp from "sharp"
 import { auth } from "@/auth"
 import { isAdmin } from "@/lib/roleGuard"
 import { prisma } from "@/lib/prisma"
-import { logAudit } from "@/lib/audit"
+import { logAuditGuardedTx, auditTxErrorResult, runAuditedWrite } from "@/lib/auditGuard"
 import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
 import { lookupImageSlot } from "@/lib/branding"
@@ -77,12 +77,15 @@ export async function uploadBranding(param: string, formData: FormData): Promise
   }
 
   const bytes = new Uint8Array(png)
-  await prisma.brandingAsset.upsert({
-    where: { slot },
-    create: { slot, bytes, mimeType: "image/png", width, height },
-    update: { bytes, mimeType: "image/png", width, height },
-  })
-  await logAudit(actorId(session), "BRANDING_UPLOAD", "BrandingAsset", undefined, { slot })
+  const failed = await runAuditedWrite("uploadBranding", () => prisma.$transaction(async (tx) => {
+    await tx.brandingAsset.upsert({
+      where: { slot },
+      create: { slot, bytes, mimeType: "image/png", width, height },
+      update: { bytes, mimeType: "image/png", width, height },
+    })
+    await logAuditGuardedTx(tx, actorId(session), "BRANDING_UPLOAD", "BrandingAsset", undefined, { slot })
+  }))
+  if (failed) return failed
   revalidatePath("/settings/branding")
   return { success: "Branding updated." }
 }
@@ -97,13 +100,17 @@ export async function resetBranding(param: string): Promise<ActionResultWithSucc
   if (!slot) return { error: "Unknown branding slot." }
 
   try {
-    await prisma.brandingAsset.delete({ where: { slot } })
+    // deleteMany (not delete): no row = already at default, an idempotent no-op that writes no audit
+    // row; a P2025 inside the transaction would abort it. The audit row commits with the delete.
+    await prisma.$transaction(async (tx) => {
+      const { count } = await tx.brandingAsset.deleteMany({ where: { slot } })
+      if (count > 0) await logAuditGuardedTx(tx, actorId(session), "BRANDING_RESET", "BrandingAsset", undefined, { slot })
+    })
   } catch (e) {
-    // Already at default (no row to delete) — idempotent no-op. Any other
-    // error (DB outage, FK issue) must still surface, not be swallowed.
-    if ((e as { code?: unknown })?.code !== "P2025") throw e
+    const audited = auditTxErrorResult(e, "resetBranding", "Another change was in progress. Please try again.")
+    if (audited) return audited
+    throw e
   }
-  await logAudit(actorId(session), "BRANDING_RESET", "BrandingAsset", undefined, { slot })
   revalidatePath("/settings/branding")
   return { success: "Reset to default." }
 }

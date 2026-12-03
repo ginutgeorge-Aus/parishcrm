@@ -18,7 +18,7 @@ jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/featureFlags")
 jest.mock("@/lib/venueUsageSettings", () => ({ isVenueUsageEnabled: jest.fn(async () => true) }))
 jest.mock("@/lib/email", () => ({ sendEmail: jest.fn() }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn(async () => {}) }))
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     emailTemplate: { findUnique: jest.fn(), upsert: jest.fn() },
@@ -42,6 +42,9 @@ jest.mock("@/lib/receiptSettings", () => ({
 const mockAuth = auth as jest.Mock
 const mockFind = prisma.emailTemplate.findUnique as jest.Mock
 const mockUpsert = prisma.emailTemplate.upsert as jest.Mock
+
+// Actions write the mutation + audit row in one transaction; the mock tx is the client itself.
+;(prisma as unknown as { $transaction: jest.Mock }).$transaction = jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma))
 
 describe("getEmailTemplate", () => {
   beforeEach(() => {
@@ -240,5 +243,22 @@ describe("venue templates", () => {
     const r = await previewEmailTemplate("venueBookingRequest", draft)
     expect(r).toEqual({ html: expect.stringContaining("Example Hall") })
     expect("html" in r && r.html).toContain("Sunday, 6 September")
+  })
+})
+
+describe("audit failure inside the write transaction", () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+  })
+  const save = () => {
+    const fd = new FormData()
+    fd.set("key", "welcome"); fd.set("subject", "Hi"); fd.set("intro", "i"); fd.set("body", "b"); fd.set("signoff", "s")
+    return updateEmailTemplate(undefined, fd)
+  }
+  it.each([["save", save], ["reset", () => resetEmailTemplate("welcome")]] as const)("%s returns the audit error when the audit write fails", async (_n, act) => {
+    const { logAuditTx } = jest.requireMock("@/lib/audit") as { logAuditTx: jest.Mock }
+    logAuditTx.mockRejectedValueOnce(new Error("db"))
+    expect(await act()).toEqual({ error: expect.stringContaining("audit log") })
   })
 })

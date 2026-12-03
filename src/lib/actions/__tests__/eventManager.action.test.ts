@@ -13,7 +13,7 @@ jest.mock("@/lib/prisma", () => ({
     eventManager: { create: jest.fn(), deleteMany: jest.fn() },
   },
 }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn(async () => {}) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 
 import { auth } from "@/auth"
@@ -24,6 +24,9 @@ import { setRegistrationClosed } from "@/lib/actions/event"
 const mockAuth = auth as unknown as jest.Mock
 const asAdmin = () => mockAuth.mockResolvedValue({ user: { id: "1", role: UserRole.ADMIN } })
 const asOrganiser = () => mockAuth.mockResolvedValue({ user: { id: "9", role: UserRole.EVENT_ORGANISER } })
+
+// Actions write the mutation + audit row in one transaction; the mock tx is the client itself.
+;(prisma as unknown as { $transaction: jest.Mock }).$transaction = jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma))
 
 beforeEach(() => jest.clearAllMocks())
 
@@ -82,4 +85,41 @@ test("setRegistrationClosed updates the flag for an editor", async () => {
   const res = await setRegistrationClosed(1, true)
   expect(res).toBeUndefined()
   expect(prisma.event.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { registrationClosed: true } })
+})
+
+describe("audit failure inside the write transaction", () => {
+  const run: [string, () => Promise<unknown>][] = [
+    ["addEventManager", async () => {
+      ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 42 })
+      ;(prisma.user.findFirst as jest.Mock).mockResolvedValue({ id: 7, role: UserRole.EVENT_ORGANISER })
+      return addEventManager(42, 7)
+    }],
+    ["removeEventManager", () => removeEventManager(42, 7)],
+    ["setRegistrationClosed", async () => {
+      ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 1, slug: "camp" })
+      return setRegistrationClosed(1, true)
+    }],
+  ]
+  it.each(run)("%s returns the audit error when the audit write fails", async (_n, act) => {
+    asAdmin()
+    const { logAuditTx } = jest.requireMock("@/lib/audit") as { logAuditTx: jest.Mock }
+    logAuditTx.mockRejectedValueOnce(new Error("db"))
+    expect(await act()).toEqual({ error: expect.stringContaining("audit log") })
+  })
+  it.each(run)("%s returns a retry message on a serialization conflict", async (_n, act) => {
+    asAdmin()
+    const { logAuditTx } = jest.requireMock("@/lib/audit") as { logAuditTx: jest.Mock }
+    logAuditTx.mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "P2034" }))
+    expect(await act()).toEqual({ error: "Another change was in progress. Please try again." })
+  })
+})
+
+test("addEventManager treats a duplicate assignment (P2002) as success with no audit row", async () => {
+  asAdmin()
+  ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 42 })
+  ;(prisma.user.findFirst as jest.Mock).mockResolvedValue({ id: 7, role: UserRole.EVENT_ORGANISER })
+  ;(prisma.eventManager.create as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("dup"), { code: "P2002" }))
+  const { logAuditTx } = jest.requireMock("@/lib/audit") as { logAuditTx: jest.Mock }
+  expect(await addEventManager(42, 7)).toBeUndefined()
+  expect(logAuditTx).not.toHaveBeenCalled()
 })

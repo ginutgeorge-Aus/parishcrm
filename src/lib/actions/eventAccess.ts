@@ -10,7 +10,7 @@ import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
 import { canEdit } from "@/lib/roleGuard"
-import { logAudit } from "@/lib/audit"
+import { logAuditGuardedTx, auditTxErrorResult, runAuditedWrite, runAuditedValue } from "@/lib/auditGuard"
 import { isValidPgId, isP2002 } from "@/lib/validation"
 import { generateVolunteerToken } from "@/lib/volunteerToken"
 import { hashToken } from "@/lib/tokenHash"
@@ -25,13 +25,19 @@ export type VolunteerTokenResult = { error: string } | { token: string | null }
  * Turn the volunteer view on: mint a fresh token and store its digest, only while no token exists.
  * Only a digest is stored, so an existing link cannot be shown again. The write is conditional on the
  * token still being null, so the loser of a race (a stale tab, two concurrent enables) gets the
- * already-on error instead of replacing the live shared link.
+ * already-on error instead of replacing the live shared link. The VOLUNTEER_VIEW_ENABLED audit row is
+ * written in the same transaction as the token.
  * @param id event id
+ * @param actor acting user id (for the audit row)
  * @returns the plaintext token (shown once) or an error result
  */
-async function mintVolunteerToken(id: number): Promise<{ token: string } | { error: string }> {
+async function mintVolunteerToken(id: number, actor: number | null): Promise<{ token: string } | { error: string }> {
   const token = generateVolunteerToken()
-  const { count } = await prisma.event.updateMany({ where: { id, volunteerToken: null }, data: { volunteerToken: hashToken(token) } })
+  const count = await prisma.$transaction(async (tx) => {
+    const res = await tx.event.updateMany({ where: { id, volunteerToken: null }, data: { volunteerToken: hashToken(token) } })
+    if (res.count > 0) await logAuditGuardedTx(tx, actor, "VOLUNTEER_VIEW_ENABLED", "Event", id, {})
+    return res.count
+  })
   if (count > 0) return { token }
   // Re-read the token: another editor may have turned the view off since the conditional write
   // missed. Never retry the write, that could undo their disable.
@@ -57,16 +63,22 @@ export async function setVolunteerView(id: number, enabled: boolean): Promise<Vo
 
   let token: string | null = null
   if (enabled) {
-    const minted = await mintVolunteerToken(id)
-    if ("error" in minted) return minted
-    token = minted.token
+    const run = await runAuditedValue("setVolunteerView", () => mintVolunteerToken(id, actorId(session)))
+    if ("error" in run) return run
+    if ("error" in run.value) return run.value
+    token = run.value.token
   } else {
     // One updateMany by id (no existence pre-check): a delete racing the write yields count 0 and
     // "Event not found", not a thrown P2025 shown as a retryable error.
-    const { count } = await prisma.event.updateMany({ where: { id }, data: { volunteerToken: null } })
-    if (count === 0) return { error: "Event not found" }
+    // The VOLUNTEER_VIEW_DISABLED audit row commits with the token wipe.
+    const run = await runAuditedValue("setVolunteerView", () => prisma.$transaction(async (tx) => {
+      const res = await tx.event.updateMany({ where: { id }, data: { volunteerToken: null } })
+      if (res.count > 0) await logAuditGuardedTx(tx, actorId(session), "VOLUNTEER_VIEW_DISABLED", "Event", id, {})
+      return res.count
+    }))
+    if ("error" in run) return run
+    if (run.value === 0) return { error: "Event not found" }
   }
-  await logAudit(actorId(session), enabled ? "VOLUNTEER_VIEW_ENABLED" : "VOLUNTEER_VIEW_DISABLED", "Event", id)
   revalidatePath(`/events/${id}/registrations`)
   return { token }
 }
@@ -85,18 +97,23 @@ export async function regenerateVolunteerToken(id: number): Promise<VolunteerTok
   if (!isValidPgId(id)) return { error: "Invalid event" }
 
   const token = generateVolunteerToken()
-  const { count } = await prisma.event.updateMany({
-    where: { id, volunteerToken: { not: null } },
-    data: { volunteerToken: hashToken(token) },
-  })
-  if (count === 0) {
+  // The VOLUNTEER_VIEW_REGENERATED audit row commits with the new token digest.
+  const run = await runAuditedValue("regenerateVolunteerToken", () => prisma.$transaction(async (tx) => {
+    const res = await tx.event.updateMany({
+      where: { id, volunteerToken: { not: null } },
+      data: { volunteerToken: hashToken(token) },
+    })
+    if (res.count > 0) await logAuditGuardedTx(tx, actorId(session), "VOLUNTEER_VIEW_REGENERATED", "Event", id, {})
+    return res.count
+  }))
+  if ("error" in run) return run
+  if (run.value === 0) {
     // Re-read the token: another editor may have turned the view on since the conditional write
     // missed. Never retry, that would replace the link they just issued.
     const current = await prisma.event.findUnique({ where: { id }, select: { id: true, volunteerToken: true } })
     if (!current) return { error: "Event not found" }
     return { error: current.volunteerToken ? "Volunteer view changed in the meantime. Reload the page." : "Volunteer view is off. Reload the page." }
   }
-  await logAudit(actorId(session), "VOLUNTEER_VIEW_REGENERATED", "Event", id)
   revalidatePath(`/events/${id}/registrations`)
   return { token }
 }
@@ -122,12 +139,16 @@ export async function addEventManager(eventId: number, userId: number): Promise<
   if (user.role !== UserRole.EVENT_ORGANISER) return { error: "User is not an event organiser" }
 
   try {
-    await prisma.eventManager.create({ data: { eventId, userId } })
+    await prisma.$transaction(async (tx) => {
+      await tx.eventManager.create({ data: { eventId, userId } })
+      await logAuditGuardedTx(tx, actorId(session), "EVENT_MANAGER_ADDED", "Event", eventId, { targetUserId: userId })
+    })
   } catch (e) {
-    // Duplicate assignment (unique eventId_userId) — treat as success.
+    const audited = auditTxErrorResult(e, "addEventManager", "Another change was in progress. Please try again.")
+    if (audited) return audited
+    // Duplicate assignment (unique eventId_userId) — treat as success (no mutation, so no audit row).
     if (!isP2002(e)) throw e
   }
-  await logAudit(actorId(session), "EVENT_MANAGER_ADDED", "Event", eventId, { targetUserId: userId })
   revalidatePath(`/events/${eventId}/registrations`)
 }
 
@@ -139,8 +160,11 @@ export async function removeEventManager(eventId: number, userId: number): Promi
   if (off) return off
   if (!isValidPgId(eventId) || !isValidPgId(userId)) return { error: "Invalid input" }
 
-  await prisma.eventManager.deleteMany({ where: { eventId, userId } })
-  await logAudit(actorId(session), "EVENT_MANAGER_REMOVED", "Event", eventId, { targetUserId: userId })
+  const failed = await runAuditedWrite("removeEventManager", () => prisma.$transaction(async (tx) => {
+    await tx.eventManager.deleteMany({ where: { eventId, userId } })
+    await logAuditGuardedTx(tx, actorId(session), "EVENT_MANAGER_REMOVED", "Event", eventId, { targetUserId: userId })
+  }))
+  if (failed) return failed
   revalidatePath(`/events/${eventId}/registrations`)
 }
 

@@ -71,3 +71,41 @@ export function auditTxErrorResult(e: unknown, label: string, busyMessage: strin
   if (isP2034(e)) return { error: busyMessage }
   return null
 }
+
+/**
+ * Runs a write that uses `logAuditGuardedTx` and returns its value, mapping a rolled-back audit write
+ * (or a P2034 serialization conflict) to an action result; any other error is rethrown.
+ * @param label action name for the server log
+ * @param write the write transaction to run
+ * @param busyMessage user-facing "try again" text for a P2034 conflict
+ * @returns `{ value }` on success, or `{ error }` for a mapped failure
+ */
+export async function runAuditedValue<T>(
+  label: string,
+  write: () => Promise<T>,
+  busyMessage = "Another change was in progress. Please try again.",
+): Promise<{ value: T } | { error: string }> {
+  try {
+    return { value: await write() }
+  } catch (e) {
+    const mapped = auditTxErrorResult(e, label, busyMessage)
+    if (mapped) return mapped
+    throw e
+  }
+}
+
+/**
+ * {@link runAuditedValue} for writes whose value is not needed.
+ * @param label action name for the server log
+ * @param write the write transaction to run
+ * @param busyMessage user-facing "try again" text for a P2034 conflict
+ * @returns an error result for a mapped failure, or null on success
+ */
+export async function runAuditedWrite(
+  label: string,
+  write: () => Promise<unknown>,
+  busyMessage = "Another change was in progress. Please try again.",
+): Promise<{ error: string } | null> {
+  const r = await runAuditedValue(label, write, busyMessage)
+  return "error" in r ? r : null
+}

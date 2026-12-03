@@ -4,19 +4,22 @@ import { markWaitlistNotified } from "@/lib/actions/waitlist"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
-jest.mock("@/lib/prisma", () => ({
-  prisma: {
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn() }))
+jest.mock("@/lib/prisma", () => {
+  const prisma: Record<string, unknown> = {
     waitlist: {
       findUnique: jest.fn(),
       updateMany: jest.fn(),
     },
-  },
-}))
+  }
+  // The action runs the write + audit row in one transaction; the mock tx is the client itself.
+  prisma.$transaction = jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma))
+  return { prisma }
+})
 
 const mockSession = (role: string) =>
   (auth as jest.Mock).mockResolvedValue({ user: { role, id: "1" } })
@@ -47,7 +50,7 @@ describe("markWaitlistNotified", () => {
       where: { id: 5, eventId: 1 },
       data: { notifiedAt: expect.any(Date) },
     })
-    expect(logAudit).toHaveBeenCalledWith(1, "WAITLIST_NOTIFIED", "Waitlist", 5, { eventId: 1 })
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "WAITLIST_NOTIFIED", "Waitlist", 5, { eventId: 1 })
     expect(revalidatePath).toHaveBeenCalledWith("/events/1/waitlist")
   })
 
@@ -60,8 +63,18 @@ describe("markWaitlistNotified", () => {
       where: { id: 5, eventId: 1 },
       data: { notifiedAt: null },
     })
-    expect(logAudit).toHaveBeenCalledWith(1, "WAITLIST_NOTIFIED", "Waitlist", 5, { eventId: 1 })
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "WAITLIST_NOTIFIED", "Waitlist", 5, { eventId: 1 })
     expect(revalidatePath).toHaveBeenCalledWith("/events/1/waitlist")
+  })
+
+  it("fails closed with the audit error when the in-transaction audit write fails", async () => {
+    mockSession("ADMIN")
+    ;(prisma.waitlist.findUnique as jest.Mock).mockResolvedValue({ eventId: 1 })
+    ;(prisma.waitlist.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db"))
+    const result = await markWaitlistNotified(5, 1, true)
+    expect(result).toEqual({ error: expect.stringContaining("audit log") })
+    expect(revalidatePath).not.toHaveBeenCalled()
   })
 
   it("returns not-found when the row is deleted between read and write", async () => {
@@ -70,7 +83,7 @@ describe("markWaitlistNotified", () => {
     ;(prisma.waitlist.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
     const result = await markWaitlistNotified(5, 1, true)
     expect(result).toEqual({ error: "Waitlist entry not found" })
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })
 
@@ -87,5 +100,15 @@ describe("markWaitlistNotified runtime argument checks", () => {
     mockSession("ADMIN")
     expect(await markWaitlistNotified(1, 1, "false" as unknown as boolean)).toEqual({ error: "Invalid request" })
     expect(prisma.waitlist.findUnique).not.toHaveBeenCalled()
+  })
+})
+
+describe("markWaitlistNotified serialization conflict", () => {
+  it("returns a retry message when the transaction hits P2034", async () => {
+    mockSession("ADMIN")
+    ;(prisma.waitlist.findUnique as jest.Mock).mockResolvedValue({ eventId: 1 })
+    ;(prisma.waitlist.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "P2034" }))
+    expect(await markWaitlistNotified(5, 1, true)).toEqual({ error: "Another change was in progress. Please try again." })
   })
 })

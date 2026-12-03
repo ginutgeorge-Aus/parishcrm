@@ -10,13 +10,19 @@
  * uses real File instances instead of a duck-typed mock.
  */
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
-jest.mock("@/lib/prisma", () => ({ prisma: { brandingAsset: { upsert: jest.fn(), delete: jest.fn() } } }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
+jest.mock("@/lib/prisma", () => {
+  const prisma: Record<string, unknown> = { brandingAsset: { upsert: jest.fn(), deleteMany: jest.fn() } }
+  // The actions write the row + audit row in one transaction; the mock tx is the client itself.
+  prisma.$transaction = jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma))
+  return { prisma }
+})
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn() }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn(), revalidateTag: jest.fn() }))
 
 import sharp from "sharp"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
+import { logAuditTx } from "@/lib/audit"
 import { uploadBranding, resetBranding } from "@/lib/actions/branding"
 const mockAuth = auth as unknown as jest.Mock
 
@@ -64,6 +70,14 @@ test("admin upserts a valid png with dimensions", async () => {
     where: { slot: "LOGO" },
     create: expect.objectContaining({ slot: "LOGO", mimeType: "image/png", width: 2, height: 2 }),
   }))
+  expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "BRANDING_UPLOAD", "BrandingAsset", undefined, { slot: "LOGO" })
+})
+
+test("upload fails closed when the in-transaction audit write fails", async () => {
+  mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+  ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db"))
+  const r = await uploadBranding("logo", fd(fileOf(PNG_2x2)))
+  expect(r).toEqual({ error: expect.stringContaining("audit log") })
 })
 
 test("rejects a real GIF declared as image/png (AUD-2-13)", async () => {
@@ -87,10 +101,25 @@ test("rejects an image over the pixel limit (AUD-2-13)", async () => {
 
 test("reset deletes the row (admin)", async () => {
   mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
-  ;(prisma.brandingAsset.delete as jest.Mock).mockResolvedValue({})
+  ;(prisma.brandingAsset.deleteMany as jest.Mock).mockResolvedValue({ count: 1 })
   const r = await resetBranding("crest")
   expect(r).toEqual({ success: expect.any(String) })
-  expect(prisma.brandingAsset.delete).toHaveBeenCalledWith({ where: { slot: "CREST" } })
+  expect(prisma.brandingAsset.deleteMany).toHaveBeenCalledWith({ where: { slot: "CREST" } })
+  expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "BRANDING_RESET", "BrandingAsset", undefined, { slot: "CREST" })
+})
+
+test("reset of an already-default slot is a silent success with no audit row", async () => {
+  mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+  ;(prisma.brandingAsset.deleteMany as jest.Mock).mockResolvedValue({ count: 0 })
+  expect(await resetBranding("crest")).toEqual({ success: expect.any(String) })
+  expect(logAuditTx).not.toHaveBeenCalled()
+})
+
+test("reset fails closed when the in-transaction audit write fails", async () => {
+  mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+  ;(prisma.brandingAsset.deleteMany as jest.Mock).mockResolvedValue({ count: 1 })
+  ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db"))
+  expect(await resetBranding("crest")).toEqual({ error: expect.stringContaining("audit log") })
 })
 
 test("inherited keys are unknown slots for upload and reset (AUD-5-39)", async () => {
@@ -100,5 +129,5 @@ test("inherited keys are unknown slots for upload and reset (AUD-5-39)", async (
     expect(await resetBranding(k)).toEqual({ error: "Unknown branding slot." })
   }
   expect(prisma.brandingAsset.upsert).not.toHaveBeenCalled()
-  expect(prisma.brandingAsset.delete).not.toHaveBeenCalled()
+  expect(prisma.brandingAsset.deleteMany).not.toHaveBeenCalled()
 })
