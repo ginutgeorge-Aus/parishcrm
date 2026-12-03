@@ -19,7 +19,7 @@ const noteSchema = z.string().trim().min(1, "A note is required").max(500, "Note
 export async function markWorking(checkpointId: string): Promise<ActionResultWithSuccess> {
   const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
-  const { session, actor: userId } = gate
+  const { actor: userId } = gate
 
   const checkpoint = findCheckpoint(checkpointId)
   if (!checkpoint) return { error: "Unknown checkpoint" }

@@ -16,8 +16,8 @@ export type RoleGranted = { session: Session; actor: number }
  * Denial matches the hand-written form: a missing session or role is denied
  * (predicates treat `undefined` as no access). Unlike the hand-written form,
  * an ALLOWED session also resolves the validated numeric actor id via
- * `actorId`, which throws if the id is invalid (fail closed: a session with a
- * role but no id is malformed). The denial is the `ActionResult` error arm, so
+ * `actorId`; an invalid id (a session with a role but no valid id is malformed)
+ * fails closed as the same `Unauthorized` denial rather than throwing. The denial is the `ActionResult` error arm, so
  * it fits actions typed `ActionResult`; other result shapes need their own
  * mapping. Only for role-only predicates: gates needing the target role or a
  * per-record check (e.g. `canAssignRole`) stay hand-written.
@@ -29,7 +29,12 @@ export async function requireRole(
 ): Promise<RoleGranted | RoleDenied> {
   const session = await auth()
   if (!session || !predicate(session.user?.role)) return { error: "Unauthorized" }
-  return { session, actor: actorId(session) }
+  try {
+    return { session, actor: actorId(session) }
+  } catch {
+    // Malformed session id: fail closed as a denial so ActionResult callers never throw.
+    return { error: "Unauthorized" }
+  }
 }
 
 /**

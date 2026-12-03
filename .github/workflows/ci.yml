@@ -131,16 +131,17 @@ jobs:
       - run: npm test -- --coverage --cacheDirectory="$JEST_CACHE_DIR"
         env:
           JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache
-      # Church wall-clock is Australia/Sydney (DST); runners are UTC. Re-run the
-      # date-sensitive suites under the real zone to catch midnight/DST drift.
-      - run: npm test -- --testPathPatterns="(dates|fiscalYear|scheduler|celebrations)"
-        env:
-          TZ: Australia/Sydney
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
           path: coverage/lcov.info
           retention-days: 1
+      # Church wall-clock is Australia/Sydney (DST); runners are UTC. Re-run the
+      # date-sensitive suites under the real zone to catch midnight/DST drift.
+      - run: npm test -- --testPathPatterns="(dates|fiscalYear|scheduler|celebrations)" --cacheDirectory="$JEST_CACHE_DIR"
+        env:
+          TZ: Australia/Sydney
+          JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache
 
   checks:
     needs: [changes, static, build, tests, migrations]

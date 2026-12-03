@@ -41,7 +41,7 @@ describe("markWorking", () => {
 
   it.each(["7abc", "abc", "", "0"])("fails closed on malformed session id %p", async (id) => {
     mockAuth.mockResolvedValue({ user: { id, role: "ADMIN", name: "Admin" } })
-    await expect(markWorking(validId)).rejects.toThrow("valid user id")
+    expect(await markWorking(validId)).toEqual({ error: "Unauthorized" })
     expect(mockUpsert).not.toHaveBeenCalled()
   })
 
@@ -85,7 +85,7 @@ describe("markBroken", () => {
 
   it("fails closed on a malformed session id (no issue filed)", async () => {
     mockAuth.mockResolvedValue({ user: { id: "7abc", role: "ADMIN", name: "Admin" } })
-    await expect(markBroken(validId, "broke")).rejects.toThrow("valid user id")
+    expect(await markBroken(validId, "broke")).toEqual({ error: "Unauthorized" })
     expect(mockCreateIssue).not.toHaveBeenCalled()
   })
 

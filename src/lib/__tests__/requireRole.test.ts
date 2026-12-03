@@ -47,9 +47,9 @@ describe("requireRole", () => {
     expect(await requireRole(canAccessAccounting)).toEqual({ error: "Unauthorized" })
   })
 
-  it("throws when an allowed session has no valid id", async () => {
+  it("denies when an allowed session has no valid id", async () => {
     mockAuth.mockResolvedValue(session(UserRole.ADMIN, ""))
-    await expect(requireRole(canEdit)).rejects.toThrow("missing a valid user id")
+    expect(await requireRole(canEdit)).toEqual({ error: "Unauthorized" })
   })
 
   it("derives the actor from the session id, not a fixed value", async () => {
@@ -58,9 +58,9 @@ describe("requireRole", () => {
     expect(await requireRole(canEdit)).toEqual({ session: s, actor: 42 })
   })
 
-  it.each(["abc", "0", "-3", "7abc", "7.5"])("throws for invalid id %s", async (id) => {
+  it.each(["abc", "0", "-3", "7abc", "7.5"])("denies invalid id %s", async (id) => {
     mockAuth.mockResolvedValue(session(UserRole.ADMIN, id))
-    await expect(requireRole(canEdit)).rejects.toThrow("missing a valid user id")
+    expect(await requireRole(canEdit)).toEqual({ error: "Unauthorized" })
   })
 
   it("denies a session with no user", async () => {
