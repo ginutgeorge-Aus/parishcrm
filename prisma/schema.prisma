@@ -1537,7 +1537,9 @@ model VenueUsage {
   startTime          String
   endTime            String
   status             VenueBookingStatus @default(CONFIRMED)
+  // PUBLIC: shown on the public calendar link (/venue/<token>); staff are told not to enter personal names. Unencrypted free text.
   purpose            String?
+  // Unencrypted free text. purpose and notes are blanked by the monthly retention purge (purgeVenueUsageText, VENUE_TEXT_RETENTION_MONTHS = 24) once the booking date is that old.
   notes              String?
   // Set when the date was included in a sent booking request.
   bookingRequestedAt DateTime?

@@ -42,11 +42,13 @@ type ControlFn = (keep: KeepFn, describedBy: string | undefined) => React.ReactN
  * @param props.label row label
  * @param props.description row helper text
  * @param props.htmlFor id of the control inside `control`
+ * @param props.confirmCost when set, shows an "allow above cost" checkbox posted as `confirmAboveCost` (AUD-4-18)
  * @param props.control renders the input(s); receives the keep-values helper and the `aria-describedby` value
  */
 function SettingRow({
-  settingKey, label, description, htmlFor, control,
+  settingKey, label, description, htmlFor, control, confirmCost,
 }: Readonly<{
+  confirmCost?: string
   settingKey: string
   label: string
   description: React.ReactNode
@@ -66,6 +68,12 @@ function SettingRow({
               {control(keep, joinDescribedBy(descId, state && "error" in state && state.error && errorId))}
               <Button type="submit" disabled={isPending}>{isPending ? "Saving…" : "Save"}</Button>
             </div>
+            {confirmCost && (
+              <label htmlFor={`${htmlFor}-confirm`} className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+                <input id={`${htmlFor}-confirm`} type="checkbox" name="confirmAboveCost" value="true" />
+                Allow above Stripe&apos;s cost ({confirmCost})
+              </label>
+            )}
             <FormFeedback id={errorId} state={state} />
           </>
         )}
@@ -148,6 +156,7 @@ export function AppSettingsForm({
         <>
           <SettingRow
             settingKey="cardFeePercent"
+            confirmCost="1.7%"
             label="Card processing fee: percent (%)"
             htmlFor="card-fee-percent"
             description="The blended Stripe fee used to gross up paid-event totals when an event opts to pass the card fee to the registrant. Update when Stripe changes its pricing."
@@ -168,6 +177,7 @@ export function AppSettingsForm({
           />
           <SettingRow
             settingKey="cardFeeFixed"
+            confirmCost="$0.30"
             label={`Card processing fee: fixed (${APP_CURRENCY})`}
             htmlFor="card-fee-fixed"
             description="The fixed part of the card fee, added to each card payment."

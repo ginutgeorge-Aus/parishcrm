@@ -113,6 +113,49 @@ describe("upsertSetting — feature-owned keys honour their feature", () => {
   })
 })
 
+describe("upsertSetting — card fee above Stripe cost needs confirmation (AUD-4-18)", () => {
+  it.each([
+    ["cardFeePercent", "1.7"],
+    ["cardFeePercent", "1.5"],
+    ["cardFeeFixed", "0.30"],
+    ["cardFeeFixed", "0"],
+  ])("saves %s=%s (at or under cost) without confirmation", async (key, value) => {
+    const res = await upsertSetting(undefined, fd(key, value))
+    expect(res).toEqual({ success: "Settings saved" })
+    expect(mockUpsert).toHaveBeenCalled()
+  })
+
+  it.each([
+    ["cardFeePercent", "1.71"],
+    ["cardFeePercent", "10"],
+    ["cardFeeFixed", "0.31"],
+    ["cardFeePercent", "1.704"],
+    ["cardFeeFixed", "0.304"],
+    ["cardFeeFixed", "5"],
+  ])("rejects %s=%s over cost when unconfirmed", async (key, value) => {
+    const res = await upsertSetting(undefined, fd(key, value))
+    expect(res).toEqual({ error: expect.stringContaining("tick the confirmation box") })
+    expect(mockUpsert).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["cardFeePercent", "3.5"],
+    ["cardFeeFixed", "1.00"],
+  ])("saves %s=%s over cost when confirmed", async (key, value) => {
+    const f = fd(key, value)
+    f.set("confirmAboveCost", "true")
+    const res = await upsertSetting(undefined, f)
+    expect(res).toEqual({ success: "Settings saved" })
+    expect(mockUpsert).toHaveBeenCalled()
+  })
+
+  it("still enforces the hard max even when confirmed", async () => {
+    const f = fd("cardFeePercent", "10.5")
+    f.set("confirmAboveCost", "true")
+    expect(await upsertSetting(undefined, f)).toEqual({ error: "Invalid value" })
+  })
+})
+
 describe("upsertSetting — church-info keys enforce the same bounds as ChurchInfoSchema", () => {
   it("rejects a blank churchName", async () => {
     const res = await upsertSetting(undefined, fd("churchName", ""))

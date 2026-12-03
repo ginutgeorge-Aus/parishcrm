@@ -76,7 +76,7 @@ Details:
 
 The **Committee calendar link** box gives a secret link of the form `/venue/<token>` that anyone can open without logging in, for example to share with the church committee.
 
-- It shows the venue name, dates, times and purpose, labelled **Confirmed** or **Pending**. Cancelled dates are hidden.
+- It shows the venue name, dates, times and purpose (the form labels purpose as public, so do not enter personal names), labelled **Confirmed** or **Pending**. Cancelled dates are hidden.
 - It never shows notes, names or any other CRM data. Search engines are asked not to index it.
 - The page can show 12 months back and 6 months ahead.
 - Any editor can copy the link. An `ADMIN` creates it the first time and can **Reset link** at any time. The link is stored only as a one-way digest, so it is shown once, right after it is created or reset: copy it then. Afterwards the box only says a link is active. Resetting makes the old link stop working immediately, so share the new one.

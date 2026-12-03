@@ -272,7 +272,7 @@ describe("upsertSetting card-fee cache", () => {
 
   it("expires the card-fee tag immediately so the next checkout uses the new rate", async () => {
     mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
-    const result = await upsertSetting(undefined, makeFormData("cardFeePercent", "1.75"))
+    const result = await upsertSetting(undefined, makeFormData("cardFeePercent", "1.5"))
     expect(result).toEqual({ success: "Settings saved" })
     expect(mockUpdateTag).toHaveBeenCalledWith("card-fee")
     expect(mockRevalidateTag).not.toHaveBeenCalled()
