@@ -7,6 +7,7 @@ import { canEdit, isAdmin, canViewPeople, canViewFundraiserTotals } from "@/lib/
 import { deleteEvent } from "@/lib/actions/event"
 import { DeleteEventButton } from "@/components/events/DeleteEventButton"
 import { ResyncEventsButton } from "@/components/events/ResyncEventsButton"
+import { WebsiteSyncWarning } from "@/components/events/WebsiteSyncWarning"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -25,7 +26,7 @@ import { CalendarDays } from "lucide-react"
 
 export default async function EventsPage(
   props: Readonly<{
-    searchParams: Promise<{ filter?: string }>
+    searchParams: Promise<{ filter?: string; sync?: string }>
   }>
 ) {
   const searchParams = await props.searchParams;
@@ -95,6 +96,7 @@ export default async function EventsPage(
 
   return (
     <div className="p-6">
+      {searchParams.sync === "failed" && <WebsiteSyncWarning />}
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-2xl font-bold text-foreground">Events</h1>
         <div className="flex items-center gap-3">

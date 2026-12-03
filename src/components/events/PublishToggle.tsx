@@ -9,6 +9,7 @@ type Props = { eventId: number; isPublished: boolean }
 export function PublishToggle({ eventId, isPublished }: Readonly<Props>) {
   const [isPending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
+  const [warning, setWarning] = useState<string | null>(null)
   // Reflect the new state immediately on click instead of waiting for the
   // parent to re-render after the server action + revalidatePath. Reverts on error.
   const [optimisticPublished, setOptimisticPublished] = useState(isPublished)
@@ -22,12 +23,15 @@ export function PublishToggle({ eventId, isPublished }: Readonly<Props>) {
   const toggle = () =>
     startTransition(async () => {
       setError(null)
+      setWarning(null)
       const next = !optimisticPublished
       setOptimisticPublished(next)
       const result = await publishEvent(eventId, next)
-      if (result?.error) {
+      if (result && "error" in result) {
         setOptimisticPublished(!next)
         setError(result.error)
+      } else if (result && "warning" in result && result.warning) {
+        setWarning(result.warning)
       }
     })
 
@@ -42,6 +46,7 @@ export function PublishToggle({ eventId, isPublished }: Readonly<Props>) {
         {optimisticPublished ? "Unpublish" : "Publish Event"}
       </Button>
       {error && <p role="alert" className="text-sm text-destructive mt-1">{error}</p>}
+      {warning && <p role="status" className="text-sm text-warning mt-1">{warning}</p>}
     </>
   )
 }

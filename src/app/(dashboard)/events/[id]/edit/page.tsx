@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma"
 import { updateEvent, deleteEvent } from "@/lib/actions/event"
 import { EventForm } from "@/components/events/EventForm"
 import { EventSavedBanner } from "@/components/events/EventSavedBanner"
+import { WebsiteSyncWarning } from "@/components/events/WebsiteSyncWarning"
 import { PublishToggle } from "@/components/events/PublishToggle"
 import { CloseRegistrationToggle } from "@/components/events/CloseRegistrationToggle"
 import { DeleteEventButton } from "@/components/events/DeleteEventButton"
@@ -14,12 +15,12 @@ import { parseRouteId } from "@/lib/validation"
 
 type Props = {
   params: Promise<{ id: string }>
-  searchParams?: Promise<{ saved?: string }>
+  searchParams?: Promise<{ saved?: string; sync?: string }>
 }
 
 export default async function EditEventPage(props: Readonly<Props>) {
   const params = await props.params;
-  const { saved } = (await props.searchParams) ?? {};
+  const { saved, sync } = (await props.searchParams) ?? {};
   const session = await auth()
   if (!session) redirect("/login")
   if (!canEdit(session.user.role)) redirect("/events")
@@ -96,7 +97,7 @@ export default async function EditEventPage(props: Readonly<Props>) {
         </div>
       </div>
 
-      {saved && <EventSavedBanner />}
+      {sync === "failed" ? <WebsiteSyncWarning saved={!!saved} /> : saved && <EventSavedBanner />}
 
       <EventForm
         action={updateAction}

@@ -36,8 +36,14 @@ from an older backup) is not replayed and must be removed on the website by hand
 
 Sender: `src/lib/websiteSync.ts`. Delivery is synchronous best-effort: the
 event action awaits the POST, so a slow or unreachable receiver can delay a
-save by up to the 8 s timeout, but errors are swallowed and never fail the
-action. Failures are logged, not retried.
+save by up to the 8 s timeout per attempt. Transient failures (network, timeout,
+5xx, 408, 429) are retried up to 3 attempts with 0.5 s / 1.5 s backoff; other
+4xx errors are not retried. A failure never fails the action, but the user sees
+a warning that the website may be out of date (publish toggle, edit page after
+save, events list after delete) and it is logged. Events that were never
+published (no `EVENT_PUBLISHED`/`EVENT_UNPUBLISHED` audit row) are not pushed,
+and Resync skips them. Resync itself does not retry (click it again). A failed
+delete is re-sent by Resync.
 
 ### Request
 

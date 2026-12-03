@@ -13,9 +13,10 @@ jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("next/navigation", () => ({ redirect: jest.fn(), notFound: jest.fn() }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("@/lib/websiteSync", () => ({
-  syncEventToWebsite: jest.fn(),
-  syncEventDeletion: jest.fn(),
+  syncEventToWebsite: jest.fn(async () => ({ ok: true })),
+  syncEventDeletion: jest.fn(async () => ({ ok: true })),
   resyncAllEvents: jest.fn(),
+  WEBSITE_SYNC_WARNING: "sync warning",
 }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(undefined), logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/generated/prisma/client", () => ({
@@ -324,6 +325,15 @@ describe("deleteEvent", () => {
     expect(redirect).toHaveBeenCalledWith("/events")
   })
 
+  it("AUD-4-09: redirects with sync=failed when the website delete push failed", async () => {
+    mockSession("ADMIN")
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 1, slug: "summer-fair" })
+    ;(prisma.event.delete as jest.Mock).mockResolvedValue({})
+    ;(syncEventDeletion as jest.Mock).mockResolvedValueOnce({ ok: false, error: "timeout" })
+    await deleteEvent(1)
+    expect(redirect).toHaveBeenCalledWith("/events?sync=failed")
+  })
+
   it("revalidates the public event page so deleted-event content can't remain visible via stale cache", async () => {
     mockSession("ADMIN")
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 1, slug: "summer-fair" })
@@ -435,6 +445,23 @@ describe("updateEvent", () => {
     const fd = new FormData()
     const result = await updateEvent(1, undefined, fd)
     expect(result).toEqual({ error: "Unauthorized" })
+  })
+
+  it("AUD-4-09: flags the redirect with sync=failed when the website push failed", async () => {
+    mockSession("PASTOR")
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 1 })
+    ;(prisma.ticketType.findMany as jest.Mock).mockResolvedValue([])
+    ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(syncEventToWebsite as jest.Mock).mockResolvedValueOnce({ ok: false, error: "x" })
+    const fd = new FormData()
+    fd.set("title", "Updated Event")
+    fd.set("date", "2026-08-15T18:00")
+    fd.set("slug", "updated-event")
+    fd.set("ticketType.0.name", "Adult")
+    fd.set("ticketType.0.price", "50")
+    fd.set("ticketType.0.capacity", "")
+    await updateEvent(1, undefined, fd)
+    expect(redirect).toHaveBeenCalledWith("/events/1/edit?saved=1&sync=failed")
   })
 
   it("updates event for PASTOR", async () => {
@@ -844,6 +871,16 @@ describe("publishEvent", () => {
     expect(arg.where.editVersion).toBe(7)
     expect(arg.data).toEqual({ isPublished: true })
     expect(arg.data).not.toHaveProperty("editVersion")
+  })
+
+  it("AUD-4-09: returns a visible warning (not an error) when the website push failed", async () => {
+    mockSession("PASTOR")
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 1, slug: "summer-fair", ticketTypes: [] })
+    ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(syncEventToWebsite as jest.Mock).mockResolvedValueOnce({ ok: false, error: "Website sync failed: 503" })
+    const result = await publishEvent(1, false)
+    expect(result).toEqual({ success: "Saved", warning: "sync warning" })
+    expect(prisma.event.updateMany).toHaveBeenCalled()
   })
 
   it("revalidates the public event page so a stale publish/unpublish state doesn't survive the cache", async () => {
