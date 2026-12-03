@@ -7,7 +7,7 @@
 
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
-import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { actorId } from "@/lib/actor"
 import { logAuditTx } from "@/lib/audit"
 import { sydneyTodayYMD } from "@/lib/dates"
@@ -20,7 +20,6 @@ import { isValidYMD, utcDateToYmd, ymdToUtcDate } from "@/lib/venueUsage"
 import { MAX_COUNT } from "@/lib/attendance"
 import type { ActionResult } from "./types"
 
-const UNAUTHORIZED = "Unauthorized"
 /** Earliest accepted service date; guards against typo years like 0026. */
 const MIN_DATE = "2000-01-01"
 
@@ -53,8 +52,8 @@ export async function getHeadcount(
   date: string,
   serviceTypeId: number,
 ): Promise<{ row: RecentHeadcount | null } | { error: string }> {
-  const session = await auth()
-  if (!canEditAttendance(session?.user?.role)) return { error: UNAUTHORIZED }
+  const gate = await requireRole(canEditAttendance)
+  if ("error" in gate) return gate
   if (!isValidYMD(date) || !isValidPgId(serviceTypeId)) return { row: null }
   return { row: await getHeadcountByKey(date, serviceTypeId) }
 }
@@ -74,8 +73,9 @@ export async function saveHeadcount(input: {
 }): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canEditAttendance(session?.user?.role)) return { error: UNAUTHORIZED }
+  const gate = await requireRole(canEditAttendance)
+  if ("error" in gate) return gate
+  const { session } = gate
 
   const parsed = SaveSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0].message }
@@ -154,8 +154,9 @@ export async function saveHeadcount(input: {
 export async function deleteHeadcount(id: number): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canEditAttendance(session?.user?.role)) return { error: UNAUTHORIZED }
+  const gate = await requireRole(canEditAttendance)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: "Invalid ID" }
 
   const userId = actorId(session)

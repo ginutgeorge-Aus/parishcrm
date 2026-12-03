@@ -13,6 +13,7 @@
 
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
+import { requireRole } from "@/lib/requireRole"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { logAuditTx } from "@/lib/audit"
@@ -201,8 +202,9 @@ function revalidateTask(target: { personId: number | null; familyId: number | nu
 export async function createFollowUpTask(input: FollowUpTaskInput): Promise<{ error: string } | { id: number }> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageFollowUps(session?.user?.role)) return { error: UNAUTHORIZED }
+  const gate = await requireRole(canManageFollowUps)
+  if ("error" in gate) return gate
+  const { session } = gate
   const parsed = CreateSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0].message }
   const d = parsed.data
@@ -260,8 +262,9 @@ export async function createFollowUpTask(input: FollowUpTaskInput): Promise<{ er
 export async function updateFollowUpTask(id: number, input: FollowUpTaskUpdate): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageFollowUps(session?.user?.role)) return { error: UNAUTHORIZED }
+  const gate = await requireRole(canManageFollowUps)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: NOT_FOUND }
   if (typeof input !== "object" || input === null || !UPDATE_KEYS.every((k) => k in input && (input as Record<string, unknown>)[k] !== undefined)) {
     return { error: "Missing task fields" }
@@ -361,8 +364,9 @@ export async function setFollowUpStatus(id: number, status: FollowUpStatus): Pro
 export async function deleteFollowUpTask(id: number): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageFollowUps(session?.user?.role)) return { error: UNAUTHORIZED }
+  const gate = await requireRole(canManageFollowUps)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: NOT_FOUND }
   const actor = actorId(session)
   const target = await prisma.$transaction(async (tx) => {

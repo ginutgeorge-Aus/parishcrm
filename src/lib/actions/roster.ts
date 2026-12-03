@@ -10,7 +10,7 @@
 
 import { revalidatePath } from "next/cache"
 import type { Session } from "next-auth"
-import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { actorId } from "@/lib/actor"
 import { logAuditTx } from "@/lib/audit"
 import { utcYmd, sundaysBetween } from "@/lib/dates"
@@ -43,8 +43,9 @@ type Guard = { error: string } | { session: Session | null }
 async function manager(): Promise<Guard> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageRoster(session?.user?.role)) return { error: UNAUTHORIZED }
+  const gate = await requireRole(canManageRoster)
+  if ("error" in gate) return gate
+  const { session } = gate
   return { session }
 }
 
@@ -55,8 +56,9 @@ async function manager(): Promise<Guard> {
 async function assignerSession(): Promise<Guard> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canEditOrOrganise(session?.user?.role)) return { error: UNAUTHORIZED }
+  const gate = await requireRole(canEditOrOrganise)
+  if ("error" in gate) return gate
+  const { session } = gate
   return { session }
 }
 

@@ -14,7 +14,7 @@
 
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
-import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { actorId } from "@/lib/actor"
 import { logAuditTx } from "@/lib/audit"
 import { decrypt, encrypt, safeDecrypt } from "@/lib/crypto"
@@ -28,7 +28,6 @@ import { canManagePrayerRequests, canViewSharedPrayerRequests } from "@/lib/role
 import { isValidEmail, isValidPgId } from "@/lib/validation"
 import type { ActionResultWithSuccess } from "./types"
 
-const UNAUTHORIZED = "Unauthorized"
 const NOT_FOUND = "Not found"
 const REQUEST_MAX = 4000
 const NAME_MAX = 120
@@ -217,8 +216,9 @@ async function checkPerson(personId: number | null): Promise<string | null> {
 export async function createPrayerRequest(input: PrayerRequestInput): Promise<{ error: string } | { id: number }> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManagePrayerRequests(session?.user?.role)) return { error: UNAUTHORIZED }
+  const gate = await requireRole(canManagePrayerRequests)
+  if ("error" in gate) return gate
+  const { session } = gate
   const parsed = PrayerSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0].message }
   const d = parsed.data
@@ -263,8 +263,9 @@ export async function createPrayerRequest(input: PrayerRequestInput): Promise<{ 
 export async function updatePrayerRequest(id: number, input: PrayerRequestUpdate): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManagePrayerRequests(session?.user?.role)) return { error: UNAUTHORIZED }
+  const gate = await requireRole(canManagePrayerRequests)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: NOT_FOUND }
   if (typeof input !== "object" || input === null || !UPDATE_KEYS.every((k) => k in input && (input as Record<string, unknown>)[k] !== undefined)) {
     return { error: "Missing prayer request fields" }
@@ -361,8 +362,9 @@ export async function updatePrayerRequest(id: number, input: PrayerRequestUpdate
 export async function withdrawPrayerShareConsent(id: number): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManagePrayerRequests(session?.user?.role)) return { error: UNAUTHORIZED }
+  const gate = await requireRole(canManagePrayerRequests)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: NOT_FOUND }
   const actor = actorId(session)
   // shareConsent in the predicate: only a row still shared is written and
@@ -398,8 +400,9 @@ export async function withdrawPrayerShareConsent(id: number): Promise<ActionResu
 export async function setPrayerRequestStatus(id: number, status: PrayerRequestStatus): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManagePrayerRequests(session?.user?.role)) return { error: UNAUTHORIZED }
+  const gate = await requireRole(canManagePrayerRequests)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id) || !STATUSES.has(status)) return { error: NOT_FOUND }
   const existing = await prisma.prayerRequest.findUnique({ where: { id }, select: { status: true } })
   if (!existing) return { error: NOT_FOUND }
@@ -432,8 +435,8 @@ export async function archivePrayerRequest(id: number): Promise<ActionResultWith
 export async function listPrayerRequests(
   rawStatuses: PrayerRequestStatus[] = [PrayerRequestStatus.ACTIVE],
 ): Promise<{ error: string } | { requests: PrayerRequestView[] }> {
-  const session = await auth()
-  if (!canManagePrayerRequests(session?.user?.role)) return { error: UNAUTHORIZED }
+  const gate = await requireRole(canManagePrayerRequests)
+  if ("error" in gate) return gate
   const parsedStatuses = z.array(z.string()).safeParse(rawStatuses)
   if (!parsedStatuses.success) return { error: "Invalid filter" }
   const wanted = parsedStatuses.data.filter((s) => STATUSES.has(s)) as PrayerRequestStatus[]
@@ -453,8 +456,8 @@ export async function listPrayerRequests(
  * @param id PrayerRequest.id
  */
 export async function getPrayerRequest(id: number): Promise<{ error: string } | { request: PrayerRequestView }> {
-  const session = await auth()
-  if (!canManagePrayerRequests(session?.user?.role)) return { error: UNAUTHORIZED }
+  const gate = await requireRole(canManagePrayerRequests)
+  if ("error" in gate) return gate
   if (!isValidPgId(id)) return { error: NOT_FOUND }
   const row = await prisma.prayerRequest.findUnique({ where: { id }, select: VIEW_SELECT })
   if (!row) return { error: NOT_FOUND }
@@ -467,8 +470,8 @@ export async function getPrayerRequest(id: number): Promise<{ error: string } | 
  * date only — the requester's name and contact never leave the private views.
  */
 export async function listShareablePrayerRequests(): Promise<{ error: string } | { requests: SharedPrayerRequest[] }> {
-  const session = await auth()
-  if (!canViewSharedPrayerRequests(session?.user?.role)) return { error: UNAUTHORIZED }
+  const gate = await requireRole(canViewSharedPrayerRequests)
+  if ("error" in gate) return gate
   const rows = await prisma.prayerRequest.findMany({
     where: { status: PrayerRequestStatus.ACTIVE, shareConsent: true },
     select: { id: true, request: true, createdAt: true },
