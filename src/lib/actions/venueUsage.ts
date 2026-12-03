@@ -262,7 +262,7 @@ export async function updateVenueUsage(id: number, input: VenueUsageInput): Prom
     try {
       await tx.venueUsage.update({
         where: { id, ...(guardUnclaimed ? { bookingRequestedAt: null, venueNotifiedAt: null } : {}) },
-        data: { ...rest, date: ymdToUtcDate(date), ...(reopened ? { bookingRequestedAt: null, bookingClaimId: null } : {}) },
+        data: { ...rest, date: ymdToUtcDate(date), ...(reopened ? { bookingRequestedAt: null, bookingClaimId: null, bookingClaimedAt: null } : {}) },
         select: { id: true },
       })
     } catch (e) {

@@ -367,7 +367,7 @@ describe("usage row CRUD", () => {
       ;(prisma.venueUsage.findUnique as jest.Mock).mockResolvedValueOnce({ ...existing, status: "CANCELLED", bookingRequestedAt: new Date() })
       await updateVenueUsage(5, { ...validInput, status: "REQUESTED" })
       const data = (prisma.venueUsage.update as jest.Mock).mock.calls[0][0].data
-      expect(data).toMatchObject({ bookingRequestedAt: null })
+      expect(data).toMatchObject({ bookingRequestedAt: null, bookingClaimId: null, bookingClaimedAt: null })
       expect(data).not.toHaveProperty("venueNotifiedAt")
     })
     it("never touches venueNotifiedAt (the venue still knows the row)", async () => {

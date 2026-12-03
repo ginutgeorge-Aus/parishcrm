@@ -69,6 +69,10 @@ mid-send). For each candidate event:
    bounced or malformed address) and logs it. The event is marked done once every remaining
    recipient was delivered or given up on, so one bad address cannot keep the event retrying
    until its date.
+7. An event with nobody to remind yet (no registrations when the reminder window opens) is left
+   unmarked, so the sweep keeps checking it and reminds people who register later in the window.
+   Once the event is marked done, people who register after that get no automatic reminder, so
+   contact them directly if needed.
 
 ### Manual payment reminders (`sendPaymentReminders`, `src/lib/actions/registration.ts`)
 

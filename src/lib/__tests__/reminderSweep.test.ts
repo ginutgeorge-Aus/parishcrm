@@ -34,6 +34,7 @@ const dueEvent = {
     { id: 11, firstName: "Ann", lastName: "B", email: "e1", reminderFailures: 0 },
     { id: 12, firstName: "Cy", lastName: "D", email: "e2", reminderFailures: 0 },
   ],
+  _count: { registrations: 2 },
 }
 
 beforeEach(() => {
@@ -164,7 +165,7 @@ it("a retry sweep only selects registrations without a per-person marker (AUD-6-
   await runReminderSweep(now)
   expect(findMany).toHaveBeenCalledWith(
     expect.objectContaining({
-      include: { registrations: expect.objectContaining({ where: expect.objectContaining({ reminderSentAt: null }) }) },
+      include: expect.objectContaining({ registrations: expect.objectContaining({ where: expect.objectContaining({ reminderSentAt: null }) }) }),
     })
   )
 })
@@ -413,7 +414,7 @@ it("sweep only selects registrations under the failure cap (#1029)", async () =>
   await runReminderSweep(now)
   expect(findMany).toHaveBeenCalledWith(
     expect.objectContaining({
-      include: { registrations: expect.objectContaining({ where: expect.objectContaining({ reminderFailures: { lt: REMINDER_MAX_FAILURES } }) }) },
+      include: expect.objectContaining({ registrations: expect.objectContaining({ where: expect.objectContaining({ reminderFailures: { lt: REMINDER_MAX_FAILURES } }) }) }),
     })
   )
 })
@@ -453,4 +454,22 @@ it("a failing failure-counter write is logged, not thrown (#1029)", async () => 
   const err = jest.spyOn(console, "error").mockImplementation(() => {})
   await expect(runReminderSweep(now)).resolves.toBeDefined()
   expect(err).toHaveBeenCalledWith(expect.stringContaining("failed to persist 1 reminder failure count"))
+})
+
+it("leaves an event with nobody to remind unclaimed and unmarked, so people who register later in the window still get one (AUD-4-10)", async () => {
+  findMany.mockResolvedValue([{ ...dueEvent, registrations: [], _count: { registrations: 0 } }])
+  updateMany.mockResolvedValue({ count: 1 })
+  const res = await runReminderSweep(now)
+  expect(res).toEqual({ eventsReminded: 0, emailsSent: 0, emailsFailed: 0 })
+  expect(updateMany).not.toHaveBeenCalled()
+  expect(send).not.toHaveBeenCalled()
+})
+
+it("still closes an event whose registrants were all stamped or capped already (AUD-4-10)", async () => {
+  findMany.mockResolvedValue([{ ...dueEvent, registrations: [], _count: { registrations: 2 } }])
+  updateMany.mockResolvedValue({ count: 1 })
+  const res = await runReminderSweep(now)
+  expect(res.eventsReminded).toBe(1)
+  expect(send).not.toHaveBeenCalled()
+  expect(updateMany).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ reminderSentAt: now }) }))
 })

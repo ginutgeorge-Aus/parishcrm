@@ -52,10 +52,26 @@ async function gate() {
   return { session, settings, userId: actorId(session) } as const
 }
 
-/** REQUESTED, not-yet-asked rows dated today (Sydney) or later (all months), oldest first. A past date is never asked for. */
+/**
+ * How long a booking request's claim holds before the dates may be asked again (AUD-4-28). A request that crashed
+ * between the claim and the send (or before the post-send confirm write landed) no longer locks its dates as "asked"
+ * forever. Far longer than one email send takes.
+ */
+const BOOKING_CLAIM_LEASE_MS = 10 * 60_000
+
+/**
+ * Rows a booking request may claim: never asked, or asked by a request whose claim lease expired unconfirmed.
+ * @param now the claim time the lease is measured from
+ * @returns the `OR` filter to merge into a VenueUsage where clause
+ */
+function askableFilter(now: Date) {
+  return { OR: [{ bookingRequestedAt: null }, { bookingClaimedAt: { lt: new Date(now.getTime() - BOOKING_CLAIM_LEASE_MS) } }] }
+}
+
+/** REQUESTED, askable rows dated today (Sydney) or later (all months), oldest first. A past date is never asked for. */
 function loadCandidates() {
   return prisma.venueUsage.findMany({
-    where: { status: "REQUESTED", bookingRequestedAt: null, date: { gte: sydneyToday() } },
+    where: { status: "REQUESTED", ...askableFilter(new Date()), date: { gte: sydneyToday() } },
     orderBy: [{ date: "asc" }, { startTime: "asc" }],
     take: MAX_ROWS_PER_MONTH,
     select: { id: true, date: true, startTime: true, endTime: true, purpose: true },
@@ -82,7 +98,8 @@ export async function getBookingRequestPreview(ids?: number[]): Promise<BookingR
   const [candidates, asked, booked, actor, church, template] = await Promise.all([
     loadCandidates(),
     prisma.venueUsage.findMany({
-      where: { status: "REQUESTED", bookingRequestedAt: { not: null }, date: { gte: sydneyToday() } },
+      // Confirmed sends only: a claim still in flight (or expired unconfirmed) is not "asked" (AUD-4-28).
+      where: { status: "REQUESTED", bookingRequestedAt: { not: null }, bookingClaimedAt: null, date: { gte: sydneyToday() } },
       orderBy: [{ date: "asc" }, { startTime: "asc" }],
       take: MAX_ROWS_PER_MONTH,
       select: { id: true, date: true, bookingRequestedAt: true },
@@ -126,7 +143,38 @@ export async function getBookingRequestPreview(ids?: number[]): Promise<BookingR
  * @param claimId the unique fence value this run wrote
  */
 async function releaseClaim(ids: number[], claimId: string): Promise<void> {
-  await prisma.venueUsage.updateMany({ where: { id: { in: ids }, bookingClaimId: claimId }, data: { bookingRequestedAt: null, bookingClaimId: null } })
+  await prisma.venueUsage.updateMany({ where: { id: { in: ids }, bookingClaimId: claimId }, data: { bookingRequestedAt: null, bookingClaimId: null, bookingClaimedAt: null } })
+}
+
+/**
+ * Run a post-send write that must never throw: one retry for a transient DB error, then log and carry on.
+ * @param write the DB write
+ * @param failure log message used when both attempts fail
+ */
+async function bestEffortWrite(write: () => Promise<unknown>, failure: string): Promise<void> {
+  try {
+    await write()
+  } catch {
+    try {
+      await write() // one retry for a transient DB error before giving up
+    } catch (err) {
+      console.error(failure, err)
+    }
+  }
+}
+
+/**
+ * Confirm this run's claim once the email went: clear the claim lease so the dates stay "asked" for good
+ * (AUD-4-28). Keyed on the claim id, so a run whose lease expired and was re-claimed never confirms the newer claim.
+ * If it fails, the lease expires and the dates can be asked again (a possible duplicate email beats a silent lock).
+ * @param ids claimed row ids
+ * @param claimId the unique fence value this run wrote
+ */
+async function confirmClaim(ids: number[], claimId: string): Promise<void> {
+  await bestEffortWrite(
+    () => prisma.venueUsage.updateMany({ where: { id: { in: ids }, bookingClaimId: claimId }, data: { bookingClaimedAt: null } }),
+    "Venue booking request sent but claim not confirmed; the dates can be asked again after the lease expires",
+  )
 }
 
 /**
@@ -135,16 +183,10 @@ async function releaseClaim(ids: number[], claimId: string): Promise<void> {
  * @param ids rows the sent request included
  */
 async function markVenueNotified(ids: number[]): Promise<void> {
-  const write = () => prisma.venueUsage.updateMany({ where: { id: { in: ids }, venueNotifiedAt: null }, data: { venueNotifiedAt: new Date() } })
-  try {
-    await write()
-  } catch {
-    try {
-      await write() // one retry for a transient DB error before giving up
-    } catch (err) {
-      console.error("Venue booking request sent but venueNotifiedAt not recorded", err)
-    }
-  }
+  await bestEffortWrite(
+    () => prisma.venueUsage.updateMany({ where: { id: { in: ids }, venueNotifiedAt: null }, data: { venueNotifiedAt: new Date() } }),
+    "Venue booking request sent but venueNotifiedAt not recorded",
+  )
 }
 
 /**
@@ -166,7 +208,9 @@ async function auditBookingRequest(userId: number, action: string, ids: number[]
  * Email the venue a booking request for the ticked dates (`canEdit`; blocked in demo mode).
  * Claims the rows first (conditional `updateMany`) so a double-click cannot email twice, then re-reads the
  * claimed rows and builds the email from them (so a concurrent edit is never emailed with stale values), and
- * releases only its own claim (matched on a unique per-request id) if the send fails. On success it stamps `venueNotifiedAt` (first time only).
+ * releases only its own claim (matched on a unique per-request id) if the send fails. On success it confirms the claim
+ * (clears `bookingClaimedAt`) and stamps `venueNotifiedAt` (first time only). A claim never confirmed expires after
+ * `BOOKING_CLAIM_LEASE_MS`, so a crash mid-request does not leave its dates locked as "asked" (AUD-4-28).
  * @param ids ticked VenueUsage ids (1 to 200)
  */
 export async function sendBookingRequest(ids: number[]): Promise<{ success: string } | { error: string }> {
@@ -178,9 +222,11 @@ export async function sendBookingRequest(ids: number[]): Promise<{ success: stri
   if (ids.length > MAX_ROWS_PER_MONTH || !ids.every(isValidPgId)) return { error: "Invalid booking" }
   if (!g.settings.contactEmail) return { error: "Set the venue contact email in Settings first" }
 
+  const claimAt = new Date()
+  const askable = askableFilter(claimAt)
   const [candidates, actor, church, template] = await Promise.all([
     prisma.venueUsage.findMany({
-      where: { id: { in: ids }, status: "REQUESTED", bookingRequestedAt: null },
+      where: { id: { in: ids }, status: "REQUESTED", ...askable },
       orderBy: [{ date: "asc" }, { startTime: "asc" }],
       select: { id: true, date: true, startTime: true, endTime: true, status: true },
     }),
@@ -188,11 +234,10 @@ export async function sendBookingRequest(ids: number[]): Promise<{ success: stri
   ])
   if (candidates.length === 0) return { error: "Those dates were already requested. Refresh the page." }
   const claimedIds = candidates.map((c) => c.id)
-  const claimAt = new Date()
   const claimId = randomUUID()
   const claim = await prisma.venueUsage.updateMany({
-    where: { id: { in: claimedIds }, status: "REQUESTED", bookingRequestedAt: null },
-    data: { bookingRequestedAt: claimAt, bookingClaimId: claimId },
+    where: { id: { in: claimedIds }, status: "REQUESTED", ...askable },
+    data: { bookingRequestedAt: claimAt, bookingClaimId: claimId, bookingClaimedAt: claimAt },
   })
   if (claim.count !== claimedIds.length) {
     if (claim.count > 0) await releaseClaim(claimedIds, claimId)
@@ -220,6 +265,7 @@ export async function sendBookingRequest(ids: number[]): Promise<{ success: stri
     await auditBookingRequest(g.userId, "VENUE_BOOKING_REQUEST_FAILED", claimedIds)
     return { error: "Could not send the email. Check email settings and try again." }
   }
+  await confirmClaim(claimedIds, claimId)
   await markVenueNotified(claimedIds)
   await auditBookingRequest(g.userId, "VENUE_BOOKING_REQUEST_SENT", claimedIds)
   revalidatePath("/venue-usage")
