@@ -136,7 +136,8 @@ jest.setTimeout(120_000)
     // The window closes a few ms after staging, so claim and scrub genuinely contend.
     for (const offsetMs of [0, 15, 30, 60, 120]) {
       const staged = await stageExpired(new Date(Date.now() - PAYLOAD_GRACE_MS + offsetMs))
-      await Promise.all([handleStripeWebhook(staged.payload, staged.header), sweepExpiredCheckouts()])
+      const [res] = await Promise.all([handleStripeWebhook(staged.payload, staged.header), sweepExpiredCheckouts()])
+      expect(res.status).toBe(200)
       const { row, regs } = await outcome(staged)
       expect(regs.length).toBeLessThanOrEqual(1)
       if (regs.length === 1) {
