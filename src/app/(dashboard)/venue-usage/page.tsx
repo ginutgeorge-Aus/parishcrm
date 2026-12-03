@@ -32,7 +32,7 @@ export default async function VenueUsagePage(
     where: { date: { gte: start, lte: end } },
     orderBy: [{ date: "asc" }, { startTime: "asc" }],
     take: MAX_ROWS_PER_MONTH, // same cap writes enforce, so a full month is never cut off
-    select: { id: true, date: true, startTime: true, endTime: true, status: true, purpose: true, notes: true, bookingRequestedAt: true, venueNotifiedAt: true },
+    select: { id: true, date: true, startTime: true, endTime: true, status: true, purpose: true, notes: true, bookingRequestedAt: true, bookingClaimedAt: true, venueNotifiedAt: true },
   })
 
   return (
@@ -52,10 +52,11 @@ export default async function VenueUsagePage(
         defaultRequestMonth={previousMonth(today)}
         calendarActive={token !== null}
         canResetCalendar={isAdmin(session?.user?.role)}
-        rows={rows.map(({ venueNotifiedAt, ...r }) => ({
+        rows={rows.map(({ venueNotifiedAt, bookingClaimedAt, ...r }) => ({
           ...r,
           date: utcDateToYmd(r.date),
-          bookingRequestedAt: r.bookingRequestedAt?.toISOString() ?? null,
+          // "asked on" only once the request was confirmed sent; an unconfirmed claim still locks edits (AUD-4-28).
+          bookingRequestedAt: bookingClaimedAt === null ? (r.bookingRequestedAt?.toISOString() ?? null) : null,
           venueKnows: venueNotifiedAt !== null || r.bookingRequestedAt !== null,
         }))}
       />

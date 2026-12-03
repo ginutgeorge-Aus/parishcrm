@@ -96,7 +96,9 @@ export async function sendDueReminders(
  * selects registrations without a stamp. A resend after a stale lease or a partial failure therefore reaches
  * only people not yet emailed. `Event.reminderSentAt` is set once every selected registration was delivered.
  * Note: rescheduling or clearing `Event.reminderSentAt` does NOT clear the per-registration stamps, so already
- * stamped people are not re-reminded.
+ * stamped people are not re-reminded. An event nobody has registered for yet is skipped, not marked, so people who
+ * register later in the window are still reminded; once the event is marked, later registrants get no automatic
+ * reminder (AUD-4-10, documented in event-reminders.md).
  * @param now - Sweep time; also the stored sent timestamp.
  * @returns Counts of events fully reminded, emails sent and emails failed this run.
  */
@@ -119,6 +121,8 @@ export async function runReminderSweep(
         where: { paymentStatus: { not: "CANCELLED" }, anonymizedAt: null, reminderSentAt: null, reminderFailures: { lt: REMINDER_MAX_FAILURES } },
         select: { id: true, firstName: true, lastName: true, email: true, reminderFailures: true },
       },
+      // Everyone the reminder is for, stamped or capped included: 0 = nobody registered yet (AUD-4-10).
+      _count: { select: { registrations: { where: { paymentStatus: { not: "CANCELLED" }, anonymizedAt: null } } } },
     },
   })
 
@@ -132,6 +136,10 @@ export async function runReminderSweep(
 
   for (const event of candidates) {
     if (!isReminderDue(event, now)) continue
+    // Nobody registered yet: leave the event unclaimed and unmarked so a later sweep inside the window still reaches
+    // people who register after it opened (AUD-4-10). Everyone already stamped or capped still runs the claim and
+    // mark path below, so the event closes.
+    if (event._count.registrations === 0) continue
 
     // Atomic claim via a recoverable lease: the SELECT above
     // and this UPDATE are two separate round trips, so an overlapping cron

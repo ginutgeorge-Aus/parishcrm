@@ -40,7 +40,7 @@ Open **Venue bookings** in the sidebar and pick a month. Each date has a status:
 
 ## Asking the venue to book
 
-The **Send booking request** panel lists the Requested dates the venue has not been asked about yet. Tick the ones to include. The preview shows the email, including a list of dates the venue has already confirmed for reference, so they can spot clashes. Dates that were already asked about show "asked on" with the date. Sending records when each date was asked, so the next request only includes new dates.
+The **Send booking request** panel lists the Requested dates the venue has not been asked about yet. Tick the ones to include. The preview shows the email, including a list of dates the venue has already confirmed for reference, so they can spot clashes. Dates that were already asked about show "asked on" with the date. Sending records when each date was asked, so the next request only includes new dates. A date counts as asked only once the email went: if a request is interrupted before the send is recorded, its dates are offered again after 10 minutes (they stay locked against edits in the meantime).
 
 ## Monthly invoice request
 

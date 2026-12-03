@@ -1572,6 +1572,8 @@ model VenueUsage {
   bookingRequestedAt DateTime?
   // Random per-claim fence written with bookingRequestedAt by a booking request; only that request may re-read or release the row (two claims in the same millisecond share a timestamp but never an id).
   bookingClaimId     String?
+  // Claim lease of the booking request that set bookingRequestedAt (AUD-4-28): set with the claim, cleared once the email went. Still set after the 10-min lease = never confirmed, so the date can be asked again.
+  bookingClaimedAt   DateTime?
   // First time the venue was told about this row (a booking request that sent); never reset.
   venueNotifiedAt    DateTime?
   createdById        Int?

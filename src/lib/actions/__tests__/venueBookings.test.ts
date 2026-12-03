@@ -108,7 +108,16 @@ describe("booking request candidates (#3360)", () => {
     mockPreviewRows()
     await getBookingRequestPreview()
     const where = (prisma.venueUsage.findMany as jest.Mock).mock.calls[0][0].where
-    expect(where).toMatchObject({ status: "REQUESTED", bookingRequestedAt: null, date: { gte: new Date("2026-10-25T00:00:00Z") } })
+    expect(where).toMatchObject({ status: "REQUESTED", date: { gte: new Date("2026-10-25T00:00:00Z") } })
+    expect(where.OR).toEqual([{ bookingRequestedAt: null }, { bookingClaimedAt: { lt: new Date("2026-10-25T01:50:00Z") } }])
+  })
+
+  it("lists as asked only rows whose request was confirmed sent, not ones still claimed (AUD-4-28)", async () => {
+    asRole("PASTOR")
+    mockPreviewRows()
+    await getBookingRequestPreview()
+    const where = (prisma.venueUsage.findMany as jest.Mock).mock.calls[1][0].where
+    expect(where).toMatchObject({ status: "REQUESTED", bookingRequestedAt: { not: null }, bookingClaimedAt: null })
   })
 })
 
@@ -132,8 +141,10 @@ describe("sendBookingRequest", () => {
     ;(prisma.venueUsage.updateMany as jest.Mock).mockResolvedValue({ count: 2 })
     expect(await sendBookingRequest([1, 2])).toEqual({ success: "Booking request sent for 2 dates" })
     const claim = (prisma.venueUsage.updateMany as jest.Mock).mock.calls[0][0]
-    expect(claim.where).toMatchObject({ id: { in: [1, 2] }, status: "REQUESTED", bookingRequestedAt: null })
+    expect(claim.where).toMatchObject({ id: { in: [1, 2] }, status: "REQUESTED" })
+    expect(claim.where.OR).toEqual([{ bookingRequestedAt: null }, { bookingClaimedAt: { lt: new Date("2026-10-25T01:50:00Z") } }])
     expect(claim.data.bookingRequestedAt).toBeInstanceOf(Date)
+    expect(claim.data.bookingClaimedAt).toEqual(claim.data.bookingRequestedAt)
     expect(typeof claim.data.bookingClaimId).toBe("string")
     expect(sendVenueUsageRequestEmail).toHaveBeenCalledTimes(1)
     expect((sendVenueUsageRequestEmail as jest.Mock).mock.calls[0][0].cc).toBe("sec@example.com, sam@example.com")
@@ -154,6 +165,29 @@ describe("sendBookingRequest", () => {
       .toBeLessThan((prisma.venueUsage.updateMany as jest.Mock).mock.invocationCallOrder[calls.indexOf(stamp)])
   })
 
+  it("clears the claim lease only after the send, keyed on its own claim id (AUD-4-28)", async () => {
+    asRole("PASTOR")
+    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce(bookedRows)
+    ;(prisma.venueUsage.updateMany as jest.Mock).mockResolvedValue({ count: 2 })
+    await sendBookingRequest([1, 2])
+    const calls = (prisma.venueUsage.updateMany as jest.Mock).mock.calls.map((c) => c[0])
+    const confirm = calls.find((c, i) => i > 0 && "bookingClaimedAt" in c.data)
+    expect(confirm).toEqual({ where: { id: { in: [1, 2] }, bookingClaimId: calls[0].data.bookingClaimId }, data: { bookingClaimedAt: null } })
+    expect((sendVenueUsageRequestEmail as jest.Mock).mock.invocationCallOrder[0])
+      .toBeLessThan((prisma.venueUsage.updateMany as jest.Mock).mock.invocationCallOrder[calls.indexOf(confirm)])
+  })
+
+  it("keeps the claim lease (so it expires and the dates can be asked again) when the confirm write keeps failing", async () => {
+    asRole("PASTOR")
+    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce(bookedRows)
+    ;(prisma.venueUsage.updateMany as jest.Mock)
+      .mockResolvedValueOnce({ count: 2 }).mockRejectedValueOnce(new Error("db")).mockRejectedValueOnce(new Error("db")).mockResolvedValue({ count: 2 })
+    const spy = jest.spyOn(console, "error").mockImplementation(() => {})
+    expect(await sendBookingRequest([1, 2])).toEqual({ success: "Booking request sent for 2 dates" })
+    expect(spy).toHaveBeenCalledWith(expect.stringContaining("claim not confirmed"), expect.any(Error))
+    spy.mockRestore()
+  })
+
   it("still reports success when the venueNotifiedAt stamp fails after a send", async () => {
     asRole("PASTOR")
     ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce(bookedRows)
@@ -170,7 +204,7 @@ describe("sendBookingRequest", () => {
       .mockResolvedValueOnce({ count: 2 }).mockRejectedValueOnce(new Error("db")).mockResolvedValueOnce({ count: 2 })
     const spy = jest.spyOn(console, "error").mockImplementation(() => {})
     expect(await sendBookingRequest([1, 2])).toEqual({ success: "Booking request sent for 2 dates" })
-    expect(prisma.venueUsage.updateMany).toHaveBeenCalledTimes(3)
+    expect(prisma.venueUsage.updateMany).toHaveBeenCalledTimes(4) // claim, confirm (fails, retried), venueNotifiedAt
     expect(spy).not.toHaveBeenCalled()
     spy.mockRestore()
   })
@@ -204,7 +238,7 @@ describe("sendBookingRequest", () => {
     ;(prisma.venueUsage.updateMany as jest.Mock).mockResolvedValue({ count: 2 })
     expect(await sendBookingRequest([1, 2])).toEqual({ error: "Could not send the email. Check email settings and try again." })
     expect(sendVenueUsageRequestEmail).not.toHaveBeenCalled()
-    expect((prisma.venueUsage.updateMany as jest.Mock).mock.calls[1][0].data).toEqual({ bookingRequestedAt: null, bookingClaimId: null })
+    expect((prisma.venueUsage.updateMany as jest.Mock).mock.calls[1][0].data).toEqual({ bookingRequestedAt: null, bookingClaimId: null, bookingClaimedAt: null })
   })
 
   it("gives two requests claiming in the same millisecond different fence ids (#857)", async () => {
@@ -241,7 +275,7 @@ describe("sendBookingRequest", () => {
     ;(sendVenueUsageRequestEmail as jest.Mock).mockRejectedValue(new Error("smtp"))
     expect(await sendBookingRequest([1, 2])).toEqual({ error: "Could not send the email. Check email settings and try again." })
     const release = (prisma.venueUsage.updateMany as jest.Mock).mock.calls[1][0]
-    expect(release.data).toEqual({ bookingRequestedAt: null, bookingClaimId: null })
+    expect(release.data).toEqual({ bookingRequestedAt: null, bookingClaimId: null, bookingClaimedAt: null })
     const datas = (prisma.venueUsage.updateMany as jest.Mock).mock.calls.map((c) => c[0].data)
     expect(datas.some((d) => "venueNotifiedAt" in d)).toBe(false)
     // Released by the unique claim id, never by timestamp (a same-millisecond claim of another request would match).
