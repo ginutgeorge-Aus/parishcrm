@@ -15,7 +15,7 @@ import { dbRateLimit } from "@/lib/dbRateLimit"
 import { rateLimit } from "@/lib/rateLimit"
 import { sendMembershipNotificationEmail } from "@/lib/email"
 import { renderMembershipPdf } from "@/lib/pdf/MembershipPdf"
-import { logAudit } from "@/lib/audit"
+import { logAuditGuardedTx, auditTxErrorResult } from "@/lib/auditGuard"
 import { encryptFamilyFields } from "@/lib/familyFields"
 import { isP2002, isValidPgId } from "@/lib/validation"
 import { sydneyToday } from "@/lib/dates"
@@ -424,6 +424,8 @@ async function runApprovalTransaction(
 
   // Status/reviewer already set by the atomic claim above; link the family.
   await tx.membershipApplication.update({ where: { id }, data: { linkedFamilyId: familyId } })
+  // Audit row commits with the approval; an audit failure rolls the whole approval back.
+  await logAuditGuardedTx(tx, reviewerId, "MEMBERSHIP_APPROVED", "MembershipApplication", id, { mode: opts.mode, familyId })
   return familyId
 }
 
@@ -431,6 +433,8 @@ async function runApprovalTransaction(
 // signal the retry-once-on-P2002 loop should try again.
 function approvalErrorResult(e: unknown, attempt: number): ActionResultWithSuccess | null {
   if (e instanceof AlreadyReviewedError) return { error: "This application has already been reviewed." }
+  const audited = auditTxErrorResult(e, "approveMembershipApplication", "Another change was in progress. Please try again.")
+  if (audited) return audited
   if (e instanceof ArchivedFamilyError) return { error: "That family is archived — restore it before merging, or create a new family." }
   if (isP2002(e) && attempt === 0) return null
   logger.error("approveMembershipApplication failed", { message: e instanceof Error ? e.message : "unknown" })
@@ -488,7 +492,6 @@ export async function approveMembershipApplication(
     }
   }
 
-  await logAudit(reviewerId, "MEMBERSHIP_APPROVED", "MembershipApplication", id, { mode: opts.mode, familyId: familyId! })
   revalidatePath("/memberships")
   revalidatePath("/families")
   return { success: "Application approved", familyId: familyId! }
@@ -513,12 +516,23 @@ export async function rejectMembershipApplication(id: number, note?: string): Pr
   const reviewNote = note?.trim().slice(0, 1000) || null
   // Guarded updateMany so a concurrent approve/reject can't overwrite each
   // other — matches 0 rows if the status already changed.
-  const rejected = await prisma.membershipApplication.updateMany({
-    where: { id, status: "PENDING" },
-    data: { status: "REJECTED", reviewNote: reviewNote ? encrypt(reviewNote) : null, reviewedById: reviewerId, reviewedAt: new Date() },
-  })
+  let rejected: { count: number }
+  try {
+    // Audit row commits with the rejection (AuditWriteError rolls it back).
+    rejected = await prisma.$transaction(async (tx) => {
+      const res = await tx.membershipApplication.updateMany({
+        where: { id, status: "PENDING" },
+        data: { status: "REJECTED", reviewNote: reviewNote ? encrypt(reviewNote) : null, reviewedById: reviewerId, reviewedAt: new Date() },
+      })
+      if (res.count > 0) await logAuditGuardedTx(tx, reviewerId, "MEMBERSHIP_REJECTED", "MembershipApplication", id, { hasNote: reviewNote !== null })
+      return res
+    })
+  } catch (e) {
+    const audited = auditTxErrorResult(e, "rejectMembershipApplication", "Another change was in progress. Please try again.")
+    if (audited) return audited
+    throw e
+  }
   if (rejected.count === 0) return { error: "This application has already been reviewed." }
-  await logAudit(reviewerId, "MEMBERSHIP_REJECTED", "MembershipApplication", id, { hasNote: reviewNote !== null })
   revalidatePath("/memberships")
   return { success: "Application rejected" }
 }

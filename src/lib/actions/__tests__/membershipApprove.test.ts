@@ -3,6 +3,8 @@ jest.mock("@/lib/featureFlags")
 import { approveMembershipApplication, rejectMembershipApplication } from "@/lib/actions/membership"
 import { prisma } from "@/lib/prisma"
 import { auth } from "@/auth"
+import { logAuditTx } from "@/lib/audit"
+import { AUDIT_FAILED_ERROR } from "@/lib/auditGuard"
 
 jest.mock("@/lib/crypto", () => ({
   encrypt: jest.fn((v: string) => `enc:${v}`),
@@ -13,7 +15,7 @@ jest.mock("@/lib/crypto", () => ({
   hmacMobile: jest.fn((v: string) => `mhash:${v.trim()}`),
 }))
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(undefined) }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(undefined), logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/membershipSettings", () => ({ getMembershipSettings: jest.fn().mockResolvedValue({ parishFields: false, minDues: null }) }))
 jest.mock("@/lib/letterSettings", () => ({ getLetterSettings: jest.fn().mockResolvedValue({ signerTitle: "" }) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
@@ -89,6 +91,20 @@ describe("approveMembershipApplication — create", () => {
       data: { status: "APPROVED", reviewedById: 9 },
     })
     expect(tx.membershipApplication.update.mock.calls[0][0].data).toEqual({ linkedFamilyId: 5 })
+    // Audit row is written on the same tx, after the link.
+    expect(logAuditTx).toHaveBeenCalledWith(tx, 9, "MEMBERSHIP_APPROVED", "MembershipApplication", 1, { mode: "create", familyId: 5 })
+  })
+
+  it("rolls the approval back and returns the audit error when the in-transaction audit write fails", async () => {
+    ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
+    const tx = {
+      family: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 5 }) },
+      person: { createMany: jest.fn().mockResolvedValue({ count: 3 }) },
+      membershipApplication: { update: jest.fn().mockResolvedValue({}), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    }
+    ;(prisma.$transaction as jest.Mock).mockImplementation((cb) => cb(tx))
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await approveMembershipApplication(1, { mode: "create" })).toEqual({ error: AUDIT_FAILED_ERROR })
   })
 
   it("disambiguates a colliding family name", async () => {
@@ -289,11 +305,24 @@ describe("guards", () => {
 })
 
 describe("rejectMembershipApplication", () => {
-  it("sets REJECTED with the note via a guarded updateMany", async () => {
+  beforeEach(() => {
+    ;(prisma.$transaction as jest.Mock).mockImplementation((cb) => cb(prisma))
+  })
+
+  it("rolls the rejection back when the in-transaction audit write fails", async () => {
+    ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
+    ;(prisma.membershipApplication.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    const r = await rejectMembershipApplication(1, "duplicate")
+    expect(r).toEqual({ error: AUDIT_FAILED_ERROR })
+  })
+
+  it("sets REJECTED with the note via a guarded updateMany and audits in the same transaction", async () => {
     ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
     ;(prisma.membershipApplication.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
     const r = await rejectMembershipApplication(1, "duplicate")
     expect(r).toEqual({ success: "Application rejected" })
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 9, "MEMBERSHIP_REJECTED", "MembershipApplication", 1, { hasNote: true })
     expect((prisma.membershipApplication.updateMany as jest.Mock).mock.calls[0][0]).toMatchObject({
       where: { id: 1, status: "PENDING" },
       data: { status: "REJECTED", reviewNote: "enc:duplicate", reviewedById: 9 },
@@ -305,6 +334,13 @@ describe("rejectMembershipApplication", () => {
     const r = await rejectMembershipApplication(1)
     expect(r).toEqual({ error: "This application has already been reviewed." })
     expect(prisma.membershipApplication.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("writes no audit row when the guarded update matches 0 rows", async () => {
+    ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
+    ;(prisma.membershipApplication.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
+    expect(await rejectMembershipApplication(1)).toEqual({ error: "This application has already been reviewed." })
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 
   it("rejects a non-editor role", async () => {
