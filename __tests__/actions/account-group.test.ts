@@ -24,6 +24,7 @@ jest.mock("@/lib/prisma", () => {
 jest.mock("@/lib/generated/prisma/client", () => ({
   Prisma: { TransactionIsolationLevel: { Serializable: "Serializable" } },
 }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(true), logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("next/navigation", () => ({ redirect: jest.fn() }))
 
@@ -31,6 +32,8 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
+import { logAuditTx } from "@/lib/audit"
+import { AUDIT_FAILED_ERROR } from "@/lib/auditGuard"
 import {
   createAccountGroup,
   updateAccountGroup,
@@ -249,5 +252,76 @@ describe("deleteAccountGroup", () => {
       new Error("boom")
     )
     await expect(deleteAccountGroup(1)).rejects.toThrow("boom")
+  })
+})
+
+describe("in-transaction audit (#3283)", () => {
+  beforeEach(() => {
+    mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
+    // clearAllMocks keeps earlier rejections; reset the writes.
+    mockCreate.mockResolvedValue({ id: 4 })
+    mockUpdate.mockResolvedValue({})
+  })
+
+  it("createAccountGroup audits on the tx client", async () => {
+    mockFindUnique.mockResolvedValue(null)
+    mockCreate.mockResolvedValue({ id: 4 })
+    await createAccountGroup(undefined, fd(validGroup))
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 999, "ACCOUNT_GROUP_CREATED", "AccountGroup", 4, { name: "Regular Income", type: "INCOME" })
+  })
+
+  it("createAccountGroup returns the audit error when the audit write fails", async () => {
+    mockFindUnique.mockResolvedValue(null)
+    mockCreate.mockResolvedValue({ id: 4 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await createAccountGroup(undefined, fd(validGroup))).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(mockRedirect).not.toHaveBeenCalled()
+  })
+
+  it("createAccountGroup maps a P2034 conflict to a retry message", async () => {
+    mockFindUnique.mockResolvedValue(null)
+    mockCreate.mockRejectedValue({ code: "P2034" })
+    expect(await createAccountGroup(undefined, fd(validGroup))).toEqual({ error: "Another change was in progress. Please try again." })
+  })
+
+  it("updateAccountGroup audits before/after on the tx client", async () => {
+    mockFindUnique.mockResolvedValue({ id: 1, name: "Old", type: "INCOME", sortOrder: 0 })
+    await updateAccountGroup(1, undefined, fd({ ...validGroup, name: "Updated" }))
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 999, "ACCOUNT_GROUP_UPDATED", "AccountGroup", 1, {
+      before: { id: 1, name: "Old", type: "INCOME", sortOrder: 0 },
+      after: { name: "Updated", type: "INCOME", sortOrder: 1 },
+    })
+  })
+
+  it("updateAccountGroup returns the audit error when the audit write fails", async () => {
+    mockFindUnique.mockResolvedValue({ id: 1, name: "Old", type: "INCOME", sortOrder: 0 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await updateAccountGroup(1, undefined, fd(validGroup))).toEqual({ error: AUDIT_FAILED_ERROR })
+  })
+
+  it("updateAccountGroup writes no audit row when the type-change guard blocks", async () => {
+    mockFindUnique.mockResolvedValue({ id: 1, name: "Regular Income", type: "EXPENSE", sortOrder: 0 })
+    mockAccountCount.mockResolvedValue(2)
+    await updateAccountGroup(1, undefined, fd(validGroup))
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+
+  it("deleteAccountGroup audits on the tx client", async () => {
+    mockAccountCount.mockResolvedValue(0)
+    await deleteAccountGroup(1)
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 999, "ACCOUNT_GROUP_DELETED", "AccountGroup", 1, {})
+  })
+
+  it("deleteAccountGroup returns the audit error when the audit write fails", async () => {
+    mockAccountCount.mockResolvedValue(0)
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await deleteAccountGroup(1)).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(mockRevalidate).not.toHaveBeenCalled()
+  })
+
+  it("deleteAccountGroup writes no audit row when accounts block the delete", async () => {
+    mockAccountCount.mockResolvedValue(2)
+    await deleteAccountGroup(1)
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })

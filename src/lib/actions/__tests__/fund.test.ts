@@ -4,7 +4,7 @@ jest.mock("@/lib/featureFlags")
 import { createFund, deleteFund, updateFund, validateFund } from "../fund"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(true) }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(true), logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("next/navigation", () => ({
   redirect: jest.fn(() => {
     throw new Error("REDIRECT")
@@ -24,7 +24,8 @@ jest.mock("@/lib/prisma", () => ({
 
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
+import { AUDIT_FAILED_ERROR } from "@/lib/auditGuard"
 const mockAuth = auth as jest.Mock
 const mockPrismaTransaction = prisma.$transaction as jest.Mock
 
@@ -164,7 +165,7 @@ test("deleteFund writes an audit row (AUD-3-10)", async () => {
   ;(prisma.pettyCashReceipt.count as jest.Mock).mockResolvedValue(0)
   ;(prisma.pettyCashExpense.count as jest.Mock).mockResolvedValue(0)
   await deleteFund(2)
-  expect(logAudit).toHaveBeenCalledWith(1, "FUND_DELETED", "Fund", 2, { name: "Building" })
+  expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "FUND_DELETED", "Fund", 2, { name: "Building" })
 })
 
 test("updateFund returns 'Fund not found' when the fund vanishes before the in-transaction re-read", async () => {
@@ -173,7 +174,7 @@ test("updateFund returns 'Fund not found' when the fund vanishes before the in-t
   const r = await updateFund(2, undefined, fd({ name: "Hall", isActive: "on", sortOrder: "3" }))
   expect(r).toEqual({ error: "Fund not found" })
   expect(prisma.fund.update).not.toHaveBeenCalled()
-  expect(logAudit).not.toHaveBeenCalled()
+  expect(logAuditTx).not.toHaveBeenCalled()
 })
 
 test("updateFund maps a concurrent-rename P2002 to the duplicate-name error", async () => {
@@ -203,7 +204,7 @@ test("updateFund records before and after (AUD-3-10)", async () => {
   mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
   ;(prisma.fund.findUnique as jest.Mock).mockResolvedValueOnce({ id: 2, name: "Earlier", isActive: true, sortOrder: 0 }).mockResolvedValueOnce(null).mockResolvedValueOnce({ name: "Building", isActive: true, sortOrder: 0 })
   await expect(updateFund(2, undefined, fd({ name: "Hall", isActive: "on", sortOrder: "3" }))).rejects.toThrow("REDIRECT")
-  expect(logAudit).toHaveBeenCalledWith(1, "FUND_UPDATED", "Fund", 2, {
+  expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "FUND_UPDATED", "Fund", 2, {
     before: { name: "Building", isActive: true, sortOrder: 0 },
     after: { name: "Hall", isActive: true, sortOrder: 3 },
   })
@@ -240,5 +241,51 @@ describe("argument shapes (guardedAction)", () => {
     mockAuth.mockResolvedValue({ user: { id: "3", role: "VIEWER" } })
     expect(await validateFund(5)).toBe(false)
     expect(prisma.fund.findUnique).not.toHaveBeenCalled()
+  })
+})
+
+describe("in-transaction audit (#3283)", () => {
+  beforeEach(() => mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } }))
+
+  test("createFund audits on the transaction client and redirects", async () => {
+    ;(prisma.fund.findUnique as jest.Mock).mockResolvedValue(null)
+    ;(prisma.fund.create as jest.Mock).mockResolvedValue({ id: 9 })
+    await expect(createFund(undefined, fd({ name: "Roof", isActive: "on" }))).rejects.toThrow("REDIRECT")
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "FUND_CREATED", "Fund", 9, { name: "Roof", isActive: true })
+  })
+
+  test("createFund returns the audit error when the audit write fails", async () => {
+    ;(prisma.fund.findUnique as jest.Mock).mockResolvedValue(null)
+    ;(prisma.fund.create as jest.Mock).mockResolvedValue({ id: 9 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await createFund(undefined, fd({ name: "Roof" }))).toEqual({ error: AUDIT_FAILED_ERROR })
+  })
+
+  test("createFund maps a P2034 conflict to a retry message", async () => {
+    ;(prisma.fund.findUnique as jest.Mock).mockResolvedValue(null)
+    mockPrismaTransaction.mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "P2034" }))
+    expect(await createFund(undefined, fd({ name: "Roof" }))).toEqual({ error: "Another change was in progress. Please try again." })
+  })
+
+  test("updateFund returns the audit error when the audit write fails", async () => {
+    ;(prisma.fund.findUnique as jest.Mock).mockResolvedValueOnce({ id: 2, name: "Earlier", isActive: true, sortOrder: 0 }).mockResolvedValueOnce(null).mockResolvedValueOnce({ name: "Earlier", isActive: true, sortOrder: 0 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await updateFund(2, undefined, fd({ name: "Hall" }))).toEqual({ error: AUDIT_FAILED_ERROR })
+  })
+
+  test("deleteFund returns the audit error when the audit write fails", async () => {
+    ;(prisma.fund.findUnique as jest.Mock).mockResolvedValue({ id: 2, name: "Building" })
+    ;(prisma.transaction.count as jest.Mock).mockResolvedValue(0)
+    ;(prisma.pettyCashReceipt.count as jest.Mock).mockResolvedValue(0)
+    ;(prisma.pettyCashExpense.count as jest.Mock).mockResolvedValue(0)
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await deleteFund(2)).toEqual({ error: AUDIT_FAILED_ERROR })
+  })
+
+  test("deleteFund writes no audit row when references block the delete", async () => {
+    ;(prisma.fund.findUnique as jest.Mock).mockResolvedValue({ id: 2, name: "Building" })
+    ;(prisma.transaction.count as jest.Mock).mockResolvedValue(1)
+    await deleteFund(2)
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })

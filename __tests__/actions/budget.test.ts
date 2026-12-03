@@ -11,7 +11,8 @@ jest.mock("@/lib/prisma", () => ({
     account: {
       findMany: jest.fn(),
     },
-    $transaction: jest.fn((ops: unknown[]) => Promise.all(ops)),
+    // Interactive transaction: run the callback against the same mocks.
+    $transaction: jest.fn(),
   },
 }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
@@ -19,7 +20,8 @@ jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
+import { AUDIT_FAILED_ERROR } from "@/lib/auditGuard"
 import { upsertBudgets, getPrevYearBudgets, saveBudgetVarianceNote } from "@/lib/actions/budget"
 
 const mockSession = auth as jest.Mock
@@ -36,9 +38,10 @@ function makeFormData(fields: Record<string, string>) {
   return fd
 }
 
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(true) }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(true), logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 beforeEach(() => {
   jest.clearAllMocks()
+  mockTransaction.mockImplementation(async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma))
   mockFindMany.mockResolvedValue([])
 })
 
@@ -96,7 +99,7 @@ describe("upsertBudgets", () => {
     expect(result).toEqual({ success: "Budget saved" })
     expect(mockRevalidate).toHaveBeenCalledWith("/accounting/budget")
     // Audit trail records old/new for each changed line (AUD-3-10).
-    expect(logAudit).toHaveBeenCalledWith(999, "BUDGET_UPDATED", "Budget", undefined, expect.objectContaining({ year: 2026, changedCount: 2 }))
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 999, "BUDGET_UPDATED", "Budget", undefined, expect.objectContaining({ year: 2026, changedCount: 2 }))
   })
 
   it("returns success and skips upsert when all entries blank", async () => {
@@ -190,6 +193,32 @@ describe("upsertBudgets", () => {
     expect(mockTransaction).toHaveBeenCalledTimes(1)
     expect(mockUpsert).toHaveBeenCalledTimes(2)
     expect(result).toEqual({ success: "Budget saved" })
+  })
+
+  it("returns the audit error when the in-transaction audit write fails", async () => {
+    mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
+    mockAccountFindMany.mockResolvedValue([{ id: 5 }])
+    mockUpsert.mockResolvedValue({})
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    const result = await upsertBudgets(undefined, makeFormData({ year: "2026", amount_5: "100" }))
+    expect(result).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(mockRevalidate).not.toHaveBeenCalled()
+  })
+
+  it("maps a P2034 conflict to a retry message", async () => {
+    mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
+    mockAccountFindMany.mockResolvedValue([{ id: 5 }])
+    mockTransaction.mockRejectedValueOnce({ code: "P2034" })
+    const result = await upsertBudgets(undefined, makeFormData({ year: "2026", amount_5: "100" }))
+    expect(result).toEqual({ error: "The budget was changed at the same time by someone else — try again." })
+  })
+
+  it("still returns the generic error for an unexpected failure", async () => {
+    mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
+    mockAccountFindMany.mockResolvedValue([{ id: 5 }])
+    mockTransaction.mockRejectedValueOnce(new Error("connection reset"))
+    const result = await upsertBudgets(undefined, makeFormData({ year: "2026", amount_5: "100" }))
+    expect(result).toEqual({ error: "Failed to save budget" })
   })
 })
 

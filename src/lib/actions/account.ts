@@ -6,7 +6,7 @@ import { redirect } from "next/navigation"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
 import { isAdmin } from "@/lib/roleGuard"
-import { logAudit } from "@/lib/audit"
+import { logAuditGuardedTx, runAuditedWrite, auditTxErrorResult, AuditWriteError, auditWriteFailedResult } from "@/lib/auditGuard"
 import { actorId } from "@/lib/actor"
 import { Prisma } from "@/lib/generated/prisma/client"
 import { isValidPgId, isP2002, isP2003, isP2034 } from "@/lib/validation"
@@ -75,8 +75,15 @@ export async function createAccount(
   // @unique code both pass it, so catch the P2002 and surface the same friendly
   // error instead of a raw 500 (matches createSession/ensureWeeklySession).
   try {
-    const created = await prisma.account.create({ data: { ...parsed.data, code, isActive: true } })
-    await logAudit(actorId(session), "ACCOUNT_CREATED", "Account", created?.id, { code, type: parsed.data.type, groupId: parsed.data.groupId })
+    // Create + audit row commit together: an audit failure rolls the account back.
+    const failed = await runAuditedWrite("createAccount", () =>
+      prisma.$transaction(async (tx) => {
+        const created = await tx.account.create({ data: { ...parsed.data, code, isActive: true } })
+        await logAuditGuardedTx(tx, actorId(session), "ACCOUNT_CREATED", "Account", created?.id, { code, type: parsed.data.type, groupId: parsed.data.groupId })
+      }),
+      CONFLICT_ERROR,
+    )
+    if (failed) return failed
   } catch (e) {
     if (isP2002(e)) return { error: "Account code already exists" }
     throw e
@@ -130,15 +137,12 @@ export async function updateAccount(
   // reads what the other writes (this one reads invoices and writes the account; the invoice write reads the account
   // and inserts an invoice), so Postgres aborts one with P2034. The retype loses safely ("invoices use it").
   let guardError: string | null
-  // Prior values for the audit row, captured from the in-transaction read (not the stale pre-tx `target`).
-  let auditBefore: { code: string; name: string; type: string; isActive: boolean; groupId: number | null } | null = null
   try {
     guardError = await prisma.$transaction(async (tx) => {
       // Re-read the account inside the transaction: `target` was read before it, so a concurrent edit in between
       // would make the stale comparison skip the guards below and the audit "before" values wrong.
       const current = await tx.account.findUnique({ where: { id }, select: { code: true, name: true, type: true, isActive: true, groupId: true } })
       if (!current) return "Account not found"
-      auditBefore = current
       if (parsed.data.type !== current.type) {
         const txCount = await tx.transaction.count({ where: { accountId: id } })
         if (txCount > 0) return "Cannot change account type while transactions exist"
@@ -147,21 +151,22 @@ export async function updateAccount(
         if (invoiceCount > 0) return "Cannot change account type while invoices use it"
       }
       await tx.account.update({ where: { id }, data: parsed.data })
+      await logAuditGuardedTx(tx, actorId(session), "ACCOUNT_UPDATED", "Account", id, {
+        before: current,
+        after: { code: parsed.data.code, name: parsed.data.name, type: parsed.data.type, isActive: parsed.data.isActive, groupId: parsed.data.groupId },
+      })
       return null
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
   } catch (e) {
     if (isP2002(e)) return { error: "Account code already exists" }
     // Serializable conflict: a concurrent invoice write or a concurrent edit of this account won. Either way the
     // edit is rolled back; no auto-retry, since parsed.data may now be stale.
-    if (isP2034(e)) return { error: CONFLICT_ERROR }
+    const mapped = auditTxErrorResult(e, "updateAccount", CONFLICT_ERROR)
+    if (mapped) return mapped
     throw e
   }
   if (guardError) return { error: guardError }
 
-  await logAudit(actorId(session), "ACCOUNT_UPDATED", "Account", id, {
-    before: auditBefore,
-    after: { code: parsed.data.code, name: parsed.data.name, type: parsed.data.type, isActive: parsed.data.isActive, groupId: parsed.data.groupId },
-  })
   revalidatePath("/accounting/accounts")
   redirect("/accounting/accounts")
 }
@@ -201,16 +206,17 @@ export async function deleteAccount(id: number): Promise<ActionResult> {
         return { error: `Cannot delete — ${pcReceiptCount + pcExpenseCount} petty-cash entr(ies) linked to this account` }
       }
       await tx.account.delete({ where: { id } })
+      await logAuditGuardedTx(tx, actorId(session), "ACCOUNT_DELETED", "Account", id, {})
       return undefined
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
   } catch (e) {
     // Serializable conflict: the cause (a concurrent reference, or a false positive) can't be told apart, so the
     // message is generic. The delete is rolled back, the safe outcome.
     // A concurrent reference insert can also surface as an FK violation (P2003) rather than P2034.
+    if (e instanceof AuditWriteError) return auditWriteFailedResult(e, "deleteAccount")
     if (isP2034(e) || isP2003(e)) return { error: CONFLICT_ERROR }
     throw e
   }
   if (blocked) return blocked
-  await logAudit(actorId(session), "ACCOUNT_DELETED", "Account", id)
   revalidatePath("/accounting/accounts")
 }
