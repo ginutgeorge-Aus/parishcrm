@@ -432,8 +432,8 @@ const FEATURE_ONLY_HELPERS = new Set(["emailTemplates.ts:templateFeatureGuard"])
 // DB-backed per-entity authz (canManageEvent, canMarkRoll) may follow the
 // feature check, as long as a DB-free role check precedes it; they never
 // count as that role check.
-const ROLE_CHECK = /\b(?:isAdmin|can(?!ManageEvent\b|MarkRoll\b)[A-Z]\w*)\(|\.role\s*[!=]==|\brole\s*[!=]==/
-const ACTION_AUTH = /await auth\(\)/
+const ROLE_CHECK = /\b(?:requireRole(?:Only)?|isAdmin|can(?!ManageEvent\b|MarkRoll\b)[A-Z]\w*)\(|\.role\s*[!=]==|\brole\s*[!=]==/
+const ACTION_AUTH = /await (?:auth\(\)|requireRole(?:Only)?\()/
 const ACTION_FEATURE = /[fF]eatureGuard\w*\(|assertFeature\(/
 
 /**

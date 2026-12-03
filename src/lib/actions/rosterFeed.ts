@@ -6,8 +6,7 @@
 // old link stops working at once. Revoking = rotating and discarding the link.
 
 import { revalidatePath } from "next/cache"
-import { auth } from "@/auth"
-import { actorId } from "@/lib/actor"
+import { requireRole } from "@/lib/requireRole"
 import { logAuditTx } from "@/lib/audit"
 import { assertNotDemo } from "@/lib/demoMode"
 import { prisma } from "@/lib/prisma"
@@ -23,8 +22,8 @@ import { isP2002, isP2003, isValidPgId } from "@/lib/validation"
 export async function rotateRosterFeedToken(personId: number): Promise<{ error: string } | { url: string }> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageRoster(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canManageRoster)
+  if ("error" in gate) return gate
   if (!isValidPgId(personId)) return { error: "Invalid person" }
   // Build the URL first: with no valid AUTH_URL there is nothing to hand back,
   // so refuse before rotating (rotating would kill the old link for nothing).
@@ -40,7 +39,7 @@ export async function rotateRosterFeedToken(personId: number): Promise<{ error: 
         update: { tokenHash, createdAt: new Date() },
         select: { id: true },
       })
-      await logAuditTx(tx, actorId(session), "ROSTER_FEED_TOKEN_ROTATED", "RosterFeedToken", row.id, { personId })
+      await logAuditTx(tx, gate.actor, "ROSTER_FEED_TOKEN_ROTATED", "RosterFeedToken", row.id, { personId })
     })
   } catch (e) {
     if (isP2003(e)) return { error: "Person not found" }

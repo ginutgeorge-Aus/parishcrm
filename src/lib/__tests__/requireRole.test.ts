@@ -1,6 +1,6 @@
 import { UserRole } from "@/lib/generated/prisma/enums"
 import { auth } from "@/auth"
-import { requireRole } from "../requireRole"
+import { requireRole, requireRoleOnly } from "../requireRole"
 import { canEdit, canAccessAccounting } from "../roleGuard"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
@@ -71,5 +71,18 @@ describe("requireRole", () => {
   it("does not read the id of a denied session", async () => {
     mockAuth.mockResolvedValue(session(UserRole.VIEWER, ""))
     expect(await requireRole(canEdit)).toEqual({ error: "Unauthorized" })
+  })
+})
+
+describe("requireRoleOnly", () => {
+  it("returns the session without resolving the actor id", async () => {
+    const s = session(UserRole.ADMIN, "")
+    mockAuth.mockResolvedValue(s)
+    expect(await requireRoleOnly(canEdit)).toEqual({ session: s })
+  })
+
+  it.each([null, session(UserRole.VIEWER), session(undefined)])("denies %#", async (s) => {
+    mockAuth.mockResolvedValue(s)
+    expect(await requireRoleOnly(canEdit)).toEqual({ error: "Unauthorized" })
   })
 })

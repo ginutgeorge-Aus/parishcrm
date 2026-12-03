@@ -1,7 +1,6 @@
 "use server"
 
-import { auth } from "@/auth"
-import { actorId } from "@/lib/actor"
+import { requireRole } from "@/lib/requireRole"
 import { revalidatePath } from "next/cache"
 import { prisma } from "@/lib/prisma"
 import { canAccessAccounting } from "@/lib/roleGuard"
@@ -53,8 +52,8 @@ export async function attachTransactionReceipt(
 ): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("accounting")
   if (off) return off
 
@@ -98,7 +97,7 @@ export async function attachTransactionReceipt(
 
   // Encrypt before opening the transaction: base64 + AES-GCM of up to 4 MB is
   // CPU-bound and must not eat into the interactive transaction's timeout.
-  const userId = actorId(session)
+  const userId = gate.actor
   const data = {
     transactionId,
     // Encrypt at rest (encryption.md) — filename can carry PII; the blob is
@@ -129,8 +128,8 @@ export async function attachTransactionReceipt(
 export async function removeTransactionReceipt(attachmentId: number): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("accounting")
   if (off) return off
 
@@ -149,7 +148,7 @@ export async function removeTransactionReceipt(attachmentId: number): Promise<Ac
   try {
     await prisma.$transaction(async (tx) => {
       await tx.transactionAttachment.delete({ where: { id: attachmentId } })
-      await logAuditGuardedTx(tx, actorId(session), "TRANSACTION_ATTACHMENT_REMOVED", "Transaction", existing.transactionId, {
+      await logAuditGuardedTx(tx, gate.actor, "TRANSACTION_ATTACHMENT_REMOVED", "Transaction", existing.transactionId, {
         attachmentId,
       })
     })

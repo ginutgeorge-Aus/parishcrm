@@ -9,9 +9,8 @@
 import { after } from "next/server"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
-import { auth } from "@/auth"
 import { encrypt } from "@/lib/crypto"
-import { actorId } from "@/lib/actor"
+import { requireRole } from "@/lib/requireRole"
 import { logAuditTx } from "@/lib/audit"
 import { assertNotDemo } from "@/lib/demoMode"
 import { dbRateLimit } from "@/lib/dbRateLimit"
@@ -41,11 +40,11 @@ const UNAUTHORIZED = "Unauthorized"
 export async function sendGroupMessage(groupId: number, _prev: ActionResult, formData: FormData): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  const role = session?.user?.role
-  if (!canEditOrOrganise(role)) return { error: UNAUTHORIZED }
+  const gate = await requireRole(canEditOrOrganise)
+  if ("error" in gate) return gate
+  const role = gate.session.user?.role
   if (!isValidPgId(groupId)) return { error: "Invalid group" }
-  const userId = actorId(session)
+  const userId = gate.actor
   if (!(await canManageGroupMembers(userId, groupId, role))) return { error: UNAUTHORIZED }
 
   const parsed = GroupMessageSchema.safeParse({ subject: formData.get("subject") ?? "", body: formData.get("body") ?? "" })

@@ -9,10 +9,8 @@
 
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
-import type { Session } from "next-auth"
 import type { z } from "zod"
-import { requireRole } from "@/lib/requireRole"
-import { actorId } from "@/lib/actor"
+import { requireRole, type RoleGranted } from "@/lib/requireRole"
 import { logAuditTx } from "@/lib/audit"
 import { assertNotDemo } from "@/lib/demoMode"
 import { prisma } from "@/lib/prisma"
@@ -30,7 +28,7 @@ const GROUP_GONE = "Group not found"
 const PERSON_GONE = "Person not found"
 const DUPLICATE_NAME = "A group with this name already exists (it may be archived)"
 
-type Guard = { error: string } | { session: Session | null }
+type Guard = { error: string } | RoleGranted
 
 /** A person a group editor may add, as shown in the search results. */
 export type GroupCandidate = { id: number; name: string; familyName: string }
@@ -40,8 +38,7 @@ async function manager(): Promise<Guard> {
   const demo = assertNotDemo()
   if (demo) return demo
   const gate = await requireRole(canManageGroups)
-  if ("error" in gate) return gate
-  return { session: gate.session }
+  return gate
 }
 
 /**
@@ -53,11 +50,10 @@ async function memberEditor(groupId: number): Promise<Guard> {
   if (demo) return demo
   const gate = await requireRole(canEditOrOrganise)
   if ("error" in gate) return gate
-  const { session } = gate
-  const role = session.user?.role
+  const role = gate.session.user?.role
   if (!isValidPgId(groupId)) return { error: "Invalid group" }
-  if (!(await canManageGroupMembers(actorId(session), groupId, role))) return { error: UNAUTHORIZED }
-  return { session }
+  if (!(await canManageGroupMembers(gate.actor, groupId, role))) return { error: UNAUTHORIZED }
+  return gate
 }
 
 /**
@@ -103,7 +99,7 @@ export async function createGroup(_prev: ActionResult, formData: FormData): Prom
   try {
     id = await prisma.$transaction(async (tx) => {
       const row = await tx.group.create({ data: form.data, select: { id: true } })
-      await logAuditTx(tx, actorId(g.session), "GROUP_CREATED", ENTITY, row.id, { category: form.data.category })
+      await logAuditTx(tx, g.actor, "GROUP_CREATED", ENTITY, row.id, { category: form.data.category })
       return row.id
     })
   } catch (e) {
@@ -125,7 +121,7 @@ export async function updateGroup(id: number, _prev: ActionResult, formData: For
   try {
     const count = await prisma.$transaction(async (tx) => {
       const r = await tx.group.updateMany({ where: { id, archivedAt: null }, data: form.data })
-      if (r.count > 0) await logAuditTx(tx, actorId(g.session), "GROUP_UPDATED", ENTITY, id, { category: form.data.category })
+      if (r.count > 0) await logAuditTx(tx, g.actor, "GROUP_UPDATED", ENTITY, id, { category: form.data.category })
       return r.count
     })
     if (count === 0) return { error: GROUP_GONE }
@@ -150,7 +146,7 @@ async function setArchived(id: number, archive: boolean): Promise<ActionResult> 
       where: { id, archivedAt: archive ? null : { not: null } },
       data: { archivedAt: archive ? new Date() : null },
     })
-    if (r.count > 0) await logAuditTx(tx, actorId(g.session), archive ? "GROUP_ARCHIVED" : "GROUP_RESTORED", ENTITY, id)
+    if (r.count > 0) await logAuditTx(tx, g.actor, archive ? "GROUP_ARCHIVED" : "GROUP_RESTORED", ENTITY, id)
     return r.count
   })
   // Already archived/restored by someone else: no row changed, no audit.
@@ -216,7 +212,7 @@ export async function addGroupMember(groupId: number, personId: number): Promise
     if (person.length === 0) return PERSON_GONE
     // skipDuplicates (ON CONFLICT DO NOTHING) avoids a P2002 aborting the tx.
     const { count } = await tx.groupMember.createMany({ data: [{ groupId, personId }], skipDuplicates: true })
-    if (count > 0) await logAuditTx(tx, actorId(g.session), "GROUP_MEMBER_ADDED", ENTITY, groupId, { personId })
+    if (count > 0) await logAuditTx(tx, g.actor, "GROUP_MEMBER_ADDED", ENTITY, groupId, { personId })
     return null
   })
   if (result) return { error: result }
@@ -235,7 +231,7 @@ export async function updateGroupMember(groupId: number, personId: number, role:
     if (!(await lockLiveGroup(tx, groupId))) return GROUP_GONE
     const { count } = await tx.groupMember.updateMany({ where: { groupId, personId }, data: parsed.data })
     if (count === 0) return "Not a member of this group"
-    await logAuditTx(tx, actorId(g.session), "GROUP_MEMBER_UPDATED", ENTITY, groupId, { personId, role: parsed.data.role })
+    await logAuditTx(tx, g.actor, "GROUP_MEMBER_UPDATED", ENTITY, groupId, { personId, role: parsed.data.role })
     return null
   })
   if (result) return { error: result }
@@ -251,7 +247,7 @@ export async function removeGroupMember(groupId: number, personId: number): Prom
   const result = await prisma.$transaction(async (tx) => {
     if (!(await lockLiveGroup(tx, groupId))) return GROUP_GONE
     const { count } = await tx.groupMember.deleteMany({ where: { groupId, personId } })
-    if (count > 0) await logAuditTx(tx, actorId(g.session), "GROUP_MEMBER_REMOVED", ENTITY, groupId, { personId })
+    if (count > 0) await logAuditTx(tx, g.actor, "GROUP_MEMBER_REMOVED", ENTITY, groupId, { personId })
     return null
   })
   if (result) return { error: result }
@@ -274,7 +270,7 @@ export async function addGroupLeaderAccess(groupId: number, userId: number): Pro
   const result = await prisma.$transaction(async (tx) => {
     if (!(await lockLiveGroup(tx, groupId))) return GROUP_GONE
     const { count } = await tx.groupLeaderAccess.createMany({ data: [{ groupId, userId }], skipDuplicates: true })
-    if (count > 0) await logAuditTx(tx, actorId(g.session), "GROUP_LEADER_ACCESS_ADDED", ENTITY, groupId, { targetUserId: userId })
+    if (count > 0) await logAuditTx(tx, g.actor, "GROUP_LEADER_ACCESS_ADDED", ENTITY, groupId, { targetUserId: userId })
     return null
   })
   if (result) return { error: result }
@@ -289,7 +285,7 @@ export async function removeGroupLeaderAccess(groupId: number, userId: number): 
   // Allowed on an archived group too, so access can always be withdrawn.
   await prisma.$transaction(async (tx) => {
     const { count } = await tx.groupLeaderAccess.deleteMany({ where: { groupId, userId } })
-    if (count > 0) await logAuditTx(tx, actorId(g.session), "GROUP_LEADER_ACCESS_REMOVED", ENTITY, groupId, { targetUserId: userId })
+    if (count > 0) await logAuditTx(tx, g.actor, "GROUP_LEADER_ACCESS_REMOVED", ENTITY, groupId, { targetUserId: userId })
   })
   revalidateGroup(groupId)
 }

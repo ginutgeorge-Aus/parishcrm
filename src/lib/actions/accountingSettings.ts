@@ -1,8 +1,7 @@
 "use server"
 
-import { auth } from "@/auth"
 import { assertNotDemo } from "@/lib/demoMode"
-import { actorId } from "@/lib/actor"
+import { requireRole } from "@/lib/requireRole"
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
@@ -46,8 +45,8 @@ export async function upsertOpeningBalance(
 ): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("accounting")
   if (off) return off
 
@@ -61,7 +60,7 @@ export async function upsertOpeningBalance(
   const account = await prisma.paymentAccount.findUnique({ where: { id: paymentAccountId } })
   if (!account) return { error: "Account not found" }
 
-  const uid = actorId(session)
+  const uid = gate.actor
   const LOCKED = "Opening balance date is in a locked period. Clear or move the lock date first."
   try {
     const result = await prisma.$transaction(async (tx) => {
@@ -116,8 +115,8 @@ export async function setAccountingLockDate(
 ): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("accounting")
   if (off) return off
 
@@ -128,7 +127,7 @@ export async function setAccountingLockDate(
   // A future lock date would freeze every transaction up to then; compare as
   // YYYY-MM-DD strings against today in Sydney (the app's calendar).
   if (value !== "" && value > sydneyTodayYMD()) return { error: "Lock date cannot be in the future" }
-  const uid = actorId(session)
+  const uid = gate.actor
   try {
     await prisma.$transaction(async (tx) => {
       // Wait for in-flight statement saves; they hold this shared until commit, so

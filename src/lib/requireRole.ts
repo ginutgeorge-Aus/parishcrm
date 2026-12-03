@@ -31,3 +31,19 @@ export async function requireRole(
   if (!session || !predicate(session.user?.role)) return { error: "Unauthorized" }
   return { session, actor: actorId(session) }
 }
+
+/**
+ * Role-only variant of {@link requireRole} for read-only actions that never
+ * need the actor id: same denial, but an allowed session is returned without
+ * resolving `actorId`, so a malformed id cannot make a pure read throw.
+ * Use: `const gate = await requireRoleOnly(canX); if ("error" in gate) return gate`.
+ * @param predicate a roleGuard helper such as `canViewAccounting`
+ * @returns `{ session }` when allowed, else `{ error: "Unauthorized" }`
+ */
+export async function requireRoleOnly(
+  predicate: (role: UserRole | undefined) => boolean,
+): Promise<{ session: Session } | RoleDenied> {
+  const session = await auth()
+  if (!session || !predicate(session.user?.role)) return { error: "Unauthorized" }
+  return { session }
+}
