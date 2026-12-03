@@ -254,6 +254,18 @@ describe("in-transaction audit (#3283)", () => {
     expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "FUND_CREATED", "Fund", 9, { name: "Roof", isActive: true })
   })
 
+  test("createFund maps a concurrent duplicate-name P2002 to the duplicate-name error", async () => {
+    ;(prisma.fund.findUnique as jest.Mock).mockResolvedValue(null)
+    mockPrismaTransaction.mockRejectedValueOnce(Object.assign(new Error("unique"), { code: "P2002" }))
+    expect(await createFund(undefined, fd({ name: "Roof" }))).toEqual({ error: "A fund with this name already exists" })
+  })
+
+  test("createFund rethrows an unexpected transaction error", async () => {
+    ;(prisma.fund.findUnique as jest.Mock).mockResolvedValue(null)
+    mockPrismaTransaction.mockRejectedValueOnce(new Error("connection reset"))
+    await expect(createFund(undefined, fd({ name: "Roof" }))).rejects.toThrow("connection reset")
+  })
+
   test("createFund returns the audit error when the audit write fails", async () => {
     ;(prisma.fund.findUnique as jest.Mock).mockResolvedValue(null)
     ;(prisma.fund.create as jest.Mock).mockResolvedValue({ id: 9 })

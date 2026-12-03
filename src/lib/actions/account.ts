@@ -206,7 +206,7 @@ export async function deleteAccount(id: number): Promise<ActionResult> {
         return { error: `Cannot delete — ${pcReceiptCount + pcExpenseCount} petty-cash entr(ies) linked to this account` }
       }
       await tx.account.delete({ where: { id } })
-      await logAuditGuardedTx(tx, actorId(session), "ACCOUNT_DELETED", "Account", id, {})
+      await logAuditGuardedTx(tx, actorId(session), "ACCOUNT_DELETED", "Account", id, { code: current.code })
       return undefined
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
   } catch (e) {

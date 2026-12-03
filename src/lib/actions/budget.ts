@@ -97,18 +97,16 @@ export async function upsertBudgets(
   if (existing.length !== ids.length)
     return { error: "One or more accounts are inactive or no longer exist" }
 
-  // Old amounts, for the audit trail (changed lines only are recorded).
-  const before = await prisma.budget.findMany({ where: { year, accountId: { in: ids } }, select: { accountId: true, amount: true } })
-  const oldByAccount = new Map(before.map((b) => [b.accountId, b.amount?.toString() ?? null]))
-
-  const changes = entries
-    .map((e) => ({ accountId: e.accountId, old: oldByAccount.get(e.accountId) ?? null, new: String(e.amount) }))
-    .filter((c) => c.old === null || toCents(c.old) !== toCents(c.new))
-
   try {
     // Upserts + audit row commit together: an audit failure rolls the whole budget save back.
     const failed = await runAuditedWrite("upsertBudgets", () =>
       prisma.$transaction(async (tx) => {
+        // Old amounts for the audit trail, read in the same transaction so they can't be stale.
+        const before = await tx.budget.findMany({ where: { year, accountId: { in: ids } }, select: { accountId: true, amount: true } })
+        const oldByAccount = new Map(before.map((b) => [b.accountId, b.amount?.toString() ?? null]))
+        const changes = entries
+          .map((e) => ({ accountId: e.accountId, old: oldByAccount.get(e.accountId) ?? null, new: String(e.amount) }))
+          .filter((c) => c.old === null || toCents(c.old) !== toCents(c.new))
         for (const { accountId, amount } of entries) {
           await tx.budget.upsert({
             where: { year_accountId: { year, accountId } },
@@ -117,7 +115,8 @@ export async function upsertBudgets(
           })
         }
         await logAuditGuardedTx(tx, actorId(session), "BUDGET_UPDATED", "Budget", undefined, { year, changedCount: changes.length, changes })
-      }),
+      // Up to 500 sequential upserts: raise Prisma's 5s interactive-transaction default.
+      }, { timeout: 30_000, maxWait: 10_000 }),
       "The budget was changed at the same time by someone else — try again.",
     )
     if (failed) return failed

@@ -35,12 +35,19 @@ export async function createFund(_prev: ActionResult, formData: FormData): Promi
       const existing = await prisma.fund.findUnique({ where: { name: parsed.data.name } })
       if (existing) return { error: "A fund with this name already exists" }
       // Create + audit row commit together: an audit failure rolls the fund back.
-      const failed = await runAuditedWrite("createFund", () =>
-        prisma.$transaction(async (tx) => {
-          const created = await tx.fund.create({ data: parsed.data })
-          await logAuditGuardedTx(tx, actorId(session), "FUND_CREATED", "Fund", created?.id, { name: parsed.data.name, isActive: parsed.data.isActive })
-        }),
-      )
+      let failed: { error: string } | null
+      try {
+        failed = await runAuditedWrite("createFund", () =>
+          prisma.$transaction(async (tx) => {
+            const created = await tx.fund.create({ data: parsed.data })
+            await logAuditGuardedTx(tx, actorId(session), "FUND_CREATED", "Fund", created?.id, { name: parsed.data.name, isActive: parsed.data.isActive })
+          }),
+        )
+      } catch (e) {
+        // The findUnique pre-check is a TOCTOU: a concurrent create of the same name loses at insert.
+        if (isP2002(e)) return { error: "A fund with this name already exists" }
+        throw e
+      }
       if (failed) return failed
       revalidateFunds()
       redirect("/accounting/settings/funds")

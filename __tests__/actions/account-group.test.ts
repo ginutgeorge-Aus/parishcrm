@@ -308,8 +308,9 @@ describe("in-transaction audit (#3283)", () => {
 
   it("deleteAccountGroup audits on the tx client", async () => {
     mockAccountCount.mockResolvedValue(0)
+    mockDelete.mockResolvedValueOnce({ id: 1, name: "Regular Income" })
     await deleteAccountGroup(1)
-    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 999, "ACCOUNT_GROUP_DELETED", "AccountGroup", 1, {})
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 999, "ACCOUNT_GROUP_DELETED", "AccountGroup", 1, { name: "Regular Income" })
   })
 
   it("deleteAccountGroup returns the audit error when the audit write fails", async () => {

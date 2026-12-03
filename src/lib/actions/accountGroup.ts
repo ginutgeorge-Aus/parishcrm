@@ -140,8 +140,8 @@ export async function deleteAccountGroup(id: number): Promise<ActionResult> {
       async (txClient) => {
         const accountCount = await txClient.account.count({ where: { groupId: id } })
         if (accountCount > 0) return true
-        await txClient.accountGroup.delete({ where: { id } })
-        await logAuditGuardedTx(txClient, actorId(session), "ACCOUNT_GROUP_DELETED", "AccountGroup", id, {})
+        const deleted = await txClient.accountGroup.delete({ where: { id } })
+        await logAuditGuardedTx(txClient, actorId(session), "ACCOUNT_GROUP_DELETED", "AccountGroup", id, { name: deleted?.name })
         return false
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }

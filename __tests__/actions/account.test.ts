@@ -552,7 +552,7 @@ describe("in-transaction audit (#3283)", () => {
     mockPcExpenseCount.mockResolvedValue(0)
     mockFindUnique.mockResolvedValue({ id: 1, code: "4010" })
     await deleteAccount(1)
-    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 999, "ACCOUNT_DELETED", "Account", 1, {})
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 999, "ACCOUNT_DELETED", "Account", 1, { code: "4010" })
   })
 
   it("deleteAccount returns the audit error when the audit write fails", async () => {

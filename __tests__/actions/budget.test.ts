@@ -195,6 +195,14 @@ describe("upsertBudgets", () => {
     expect(result).toEqual({ success: "Budget saved" })
   })
 
+  it("raises the interactive-transaction timeout for large saves", async () => {
+    mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
+    mockAccountFindMany.mockResolvedValue([{ id: 5 }])
+    mockUpsert.mockResolvedValue({})
+    await upsertBudgets(undefined, makeFormData({ year: "2026", amount_5: "100" }))
+    expect(mockTransaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 30_000, maxWait: 10_000 })
+  })
+
   it("returns the audit error when the in-transaction audit write fails", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
     mockAccountFindMany.mockResolvedValue([{ id: 5 }])
