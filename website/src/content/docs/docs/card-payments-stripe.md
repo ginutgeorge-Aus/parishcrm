@@ -33,7 +33,9 @@ same in-progress Stripe session rather than starting a second one.
 Enabling online payment and the surcharge are both event-level toggles on the event edit form
 (**Events Overview**). There is no separate Stripe admin screen in the app — the card fee rate
 itself (percentage + fixed cents) is an admin-only application setting, not per-event, with a
-1.7% + $0.30 default matching Stripe's published Australian domestic card rate.
+1.7% + $0.30 default matching Stripe's published Australian domestic card rate. Saving a value above that cost
+(either field) requires ticking **Allow above Stripe's cost**, because a surcharge over cost of
+acceptance may breach ACCC rules.
 
 ## How it works
 
