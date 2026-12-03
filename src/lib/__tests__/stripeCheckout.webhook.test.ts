@@ -865,7 +865,7 @@ describe("reversal delivered before its checkout completion", () => {
     const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
     constructEvent.mockReturnValue({ type: "charge.dispute.created",
       data: { object: { id: "dp_e", payment_intent: "pi_early" } } })
-    prisma.checkoutSession.findUnique.mockResolvedValue({ status: "COMPLETED", publicToken: null })
+    prisma.checkoutSession.findUnique.mockResolvedValue({ status: "COMPLETED", publicToken: null, completedAt: new Date() })
     expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 500 })
     errSpy.mockRestore()
   })
@@ -894,6 +894,14 @@ describe("reversal delivered before its checkout completion", () => {
     prisma.checkoutSession.findUnique.mockResolvedValue({ status: "COMPLETED", publicToken: null, completedAt: new Date(Date.now() - 11 * 60_000) })
     expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
     expect(prisma.registration.update).not.toHaveBeenCalled()
+  })
+
+  it("treats a COMPLETED, tokenless row with null completedAt as stale and acknowledges (#1109)", async () => {
+    constructEvent.mockReturnValue(refundEvent())
+    prisma.checkoutSession.count.mockResolvedValue(0)
+    prisma.checkoutSession.findUnique.mockResolvedValue({ status: "COMPLETED", publicToken: null, completedAt: null })
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+    expect(prisma.checkoutSession.count).not.toHaveBeenCalled()
   })
 
   it("acknowledges when the checkout is settled but no registration carries this PI (e.g. second charge on a bank-paid booking)", async () => {
