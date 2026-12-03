@@ -142,6 +142,16 @@ failed attempt, so a plain re-run stops with P3009: first run
 `npx prisma migrate resolve --rolled-back 20261028000000_user_email_lower_unique` against the same
 database, then re-run `prisma migrate deploy`.
 
+**Upgrade fails with "AUD-6-21 calendar date migration aborted"?** Migration
+`20261207000000_calendar_date_columns` turns transaction, petty cash, opening balance,
+statement and invoice dates into plain dates. It stops, changing nothing, when a stored date
+is not exactly midnight UTC, because converting it could land on the wrong day. The message
+names each column and how many rows. List them with, for example,
+`SELECT id, "date" FROM "Transaction" WHERE "date" <> date_trunc('day', "date");`, set each
+to the intended day at `00:00:00`, run
+`npx prisma migrate resolve --rolled-back 20261207000000_calendar_date_columns`, then re-run
+`prisma migrate deploy`.
+
 ## 4. Run
 
 Release tags are mutable in a registry, so pin the image by digest and verify its signed

@@ -255,6 +255,11 @@ export async function createExistingRegistrationCheckoutSession(
   // UPDATE row-locks the still-PENDING registration so requests serialize;
   // the loser then finds the winner's staged session and reuses it. The
   // Stripe calls sit inside the tx on purpose — the lock must span them.
+  // AUD-6-10 (accepted): each in-flight pay-now holds one pool connection for
+  // its Stripe round trips, capped by the 20 s tx timeout. A Postgres advisory
+  // lock would pin a connection just the same, and calling Stripe outside any
+  // lock reopens the two-payable-sessions race. Fine at one church's volume;
+  // revisit with a lease column if pay-now concurrency ever nears the pool size.
   let createdSessionId: string | null = null
   try {
     return await prisma.$transaction(async (tx) => {

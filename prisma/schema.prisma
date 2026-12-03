@@ -353,7 +353,7 @@ model Account {
 
 model Transaction {
   id                  Int                     @id @default(autoincrement())
-  date                DateTime
+  date                DateTime                @db.Date
   description         String
   amount              Decimal                 @db.Decimal(10, 2)
   type                TransactionType
@@ -966,7 +966,7 @@ model PettyCashReceipt {
   id              Int              @id @default(autoincrement())
   sessionId       Int
   session         PettyCashSession @relation(fields: [sessionId], references: [id])
-  date            DateTime
+  date            DateTime         @db.Date
   serviceTypeId   Int?
   serviceType     ServiceType?     @relation(fields: [serviceTypeId], references: [id], onDelete: Restrict)
   accountId       Int
@@ -1003,7 +1003,7 @@ model PettyCashExpense {
   id              Int              @id @default(autoincrement())
   sessionId       Int
   session         PettyCashSession @relation(fields: [sessionId], references: [id])
-  date            DateTime
+  date            DateTime         @db.Date
   payee           String
   accountId       Int
   account         Account          @relation(fields: [accountId], references: [id])
@@ -1039,7 +1039,7 @@ model PettyCashTransfer {
   // never be deleted — transfers must be removed first via deleteTransfer. No
   // orphan path exists, so the cascade would never fire.
   session              PettyCashSession @relation(fields: [sessionId], references: [id])
-  date                 DateTime
+  date                 DateTime         @db.Date
   amount               Decimal          @db.Decimal(10, 2)
   retainedFloat        Decimal          @default(0) @db.Decimal(10, 2)
   depositSlipRef       String?
@@ -1139,7 +1139,7 @@ model AccountOpeningBalance {
   paymentAccountId Int            @unique
   paymentAccount   PaymentAccount @relation(fields: [paymentAccountId], references: [id], onDelete: Restrict)
   amount           Decimal        @db.Decimal(10, 2)
-  asOfDate         DateTime
+  asOfDate         DateTime       @db.Date
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
 }
@@ -1148,7 +1148,7 @@ model ReconciliationStatement {
   id               Int            @id @default(autoincrement())
   paymentAccountId Int
   paymentAccount   PaymentAccount @relation(fields: [paymentAccountId], references: [id], onDelete: Restrict)
-  statementDate    DateTime
+  statementDate    DateTime       @db.Date
   closingBalance   Decimal        @db.Decimal(10, 2)
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
@@ -1254,8 +1254,8 @@ model Invoice {
   recipientName    String
   recipientEmail   String?
   recipientAddress String?
-  issueDate        DateTime
-  dueDate          DateTime
+  issueDate        DateTime      @db.Date
+  dueDate          DateTime      @db.Date
   lines            Json
   subtotal         Decimal       @db.Decimal(10, 2)
   gstTotal         Decimal       @db.Decimal(10, 2)
