@@ -109,6 +109,7 @@ describe("invoice cursor", () => {
   })
   it("always emits the date-only form", () => {
     expect(invoiceCursorDate(new Date("2026-10-11"))).toBe("2026-10-11")
+    expect(invoiceCursorDate(new Date("2026-10-11T09:30:00Z"))).toBe("2026-10-11")
   })
   it("accepts the id boundary", () => {
     expect(parseInvoiceCursor("2026-10-11_2147483647")).toEqual({ issueDate: "2026-10-11", id: 2147483647 })
