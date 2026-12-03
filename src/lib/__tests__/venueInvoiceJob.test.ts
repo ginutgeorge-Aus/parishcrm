@@ -493,7 +493,7 @@ it("a month sent but unrecorded whose completion write fails withdraws the appro
   })
   ;(prisma.venueUsageRequest.findMany as jest.Mock).mockResolvedValue([{ id: 3 }])
   expect(await runVenueInvoiceJob(OPEN)).toEqual({ sent: 1, notified: 2, failed: 1, inFlight: 0 })
-  expect(updateMany()).toHaveBeenCalledWith({ where: { month: "2026-10", approvedAt: { not: null } }, data: { approvedAt: null, approvedById: null } })
+  expect(updateMany()).toHaveBeenCalledWith({ where: { id: { in: [3] } }, data: { approvedAt: null, approvedById: null } })
   expect(logAudit).toHaveBeenCalledWith(null, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", 3, { month: "2026-10", reason: "sent but not recorded" })
   expect(releases()).toHaveLength(0)
 })

@@ -497,7 +497,7 @@ describe("sendVenueUsageRequest", () => {
     ;(prisma.venueUsageRequest.findMany as jest.Mock).mockResolvedValue([{ id: 4 }])
     await sendVenueUsageRequest("2026-09")
     expect(prisma.venueUsageRequest.updateMany).toHaveBeenCalledWith({
-      where: { month: "2026-09", approvedAt: { not: null } },
+      where: { id: { in: [4] } },
       data: { approvedAt: null, approvedById: null },
     })
     expect(logAuditTx).toHaveBeenCalledWith(prisma, 7, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", 4, { month: "2026-09", reason: "sent manually" })

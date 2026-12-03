@@ -53,7 +53,7 @@ function pastEventWhere(cutoff: Date) {
 /**
  * Write fence for one row: its event is still past retention, OR its event is undated (AUD-4-06) and the row
  * itself is past retention by createdAt. Not yet anonymised. For registrations, an undated event's PENDING
- * (unpaid) row is never in scope: retention starts once it resolves (paid, cancelled or expired), because the
+ * (unpaid) row is never in scope: retention starts once it is paid or cancelled, because the
  * event is still running and the registrant may yet pay (#1099).
  * @param cutoff - Retention cutoff instant.
  * @param skipPendingUndated - True for the Registration model (the only one with `paymentStatus`).

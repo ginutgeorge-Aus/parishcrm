@@ -74,7 +74,7 @@ needs:
   needed for financial record-keeping. Events with no date (recurring) are aged from each
   row's own creation date instead (registration, waitlist entry and checkout session each on
   their own clock). An undated event's unpaid (pending) registration is skipped until it is
-  paid, cancelled or expired, since the event is still running and the registrant may yet
+  paid or cancelled, since the event is still running and the registrant may yet
   pay. The checkout-session copy of a registrant's
   details is also blanked about an hour after the checkout is claimed, once its registration
   token is linked. If the token link is delayed (for example crash recovery on a Stripe

@@ -644,7 +644,7 @@ export async function sendVenueUsageRequest(month: string, resend = false): Prom
     await prisma.$transaction(async (tx) => {
       // #1099: select the ids first so each audit row names its resource (cf. clearApprovalTx).
       const approved = await tx.venueUsageRequest.findMany({ where: { month, approvedAt: { not: null } }, select: { id: true } })
-      const cleared = await tx.venueUsageRequest.updateMany({ where: { month, approvedAt: { not: null } }, data: { approvedAt: null, approvedById: null } })
+      const cleared = await tx.venueUsageRequest.updateMany({ where: { id: { in: approved.map((a) => a.id) } }, data: { approvedAt: null, approvedById: null } })
       if (cleared.count > 0) {
         for (const { id } of approved) await logAuditGuardedTx(tx, userId, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", id, { month, reason: "sent manually" })
       }

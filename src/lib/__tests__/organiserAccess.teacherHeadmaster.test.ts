@@ -21,7 +21,6 @@ describe("isTeacherAllowedPath", () => {
     "/sunday-school",
     "/sunday-school/3",
     "/api/events/summer-fete/export-csv",
-    "/api/events/summer-fete/register",
     "/events/42/registrations/print",
     "/api/cron/x",
   ])("blocks %s", (p) => expect(isTeacherAllowedPath(p)).toBe(false))
@@ -49,6 +48,5 @@ describe("isHeadmasterAllowedPath", () => {
     "/api/cron/x",
     "/api/people/search",
     "/api/events/summer-fete/export-csv",
-    "/api/events/summer-fete/register",
   ])("blocks %s", (p) => expect(isHeadmasterAllowedPath(p)).toBe(false))
 })

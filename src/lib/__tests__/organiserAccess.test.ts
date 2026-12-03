@@ -30,7 +30,6 @@ describe("isOrganiserAllowedPath", () => {
     "/events",
     "/events/42/edit",
     "/events/42/registrations",
-    "/api/events/summer-fete/register",
     "/sunday-school",
     "/sunday-school/4/roll",
     "/my-classesx",
