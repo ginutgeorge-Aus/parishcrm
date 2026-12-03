@@ -1,11 +1,10 @@
 "use server"
 
 import sharp from "sharp"
-import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { isAdmin } from "@/lib/roleGuard"
 import { prisma } from "@/lib/prisma"
 import { logAuditGuardedTx, auditTxErrorResult, runAuditedWrite } from "@/lib/auditGuard"
-import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
 import { lookupImageSlot } from "@/lib/branding"
 import type { ActionResultWithSuccess } from "./types"
@@ -32,8 +31,8 @@ const MAX_DIMENSION = 2048
 export async function uploadBranding(param: string, formData: FormData): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Not authorised." }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
 
   const slot = lookupImageSlot(param)
   if (!slot) return { error: "Unknown branding slot." }
@@ -83,7 +82,7 @@ export async function uploadBranding(param: string, formData: FormData): Promise
       create: { slot, bytes, mimeType: "image/png", width, height },
       update: { bytes, mimeType: "image/png", width, height },
     })
-    await logAuditGuardedTx(tx, actorId(session), "BRANDING_UPLOAD", "BrandingAsset", undefined, { slot })
+    await logAuditGuardedTx(tx, gate.actor, "BRANDING_UPLOAD", "BrandingAsset", undefined, { slot })
   }))
   if (failed) return failed
   revalidatePath("/settings/branding")
@@ -93,8 +92,8 @@ export async function uploadBranding(param: string, formData: FormData): Promise
 export async function resetBranding(param: string): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Not authorised." }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
 
   const slot = lookupImageSlot(param)
   if (!slot) return { error: "Unknown branding slot." }
@@ -104,7 +103,7 @@ export async function resetBranding(param: string): Promise<ActionResultWithSucc
     // row; a P2025 inside the transaction would abort it. The audit row commits with the delete.
     await prisma.$transaction(async (tx) => {
       const { count } = await tx.brandingAsset.deleteMany({ where: { slot } })
-      if (count > 0) await logAuditGuardedTx(tx, actorId(session), "BRANDING_RESET", "BrandingAsset", undefined, { slot })
+      if (count > 0) await logAuditGuardedTx(tx, gate.actor, "BRANDING_RESET", "BrandingAsset", undefined, { slot })
     })
   } catch (e) {
     const audited = auditTxErrorResult(e, "resetBranding", "Another change was in progress. Please try again.")

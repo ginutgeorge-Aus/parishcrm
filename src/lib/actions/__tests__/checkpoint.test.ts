@@ -39,6 +39,12 @@ describe("markWorking", () => {
     expect(mockUpsert).not.toHaveBeenCalled()
   })
 
+  it.each(["7abc", "abc", "", "0"])("fails closed on malformed session id %p", async (id) => {
+    mockAuth.mockResolvedValue({ user: { id, role: "ADMIN", name: "Admin" } })
+    expect(await markWorking(validId)).toEqual({ error: "Unauthorized" })
+    expect(mockUpsert).not.toHaveBeenCalled()
+  })
+
   it("rejects unknown checkpoint", async () => {
     expect(await markWorking("nope")).toEqual({ error: "Unknown checkpoint" })
     expect(mockUpsert).not.toHaveBeenCalled()
@@ -75,6 +81,12 @@ describe("markBroken", () => {
   it("rejects non-admin", async () => {
     mockAuth.mockResolvedValue({ user: { id: "2", role: "PASTOR" } })
     expect(await markBroken(validId, "broke")).toEqual({ error: "Unauthorized" })
+  })
+
+  it("fails closed on a malformed session id (no issue filed)", async () => {
+    mockAuth.mockResolvedValue({ user: { id: "7abc", role: "ADMIN", name: "Admin" } })
+    expect(await markBroken(validId, "broke")).toEqual({ error: "Unauthorized" })
+    expect(mockCreateIssue).not.toHaveBeenCalled()
   })
 
   it("rejects unknown checkpoint", async () => {
