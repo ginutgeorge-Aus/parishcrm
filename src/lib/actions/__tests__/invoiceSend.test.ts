@@ -24,10 +24,19 @@ const as = (role: string) => mockAuth.mockResolvedValue({ user: { id: "1", role 
 const lines = [{ description: "Hall hire", qty: 2, unitPriceCents: 15000, gst: true }]
 const issuer = { name: "Example Church", address: "1 Example St", abn: "51824753556", email: "church@example.com", paymentDetails: "BSB 000-000" }
 const v1 = new Date("2026-10-11T00:00:00Z")
+// Distinct tx client (same invoice mocks) with rollback: `committed` flips only if the callback
+// resolves, so a test can tell an in-transaction audit from a post-commit one.
+let committed = false
+const txClient = { invoice: prisma.invoice }
 const draft = { id: 11, status: "DRAFT", invoiceNo: null, recipientEmail: "enc:scouts@example.com", lines, taxInvoice: false, updatedAt: v1 }
 beforeEach(() => {
   jest.clearAllMocks(); as("ADMIN")
-  ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: unknown) => unknown) => fn(prisma))
+  committed = false
+  ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: unknown) => unknown) => {
+    const res = await fn(txClient) // a rejection skips the commit below = rollback
+    committed = true
+    return res
+  })
   ;(prisma.invoice.findUnique as jest.Mock).mockResolvedValue(draft)
   ;(prisma.invoice.aggregate as jest.Mock).mockResolvedValue({ _max: { seq: 6 } })
   ;(prisma.invoice.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
@@ -62,7 +71,8 @@ describe("sendInvoice", () => {
       [{ filename: "INV-0007.pdf", content: expect.any(Buffer), contentType: "application/pdf" }])
     expect(getInvoiceSettings).toHaveBeenCalledTimes(1)
     expect(loadInvoicePdf).toHaveBeenCalledWith(11, { gstRegistered: true, paymentDetails: "BSB 000-000" })
-    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "INVOICE_MARKED_SENT", "Invoice", 11, { invoiceNo: "INV-0007" })
+    expect(committed).toBe(true)
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 1, "INVOICE_MARKED_SENT", "Invoice", 11, { invoiceNo: "INV-0007" })
     expect(logAudit).toHaveBeenCalledWith(1, "INVOICE_SENT", "Invoice", 11, { invoiceNo: "INV-0007" })
   })
   it("refuses a $0.00 invoice and writes nothing", async () => {
@@ -95,7 +105,7 @@ describe("sendInvoice", () => {
     ;(loadInvoicePdf as jest.Mock).mockRejectedValueOnce(new Error("render"))
     expect(await markInvoiceSent(11)).toEqual({ success: "Invoice INV-0007 marked as sent" })
     expect(logger.error).toHaveBeenCalledWith("markInvoiceSent freeze failed", expect.objectContaining({ invoiceId: 11 }))
-    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "INVOICE_MARKED_SENT", "Invoice", 11, { invoiceNo: "INV-0007" })
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 1, "INVOICE_MARKED_SENT", "Invoice", 11, { invoiceNo: "INV-0007" })
   })
   it("strips GST from totals when the church is no longer GST registered", async () => {
     ;(getInvoiceSettings as jest.Mock).mockResolvedValue({ gstRegistered: false, paymentDetails: "" })
@@ -138,11 +148,13 @@ describe("sendInvoice", () => {
     ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db"))
     const res = await sendInvoice(11)
     expect(res).toEqual({ error: expect.stringContaining("audit log") })
+    expect(committed).toBe(false) // audit threw inside the tx: SENT flip rolled back
     expect(sendEmail).not.toHaveBeenCalled()
   })
   it("fails closed on markInvoiceSent when the audit write fails", async () => {
     ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db"))
     expect(await markInvoiceSent(11)).toEqual({ error: expect.stringContaining("audit log") })
+    expect(committed).toBe(false)
     expect(logAudit).not.toHaveBeenCalled()
   })
   it("fails closed on the existing-number branch when the audit write fails", async () => {
@@ -171,7 +183,7 @@ describe("markInvoiceSent", () => {
   it("allocates and flips without emailing", async () => {
     expect(await markInvoiceSent(11)).toEqual({ success: "Invoice INV-0007 marked as sent" })
     expect(sendEmail).not.toHaveBeenCalled()
-    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "INVOICE_MARKED_SENT", "Invoice", 11, { invoiceNo: "INV-0007" })
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 1, "INVOICE_MARKED_SENT", "Invoice", 11, { invoiceNo: "INV-0007" })
   })
   it("also refuses a tax invoice when church details are missing", async () => {
     ;(churchReadyError as jest.Mock).mockResolvedValue("Church ABN not configured")
