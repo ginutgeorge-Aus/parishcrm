@@ -3,13 +3,15 @@ import { redirect } from "next/navigation"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
-import { canEdit } from "@/lib/roleGuard"
+import { canEdit, canEditOrOrganise } from "@/lib/roleGuard"
 import { GROUP_CATEGORY_LABELS } from "@/lib/groups"
 
 /** The live groups this login is linked to (GroupLeaderAccess) and may manage members of. */
 export default async function MyGroupsPage() {
   const session = await auth()
   if (!session?.user) redirect("/login")
+  // Same role gate as the (organiser) layout, which does not rerun on client navigation.
+  if (!canEditOrOrganise(session.user.role)) redirect("/")
 
   const links = await prisma.groupLeaderAccess.findMany({
     where: { userId: actorId(session), group: { archivedAt: null } },

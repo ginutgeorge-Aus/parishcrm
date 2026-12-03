@@ -61,7 +61,7 @@ type CaptureInput = {
 
 // Fire-and-forget. NEVER throws, NEVER calls logger.error (a DB-down insert
 // calling logger.error would insert again → loop). Guarded to the Node runtime
-// so the Edge middleware bundle never pulls @prisma/adapter-pg (build break);
+// so an Edge bundle never pulls @prisma/adapter-pg (build break);
 // prisma is dynamically imported, matching src/lib/maintenance.ts.
 export function captureError(input: CaptureInput): void {
   if (process.env.NEXT_RUNTIME !== "nodejs") return

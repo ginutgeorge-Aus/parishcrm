@@ -2,13 +2,15 @@ import Link from "next/link"
 import { auth } from "@/auth"
 import { redirect } from "next/navigation"
 import { prisma } from "@/lib/prisma"
-import { canEdit } from "@/lib/roleGuard"
+import { canEdit, canEditOrOrganise } from "@/lib/roleGuard"
 import { formatSydneyDate } from "@/lib/dates"
 import { eventsOffFallback } from "./eventsOffFallback"
 
 export default async function MyEventsPage() {
   const session = await auth()
   if (!session) redirect("/login")
+  // Same role gate as the (organiser) layout, which does not rerun on client navigation.
+  if (!canEditOrOrganise(session.user.role)) redirect("/")
   // The layout's own check doesn't rerun on client navigation back here.
   const fallback = await eventsOffFallback()
   if (fallback) return fallback

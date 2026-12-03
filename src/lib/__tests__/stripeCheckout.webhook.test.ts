@@ -194,11 +194,15 @@ it("does NOT refund a GENUINE duplicate second charge (different PI) — keeps m
   persistRegistration.mockResolvedValue({ ok: true, ref: "REG-ORIG", duplicate: true })
   // The existing registration was created by a DIFFERENT PaymentIntent —
   // this is a genuine second charge, not the same session redelivered.
-  prisma.registration.findUnique.mockResolvedValue({ paymentRef: "pi_original" })
+  prisma.registration.findUnique.mockResolvedValue({ id: 99, paymentRef: "pi_original" })
   expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
   expect(refundsCreate).not.toHaveBeenCalled()
   expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("duplicate"))
   expect(notifyStripeAlert).toHaveBeenCalledWith(expect.stringContaining("duplicate charge"), expect.any(String))
+  // AUD-4-21: the alert email names the registration by id, never by its public token.
+  const alertBody = notifyStripeAlert.mock.calls[0][1] as string
+  expect(alertBody).toContain("id 99")
+  expect(alertBody).not.toContain("REG-ORIG")
   errSpy.mockRestore()
 })
 
@@ -847,6 +851,32 @@ describe("reversal delivered before its checkout completion", () => {
     prisma.checkoutSession.findUnique.mockResolvedValue({ status: "COMPLETED", publicToken: null })
     expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 500 })
     errSpy.mockRestore()
+  })
+
+  // AUD-4-24: a COMPLETED row that never got its registration must not 500 on every Stripe retry for 3 days.
+  it("keeps deferring a COMPLETED, tokenless row claimed under 10 minutes ago", async () => {
+    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
+    constructEvent.mockReturnValue(refundEvent())
+    prisma.checkoutSession.findUnique.mockResolvedValue({ status: "COMPLETED", publicToken: null, completedAt: new Date(Date.now() - 5 * 60_000) })
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 500 })
+    errSpy.mockRestore()
+  })
+
+  it("keeps deferring an old COMPLETED, tokenless row that still holds a recoverable payload (AUD-4-17 reopen)", async () => {
+    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
+    constructEvent.mockReturnValue(refundEvent())
+    prisma.checkoutSession.findUnique.mockResolvedValue({ status: "COMPLETED", publicToken: null, completedAt: new Date(Date.now() - 11 * 60_000) })
+    prisma.checkoutSession.count.mockResolvedValue(1)
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 500 })
+    errSpy.mockRestore()
+  })
+
+  it("treats a COMPLETED, tokenless row claimed over 10 minutes ago as settled (AUD-4-24)", async () => {
+    constructEvent.mockReturnValue(refundEvent())
+    prisma.checkoutSession.count.mockResolvedValue(0)
+    prisma.checkoutSession.findUnique.mockResolvedValue({ status: "COMPLETED", publicToken: null, completedAt: new Date(Date.now() - 11 * 60_000) })
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+    expect(prisma.registration.update).not.toHaveBeenCalled()
   })
 
   it("acknowledges when the checkout is settled but no registration carries this PI (e.g. second charge on a bank-paid booking)", async () => {

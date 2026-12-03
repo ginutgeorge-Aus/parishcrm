@@ -88,4 +88,10 @@ describe("/my-groups", () => {
     p.groupLeaderAccess.findMany.mockResolvedValue([])
     expect(renderToStaticMarkup(await MyGroupsPage())).toContain("No groups linked to you yet")
   })
+
+  it.each(["TEACHER", "HEADMASTER", "VIEWER", "AUDITOR"])("bounces a %s to / without querying", async (role) => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "5", role } })
+    await expect(MyGroupsPage()).rejects.toThrow("NEXT_REDIRECT /")
+    expect(p.groupLeaderAccess.findMany).not.toHaveBeenCalled()
+  })
 })

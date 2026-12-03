@@ -26,7 +26,7 @@ Run via `npx tsx scripts/<name>.ts`. Backfills are **idempotent + dry-run by def
 | `purge-membership-application-pii` | Retention purge — anonymises DECIDED `MembershipApplication` payload/signature/email/mobile/applicantName reviewed >24 months ago; PENDING untouched. Idempotent via `anonymizedAt`. Runs monthly in the in-app scheduler (shared `src/lib/piiPurge.ts`); the script is the manual / dry-run route |
 | `set-church-name` | One-time/ad-hoc: set the `churchName` `AppSetting` row directly from the CLI (`CHURCH_FULL_NAME="…"`, dry-run unless `--apply --yes`) |
 | `unlock-admins` | **Emergency** — clears password + OTP lockout on all ADMIN accounts. Only needed if a brute-force/DAST locks out *every* admin at once (a single lock auto-expires in 15 min; a non-locked admin can also unlock via the Users UI). Dry run by default; run `DATABASE_URL=<prod> npx tsx scripts/unlock-admins.ts --apply --yes` to write |
-| `prep-release` | CI/release tooling — mechanical release prep (`CHANGELOG.md` rename, `whatsNew.ts` entry, test bump). Not a data script. It does not write `/verify` checkpoints — add those by hand to `src/lib/testCheckpoints.ts` on the release PR (a test gates it) |
+| `prep-release` | Run by hand on the release-please PR branch (no workflow calls it) — mechanical release prep (`CHANGELOG.md` rename, `whatsNew.ts` entry, test bump). Not a data script. It does not write `/verify` checkpoints — add those by hand to `src/lib/testCheckpoints.ts` on the release PR (a test gates it) |
 | `codebase-review` / `file-findings` | CI tooling — optional weekly full-codebase AI review that files findings as `weekly-review`-labelled issues. Not data scripts |
 
 ## Petty cash: closing a chained auto-opened session
@@ -145,7 +145,7 @@ Leaving the column in place is also harmless: older code ignores it.
 - test: `npm test -- --no-coverage`
 - deadcode: `npx knip`
 - SBOM: `npm run sbom` (CycloneDX format)
-- license check: `npm run license:check`
+- licenses: gated in CI by `dependency-review.yml` (allow-list), which checks only dependencies added or changed by a PR to `main`, not the whole lockfile. An already-installed disallowed dependency is not caught by this gate; no local script
 
 ## Stripe webhook secret
 
@@ -196,6 +196,7 @@ Lightweight recurring security routine. Match effort to risk + low change rate �
 | Dependabot | Continuous | Automated, set once | GitHub |
 | Health (tsc+lint+test) | Weekly | Before release | `/health` |
 | Web DAST | Monthly | After big feature (auth/events/public pages) | OWASP ZAP on the prod URL |
+| Semgrep pack refresh | Monthly | Vendored packs in `.semgrep/registry/` have no auto-update; refresh via PR | `curl -sf https://semgrep.dev/c/p/typescript -o .semgrep/registry/typescript.yml` (same for `react`), review the diff |
 | Secret/key audit | Quarterly | + suspected leak | manual review of `ENCRYPTION_KEY`, `AUTH_SECRET`, mail creds |
 
 Tracked in GitHub under label `security-cadence`. Reminders fire via scheduled cron.

@@ -11,7 +11,7 @@ import { canManageEvent } from "@/lib/eventManager"
 import { featureGuard } from "@/lib/featureFlags"
 import { assertNotDemo } from "@/lib/demoMode"
 import { syncEventToWebsite } from "@/lib/websiteSync"
-import { isValidPgId, parseOptimisticUpdatedAt } from "@/lib/validation"
+import { isValidPgId, parseOptimisticEditVersion } from "@/lib/validation"
 import { EventImageKind } from "@/lib/generated/prisma/enums"
 import {
   StaleEventError,
@@ -80,15 +80,15 @@ export async function updateManagedEvent(id: number, _prev: ActionResult, formDa
     return { error: "The event would end before its registration deadline. Ask an editor to change the deadline first." }
   }
 
-  const seenAt = parseOptimisticUpdatedAt(formData)
-  if (!seenAt) return { error: "This form is out of date. Reload the page and try again." }
+  const seenVersion = parseOptimisticEditVersion(formData)
+  if (seenVersion === null) return { error: "This form is out of date. Reload the page and try again." }
 
   const fields: string[] = (Object.keys(data) as (keyof typeof data)[]).filter((k) => !sameValue(existing[k], data[k]))
   if (JSON.stringify(existing.organizers ?? []) !== JSON.stringify(organizers)) fields.push("organizers")
   if (banner.op !== "skip") fields.push("banner")
   if (poster.op !== "skip") fields.push("poster")
 
-  // No-op save: skip the write so it neither bumps updatedAt (which would
+  // No-op save: skip the write so it neither bumps editVersion (which would
   // stale other open forms) nor writes an empty audit row or website sync.
   if (fields.length === 0) redirect(`/my-events/${id}/edit?saved=1`)
 
@@ -104,7 +104,7 @@ export async function updateManagedEvent(id: number, _prev: ActionResult, formDa
         { date: data.date, reminderDaysBefore: current?.reminderDaysBefore ?? null },
       )
       const res = await tx.event.updateMany({
-        where: { id, updatedAt: seenAt },
+        where: { id, editVersion: seenVersion },
         // Empty array (not undefined) so removing every organiser persists —
         // same rationale as updateEvent.
         data: {
@@ -114,6 +114,7 @@ export async function updateManagedEvent(id: number, _prev: ActionResult, formDa
           // date), unless one was sent and the new date is already due.
           // Organisers cannot change the lead time, only the date.
           ...(rearmReminder ? { reminderSentAt: null } : {}),
+          editVersion: { increment: 1 },
         },
       })
       if (res.count === 0) throw new StaleEventError()

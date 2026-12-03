@@ -128,6 +128,7 @@ export default async function EditEventPage(props: Readonly<Props>) {
           hasBanner: event.images.some((i) => i.kind === "BANNER"),
           hasPoster: event.images.some((i) => i.kind === "POSTER"),
           updatedAt: event.updatedAt,
+          editVersion: event.editVersion,
           ticketTypes: event.ticketTypes.map(tt => ({
             id: tt.id.toString(),
             name: tt.name,

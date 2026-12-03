@@ -1,6 +1,7 @@
 import NextAuth from "next-auth"
 import { NextResponse } from "next/server"
 import { authConfig } from "@/auth.config"
+import { jwtCallback } from "@/lib/sessionJwt"
 import { buildCsp, isPublicPath, SECURITY_HEADERS, EVENT_IMAGE_PATH } from "@/lib/csp"
 import { loginRedirectPath } from "@/lib/safeNext"
 import { publicBodyTooLarge } from "@/lib/bodyLimit"
@@ -12,7 +13,20 @@ import {
   renderMaintenanceHtml,
 } from "@/lib/maintenance"
 
-const { auth } = NextAuth(authConfig)
+// Same jwtCallback as auth.ts, so this first checkpoint rejects logged-out, deactivated
+// and role-changed sessions instead of trusting the cookie signature alone (AUD-1-06).
+// A DB failure (pool exhausted, PG restart, deploy migration) must not make Auth.js delete the session
+// cookie for every signed-in user: on an infrastructure error keep the token as-is. Page and action
+// `auth()` still run the full callback and fail closed. Definite results (null) still revoke.
+const middlewareJwt: typeof jwtCallback = async (params) => {
+  try {
+    return await jwtCallback(params)
+  } catch (err) {
+    console.error("[middleware] session validation failed, keeping token:", err instanceof Error ? err.message : String(err))
+    return params.token
+  }
+}
+const { auth } = NextAuth({ ...authConfig, callbacks: { ...authConfig.callbacks, jwt: middlewareJwt } })
 
 // Every response — allow, redirect, or block — carries the per-request CSP
 // (nonce-scoped) and the static SECURITY_HEADERS. Centralised so each call

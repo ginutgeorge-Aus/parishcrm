@@ -34,6 +34,8 @@ type Props = {
     organizers: Organizer[]
     // Last-seen version for optimistic concurrency.
     updatedAt: Date | string
+    // Edit-guard counter (AUD-4-16); bumped only by edit saves.
+    editVersion: number
   }
 }
 
@@ -57,7 +59,7 @@ export function ManagedEventForm({ action, kind, defaultValues }: Readonly<Props
   return (
     <form onSubmit={onSubmit} className="flex max-w-2xl flex-col gap-8">
       <FormError error={state?.error} errorKey={errorSeq} />
-      <input type="hidden" name="updatedAt" value={updatedAtIso} />
+      <input type="hidden" name="editVersion" value={defaultValues.editVersion} />
 
       <section>
         <h2 className="mb-4 border-b border-border pb-2 text-base font-semibold text-foreground">Event details</h2>
