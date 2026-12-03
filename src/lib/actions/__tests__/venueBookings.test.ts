@@ -3,7 +3,7 @@ jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: jest.fn(),
-    venueUsage: { findMany: jest.fn(), updateMany: jest.fn() },
+    venueUsage: { findMany: jest.fn(), updateMany: jest.fn(), count: jest.fn() },
     venueUsageRequest: { findUnique: jest.fn(), upsert: jest.fn(), updateMany: jest.fn() },
     user: { findUnique: jest.fn() },
   },
@@ -39,7 +39,7 @@ const candidateRows = [
 ]
 const bookedRows = [{ date: new Date("2026-11-15T00:00:00Z"), startTime: "17:00", endTime: "20:00", status: "CONFIRMED" }]
 
-/** Queue the three findMany results used by the preview: candidates, asked, booked. */
+/** Queue the four findMany results used by the preview: candidates, asked, in progress, booked. */
 function mockPreviewRows(): void {
   ;(prisma.venueUsage.findMany as jest.Mock)
     .mockResolvedValueOnce([
@@ -47,6 +47,7 @@ function mockPreviewRows(): void {
       { id: 2, date: new Date("2026-11-08T00:00:00Z"), startTime: "17:00", endTime: "20:00", purpose: "Service" },
     ])
     .mockResolvedValueOnce([{ id: 3, date: new Date("2026-10-25T00:00:00Z"), bookingRequestedAt: new Date("2026-10-20T00:00:00Z") }])
+    .mockResolvedValueOnce([{ id: 4, date: new Date("2026-11-22T00:00:00Z") }])
     .mockResolvedValueOnce([{ date: new Date("2026-11-15T00:00:00Z"), startTime: "17:00", endTime: "20:00", status: "CONFIRMED" }])
 }
 
@@ -57,6 +58,8 @@ beforeEach(() => {
   ;(assertNotDemo as jest.Mock).mockReturnValue(null)
   ;(prisma.$transaction as jest.Mock).mockImplementation(async (cb) => cb(prisma))
   ;(readVenueUsageSettings as jest.Mock).mockResolvedValue(settings)
+  // The pre-send lease check: by default every claimed row still carries this run's claim id.
+  ;(prisma.venueUsage.count as jest.Mock).mockImplementation(async ({ where }) => where.id.in.length)
   ;(prisma.user.findUnique as jest.Mock).mockResolvedValue({ name: "Sam Admin", email: "sam@example.com" })
   jest.requireMock("@/lib/churchSettings").getChurchSettings.mockResolvedValue({ name: "Example Church" })
   jest.requireMock("@/lib/emailTemplateStore").getEmailTemplate.mockResolvedValue(undefined)
@@ -82,6 +85,7 @@ describe("getBookingRequestPreview", () => {
     if ("error" in p) throw new Error(p.error)
     expect(p.selectedIds).toEqual([1, 2])
     expect(p.asked).toEqual([{ id: 3, date: "2026-10-25", askedOn: "2026-10-20" }])
+    expect(p.inProgress).toEqual([{ id: 4, date: "2026-11-22" }])
     expect(p.booked).toEqual(["Sunday, 15 November: 5:00 PM – 8:00 PM (3 hours)"])
     expect(p.text).toContain("Sunday, 1 November")
     expect(p.text).toContain("Sunday, 15 November")
@@ -118,6 +122,16 @@ describe("booking request candidates (#3360)", () => {
     await getBookingRequestPreview()
     const where = (prisma.venueUsage.findMany as jest.Mock).mock.calls[1][0].where
     expect(where).toMatchObject({ status: "REQUESTED", bookingRequestedAt: { not: null }, bookingClaimedAt: null })
+  })
+})
+
+describe("in-flight booking claims", () => {
+  it("lists rows claimed inside the lease as in progress, not as candidates or asked", async () => {
+    asRole("PASTOR")
+    mockPreviewRows()
+    await getBookingRequestPreview()
+    const where = (prisma.venueUsage.findMany as jest.Mock).mock.calls[2][0].where
+    expect(where).toMatchObject({ status: "REQUESTED", bookingClaimedAt: { gte: new Date("2026-10-25T01:50:00Z") } })
   })
 })
 
@@ -230,6 +244,26 @@ describe("sendBookingRequest", () => {
     const mail = (sendVenueUsageRequestEmail as jest.Mock).mock.calls[0][0]
     expect(mail.text).toContain("9:15 AM")
     expect(mail.text).not.toContain("1 November: 5:00 PM")
+  })
+
+  it("sends nothing and releases only its own claim when the lease was lost before the send", async () => {
+    asRole("PASTOR")
+    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce(bookedRows)
+    ;(prisma.venueUsage.updateMany as jest.Mock).mockResolvedValue({ count: 2 })
+    ;(prisma.venueUsage.count as jest.Mock).mockResolvedValue(1)
+    expect(await sendBookingRequest([1, 2])).toEqual({ error: "Could not send the email. Check email settings and try again." })
+    expect(sendVenueUsageRequestEmail).not.toHaveBeenCalled()
+    expect(logAudit).toHaveBeenCalledWith(7, "VENUE_BOOKING_REQUEST_FAILED", "VenueUsage", undefined, expect.anything())
+  })
+
+  it("warns when the confirm write matches fewer rows than were claimed (lease lost mid-send)", async () => {
+    asRole("PASTOR")
+    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce(bookedRows)
+    ;(prisma.venueUsage.updateMany as jest.Mock).mockResolvedValueOnce({ count: 2 }).mockResolvedValueOnce({ count: 0 }).mockResolvedValue({ count: 2 })
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {})
+    expect(await sendBookingRequest([1, 2])).toEqual({ success: "Booking request sent for 2 dates" })
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("lease lost"))
+    warn.mockRestore()
   })
 
   it("releases the claim and sends nothing when a claimed row vanished before the re-read", async () => {

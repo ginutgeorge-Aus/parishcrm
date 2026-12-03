@@ -21,6 +21,7 @@ import { UNSENT_FILTER } from "@/lib/venueApproval"
 import { autoSendLabel } from "@/lib/venueSchedule"
 import {
   buildBookingRequestEmail, formatUsageLine, isValidMonth, monthCompleteness, monthRange, utcDateToYmd,
+  BOOKING_CLAIM_LEASE_MS,
 } from "@/lib/venueUsage"
 
 /** One not-yet-asked REQUESTED date the secretary can tick for the booking request. */
@@ -31,6 +32,8 @@ export type BookingRequestPreview = {
   candidates: BookingCandidate[]
   selectedIds: number[]
   asked: { id: number; date: string; askedOn: string }[]
+  /** Dates whose request is being sent right now (claim inside its lease). */
+  inProgress: { id: number; date: string }[]
   booked: string[]
   subject: string
   text: string
@@ -51,13 +54,6 @@ async function gate() {
   if (!settings.enabled) return { error: "Venue usage is not enabled" } as const
   return { session, settings, userId: actorId(session) } as const
 }
-
-/**
- * How long a booking request's claim holds before the dates may be asked again (AUD-4-28). A request that crashed
- * between the claim and the send (or before the post-send confirm write landed) no longer locks its dates as "asked"
- * forever. Far longer than one email send takes.
- */
-const BOOKING_CLAIM_LEASE_MS = 10 * 60_000
 
 /**
  * Rows a booking request may claim: never asked, or asked by a request whose claim lease expired unconfirmed.
@@ -95,7 +91,7 @@ function loadBooked() {
 export async function getBookingRequestPreview(ids?: number[]): Promise<BookingRequestPreview | { error: string }> {
   const g = await gate()
   if (g.error !== undefined) return { error: g.error }
-  const [candidates, asked, booked, actor, church, template] = await Promise.all([
+  const [candidates, asked, inProgress, booked, actor, church, template] = await Promise.all([
     loadCandidates(),
     prisma.venueUsage.findMany({
       // Confirmed sends only: a claim still in flight (or expired unconfirmed) is not "asked" (AUD-4-28).
@@ -103,6 +99,13 @@ export async function getBookingRequestPreview(ids?: number[]): Promise<BookingR
       orderBy: [{ date: "asc" }, { startTime: "asc" }],
       take: MAX_ROWS_PER_MONTH,
       select: { id: true, date: true, bookingRequestedAt: true },
+    }),
+    // A claim inside its lease is a send in flight: neither a candidate nor "asked" yet (AUD-4-28 follow-up).
+    prisma.venueUsage.findMany({
+      where: { status: "REQUESTED", bookingClaimedAt: { gte: new Date(Date.now() - BOOKING_CLAIM_LEASE_MS) }, date: { gte: sydneyToday() } },
+      orderBy: [{ date: "asc" }, { startTime: "asc" }],
+      take: MAX_ROWS_PER_MONTH,
+      select: { id: true, date: true },
     }),
     loadBooked(),
     loadActor(g.userId),
@@ -126,6 +129,7 @@ export async function getBookingRequestPreview(ids?: number[]): Promise<BookingR
     asked: asked.map((a) => ({
       id: a.id, date: utcDateToYmd(a.date), askedOn: a.bookingRequestedAt ? sydneyTodayYMD(a.bookingRequestedAt) : "",
     })),
+    inProgress: inProgress.map((r) => ({ id: r.id, date: utcDateToYmd(r.date) })),
     booked: booked.map(formatUsageLine),
     subject: mail.subject,
     text: mail.text,
@@ -150,15 +154,17 @@ async function releaseClaim(ids: number[], claimId: string): Promise<void> {
  * Run a post-send write that must never throw: one retry for a transient DB error, then log and carry on.
  * @param write the DB write
  * @param failure log message used when both attempts fail
+ * @returns the write result, or `undefined` when both attempts failed
  */
-async function bestEffortWrite(write: () => Promise<unknown>, failure: string): Promise<void> {
+async function bestEffortWrite<T>(write: () => Promise<T>, failure: string): Promise<T | undefined> {
   try {
-    await write()
+    return await write()
   } catch {
     try {
-      await write() // one retry for a transient DB error before giving up
+      return await write() // one retry for a transient DB error before giving up
     } catch (err) {
       console.error(failure, err)
+      return undefined
     }
   }
 }
@@ -171,10 +177,13 @@ async function bestEffortWrite(write: () => Promise<unknown>, failure: string): 
  * @param claimId the unique fence value this run wrote
  */
 async function confirmClaim(ids: number[], claimId: string): Promise<void> {
-  await bestEffortWrite(
+  const res = await bestEffortWrite(
     () => prisma.venueUsage.updateMany({ where: { id: { in: ids }, bookingClaimId: claimId }, data: { bookingClaimedAt: null } }),
     "Venue booking request sent but claim not confirmed; the dates can be asked again after the lease expires",
   )
+  if (res && res.count !== ids.length) {
+    console.warn(`Venue booking request lease lost: confirmed ${res.count} of ${ids.length} rows; another request may have re-claimed and sent the same dates`)
+  }
 }
 
 /**
@@ -259,6 +268,9 @@ export async function sendBookingRequest(ids: number[]): Promise<{ success: stri
       churchName: church.name, venueName: g.settings.venueName, contactName: g.settings.contactName,
       requested: claimed, booked, senderName: actor.name, template,
     })
+    // Lease check just before the send: a slow build (>BOOKING_CLAIM_LEASE_MS) may have let another request re-claim these rows.
+    const held = await prisma.venueUsage.count({ where: { id: { in: claimedIds }, bookingClaimId: claimId } })
+    if (held !== claimedIds.length) throw new Error("booking claim lease lost before send")
     await sendVenueUsageRequestEmail({ to, cc: cc.length ? cc.join(", ") : undefined, replyTo: replyTo || undefined, ...mail })
   } catch {
     await releaseClaim(claimedIds, claimId)

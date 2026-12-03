@@ -100,6 +100,16 @@ export function BookingRequestPanel({ dataVersion = 0, onSent }: Readonly<{ data
               })}
             </ul>
           )}
+          {preview.inProgress.length > 0 && (
+            <div className="space-y-1">
+              <h3 className="text-sm font-medium">Request in progress</h3>
+              <ul className="text-sm text-muted-foreground">
+                {preview.inProgress.map((r) => (
+                  <li key={r.id}>{formatUsageDate(ymdToUtcDate(r.date))}: request being sent</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {preview.asked.length > 0 && (
             <div className="space-y-1">
               <h3 className="text-sm font-medium">Already asked</h3>

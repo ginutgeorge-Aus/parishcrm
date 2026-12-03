@@ -36,6 +36,29 @@ export type VenueUsageLine = {
  * invoice-request email or the monthly totals. A line without a status counts as confirmed.
  * @param rows usage lines
  */
+/**
+ * How long a booking request's claim holds before the dates may be asked again (AUD-4-28). A request that crashed
+ * between the claim and the send (or before the post-send confirm write landed) no longer locks its dates as "asked"
+ * forever. Far longer than one email send takes.
+ */
+export const BOOKING_CLAIM_LEASE_MS = 10 * 60_000
+
+/**
+ * Whether the venue may already have been told about a row: a confirmed send (`venueNotifiedAt`), a request whose claim
+ * was confirmed (`bookingClaimedAt` cleared), or a claim still inside its lease (the email may be going out). An expired
+ * claim whose email never went is NOT venue-known.
+ * @param row the row's notify/claim stamps
+ * @param now clock for the lease check
+ */
+export function isVenueKnown(
+  row: { venueNotifiedAt: Date | null; bookingRequestedAt: Date | null; bookingClaimedAt: Date | null },
+  now: Date = new Date(),
+): boolean {
+  if (row.venueNotifiedAt !== null) return true
+  if (row.bookingRequestedAt === null) return false
+  return row.bookingClaimedAt === null || row.bookingClaimedAt.getTime() >= now.getTime() - BOOKING_CLAIM_LEASE_MS
+}
+
 export function confirmedOnly<T extends { status?: VenueBookingStatusValue }>(rows: readonly T[]): T[] {
   return rows.filter((r) => (r.status ?? "CONFIRMED") === "CONFIRMED")
 }
