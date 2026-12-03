@@ -10,7 +10,7 @@
 
 import { revalidatePath } from "next/cache"
 import type { Session } from "next-auth"
-import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { actorId } from "@/lib/actor"
 import { logAuditTx } from "@/lib/audit"
 import { sydneyToday, utcYmd } from "@/lib/dates"
@@ -39,8 +39,9 @@ type Guard = { error: string } | { session: Session | null }
 async function roleSession(): Promise<Guard> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canEditOrOrganise(session?.user?.role)) return { error: UNAUTHORIZED }
+  const gate = await requireRole(canEditOrOrganise)
+  if ("error" in gate) return gate
+  const { session } = gate
   return { session }
 }
 

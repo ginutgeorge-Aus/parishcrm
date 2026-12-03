@@ -226,7 +226,31 @@ function leadingGuards(body: string): string[] {
   const wrapped = wrapperGuard(body)
   if (wrapped) return [wrapped]
   const head = headBeforeDb(body)
-  return HELPERS.filter((h) => hasRefusal(head, h)).sort()
+  const found = new Set(HELPERS.filter((h) => hasRefusal(head, h)))
+  for (const h of requireRoleGuards(body)) found.add(h)
+  return [...found].sort()
+}
+
+/**
+ * The roleGuard helpers a body gates on with `requireRole` (src/lib/requireRole.ts) before any DB
+ * access: `const gate = await requireRole(canX)` immediately followed by the refusal
+ * `if ("error" in gate) return gate`. Both lines are required, so a call whose denial is ignored is
+ * not counted. The call is matched on comment/string-stripped code (same offsets as the raw text, so
+ * the refusal line is checked on the raw source, where the "error" literal is still visible).
+ * @param body source of one exported function
+ */
+function requireRoleGuards(body: string): string[] {
+  const code = stripCommentsAndStrings(body)
+  const db = code.search(FIRST_DB)
+  const out: string[] = []
+  const re = /\bconst\s+(\w+)\s*=\s*await\s+requireRole\(\s*(\w+)\s*\)/g
+  for (const m of code.matchAll(re)) {
+    if (db !== -1 && m.index! > db) continue
+    if (!HELPERS.includes(m[2])) continue
+    const after = body.slice(m.index! + m[0].length)
+    if (new RegExp(`^\\s*if\\s*\\(\\s*"error"\\s+in\\s+${m[1]}\\s*\\)\\s*return\\s+${m[1]}\\b`).test(after)) out.push(m[2])
+  }
+  return out
 }
 
 /**

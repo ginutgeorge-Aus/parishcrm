@@ -11,7 +11,7 @@ import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import type { Session } from "next-auth"
 import type { z } from "zod"
-import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { actorId } from "@/lib/actor"
 import { logAuditTx } from "@/lib/audit"
 import { assertNotDemo } from "@/lib/demoMode"
@@ -39,9 +39,9 @@ export type GroupCandidate = { id: number; name: string; familyName: string }
 async function manager(): Promise<Guard> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageGroups(session?.user?.role)) return { error: UNAUTHORIZED }
-  return { session }
+  const gate = await requireRole(canManageGroups)
+  if ("error" in gate) return gate
+  return { session: gate.session }
 }
 
 /**
@@ -51,9 +51,10 @@ async function manager(): Promise<Guard> {
 async function memberEditor(groupId: number): Promise<Guard> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  const role = session?.user?.role
-  if (!canEditOrOrganise(role)) return { error: UNAUTHORIZED }
+  const gate = await requireRole(canEditOrOrganise)
+  if ("error" in gate) return gate
+  const { session } = gate
+  const role = session.user?.role
   if (!isValidPgId(groupId)) return { error: "Invalid group" }
   if (!(await canManageGroupMembers(actorId(session), groupId, role))) return { error: UNAUTHORIZED }
   return { session }
