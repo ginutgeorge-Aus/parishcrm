@@ -9,6 +9,7 @@ import { logAudit } from "@/lib/audit"
 import { logAuditGuardedTx, runAuditedWrite, auditTxErrorResult } from "@/lib/auditGuard"
 import { revalidatePath, updateTag } from "next/cache"
 import { z } from "zod"
+import { CARD_FEE_COST, exceedsCardFeeCost } from "@/lib/cardFeeCost"
 
 import type { ActionResultWithSuccess } from "./types"
 
@@ -149,6 +150,20 @@ function validateNumericSettingValue(key: string, value: string): string | null 
   return null
 }
 
+/**
+ * AUD-4-18: a card-fee value above Stripe's cost of acceptance (1.7% + $0.30) is only saved when the admin
+ * explicitly confirmed it (`confirmAboveCost`). Assumes the value already passed numeric validation.
+ * @param key setting key
+ * @param value validated value string
+ * @param confirmed whether the confirm flag was sent
+ * @returns an error message, or null when allowed
+ */
+function validateCardFeeConfirmation(key: string, value: string, confirmed: boolean): string | null {
+  if (confirmed || !CARD_FEE_KEYS.has(key) || !exceedsCardFeeCost(key, Number(value))) return null
+  const limit = key === "cardFeePercent" ? `${CARD_FEE_COST.percent}%` : `$${CARD_FEE_COST.fixed.toFixed(2)}`
+  return `Above Stripe's cost of acceptance (${limit}). A surcharge over cost may breach ACCC rules: tick the confirmation box to save it anyway.`
+}
+
 // Church-info keys carry the same min/max bounds here as the dedicated
 // updateChurchInfo form — this generic action must not be a bypass.
 function validateChurchInfoSettingValue(key: string, value: string): { error: string } | { value: string } {
@@ -198,6 +213,7 @@ function validateSettingValue(key: string, value: string): { error: string } | {
 
 /**
  * Generic single-key settings write (allowlisted keys). ADMIN; a feature-owned key is refused while its feature is off.
+ * Card-fee values above Stripe's cost (1.7% / $0.30) also need `confirmAboveCost=true` (AUD-4-18).
  * Enabling `venueUsage.enabled` is refused while no venue contact email is stored.
  */
 export async function upsertSetting(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
@@ -221,6 +237,9 @@ export async function upsertSetting(_prev: ActionResultWithSuccess, formData: Fo
   if ("error" in validated) return { error: validated.error }
   const { value } = validated
 
+  const confirmError = validateCardFeeConfirmation(key, value, formData.get("confirmAboveCost") === "true")
+  if (confirmError) return { error: confirmError }
+
   // Same rule as the venue settings form (AUD-4-34): the job and send need a contact email, so enabling without one is refused.
   if (key === "venueUsage.enabled" && value === "true") {
     const contact = await prisma.appSetting.findUnique({ where: { key: "venueUsage.contactEmail" }, select: { value: true } })
@@ -241,7 +260,9 @@ export async function upsertSetting(_prev: ActionResultWithSuccess, formData: Fo
       create: { key, value },
       update: { value },
     })
-    await logAuditGuardedTx(tx, userId, "SETTING_UPDATED", "AppSetting", undefined, { key })
+    // Card-fee numbers are not PII: record a confirmed over-cost value so a compliance review can see it.
+    const overCost = CARD_FEE_KEYS.has(key) && exceedsCardFeeCost(key, Number(value))
+    await logAuditGuardedTx(tx, userId, "SETTING_UPDATED", "AppSetting", undefined, overCost ? { key, value, aboveCost: true } : { key })
   }))
   if (saveFailed) return saveFailed
 
