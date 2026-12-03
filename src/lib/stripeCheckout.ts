@@ -1149,7 +1149,8 @@ async function cancelRegistrationByPaymentIntent(pi: string | null, reason: stri
 // terminal row and records nothing. If that completion claimed the row in the
 // meantime, return true (500) so the redelivered refund reverses its payment.
 /**
- * Decide whether a reversal must wait for Stripe redelivery.
+ * Decide whether a reversal must wait for Stripe redelivery. A tokenless COMPLETED
+ * row with null completedAt counts as stale (settled), like the success page (#1109).
  * @param pi Stripe PaymentIntent id
  * @param reason "refund" or "dispute"
  * @returns true when the checkout is still in flight, "busy" when the fundraiser
@@ -1233,8 +1234,9 @@ async function checkoutInFlight(pi: string, reason: string): Promise<boolean | "
   // held, or a pay-now row) is in flight too, but only inside the 72h grace window (#3369).
   // COMPLETED with no token is mid-persist only briefly. Past REVERSAL_SETTLE_MS the success page treats it as
   // settled too, so a reversal stops 500ing on every Stripe retry for a row that never got its registration (AUD-4-24).
+  // A null completedAt (legacy row; the only COMPLETED writer sets it) is stale too and not reopenable (#1109).
   let midPersist = staging?.status === "COMPLETED" && !staging.publicToken &&
-    (!staging.completedAt || Date.now() - staging.completedAt.getTime() < REVERSAL_SETTLE_MS)
+    !!staging.completedAt && Date.now() - staging.completedAt.getTime() < REVERSAL_SETTLE_MS
   if (staging?.status === "COMPLETED" && !staging.publicToken && !midPersist && staging.completedAt) {
     // Old, but a stranded claim (payload held, no registration) is reopened by the next completion
     // retry (AUD-4-17). Acking the reversal now would let that retry book a refunded payment, so keep deferring.
