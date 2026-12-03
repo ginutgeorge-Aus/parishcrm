@@ -52,7 +52,7 @@ const PLAIN_ON_PURPOSE: Record<string, string[]> = {
   pettyCashSession: ["title"], // notes encrypted since AUD-3-04
   pettyCashTransfer: ["depositSlipRef"],
   receiptSend: ["status", "errorMessage"],
-  registration: ["firstName", "lastName", "emailHash", "paymentRef"],
+  registration: ["firstName", "lastName", "emailHash"], // paymentRef now @unique (AUD-6-11), outside the scan
   report: ["title", "summary", "pageUrl"],
   rosterService: ["title", "location"],
   routeViewDaily: ["route"],
