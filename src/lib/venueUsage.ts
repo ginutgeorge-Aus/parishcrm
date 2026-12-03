@@ -32,6 +32,13 @@ export type VenueUsageLine = {
 }
 
 /**
+ * How long a booking request's claim holds before the dates may be asked again (AUD-4-28). A request that crashed
+ * between the claim and the send (or before the post-send confirm write landed) no longer locks its dates as "asked"
+ * forever. Far longer than one email send takes.
+ */
+export const BOOKING_CLAIM_LEASE_MS = 10 * 60_000
+
+/**
  * Only CONFIRMED lines are billable: REQUESTED and CANCELLED never reach the
  * invoice-request email or the monthly totals. A line without a status counts as confirmed.
  * @param rows usage lines

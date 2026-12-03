@@ -243,7 +243,8 @@ export async function runReminderSweep(
     // (#1029). With at least one delivery the mail path works, so each failure is a per-recipient problem: bump
     // its counter. Best-effort and not atomic with the send, so a concurrent sweep may double-increment (the
     // cap is then reached a little early, never exceeded). Recipients now at the cap are given up on; the event
-    // closes below only when none remain retryable.
+    // closes below only when none remain retryable. `registrations.length > 0` (retryable recipients) is deliberately
+    // not the `_count` test above: that one skips events nobody registered for, this one only fires when sends were tried.
     if (event.registrations.length > 0 && eventSent === 0) {
       await prisma.event.updateMany({
         where: { id: event.id, reminderClaimedAt: lease },

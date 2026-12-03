@@ -17,6 +17,7 @@ const preview = {
   ],
   selectedIds: [1, 2],
   asked: [{ id: 3, date: "2026-10-25", askedOn: "2026-10-20" }],
+  inProgress: [{ id: 4, date: "2026-11-22" }],
   booked: ["Sunday, 18 October: 5:00 PM – 8:00 PM"],
   subject: "Booking request",
   text: "Hello Pat, please book these dates.",
@@ -36,6 +37,8 @@ it("ticks every new date by default and lists already-asked dates with the asked
   expect(await screen.findByRole("checkbox", { name: /sunday, 1 november/i })).toBeChecked()
   expect(screen.getByRole("checkbox", { name: /sunday, 8 november/i })).toBeChecked()
   expect(screen.getByText(/asked on Tuesday, 20 October/i)).toBeInTheDocument()
+  expect(screen.getByText(/Request in progress/i)).toBeInTheDocument()
+  expect(screen.getByText(/request being sent/i)).toBeInTheDocument()
 })
 it("reloads the preview with only the ticked dates", async () => {
   const user = userEvent.setup()
