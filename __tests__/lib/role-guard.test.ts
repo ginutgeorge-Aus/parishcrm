@@ -69,4 +69,19 @@ describe("role-guard", () => {
     it.each([UserRole.AUDITOR, UserRole.EVENT_ORGANISER, undefined])("%s sees nothing", (r) =>
       expect(canViewClearanceStatus(r)).toBe(false))
   })
+
+  describe("OFFICE_ADMIN permissions", () => {
+    const O = UserRole.OFFICE_ADMIN
+    it("can edit, view people, view accounting and manage users", () => {
+      expect(canEdit(O)).toBe(true)
+      expect(canViewPeople(O)).toBe(true)
+      expect(canViewAccounting(O)).toBe(true)
+      expect(canManageUsers(O)).toBe(true)
+    })
+    it("cannot mutate accounting, see pastoral notes or act as admin", () => {
+      expect(canAccessAccounting(O)).toBe(false)
+      expect(canSeePastoralNotes(O)).toBe(false)
+      expect(isAdmin(O)).toBe(false)
+    })
+  })
 })
