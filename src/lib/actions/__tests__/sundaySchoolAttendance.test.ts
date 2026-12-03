@@ -18,13 +18,14 @@ jest.mock("@/lib/prisma", () => {
 })
 jest.mock("@/lib/sundaySchoolAccess", () => ({ canMarkRoll: jest.fn() }))
 jest.mock("@/lib/dates", () => ({ sydneyTodayYMD: () => "2026-10-11" }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
+import { AUDIT_FAILED_ERROR } from "@/lib/auditGuard"
 import { assertNotDemo } from "@/lib/demoMode"
 import { revalidatePath } from "next/cache"
 import { canMarkRoll } from "@/lib/sundaySchoolAccess"
@@ -72,7 +73,7 @@ describe("year lock", () => {
     expect(p.sundaySchoolAttendance.createMany).not.toHaveBeenCalled()
     expect(p.sundaySchoolRollMarker.createMany).not.toHaveBeenCalled()
     expect(p.sundaySchoolRollMarker.deleteMany).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })
 
@@ -178,7 +179,7 @@ describe("setAttendance", () => {
       create: { sessionId: 55, personId: 3, status: "PRESENT", markedById: 1 },
       update: { status: "PRESENT", markedById: 1 },
     })
-    expect(logAudit).toHaveBeenCalledWith(1, "SS_ATTENDANCE_MARKED", "SundaySchoolClass", 4, { date: "2026-10-11", personId: 3, status: "PRESENT" })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_ATTENDANCE_MARKED", "SundaySchoolClass", 4, { date: "2026-10-11", personId: 3, status: "PRESENT" })
     expect(revalidatePath).toHaveBeenCalledWith("/sunday-school/4/roll")
     expect(revalidatePath).toHaveBeenCalledWith("/my-classes/4/roll")
   })
@@ -195,9 +196,28 @@ describe("setAttendance", () => {
   })
   it("clearing deletes the mark", async () => {
     p.sundaySchoolSession.findUnique.mockResolvedValue({ id: 55 })
+    p.sundaySchoolAttendance.deleteMany.mockResolvedValue({ count: 1 })
     expect(await setAttendance(4, "2026-10-11", 3, null)).toBeUndefined()
     expect(p.sundaySchoolAttendance.deleteMany).toHaveBeenCalledWith({ where: { sessionId: 55, personId: 3 } })
     expect(p.sundaySchoolAttendance.upsert).not.toHaveBeenCalled()
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_ATTENDANCE_MARKED", "SundaySchoolClass", 4, { date: "2026-10-11", personId: 3, status: null })
+  })
+  it("clearing a mark that is already gone writes no audit row", async () => {
+    p.sundaySchoolSession.findUnique.mockResolvedValue({ id: 55 })
+    p.sundaySchoolAttendance.deleteMany.mockResolvedValue({ count: 0 })
+    expect(await setAttendance(4, "2026-10-11", 3, null)).toBeUndefined()
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+  it("returns the audit error (mark rolled back) when the in-transaction audit write fails", async () => {
+    p.sundaySchoolSession.findUnique.mockResolvedValue({ id: 55 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await setAttendance(4, "2026-10-11", 3, "PRESENT")).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+  it("maps a serialization conflict to a retry message", async () => {
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce({ code: "P2034" })
+    p.sundaySchoolSession.findUnique.mockResolvedValue({ id: 55 })
+    expect(await setAttendance(4, "2026-10-11", 3, "PRESENT")).toEqual({ error: "Another change was in progress. Please try again." })
   })
 })
 
@@ -213,13 +233,26 @@ describe("markUnmarkedPresent", () => {
       ],
       skipDuplicates: true,
     })
-    expect(logAudit).toHaveBeenCalledWith(1, "SS_ATTENDANCE_BULK_PRESENT", "SundaySchoolClass", 4, { date: "2026-10-11", count: 2 })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_ATTENDANCE_BULK_PRESENT", "SundaySchoolClass", 4, { date: "2026-10-11", count: 2 })
   })
   it("an empty class creates no session", async () => {
     locks([])
     expect(await markUnmarkedPresent(4, "2026-10-11")).toEqual({ success: "Marked 0 present" })
     expect(p.sundaySchoolSession.createMany).not.toHaveBeenCalled()
     expect(p.sundaySchoolAttendance.createMany).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+  it("writes no audit row when every enrolled child is already marked", async () => {
+    locks([3])
+    p.sundaySchoolAttendance.createMany.mockResolvedValue({ count: 0 })
+    expect(await markUnmarkedPresent(4, "2026-10-11")).toEqual({ success: "Marked 0 present" })
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+  it("returns the audit error when the in-transaction audit write fails", async () => {
+    locks([3])
+    p.sundaySchoolAttendance.createMany.mockResolvedValue({ count: 1 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await markUnmarkedPresent(4, "2026-10-11")).toEqual({ error: AUDIT_FAILED_ERROR })
   })
 })
 
@@ -240,14 +273,16 @@ describe("roll markers", () => {
   })
   it("assigns an organiser idempotently under the class lock", async () => {
     p.user.findFirst.mockResolvedValue({ role: UserRole.EVENT_ORGANISER })
+    p.sundaySchoolRollMarker.createMany.mockResolvedValue({ count: 1 })
     expect(await addRollMarker(4, 9)).toBeUndefined()
     expect(p.sundaySchoolRollMarker.createMany).toHaveBeenCalledWith({ data: [{ classId: 4, userId: 9 }], skipDuplicates: true })
-    expect(logAudit).toHaveBeenCalledWith(1, "SS_ROLL_MARKER_ADDED", "SundaySchoolClass", 4, { targetUserId: 9 })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_ROLL_MARKER_ADDED", "SundaySchoolClass", 4, { targetUserId: 9 })
     expect(revalidatePath).toHaveBeenCalledWith("/my-classes")
   })
   it.each([UserRole.TEACHER, UserRole.EVENT_ORGANISER])("a HEADMASTER assigns a %s login", async (target) => {
     as(UserRole.HEADMASTER)
     p.user.findFirst.mockResolvedValue({ role: target })
+    p.sundaySchoolRollMarker.createMany.mockResolvedValue({ count: 1 })
     expect(await addRollMarker(4, 9)).toBeUndefined()
     expect(p.sundaySchoolRollMarker.createMany).toHaveBeenCalledWith({ data: [{ classId: 4, userId: 9 }], skipDuplicates: true })
   })
@@ -259,9 +294,29 @@ describe("roll markers", () => {
     expect(p.sundaySchoolRollMarker.createMany).not.toHaveBeenCalled()
     expect(p.sundaySchoolRollMarker.deleteMany).not.toHaveBeenCalled()
   })
+  it("an already-assigned marker writes no audit row", async () => {
+    p.user.findFirst.mockResolvedValue({ role: UserRole.EVENT_ORGANISER })
+    p.sundaySchoolRollMarker.createMany.mockResolvedValue({ count: 0 })
+    expect(await addRollMarker(4, 9)).toBeUndefined()
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+  it("returns the audit error when assigning or removing a marker fails to audit", async () => {
+    p.user.findFirst.mockResolvedValue({ role: UserRole.EVENT_ORGANISER })
+    p.sundaySchoolRollMarker.createMany.mockResolvedValue({ count: 1 })
+    p.sundaySchoolRollMarker.deleteMany.mockResolvedValue({ count: 1 })
+    for (let i = 0; i < 2; i++) (logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await addRollMarker(4, 9)).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(await removeRollMarker(4, 9)).toEqual({ error: AUDIT_FAILED_ERROR })
+  })
+  it("removing a marker that is not assigned writes no audit row", async () => {
+    p.sundaySchoolRollMarker.deleteMany.mockResolvedValue({ count: 0 })
+    expect(await removeRollMarker(4, 9)).toBeUndefined()
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
   it("removes with deleteMany", async () => {
+    p.sundaySchoolRollMarker.deleteMany.mockResolvedValue({ count: 1 })
     expect(await removeRollMarker(4, 9)).toBeUndefined()
     expect(p.sundaySchoolRollMarker.deleteMany).toHaveBeenCalledWith({ where: { classId: 4, userId: 9 } })
-    expect(logAudit).toHaveBeenCalledWith(1, "SS_ROLL_MARKER_REMOVED", "SundaySchoolClass", 4, { targetUserId: 9 })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_ROLL_MARKER_REMOVED", "SundaySchoolClass", 4, { targetUserId: 9 })
   })
 })

@@ -5,6 +5,7 @@
 
 import type { Prisma } from "@/lib/generated/prisma/client"
 import { prisma } from "@/lib/prisma"
+import { runAuditedValue } from "@/lib/auditGuard"
 
 /** Shown when a mutation targets a year closed by rollover. */
 export const YEAR_LOCKED = "This school year is locked — it can no longer be changed"
@@ -82,7 +83,7 @@ export function lockStateError(state: Exclude<ClassLockState, "ok">): string {
  * @param fn the write, run inside the locked transaction
  * @param mode "update" when `fn` updates the class row itself
  */
-export async function withLiveClass<T>(
+async function withLiveClass<T>(
   classId: number,
   fn: (tx: Prisma.TransactionClient) => Promise<T>,
   mode: "share" | "update" = "share",
@@ -92,6 +93,27 @@ export async function withLiveClass<T>(
     if (state !== "ok") return { live: false as const, error: lockStateError(state) }
     return { live: true as const, value: await fn(tx) }
   }, { timeout: 90_000 })
+}
+
+/**
+ * {@link withLiveClass} for a write that also writes its audit row on the transaction client
+ * (`logAuditGuardedTx`): a failed audit write rolls the mutation back and a P2034 conflict becomes a
+ * "try again" result, instead of a 500. Any other error is rethrown for the caller to map.
+ * @param label action name for the server log
+ * @param classId the class to lock
+ * @param fn the write plus its audit row, run inside the locked transaction
+ * @param mode "update" when `fn` updates the class row itself
+ * @returns `{ value }` on success, or `{ error }` (class gone/year locked, audit failed, busy)
+ */
+export async function withAuditedLiveClass<T>(
+  label: string,
+  classId: number,
+  fn: (tx: Prisma.TransactionClient) => Promise<T>,
+  mode: "share" | "update" = "share",
+): Promise<{ error: string } | { value: T }> {
+  const out = await runAuditedValue(label, () => withLiveClass(classId, fn, mode))
+  if ("error" in out) return out
+  return out.value.live ? { value: out.value.value } : { error: out.value.error }
 }
 
 /**

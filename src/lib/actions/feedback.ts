@@ -6,7 +6,7 @@ import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
 import { createIssue, getIssue } from "@/lib/github"
 import { issueStateToStatus, MAX_LISTED_REPORTS } from "@/lib/reportStatus"
-import { logAudit } from "@/lib/audit"
+import { logAuditGuardedTx, runAuditedWrite } from "@/lib/auditGuard"
 import { rateLimit } from "@/lib/rateLimit"
 import { escapeMarkdown, escapeLine, buildIssueTitle, buildIssueBody } from "@/lib/feedbackIssue"
 import type { ReportType } from "@/lib/generated/prisma/enums"
@@ -130,11 +130,15 @@ export async function submitFeedback(input: FeedbackInput): Promise<FeedbackResu
     return { error: "Could not file report. Try again later." }
   }
 
-  await prisma.report.create({
-    data: { userId, type, title, summary, issueNumber: issue.number, pageUrl: pageUrl ?? null },
-  })
-
-  await logAudit(userId, "FEEDBACK_SUBMITTED", "Report", issue.number, { type, pageUrl })
+  // The GitHub issue is already filed; the local row and its audit row commit together.
+  const failed = await runAuditedWrite("submitFeedback", () => prisma.$transaction(async (tx) => {
+    await tx.report.create({
+      data: { userId, type, title, summary, issueNumber: issue.number, pageUrl: pageUrl ?? null },
+    })
+    await logAuditGuardedTx(tx, userId, "FEEDBACK_SUBMITTED", "Report", issue.number, { type, pageUrl })
+  }))
+  // The issue exists on GitHub already: tell the user so a retry doesn't file a duplicate.
+  if (failed) return { error: `Issue #${issue.number} was filed, but the report could not be recorded here. Please don't submit it again; contact an administrator.` }
 
   return { success: `Reported as issue #${issue.number}` }
 }

@@ -9,7 +9,7 @@ import { revalidatePath } from "next/cache"
 import type { Session } from "next-auth"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
-import { logAudit } from "@/lib/audit"
+import { logAuditGuardedTx } from "@/lib/auditGuard"
 import { sydneyTodayYMD } from "@/lib/dates"
 import { assertNotDemo } from "@/lib/demoMode"
 import { prisma } from "@/lib/prisma"
@@ -17,7 +17,7 @@ import type { Prisma } from "@/lib/generated/prisma/client"
 import { UserRole, type AttendanceStatus } from "@/lib/generated/prisma/enums"
 import { canManageSundaySchool, canMarkSomeSundaySchool } from "@/lib/roleGuard"
 import { canMarkRoll } from "@/lib/sundaySchoolAccess"
-import { CLASS_GONE, lockEnrolled, withLiveClass } from "@/lib/sundaySchoolYearLock"
+import { CLASS_GONE, lockEnrolled, withAuditedLiveClass } from "@/lib/sundaySchoolYearLock"
 import { parseAttendanceStatus, parseRollDate, ymdToDbDate } from "@/lib/sundaySchoolRollView"
 import { isValidPgId } from "@/lib/validation"
 import type { ActionResult, ActionResultWithSuccess } from "./types"
@@ -91,7 +91,7 @@ export async function setAttendance(
   const date = ymdToDbDate(g.ymd)
 
   try {
-    const r = await withLiveClass(classId, async (tx) => {
+    const r = await withAuditedLiveClass("setAttendance", classId, async (tx) => {
       const enrolled = (await lockEnrolled(tx, classId, [personId])).length > 0
       const session = await tx.sundaySchoolSession.findUnique({ where: { classId_date: { classId, date } }, select: { id: true } })
       if (!enrolled) {
@@ -109,7 +109,9 @@ export async function setAttendance(
       }
       if (next === null) {
         // Don't create a session just to clear a mark.
-        if (session) await tx.sundaySchoolAttendance.deleteMany({ where: { sessionId: session.id, personId } })
+        const cleared = session ? (await tx.sundaySchoolAttendance.deleteMany({ where: { sessionId: session.id, personId } })).count : 0
+        // Nothing to clear: no change, no audit row.
+        if (cleared > 0) await logAuditGuardedTx(tx, g.actor, "SS_ATTENDANCE_MARKED", ENTITY, classId, { date: g.ymd, personId, status: next })
         return
       }
       const sessionId = session?.id ?? (await ensureSession(tx, classId, date))
@@ -118,13 +120,13 @@ export async function setAttendance(
         create: { sessionId, personId, status: next, markedById: g.actor },
         update: { status: next, markedById: g.actor },
       })
+      await logAuditGuardedTx(tx, g.actor, "SS_ATTENDANCE_MARKED", ENTITY, classId, { date: g.ymd, personId, status: next })
     })
-    if (!r.live) return { error: r.error }
+    if ("error" in r) return { error: r.error }
   } catch (e) {
     if (e instanceof Error && (e.message === NOT_IN_CLASS || e.message === KEEP_HISTORY)) return { error: e.message }
     throw e
   }
-  await logAudit(g.actor, "SS_ATTENDANCE_MARKED", ENTITY, classId, { date: g.ymd, personId, status: next })
   revalidateRoll(classId)
 }
 
@@ -138,7 +140,7 @@ export async function markUnmarkedPresent(classId: number, ymd: string): Promise
   if ("error" in g) return { error: g.error }
   const date = ymdToDbDate(g.ymd)
 
-  const r = await withLiveClass(classId, async (tx) => {
+  const r = await withAuditedLiveClass("markUnmarkedPresent", classId, async (tx) => {
     const ids = await lockEnrolled(tx, classId)
     if (ids.length === 0) return 0
     const sessionId = await ensureSession(tx, classId, date)
@@ -146,10 +148,11 @@ export async function markUnmarkedPresent(classId: number, ymd: string): Promise
       data: ids.map((personId) => ({ sessionId, personId, status: "PRESENT" as const, markedById: g.actor })),
       skipDuplicates: true,
     })
+    // Every enrolled child already marked: nothing written, no audit row.
+    if (count > 0) await logAuditGuardedTx(tx, g.actor, "SS_ATTENDANCE_BULK_PRESENT", ENTITY, classId, { date: g.ymd, count })
     return count
   })
-  if (!r.live) return { error: r.error }
-  await logAudit(g.actor, "SS_ATTENDANCE_BULK_PRESENT", ENTITY, classId, { date: g.ymd, count: r.value })
+  if ("error" in r) return { error: r.error }
   revalidateRoll(classId)
   return { success: `Marked ${r.value} present` }
 }
@@ -188,13 +191,14 @@ export async function addRollMarker(classId: number, userId: number): Promise<Ac
   }
 
   // Under the class lock, so an archive can't commit between the guard and the write.
-  const r = await withLiveClass(classId, async (tx) => {
+  const r = await withAuditedLiveClass("addRollMarker", classId, async (tx) => {
     // Already assigned = success. createMany + skipDuplicates avoids a P2002
     // that would abort the transaction.
-    await tx.sundaySchoolRollMarker.createMany({ data: [{ classId, userId }], skipDuplicates: true })
+    const { count } = await tx.sundaySchoolRollMarker.createMany({ data: [{ classId, userId }], skipDuplicates: true })
+    // Already assigned: nothing changed, no audit row.
+    if (count > 0) await logAuditGuardedTx(tx, actorId(g.session), "SS_ROLL_MARKER_ADDED", ENTITY, classId, { targetUserId: userId })
   })
-  if (!r.live) return { error: r.error }
-  await logAudit(actorId(g.session), "SS_ROLL_MARKER_ADDED", ENTITY, classId, { targetUserId: userId })
+  if ("error" in r) return { error: r.error }
   revalidatePath(`/sunday-school/${classId}`)
   revalidatePath("/my-classes")
 }
@@ -203,9 +207,12 @@ export async function addRollMarker(classId: number, userId: number): Promise<Ac
 export async function removeRollMarker(classId: number, userId: number): Promise<ActionResult> {
   const g = await markerGuard(classId, userId)
   if ("error" in g) return { error: g.error }
-  const r = await withLiveClass(classId, (tx) => tx.sundaySchoolRollMarker.deleteMany({ where: { classId, userId } }))
-  if (!r.live) return { error: r.error }
-  await logAudit(actorId(g.session), "SS_ROLL_MARKER_REMOVED", ENTITY, classId, { targetUserId: userId })
+  const r = await withAuditedLiveClass("removeRollMarker", classId, async (tx) => {
+    const { count } = await tx.sundaySchoolRollMarker.deleteMany({ where: { classId, userId } })
+    // No such link: nothing changed, no audit row.
+    if (count > 0) await logAuditGuardedTx(tx, actorId(g.session), "SS_ROLL_MARKER_REMOVED", ENTITY, classId, { targetUserId: userId })
+  })
+  if ("error" in r) return { error: r.error }
   revalidatePath(`/sunday-school/${classId}`)
   revalidatePath("/my-classes")
 }
