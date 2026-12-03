@@ -402,7 +402,9 @@ export async function rejectFamilyUpdate(submissionId: number, note?: string): P
   // update would then clobber it back to REJECTED. The guarded updateMany matches
   // 0 rows once someone else has moved it off PENDING, mirroring approve.
   const reviewNote = note?.trim().slice(0, 1000) || null
-  const claimed = await prisma.$transaction(async (tx) => {
+  let claimed: number
+  try {
+    claimed = await prisma.$transaction(async (tx) => {
     const updated = await tx.familyUpdateSubmission.updateMany({
       where: { id: submissionId, status: "PENDING" },
       data: {
@@ -427,12 +429,12 @@ export async function rejectFamilyUpdate(submissionId: number, note?: string): P
     })
     await logAuditGuardedTx(tx, actorId(session), "FAMILY_UPDATE_REJECTED", "Family", submission.familyId, { submissionId })
     return updated.count
-  }).catch((e: unknown) => {
+    })
+  } catch (e: unknown) {
     const audited = auditTxErrorResult(e, "rejectFamilyUpdate", "Another change was in progress. Please try again.")
     if (audited) return audited
     throw e
-  })
-  if (typeof claimed === "object") return claimed
+  }
   if (claimed === 0) return { error: "This submission has already been reviewed." }
   // Revalidate the family detail page too (parity with approveFamilyUpdate) so
   // its pending-submission indicator clears immediately after a rejection.

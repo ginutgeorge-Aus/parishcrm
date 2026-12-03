@@ -8,7 +8,7 @@
 jest.mock("@/lib/featureFlags")
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn(), info: jest.fn() } }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(undefined) }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(undefined), logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/membershipSettings", () => ({ getMembershipSettings: jest.fn().mockResolvedValue({ parishFields: false, minDues: null }) }))
 jest.mock("@/lib/letterSettings", () => ({ getLetterSettings: jest.fn().mockResolvedValue({ signerTitle: "" }) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
@@ -86,7 +86,7 @@ describe("approveMembershipApplication — merge notes encryption", () => {
       marriageDate: new Date("2000-01-01"), monthlyDues: 10,
     })
 
-    await approveMembershipApplication(1, { mode: "merge", familyId: 42 })
+    expect(await approveMembershipApplication(1, { mode: "merge", familyId: 42 })).toMatchObject({ success: "Application approved" })
 
     // Existing ciphertext was decrypted before concatenation…
     expect(safeDecrypt).toHaveBeenCalledWith("enc:old note")
@@ -103,7 +103,7 @@ describe("approveMembershipApplication — merge notes encryption", () => {
       marriageDate: new Date("2000-01-01"), monthlyDues: 10,
     })
 
-    await approveMembershipApplication(1, { mode: "merge", familyId: 42 })
+    expect(await approveMembershipApplication(1, { mode: "merge", familyId: 42 })).toMatchObject({ success: "Application approved" })
 
     expect(encrypt).toHaveBeenCalledWith("new note")
     const updateArg = tx.family.update.mock.calls[0][0]
