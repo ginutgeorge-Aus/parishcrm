@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { logAudit } from "@/lib/audit"
+import { logAuditGuardedTx, auditTxErrorResult } from "@/lib/auditGuard"
 import { logger } from "@/lib/logger"
 import { prisma } from "@/lib/prisma"
 import { canAccessAccounting } from "@/lib/roleGuard"
@@ -30,7 +31,13 @@ function revalidate(id: number) {
  * In ONE transaction: allocate the INV number if missing (MAX+1, one P2002 retry), freeze
  * taxInvoice + issuer, recompute the stored totals from the lines with that same GST flag,
  * and flip DRAFT → SENT. Doing the flip in the same write means a concurrent draft edit can
- * never land between freezing and sending (edited lines with stale totals).
+ * never land between freezing and sending (edited lines with stale totals). The audit row
+ * (INVOICE_MARKED_SENT) is written in the same transaction, so an audit failure rolls the send back.
+ * @param id invoice id
+ * @param uid acting user id
+ * @param settings live invoice settings (GST flag)
+ * @param issuer issuer snapshot to freeze onto the invoice
+ * @returns the allocated invoice number, or an error result
  */
 async function allocateFreezeAndSend(id: number, uid: number, settings: InvoiceSettings, issuer: IssuerSnapshot): Promise<{ invoiceNo: string } | { error: string }> {
   const taxInvoice = settings.gstRegistered
@@ -56,7 +63,9 @@ async function allocateFreezeAndSend(id: number, uid: number, settings: InvoiceS
           // updatedAt predicate = optimistic version check: a draft edit committed after the
           // read above bumps updatedAt, so this write matches 0 rows instead of freezing stale totals.
           const res = await tx.invoice.updateMany({ where: { id, status: InvoiceStatus.DRAFT, updatedAt: row.updatedAt }, data: frozen })
-          return res.count === 0 ? CHANGED : { invoiceNo: row.invoiceNo }
+          if (res.count === 0) return CHANGED
+          await logAuditGuardedTx(tx, uid, "INVOICE_MARKED_SENT", "Invoice", id, { invoiceNo: row.invoiceNo })
+          return { invoiceNo: row.invoiceNo }
         }
         const agg = await tx.invoice.aggregate({ _max: { seq: true } })
         const seq = (agg._max.seq ?? 0) + 1
@@ -66,9 +75,12 @@ async function allocateFreezeAndSend(id: number, uid: number, settings: InvoiceS
           data: { seq, invoiceNo, ...frozen },
         })
         if (res.count === 0) return CHANGED
+        await logAuditGuardedTx(tx, uid, "INVOICE_MARKED_SENT", "Invoice", id, { invoiceNo })
         return { invoiceNo }
       })
     } catch (e) {
+      const audited = auditTxErrorResult(e, "allocateInvoiceNo", "Another change was in progress. Please try again.")
+      if (audited) return audited
       if (isP2002(e) && attempt === 0) continue
       logger.error("allocateInvoiceNo failed", { message: e instanceof Error ? e.message : "unknown" })
       return { error: "Could not number the invoice. Please try again." }
@@ -124,7 +136,6 @@ async function sendInvoiceGuarded(id: number, email: boolean): Promise<Result> {
     } catch (e) {
       logger.error("markInvoiceSent freeze failed", { invoiceId: id, message: e instanceof Error ? e.message : "unknown" })
     }
-    await logAudit(uid, "INVOICE_MARKED_SENT", "Invoice", id, { invoiceNo })
     revalidate(id)
     return { success: `Invoice ${invoiceNo} marked as sent` }
   }
@@ -134,10 +145,12 @@ async function sendInvoiceGuarded(id: number, email: boolean): Promise<Result> {
     // Stay SENT: the mail may have been delivered before the error, so reopening the
     // draft could let a second, different document go out under the same number.
     logger.error("sendInvoice email failed", { message: e instanceof Error ? e.message : "unknown" })
+    // Audit-only: records the failed email delivery, no paired mutation.
     await logAudit(uid, "INVOICE_SEND_FAILED", "Invoice", id, { invoiceNo })
     revalidate(id)
     return { error: `${invoiceNo} is marked as sent, but the email failed. Use Re-send to try again, or deliver it yourself.` }
   }
+  // Audit-only: records successful delivery; the state change itself was audited in the freeze transaction.
   await logAudit(uid, "INVOICE_SENT", "Invoice", id, { invoiceNo })
   revalidate(id)
   return { success: `Invoice ${invoiceNo} emailed` }
@@ -153,7 +166,7 @@ export async function markInvoiceSent(id: number): Promise<Result> {
   return sendInvoiceGuarded(id, false)
 }
 
-/** Re-email an already SENT invoice (same number, same frozen content). */
+/** Re-email an already SENT invoice (same number, same frozen content); audit-only event via logAudit. */
 export async function resendInvoice(id: number): Promise<Result> {
   const session = await auth()
   if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
@@ -170,6 +183,7 @@ export async function resendInvoice(id: number): Promise<Result> {
     logger.error("resendInvoice failed", { message: e instanceof Error ? e.message : "unknown" })
     return { error: "Email failed. Please try again." }
   }
+  // Audit-only: a re-send emails the frozen PDF and mutates nothing.
   await logAudit(actorId(session), "INVOICE_RESENT", "Invoice", id, { invoiceNo: row.invoiceNo })
   return { success: `Invoice ${row.invoiceNo} re-sent` }
 }

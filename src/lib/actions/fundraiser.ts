@@ -942,6 +942,7 @@ export async function sendFundraiserReminders(fundraiserId: number): Promise<Sen
     await remindOne(busy[i], true)
   }
 
+  // Audit-only batch summary (emails sent; per-entry send rows are tracked in FundraiserReminderSend), no paired audited mutation.
   await logAudit(actorId(g.session), "FUNDRAISER_REMINDERS_SENT", "Fundraiser", fundraiserId, { sent, failed, skippedNoEmail, skippedRecent, deferred })
   revalidateFundraiser(fundraiser.eventId)
   return { sent, failed, skippedNoEmail, skippedRecent, deferred }
