@@ -450,8 +450,10 @@ export async function setVenueUsageStatus(
   const noun = changed.length === 1 ? "date" : "dates"
   const base = mutationOk(`${status === "CANCELLED" ? "Cancelled" : "Confirmed"} ${changed.length} ${noun}`, cleared, warning) as Extract<VenueMutationResult, { success: string }>
   if (!emailVenue) return base
-  // Only tell the venue about dates they knew: included in a sent booking request (ever), claimed by a request (fallback if the notified stamp failed), or previously confirmed.
-  const known = changed.filter((r) => venueKnowsRow(r, new Date()) || r.status === "CONFIRMED")
+  // Only tell the venue about dates they may have known: notified, ever claimed by a request (even an expired claim:
+  // the email may have gone with both follow-up writes lost), or previously confirmed. An extra cancellation email is
+  // harmless, a missed one is not, so this is deliberately wider than the edit/delete lock (`venueKnowsRow`).
+  const known = changed.filter((r) => r.venueNotifiedAt !== null || r.bookingRequestedAt !== null || r.status === "CONFIRMED")
   if (known.length === 0) {
     return { ...base, success: `${base.success}. The venue was not emailed: none of these dates had been shared with them.` }
   }

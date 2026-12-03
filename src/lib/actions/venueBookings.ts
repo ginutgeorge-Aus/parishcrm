@@ -246,13 +246,12 @@ export async function sendBookingRequest(ids: number[]): Promise<{ success: stri
       orderBy: [{ date: "asc" }, { startTime: "asc" }],
       select: { id: true, date: true, startTime: true, endTime: true, status: true },
     })
-    if (claimed.length !== claimedIds.length) throw new Error("claimed rows changed")
-    // Renew the lease right before the send so its full length covers the send; a count mismatch means another
-    // request reclaimed an expired lease, so this one must not email the same dates twice (#1139).
-    const renewed = await prisma.venueUsage.updateMany({
-      where: { id: { in: claimedIds }, bookingClaimId: claimId }, data: { bookingClaimedAt: new Date() },
-    })
-    if (renewed.count !== claimedIds.length) throw new Error("claim lease lost")
+    if (claimed.length !== claimedIds.length) {
+      // A row vanished, changed status, or another request reclaimed an expired lease: never email the same dates twice (#1139).
+      await releaseClaim(claimedIds, claimId)
+      await auditBookingRequest(g.userId, "VENUE_BOOKING_REQUEST_FAILED", claimedIds)
+      return { error: "Some of those dates changed or were requested by someone else while sending. Refresh the page and try again." }
+    }
     // Reference list of confirmed bookings is read after the claim so it is as fresh as the requested rows.
     const booked = await loadBooked()
     const { to, cc, replyTo } = bookingRecipients(g.settings, actor)

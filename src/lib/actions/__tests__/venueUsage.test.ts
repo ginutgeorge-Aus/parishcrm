@@ -1057,6 +1057,13 @@ describe("setVenueUsageStatus", () => {
     const mail = (sendVenueUsageRequestEmail as jest.Mock).mock.calls[0][0]
     expect(mail.text).toContain("Sunday, 20 September")
   })
+  it("still emails a row whose claim lease expired (send may have succeeded, both follow-up writes lost)", async () => {
+    asRole("PASTOR")
+    const expired = { id: 7, date: new Date("2026-09-27T00:00:00Z"), startTime: "17:00", endTime: "20:00", status: "REQUESTED", bookingRequestedAt: new Date(Date.now() - 3600_000), bookingClaimedAt: new Date(Date.now() - 3600_000), venueNotifiedAt: null }
+    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValue([expired])
+    await setVenueUsageStatus([7], "CANCELLED", { emailVenue: true })
+    expect((sendVenueUsageRequestEmail as jest.Mock).mock.calls[0][0].text).toContain("Sunday, 27 September")
+  })
   it("falls back to bookingRequestedAt when the venueNotifiedAt write failed", async () => {
     asRole("PASTOR")
     const claimed = { id: 6, date: new Date("2026-09-27T00:00:00Z"), startTime: "17:00", endTime: "20:00", status: "REQUESTED", bookingRequestedAt: new Date(), venueNotifiedAt: null }
