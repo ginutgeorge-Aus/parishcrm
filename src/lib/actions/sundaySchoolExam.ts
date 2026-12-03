@@ -33,6 +33,21 @@ type ExamTargetGuard = { error: string } | { actor: number; classId: number; yea
 /** Thrown inside setExamScore's transaction when the locked total rejects the score. */
 class ScoreRejected extends Error {}
 
+/**
+ * True when `e` is a Postgres check_violation (SQLSTATE 23514), as raised by CHECK constraints and the
+ * score-vs-total trigger. Prisma wraps driver errors, so the code is searched on the error, its
+ * `meta`, and the `cause` chain.
+ */
+function isCheckViolation(e: unknown): boolean {
+  let cur: unknown = e
+  for (let i = 0; i < 5 && cur && typeof cur === "object"; i++) {
+    const o = cur as { code?: unknown; meta?: { code?: unknown; driverAdapterError?: { cause?: { originalCode?: unknown } } }; cause?: unknown }
+    if (o.code === "23514" || o.meta?.code === "23514" || o.meta?.driverAdapterError?.cause?.originalCode === "23514") return true
+    cur = o.cause
+  }
+  return false
+}
+
 type Preamble = { error: string } | { session: Session & { user: NonNullable<Session["user"]> } }
 
 /**
@@ -256,6 +271,9 @@ export async function setExamScore(examId: number, personId: number, raw: string
     if ("error" in r) return { error: r.error }
   } catch (e) {
     if (e instanceof ScoreRejected) return { error: e.message }
+    // The score-vs-total DB trigger (ss_exam_result_score_max) raises check_violation (23514)
+    // when a score slips past the app re-check; surface it as a normal validation error.
+    if (isCheckViolation(e)) return { error: "Score cannot exceed the exam's total marks" }
     if (e instanceof Error && (e.message === EXAM_GONE || e.message === NOT_IN_CLASS)) return { error: e.message }
     throw e
   }

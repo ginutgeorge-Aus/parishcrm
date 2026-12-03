@@ -126,6 +126,10 @@ describe("setExamScore", () => {
       .find((q) => q.includes('FROM "SundaySchoolExam"'))
     expect(examLock).toContain("FOR SHARE")
   })
+  it("maps the score-vs-total trigger's check_violation (23514) to a friendly error", async () => {
+    p.sundaySchoolExamResult.upsert.mockRejectedValueOnce(Object.assign(new Error("score 50 exceeds exam total 10"), { code: "23514" }))
+    expect(await setExamScore(9, 3, "5")).toEqual({ error: "Score cannot exceed the exam's total marks" })
+  })
   it("exam archived after the guard gives Exam not found", async () => {
     locks([3], false, null)
     expect(await setExamScore(9, 3, "5")).toEqual({ error: "Exam not found" })
