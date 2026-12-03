@@ -985,6 +985,18 @@ describe("existing-registration pay-now (staging.registrationId set)", () => {
     expect(persistRegistration).not.toHaveBeenCalled()
   })
 
+  it("AUD-6-11: keeps the money and alerts, no 500 loop, when the PaymentIntent is already on another booking (unique paymentRef)", async () => {
+    prisma.registration.updateMany.mockRejectedValue({ code: "P2002" })
+    constructEvent.mockReturnValue(completedEvent("cs_pay", "pi_9", 2000))
+    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+    expect(notifyStripeAlert).toHaveBeenCalledWith(expect.stringContaining("already linked"), expect.any(String))
+    expect(prisma.checkoutSession.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 7 }, data: { status: "UNFULFILLED" },
+    }))
+    errSpy.mockRestore()
+  })
+
   it("keeps the money and alerts when the registration is already settled by a DIFFERENT/absent charge (genuine double pay)", async () => {
     // reg has no paymentRef (e.g. bank-reconciled PAID) → this card charge is a
     // genuine second payment for an already-settled seat.
