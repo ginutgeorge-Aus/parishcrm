@@ -38,8 +38,10 @@ checkout-only and snapshotted on `CheckoutSession.surchargeCents`.
 
 ## Keeping it compliant
 
-- **Do not raise `cardFeePercent` above Stripe's domestic rate** (currently 1.7%).
-  If Stripe changes AU pricing, update the AppSetting to match — never exceed it.
+- **Do not raise `cardFeePercent` above Stripe's domestic rate** (currently 1.7%) or
+  `cardFeeFixed` above $0.30. The settings accept up to 10% + $5, but any value above the
+  cost is refused unless the admin ticks "Allow above Stripe's cost" (`confirmAboveCost`,
+  AUD-4-18). If Stripe changes AU pricing, update the AppSetting to match.
 - The bank-transfer payment path is **never** surcharged.
 - Surcharge is opt-in per event (`passCardFee`), off by default.
 
