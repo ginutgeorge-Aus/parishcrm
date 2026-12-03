@@ -750,7 +750,8 @@ it("does NOT create a registration when payment_status is not 'paid' (async meth
     where: {
       stripeSessionId: "cs_async",
       OR: [
-        { status: "EXPIRED", registrationId: null, payload: { not: "" } },
+        // bounded to the grace window (#3369): ticketDeferralWhere, not bare LATE_CLAIMABLE_WHERE
+        expect.objectContaining({ status: "EXPIRED", registrationId: null, payload: { not: "" }, OR: expect.any(Array) }),
         expect.objectContaining({ status: "EXPIRED", registrationId: { not: null } }),
       ],
     },

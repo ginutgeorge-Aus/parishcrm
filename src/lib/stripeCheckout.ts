@@ -413,14 +413,17 @@ export async function handleStripeWebhook(
         // (never resurrected: it stays out of the OPEN-only paths and cannot
         // be re-swept) and only gets expiredAt pushed out, which moves the
         // sweep's 72h payload scrub window so it cannot wipe the payload
-        // before settlement.
+        // before settlement. Only a row still inside PAYLOAD_GRACE_MS is
+        // pushed (#3369): past it a refund/dispute may already have been
+        // acked, so re-opening the window would let a later paid delivery
+        // book a refunded payment.
         const pushed = new Date(Date.now() + DELAYED_SETTLEMENT_EXPIRY_MS)
         await prisma.checkoutSession.updateMany({
           where: { stripeSessionId: session.id, status: "OPEN" },
           data: { expiresAt: pushed },
         })
         await prisma.checkoutSession.updateMany({
-          where: { stripeSessionId: session.id, OR: [LATE_CLAIMABLE_WHERE, payNowLateClaimableWhere()] },
+          where: { stripeSessionId: session.id, OR: [ticketDeferralWhere(), payNowLateClaimableWhere()] },
           data: { expiredAt: pushed },
         })
         return { status: 200 }

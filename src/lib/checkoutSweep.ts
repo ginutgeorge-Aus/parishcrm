@@ -20,13 +20,17 @@ export const LINKED_PAYLOAD_GRACE_MS = 60 * 60 * 1000
 export const LATE_CLAIMABLE_WHERE = { status: "EXPIRED", registrationId: null, payload: { not: "" } } as const
 
 /**
- * LATE_CLAIMABLE_WHERE bounded to PAYLOAD_GRACE_MS, for reversal deferral only (#3369).
- * A refund/dispute for a PaymentIntent whose completion never arrives must not 500
- * until the scrub for as long as the payload happens to be held (a late sweep keeps
- * it past the window). Measured like the pay-now bound: `expiredAt`, or `expiresAt`
- * for rows expired before that column existed. No migration. The late claim in
- * completePaidCheckout uses the same bound, so a reversal acked past the window
- * cannot be followed by a claim that books the refunded payment.
+ * LATE_CLAIMABLE_WHERE bounded to PAYLOAD_GRACE_MS (#3369). Three uses in
+ * stripeCheckout.ts share this one bound:
+ * - reversal deferral (checkoutInFlight): a refund/dispute for a PaymentIntent whose
+ *   completion never arrives must not 500 until the scrub for as long as the payload
+ *   happens to be held (a late sweep keeps it past the window);
+ * - the late-claim filter in completePaidCheckout, so a reversal acked past the
+ *   window cannot be followed by a claim that books the refunded payment;
+ * - the unpaid `checkout.session.completed` expiredAt push, so a delayed delivery
+ *   cannot re-open the window of a row whose reversal was already acked.
+ * Measured like the pay-now bound: `expiredAt`, or `expiresAt` for rows expired
+ * before that column existed. No migration.
  * @param now epoch ms to measure the window from (default: current time)
  * @returns Prisma where fragment for an EXPIRED ticket row still inside the grace window
  */

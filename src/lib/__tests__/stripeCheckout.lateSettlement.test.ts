@@ -112,6 +112,36 @@ it("keeps the payload through the sweep and an unpaid completed, then builds the
   expect(notifyStripeAlert).not.toHaveBeenCalled()
 })
 
+it("#3369: an unpaid completed past the grace window does not re-open it, so a later paid delivery cannot book a refunded payment", async () => {
+  const lapsed = new Date(Date.now() - 80 * 60 * 60 * 1000) // past PAYLOAD_GRACE_MS (72h); refund already acked
+  const row: Row = {
+    id: 6, stripeSessionId: "cs_late", eventId: 7, status: "EXPIRED", registrationId: null, surchargeCents: 0, completedAt: null,
+    expiresAt: lapsed, expiredAt: lapsed,
+    payload: "enc:" + JSON.stringify({ firstName: "A", totalAmount: 20, items: [], capacityChecks: [] }),
+  }
+  prisma.checkoutSession.updateMany.mockImplementation(async ({ where, data }: { where: Record<string, unknown>; data: Partial<Row> }) => {
+    if (!matches(row, where)) return { count: 0 }
+    Object.assign(row, data)
+    return { count: 1 }
+  })
+  prisma.checkoutSession.findUnique.mockImplementation(async () => ({ ...row }))
+  prisma.event.findUnique.mockResolvedValue({ id: 7, ticketTypes: [] })
+  persistRegistration.mockResolvedValue({ ok: true, ref: "REG-LATE" })
+
+  // Delayed unpaid `completed`: acked, but expiredAt stays put (window not re-opened).
+  constructEvent.mockReturnValue({ type: "checkout.session.completed",
+    data: { object: { id: "cs_late", payment_intent: "pi_l", amount_total: 2000, payment_status: "unpaid" } } })
+  expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+  expect(row.expiredAt!.getTime()).toBe(lapsed.getTime())
+
+  // Later paid delivery: must not claim the row or create a PAID registration.
+  constructEvent.mockReturnValue({ type: "checkout.session.async_payment_succeeded",
+    data: { object: { id: "cs_late", payment_intent: "pi_l", amount_total: 2000, payment_status: "paid" } } })
+  await handleStripeWebhook("{}", "sig")
+  expect(row.status).toBe("EXPIRED")
+  expect(persistRegistration).not.toHaveBeenCalled()
+})
+
 it("scrubs a legacy EXPIRED row (expiredAt null) by expiresAt, and spares a fresh sweep-expired row whose expiresAt is old", async () => {
   const day = 24 * 60 * 60 * 1000
   const mk = (id: number, over: Partial<Row>): Row => ({
