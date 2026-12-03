@@ -7,7 +7,7 @@ import { auth } from "@/auth"
 import { featureGuard } from "@/lib/featureFlags"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn(async () => {}) }))
 jest.mock("@/lib/actor", () => ({ actorId: jest.fn(() => 1) }))
 jest.mock("next/cache", () => ({
   revalidatePath: jest.fn(),
@@ -31,6 +31,9 @@ function fd(key: string, value: string): FormData {
   f.set("value", value)
   return f
 }
+
+// Actions write the mutation + audit row in one transaction; the mock tx is the client itself.
+;(prisma as unknown as { $transaction: jest.Mock }).$transaction = jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma))
 
 beforeEach(() => {
   jest.clearAllMocks()

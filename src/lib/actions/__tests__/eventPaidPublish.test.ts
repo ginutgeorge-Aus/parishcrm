@@ -9,7 +9,7 @@ jest.mock("@/lib/websiteSync", () => ({
   syncEventDeletion: jest.fn(async () => {}),
   resyncAllEvents: jest.fn(async () => {}),
 }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(async () => {}) }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(async () => {}), logAuditTx: jest.fn(async () => {}) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("next/navigation", () => ({ redirect: jest.fn(() => { throw new Error("NEXT_REDIRECT") }) }))
 const mStripe = jest.fn(() => false)
@@ -17,7 +17,14 @@ jest.mock("@/lib/stripe", () => ({ stripeConfigured: () => mStripe() }))
 
 const findUnique = jest.fn()
 const updateMany = jest.fn(async () => ({ count: 1 }))
-const transaction = jest.fn(async () => { throw new Error("NEXT_REDIRECT") })
+// updateEvent opens a Serializable transaction (options arg) and these tests only need to see it was
+// reached, so it throws NEXT_REDIRECT; publishEvent's plain transaction runs its callback against a tx
+// whose event.updateMany is the shared mock (the flip + audit row commit together).
+const txClient = { event: { updateMany: (...a: unknown[]) => updateMany(...(a as [])) } }
+const transaction = jest.fn(async (fn?: (tx: unknown) => unknown, opts?: unknown) => {
+  if (opts) throw new Error("NEXT_REDIRECT")
+  return fn?.(txClient)
+})
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     event: {

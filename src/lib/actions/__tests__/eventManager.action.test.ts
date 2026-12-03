@@ -13,7 +13,7 @@ jest.mock("@/lib/prisma", () => ({
     eventManager: { create: jest.fn(), deleteMany: jest.fn() },
   },
 }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn(async () => {}) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 
 import { auth } from "@/auth"
@@ -24,6 +24,9 @@ import { setRegistrationClosed } from "@/lib/actions/event"
 const mockAuth = auth as unknown as jest.Mock
 const asAdmin = () => mockAuth.mockResolvedValue({ user: { id: "1", role: UserRole.ADMIN } })
 const asOrganiser = () => mockAuth.mockResolvedValue({ user: { id: "9", role: UserRole.EVENT_ORGANISER } })
+
+// Actions write the mutation + audit row in one transaction; the mock tx is the client itself.
+;(prisma as unknown as { $transaction: jest.Mock }).$transaction = jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma))
 
 beforeEach(() => jest.clearAllMocks())
 

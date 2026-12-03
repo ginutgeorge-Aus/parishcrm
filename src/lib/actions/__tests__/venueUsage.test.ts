@@ -499,7 +499,7 @@ describe("sendVenueUsageRequest", () => {
       where: { month: "2026-09", approvedAt: { not: null } },
       data: { approvedAt: null, approvedById: null },
     })
-    expect(logAudit).toHaveBeenCalledWith(7, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", undefined, { month: "2026-09", reason: "sent manually" })
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 7, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", undefined, { month: "2026-09", reason: "sent manually" })
     jest.clearAllMocks()
     ;(sendVenueUsageRequestEmail as jest.Mock).mockRejectedValueOnce(new Error("smtp"))
     await sendVenueUsageRequest("2026-09")
@@ -649,14 +649,21 @@ describe("updateVenueUsageSettings", () => {
 })
 
 describe("updateVenueUsageSettings atomicity (AUD-4-34)", () => {
-  it("writes every key in one array-form $transaction", async () => {
+  it("writes every key and the audit row in one callback-form $transaction", async () => {
     asRole("ADMIN")
     const f = new FormData()
     for (const [k, v] of Object.entries({ enabled: "on", venueName: "Example Hall", contactName: "Pat", contactEmail: "venue@example.com", ccEmail: "", replyToEmail: "" })) f.set(k, v)
     expect(await updateVenueUsageSettings(undefined, f)).toEqual({ success: "Venue usage settings saved" })
-    const arg = (prisma.$transaction as jest.Mock).mock.calls[0][0]
-    expect(Array.isArray(arg)).toBe(true)
-    expect(arg).toHaveLength(7)
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+    expect(prisma.appSetting.upsert).toHaveBeenCalledTimes(7)
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 7, "SETTING_UPDATED", "AppSetting", undefined, { keys: expect.arrayContaining(["venueUsage.enabled", "venueUsage.contactEmail"]) })
+  })
+  it("rolls back (surfaces the error) when the audit write fails", async () => {
+    asRole("ADMIN")
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("audit db down"))
+    const f = new FormData()
+    for (const [k, v] of Object.entries({ enabled: "on", venueName: "Example Hall", contactName: "Pat", contactEmail: "venue@example.com", ccEmail: "", replyToEmail: "" })) f.set(k, v)
+    await expect(updateVenueUsageSettings(undefined, f)).rejects.toThrow("audit db down")
   })
 })
 

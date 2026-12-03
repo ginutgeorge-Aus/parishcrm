@@ -42,12 +42,15 @@ export async function createServiceType(
   // throws a raw P2002. Map it to the same friendly error.
   let created: { id: number }
   try {
-    created = await prisma.serviceType.create({ data: { name: parsed.data.name } })
+    created = await prisma.$transaction(async (tx) => {
+      const row = await tx.serviceType.create({ data: { name: parsed.data.name } })
+      await logAuditTx(tx, actorId(session), "SERVICE_TYPE_CREATED", "ServiceType", row.id, {})
+      return row
+    })
   } catch (e) {
     if (isP2002(e)) return { error: "Service type already exists" }
     throw e
   }
-  await logAudit(actorId(session), "SERVICE_TYPE_CREATED", "ServiceType", created.id, {})
   revalidatePath("/accounting/petty-cash/service-types")
   redirect("/accounting/petty-cash/service-types")
 }
@@ -63,8 +66,10 @@ export async function toggleServiceTypeActive(id: number): Promise<ActionResult>
   if (!isValidPgId(id)) return { error: "Invalid ID" }
   const existing = await prisma.serviceType.findUnique({ where: { id } })
   if (!existing) return { error: "Service type not found" }
-  await prisma.serviceType.update({ where: { id }, data: { isActive: !existing.isActive } })
-  await logAudit(actorId(session), "SERVICE_TYPE_TOGGLED", "ServiceType", id, { isActive: !existing.isActive })
+  await prisma.$transaction(async (tx) => {
+    await tx.serviceType.update({ where: { id }, data: { isActive: !existing.isActive } })
+    await logAuditTx(tx, actorId(session), "SERVICE_TYPE_TOGGLED", "ServiceType", id, { isActive: !existing.isActive })
+  })
   revalidatePath("/accounting/petty-cash/service-types")
 }
 

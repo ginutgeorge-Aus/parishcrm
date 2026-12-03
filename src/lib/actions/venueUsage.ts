@@ -460,6 +460,7 @@ export async function setVenueUsageStatus(
 
 /**
  * Audit-log after the fact without ever throwing: the action's outcome is already decided.
+ * Audit-only (email sent/failed, no paired mutation), so it stays on `logAudit`, not `logAuditTx`.
  * @param userId acting user id
  * @param action audit action name
  * @param count number of bookings concerned
@@ -551,13 +552,13 @@ export async function updateVenueUsageSettings(
     { key: "venueUsage.bookingCcEmails", value: v.bookingCcEmails },
   ]
   // One transaction: a failure part-way must not leave e.g. enabled=true with the old contact email (AUD-4-34).
-  await prisma.$transaction(
-    entries.map((e) =>
-      prisma.appSetting.upsert({ where: { key: e.key }, create: e, update: { value: e.value } }),
-    ),
-  )
-  // Keys only: values hold email addresses.
-  await logAudit(actorId(session), "SETTING_UPDATED", "AppSetting", undefined, { keys: entries.map((e) => e.key) })
+  // The audit row commits in the same transaction (keys only: values hold email addresses).
+  await prisma.$transaction(async (tx) => {
+    for (const e of entries) {
+      await tx.appSetting.upsert({ where: { key: e.key }, create: e, update: { value: e.value } })
+    }
+    await logAuditTx(tx, actorId(session), "SETTING_UPDATED", "AppSetting", undefined, { keys: entries.map((e) => e.key) })
+  })
   revalidatePath("/settings")
   revalidatePath("/", "layout")
   return { success: "Venue usage settings saved" }
@@ -636,9 +637,11 @@ export async function sendVenueUsageRequest(month: string, resend = false): Prom
   // The invoice has been requested by hand: a pending automatic-send approval is now moot. The email has
   // already gone, so a failure here must not surface as an error (the user would send again).
   try {
-    const cleared = await prisma.venueUsageRequest.updateMany({ where: { month, approvedAt: { not: null } }, data: { approvedAt: null, approvedById: null } })
-    // AUD-4-37: the cleared approval is audited like every other clearing path.
-    if (cleared.count > 0) await logAudit(userId, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", undefined, { month, reason: "sent manually" })
+    // AUD-4-37: the cleared approval is audited like every other clearing path, in the same transaction as the clear.
+    await prisma.$transaction(async (tx) => {
+      const cleared = await tx.venueUsageRequest.updateMany({ where: { month, approvedAt: { not: null } }, data: { approvedAt: null, approvedById: null } })
+      if (cleared.count > 0) await logAuditTx(tx, userId, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", undefined, { month, reason: "sent manually" })
+    })
   } catch (e) {
     logger.error("[venueUsage] could not clear approval after manual send", { month, error: e instanceof Error ? e.message : String(e) })
   }

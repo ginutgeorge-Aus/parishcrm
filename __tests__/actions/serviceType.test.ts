@@ -41,12 +41,15 @@ const fd = (obj: Record<string, string>) => {
   return f
 }
 
+// Actions write the mutation + audit row in one transaction; the mock tx is the client itself.
+;(prisma as unknown as { $transaction: jest.Mock }).$transaction = jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma))
+
 beforeEach(() => {
   jest.clearAllMocks()
   hcCount.mockResolvedValue(0)
   stFindMany.mockResolvedValue([])
-  // Run the transaction callback against a tx whose delete is the shared stDelete mock.
-  ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: unknown) => unknown) => fn({ serviceType: { delete: stDelete } }))
+  // Run the transaction callback against a tx whose create/update/delete are the shared stDelete mock.
+  ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: unknown) => unknown) => fn({ serviceType: { create: stCreate, update: stUpdate, delete: stDelete } }))
 })
 
 describe("createServiceType", () => {
@@ -113,10 +116,9 @@ describe("service type hardening (AUD-5-24/25/27)", () => {
     rcCount.mockResolvedValue(0)
     stDelete.mockResolvedValue({})
     await deleteServiceType(9)
-    const actions = (logAudit as jest.Mock).mock.calls.map((c) => c[1])
-    expect(actions).toEqual(["SERVICE_TYPE_CREATED", "SERVICE_TYPE_TOGGLED"])
-    // The delete audit commits inside the transaction (logAuditTx), never via logAudit.
-    expect((logAuditTx as jest.Mock).mock.calls.map((c) => c[2])).toEqual(["SERVICE_TYPE_DELETED"])
+    // Every audit row commits inside the mutation's transaction (logAuditTx), never via logAudit.
+    expect(logAudit).not.toHaveBeenCalled()
+    expect((logAuditTx as jest.Mock).mock.calls.map((c) => c[2])).toEqual(["SERVICE_TYPE_CREATED", "SERVICE_TYPE_TOGGLED", "SERVICE_TYPE_DELETED"])
   })
 })
 
@@ -130,7 +132,7 @@ describe("createServiceType dedupe and audit placement", () => {
   it("a failing audit write is not swallowed as a duplicate", async () => {
     mockAuth.mockResolvedValue(ADMIN)
     stCreate.mockResolvedValue({ id: 9 })
-    ;(logAudit as jest.Mock).mockRejectedValueOnce({ code: "P2002" })
-    await expect(createServiceType(undefined, fd({ name: "Sunday" }))).rejects.toEqual({ code: "P2002" })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("audit db down"))
+    await expect(createServiceType(undefined, fd({ name: "Sunday" }))).rejects.toThrow("audit db down")
   })
 })

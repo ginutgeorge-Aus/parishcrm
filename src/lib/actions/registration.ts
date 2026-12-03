@@ -11,6 +11,7 @@ import { canManageEvent } from "@/lib/eventManager"
 import { isValidPgId, isValidEmail, isP2034 } from "@/lib/validation"
 import { Prisma } from "@/lib/generated/prisma/client"
 import { logAudit } from "@/lib/audit"
+import { logAuditGuardedTx, auditTxErrorResult, AuditWriteError, auditWriteFailedResult } from "@/lib/auditGuard"
 import { actorId } from "@/lib/actor"
 import { safeDecrypt, encrypt } from "@/lib/crypto"
 import { toAnswerMap } from "@/lib/eventAnswers"
@@ -50,16 +51,27 @@ export async function markPaid(registrationId: number, eventId: number): Promise
   // cancelRegistration between it and this write would otherwise be silently
   // overwritten back to PAID. count === 0 means we lost that race — the
   // row is no longer PENDING, so re-derive the terminal outcome.
-  const res = await prisma.registration.updateMany({
-    where: { id: registrationId, eventId, paymentStatus: "PENDING" },
-    data: { paymentStatus: "PAID" },
-  })
+  // REGISTRATION_PAID audit row is written in the same transaction as the flip.
+  let res: { count: number }
+  try {
+    res = await prisma.$transaction(async (tx) => {
+      const r = await tx.registration.updateMany({
+        where: { id: registrationId, eventId, paymentStatus: "PENDING" },
+        data: { paymentStatus: "PAID" },
+      })
+      if (r.count > 0) await logAuditGuardedTx(tx, actorId(session), "REGISTRATION_PAID", "Registration", registrationId, { eventId })
+      return r
+    })
+  } catch (e: unknown) {
+    const audited = auditTxErrorResult(e, "markPaid", "Another change was in progress. Please try again.")
+    if (audited) return audited
+    throw e
+  }
   if (res.count === 0) {
     const cur = await prisma.registration.findUnique({ where: { id: registrationId }, select: { paymentStatus: true } })
     if (cur?.paymentStatus === "PAID") return
     return { error: "Cannot mark a cancelled registration as paid" }
   }
-  await logAudit(actorId(session), "REGISTRATION_PAID", "Registration", registrationId, { eventId })
   revalidatePath(`/events/${eventId}/registrations`)
 }
 
@@ -81,16 +93,27 @@ export async function cancelRegistration(registrationId: number, eventId: number
 
   // Guarded updateMany: the row may be deleted (resetEventRegistrations) or
   // cancelled concurrently after the read above; update() would throw P2025.
-  const res = await prisma.registration.updateMany({
-    where: { id: registrationId, eventId, paymentStatus: { not: "CANCELLED" } },
-    data: { paymentStatus: "CANCELLED" },
-  })
+  // REGISTRATION_CANCELLED audit row is written in the same transaction as the flip.
+  let res: { count: number }
+  try {
+    res = await prisma.$transaction(async (tx) => {
+      const r = await tx.registration.updateMany({
+        where: { id: registrationId, eventId, paymentStatus: { not: "CANCELLED" } },
+        data: { paymentStatus: "CANCELLED" },
+      })
+      if (r.count > 0) await logAuditGuardedTx(tx, actorId(session), "REGISTRATION_CANCELLED", "Registration", registrationId, { eventId })
+      return r
+    })
+  } catch (e: unknown) {
+    const audited = auditTxErrorResult(e, "cancelRegistration", "Another change was in progress. Please try again.")
+    if (audited) return audited
+    throw e
+  }
   if (res.count === 0) {
     const cur = await prisma.registration.findUnique({ where: { id: registrationId }, select: { paymentStatus: true } })
     if (cur?.paymentStatus === "CANCELLED") return
     return { error: "Registration not found" }
   }
-  await logAudit(actorId(session), "REGISTRATION_CANCELLED", "Registration", registrationId, { eventId })
   revalidatePath(`/events/${eventId}/registrations`)
 }
 
@@ -126,11 +149,19 @@ export async function toggleAttendeeCheckIn(
     return { error: "Attendee not found" }
   }
 
-  await prisma.attendee.update({
-    where: { id: attendeeId },
-    data: { checkedInAt: checkIn ? new Date() : null },
-  })
-  await logAudit(actorId(session), checkIn ? "ATTENDEE_CHECKED_IN" : "ATTENDEE_CHECKED_OUT", "Attendee", attendeeId, { eventId })
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.attendee.update({
+        where: { id: attendeeId },
+        data: { checkedInAt: checkIn ? new Date() : null },
+      })
+      await logAuditGuardedTx(tx, actorId(session), checkIn ? "ATTENDEE_CHECKED_IN" : "ATTENDEE_CHECKED_OUT", "Attendee", attendeeId, { eventId })
+    })
+  } catch (e: unknown) {
+    const audited = auditTxErrorResult(e, "toggleAttendeeCheckIn", "Another change was in progress. Please try again.")
+    if (audited) return audited
+    throw e
+  }
   revalidatePath(`/events/${eventId}/check-in`)
   revalidatePath(`/my-events/${eventId}/check-in`)
 }
@@ -207,10 +238,9 @@ export async function resetEventRegistrations(eventId: number): Promise<ActionRe
   // (count-then-delete was not atomic). A concurrent writer produces P2034,
   // retried below on fresh data. Mirrors deleteEvent.
   const MAX_TX_ATTEMPTS = 3
-  let counts: { regs: number; waitlist: number; checkouts: number }
   for (let attempt = 1; ; attempt++) {
     try {
-      counts = await prisma.$transaction(
+      await prisma.$transaction(
         async (tx) => {
           await assertResetAllowed(tx, eventId)
           // Fundraiser staging rows (fundraiserEntryId set) are not registrations: keep them.
@@ -220,12 +250,19 @@ export async function resetEventRegistrations(eventId: number): Promise<ActionRe
           const checkouts = await tx.checkoutSession.deleteMany({
             where: { eventId, fundraiserEntryId: null, status: "EXPIRED" },
           })
-          return { regs: regs.count, waitlist: waitlist.count, checkouts: checkouts.count }
+          const result = { regs: regs.count, waitlist: waitlist.count, checkouts: checkouts.count }
+          await logAuditGuardedTx(tx, actorId(session), "EVENT_REGISTRATIONS_RESET", "Event", eventId, {
+            deletedRegistrations: result.regs,
+            deletedWaitlist: result.waitlist,
+            deletedCheckouts: result.checkouts,
+          })
+          return result
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
       )
       break
     } catch (e: unknown) {
+      if (e instanceof AuditWriteError) return auditWriteFailedResult(e, "resetEventRegistrations")
       if (isP2034(e)) {
         if (attempt < MAX_TX_ATTEMPTS) continue
         return { error: "Someone is registering for this event right now — reload the page and try again." }
@@ -237,11 +274,6 @@ export async function resetEventRegistrations(eventId: number): Promise<ActionRe
     }
   }
 
-  await logAudit(actorId(session), "EVENT_REGISTRATIONS_RESET", "Event", eventId, {
-    deletedRegistrations: counts.regs,
-    deletedWaitlist: counts.waitlist,
-    deletedCheckouts: counts.checkouts,
-  })
   revalidatePath(`/events/${eventId}/registrations`)
 }
 
@@ -345,6 +377,7 @@ export async function getRegistrationDetail(registrationId: number): Promise<Reg
     }),
   )
 
+  // Audit-only read event (no paired mutation), so logAudit stays.
   await logAudit(actorId(session), "VIEW_REGISTRATION", "Registration", registrationId, { eventId: probe.eventId })
 
   return {
@@ -564,6 +597,7 @@ export async function sendPaymentReminders(
     }
   }
 
+  // Audit-only batch summary of emails sent (per-send state lives in sendOneReminder), no paired audited mutation.
   await logAudit(sentById, "EVENT_PAYMENT_REMINDER_SENT", "Event", eventId, { sent, failed, skipped })
   revalidatePath(`/events/${eventId}/registrations`)
   revalidatePath(`/my-events/${eventId}/registrations`)

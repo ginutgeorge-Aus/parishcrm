@@ -18,7 +18,7 @@ jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/featureFlags")
 jest.mock("@/lib/venueUsageSettings", () => ({ isVenueUsageEnabled: jest.fn(async () => true) }))
 jest.mock("@/lib/email", () => ({ sendEmail: jest.fn() }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn(async () => {}) }))
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     emailTemplate: { findUnique: jest.fn(), upsert: jest.fn() },
@@ -42,6 +42,9 @@ jest.mock("@/lib/receiptSettings", () => ({
 const mockAuth = auth as jest.Mock
 const mockFind = prisma.emailTemplate.findUnique as jest.Mock
 const mockUpsert = prisma.emailTemplate.upsert as jest.Mock
+
+// Actions write the mutation + audit row in one transaction; the mock tx is the client itself.
+;(prisma as unknown as { $transaction: jest.Mock }).$transaction = jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma))
 
 describe("getEmailTemplate", () => {
   beforeEach(() => {

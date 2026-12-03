@@ -7,7 +7,7 @@ import { prisma } from "@/lib/prisma"
 import { redirect } from "next/navigation"
 import { revalidatePath } from "next/cache"
 import { resyncAllEvents, syncEventToWebsite, syncEventDeletion } from "@/lib/websiteSync"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("next/navigation", () => ({ redirect: jest.fn(), notFound: jest.fn() }))
@@ -17,7 +17,7 @@ jest.mock("@/lib/websiteSync", () => ({
   syncEventDeletion: jest.fn(),
   resyncAllEvents: jest.fn(),
 }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(undefined) }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(undefined), logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/generated/prisma/client", () => ({
   Prisma: { TransactionIsolationLevel: { Serializable: "Serializable" } },
 }))
@@ -856,7 +856,7 @@ describe("publishEvent", () => {
 })
 
 describe("event audit logging", () => {
-  const mockLogAudit = logAudit as jest.Mock
+  const mockLogAudit = logAuditTx as jest.Mock
   const adminSession = () =>
     (auth as jest.Mock).mockResolvedValue({ user: { role: "ADMIN", id: "9" } })
 
@@ -872,7 +872,7 @@ describe("event audit logging", () => {
     adminSession()
     ;(prisma.event.create as jest.Mock).mockResolvedValue({ id: 4 })
     await createEvent(undefined, baseForm())
-    expect(mockLogAudit).toHaveBeenCalledWith(9, "EVENT_CREATED", "Event", 4, { slug: "parish-picnic" })
+    expect(mockLogAudit).toHaveBeenCalledWith(prisma, 9, "EVENT_CREATED", "Event", 4, { slug: "parish-picnic" })
   })
 
   it("audit-logs EVENT_UPDATED with removedTicketTypeIds", async () => {
@@ -891,7 +891,7 @@ describe("event audit logging", () => {
     fd.set("ticketType.0.capacity", "")
     const result = await updateEvent(1, undefined, fd)
     expect(result).toBeUndefined()
-    expect(mockLogAudit).toHaveBeenCalledWith(9, "EVENT_UPDATED", "Event", 1, {
+    expect(mockLogAudit).toHaveBeenCalledWith(prisma, 9, "EVENT_UPDATED", "Event", 1, {
       slug: "parish-picnic",
       removedTicketTypeIds: [6],
     })
@@ -902,7 +902,7 @@ describe("event audit logging", () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 2 })
     ;(prisma.event.delete as jest.Mock).mockResolvedValue({})
     await deleteEvent(2)
-    expect(mockLogAudit).toHaveBeenCalledWith(9, "EVENT_DELETED", "Event", 2)
+    expect(mockLogAudit).toHaveBeenCalledWith(prisma, 9, "EVENT_DELETED", "Event", 2, {})
   })
 
   it("audit-logs EVENT_PUBLISHED with publish state", async () => {
@@ -910,7 +910,7 @@ describe("event audit logging", () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 3, slug: "x", isPublished: false, ticketTypes: [] })
     ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
     await publishEvent(3, true)
-    expect(mockLogAudit).toHaveBeenCalledWith(9, "EVENT_PUBLISHED", "Event", 3, { published: true })
+    expect(mockLogAudit).toHaveBeenCalledWith(prisma, 9, "EVENT_PUBLISHED", "Event", 3, { published: true })
   })
 
   it("audit-logs EVENT_UNPUBLISHED on unpublish", async () => {
@@ -918,8 +918,42 @@ describe("event audit logging", () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 3, isPublished: true })
     ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
     await publishEvent(3, false)
-    expect(mockLogAudit).toHaveBeenCalledWith(9, "EVENT_UNPUBLISHED", "Event", 3, { published: false })
-    expect(mockLogAudit).not.toHaveBeenCalledWith(9, "EVENT_PUBLISHED", "Event", 3, expect.anything())
+    expect(mockLogAudit).toHaveBeenCalledWith(prisma, 9, "EVENT_UNPUBLISHED", "Event", 3, { published: false })
+    expect(mockLogAudit).not.toHaveBeenCalledWith(prisma, 9, "EVENT_PUBLISHED", "Event", 3, expect.anything())
+  })
+
+  it("EVENT_CREATED audit failure rolls the create back and returns the audit error", async () => {
+    adminSession()
+    ;(prisma.event.create as jest.Mock).mockResolvedValue({ id: 4 })
+    mockLogAudit.mockRejectedValueOnce(new Error("db"))
+    const result = await createEvent(undefined, baseForm())
+    expect(result).toEqual({ error: expect.stringContaining("audit log") })
+    expect(syncEventToWebsite).not.toHaveBeenCalled()
+  })
+
+  it("EVENT_DELETED audit failure returns the audit error and skips the website push", async () => {
+    adminSession()
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 2 })
+    ;(prisma.event.delete as jest.Mock).mockResolvedValue({})
+    mockLogAudit.mockRejectedValueOnce(new Error("db"))
+    expect(await deleteEvent(2)).toEqual({ error: expect.stringContaining("audit log") })
+    expect(syncEventDeletion).not.toHaveBeenCalled()
+  })
+
+  it("EVENT_PUBLISHED audit failure returns the audit error", async () => {
+    adminSession()
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 3, slug: "x", isPublished: false, ticketTypes: [] })
+    ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    mockLogAudit.mockRejectedValueOnce(new Error("db"))
+    expect(await publishEvent(3, true)).toEqual({ error: expect.stringContaining("audit log") })
+  })
+
+  it("audits EVENT_REGISTRATION_CLOSED in the same transaction", async () => {
+    adminSession()
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 3, slug: "x" })
+    ;(prisma.event.update as jest.Mock).mockResolvedValue({})
+    await setRegistrationClosed(3, true)
+    expect(mockLogAudit).toHaveBeenCalledWith(prisma, 9, "EVENT_REGISTRATION_CLOSED", "Event", 3, { closed: true })
   })
 
   it("skips the audit log when publish state is unchanged", async () => {
@@ -938,7 +972,7 @@ describe("event audit logging", () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 3, slug: "x", isPublished: true, ticketTypes: [] })
     ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
     await publishEvent(3, true)
-    expect(mockLogAudit).toHaveBeenCalledWith(9, "EVENT_PUBLISHED", "Event", 3, { published: true })
+    expect(mockLogAudit).toHaveBeenCalledWith(prisma, 9, "EVENT_PUBLISHED", "Event", 3, { published: true })
   })
 })
 

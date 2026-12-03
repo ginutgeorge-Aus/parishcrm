@@ -1,7 +1,7 @@
 /** @jest-environment node */
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({ prisma: { appSetting: { upsert: jest.fn() } } }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn(async () => {}) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
 jest.mock("@/lib/venueUsageSettings", () => ({ readVenueUsageSettings: jest.fn() }))
@@ -12,13 +12,16 @@ jest.mock("@/lib/venueCalendarToken", () => ({
 
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
 import { assertNotDemo } from "@/lib/demoMode"
 import { readVenueUsageSettings } from "@/lib/venueUsageSettings"
 import { resetVenueCalendarLink } from "@/lib/actions/venueCalendar"
 
 const asRole = (role: string | null) =>
   (auth as jest.Mock).mockResolvedValue(role ? { user: { id: "7", role } } : null)
+
+// Actions write the mutation + audit row in one transaction; the mock tx is the client itself.
+;(prisma as unknown as { $transaction: jest.Mock }).$transaction = jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma))
 
 beforeEach(() => {
   jest.clearAllMocks()
@@ -47,6 +50,6 @@ it("stores only a digest of a fresh token, audits without the token, returns the
     create: { key: "venueUsage.calendarToken", value: HASHED },
     update: { value: HASHED },
   })
-  expect(logAudit).toHaveBeenCalledWith(7, "VENUE_CALENDAR_LINK_RESET", "AppSetting", undefined, {})
-  expect(JSON.stringify((logAudit as jest.Mock).mock.calls)).not.toContain("NEWTOKEN")
+  expect(logAuditTx).toHaveBeenCalledWith(prisma, 7, "VENUE_CALENDAR_LINK_RESET", "AppSetting", undefined, {})
+  expect(JSON.stringify((logAuditTx as jest.Mock).mock.calls)).not.toContain("NEWTOKEN")
 })

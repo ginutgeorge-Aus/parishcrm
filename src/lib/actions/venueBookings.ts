@@ -147,7 +147,8 @@ async function markVenueNotified(ids: number[]): Promise<void> {
 }
 
 /**
- * Audit-log after the outcome is decided, without ever throwing.
+ * Audit-log after the outcome is decided, without ever throwing. Audit-only (email sent/failed; the
+ * venueNotifiedAt stamp is a separate best-effort write), so it stays on `logAudit`, not `logAuditTx`.
  * @param userId acting user id
  * @param action audit action name
  * @param ids booking ids concerned

@@ -24,6 +24,9 @@ import { prisma } from "@/lib/prisma"
 const asRole = (role: string | null) =>
   (auth as jest.Mock).mockResolvedValue(role ? { user: { id: "1", role } } : null)
 
+// Actions write the mutation + audit row in one transaction; the mock tx is the client itself.
+;(prisma as unknown as { $transaction: jest.Mock }).$transaction = jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma))
+
 beforeEach(() => jest.clearAllMocks())
 
 describe("setVolunteerView", () => {
@@ -45,6 +48,21 @@ describe("setVolunteerView", () => {
       where: { id: 1, volunteerToken: null },
       data: { volunteerToken: hashToken(token as string) },
     })
+  })
+
+  it("writes the VOLUNTEER_VIEW_ENABLED audit row in the same transaction as the token", async () => {
+    asRole("ADMIN")
+    ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    await setVolunteerView(1, true)
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+    expect(prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ userId: 1, action: "VOLUNTEER_VIEW_ENABLED", resourceType: "Event", resourceId: 1 }) })
+  })
+
+  it("fails closed (audit error, no token returned) when the audit insert fails", async () => {
+    asRole("ADMIN")
+    ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(prisma.auditLog.create as jest.Mock).mockRejectedValueOnce(new Error("db"))
+    expect(await setVolunteerView(1, true)).toEqual({ error: expect.stringContaining("audit log") })
   })
 
   it("refuses to turn on when already on (stale tab or a lost race), so the live shared link survives", async () => {

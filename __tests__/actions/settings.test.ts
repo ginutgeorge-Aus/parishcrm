@@ -17,13 +17,13 @@ jest.mock("next/cache", () => ({
   updateTag: jest.fn(),
   unstable_cache: (fn: unknown) => fn,
 }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(undefined) }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(undefined), logAuditTx: jest.fn(async () => {}) }))
 
 import { upsertSetting, getIdleTimeoutMinutes, updateChurchInfo, updatePettyCashCustodian } from "@/lib/actions/settings"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath, revalidateTag, updateTag } from "next/cache"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
 
 const mockAuth = auth as jest.Mock
 const mockUpsert = prisma.appSetting.upsert as jest.Mock
@@ -31,7 +31,7 @@ const mockFindUnique = prisma.appSetting.findUnique as jest.Mock
 const mockRevalidate = revalidatePath as jest.Mock
 const mockRevalidateTag = revalidateTag as jest.Mock
 const mockUpdateTag = updateTag as jest.Mock
-const mockLogAudit = logAudit as jest.Mock
+const mockLogAudit = logAuditTx as jest.Mock
 
 function makeFormData(key: string, value: string) {
   const fd = new FormData()
@@ -39,6 +39,9 @@ function makeFormData(key: string, value: string) {
   fd.append("value", value)
   return fd
 }
+
+// Actions write the mutation + audit row in one transaction; the mock tx is the client itself.
+;(prisma as unknown as { $transaction: jest.Mock }).$transaction = jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma))
 
 describe("upsertSetting", () => {
   beforeEach(() => {
@@ -150,7 +153,7 @@ describe("upsertSetting", () => {
   it("audits the key only — never the raw value", async () => {
     mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
     await upsertSetting(undefined, makeFormData("ownerNotificationEmail", "owner@example.com"))
-    expect(mockLogAudit).toHaveBeenCalledWith(1, "SETTING_UPDATED", "AppSetting", undefined, { key: "ownerNotificationEmail" })
+    expect(mockLogAudit).toHaveBeenCalledWith(prisma, 1, "SETTING_UPDATED", "AppSetting", undefined, { key: "ownerNotificationEmail" })
   })
 })
 
@@ -216,6 +219,7 @@ describe("updateChurchInfo", () => {
       churchForm({ churchName: "Example Church", churchAddress: "1 St", churchABN: "12 345 678 901", churchEmail: "office@example.com" })
     )
     expect(mockLogAudit).toHaveBeenCalledWith(
+      prisma,
       1,
       "SETTING_UPDATED",
       "AppSetting",
@@ -408,7 +412,7 @@ describe("upsertSetting emailFooter", () => {
   it("saves a valid footer and audits the key only", async () => {
     await upsertSetting(undefined, makeFormData("emailFooter", "Sent by {churchName}"))
     expect(mockUpsert).toHaveBeenCalledWith(expect.objectContaining({ update: { value: "Sent by {churchName}" } }))
-    expect(mockLogAudit).toHaveBeenCalledWith(1, "SETTING_UPDATED", "AppSetting", undefined, { key: "emailFooter" })
+    expect(mockLogAudit).toHaveBeenCalledWith(prisma, 1, "SETTING_UPDATED", "AppSetting", undefined, { key: "emailFooter" })
     expect(mockRevalidate).toHaveBeenCalledWith("/settings")
   })
 })

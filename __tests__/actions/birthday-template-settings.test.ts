@@ -9,7 +9,7 @@ jest.mock("@/lib/prisma", () => ({
     user: { findUnique: jest.fn() },
   },
 }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn(async () => {}) }))
 jest.mock("@/lib/email", () => ({ sendEmail: jest.fn() }))
 jest.mock("next/cache", () => ({
   revalidatePath: jest.fn(),
@@ -27,6 +27,9 @@ const fd = (o: Record<string, string>) => {
   for (const [k, v] of Object.entries(o)) f.append(k, v)
   return f
 }
+
+// Actions write the mutation + audit row in one transaction; the mock tx is the client itself.
+;(prisma as unknown as { $transaction: jest.Mock }).$transaction = jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma))
 
 describe("updateBirthdayTemplate", () => {
   beforeEach(() => jest.clearAllMocks())

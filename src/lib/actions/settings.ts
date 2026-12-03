@@ -5,7 +5,7 @@ import { actorId } from "@/lib/actor"
 import { testSendRecipient } from "@/lib/actorEmail"
 import { isAdmin, canEdit, canViewAccounting } from "@/lib/roleGuard"
 import { prisma } from "@/lib/prisma"
-import { logAudit } from "@/lib/audit"
+import { logAudit, logAuditTx } from "@/lib/audit"
 import { revalidatePath, updateTag } from "next/cache"
 import { z } from "zod"
 
@@ -24,6 +24,22 @@ import { EMAIL_FOOTER_KEY, EMAIL_FOOTER_MAX } from "@/lib/emailTemplates"
 import { assertNotDemo } from "@/lib/demoMode"
 import { featureGuard } from "@/lib/featureFlags"
 import type { FeatureKey } from "@/lib/features"
+
+/**
+ * Upsert AppSetting rows and write the SETTING_UPDATED audit row in ONE transaction, so a failed
+ * audit write rolls the settings back (and a failed upsert leaves no audit row). Keys only are
+ * audited: values can hold PII (emails) or long HTML.
+ * @param userId acting user id
+ * @param entries setting key/value pairs to upsert (callers allowlist the keys first)
+ */
+async function saveSettingsAudited(userId: number | null, entries: { key: string; value: string }[]): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    for (const e of entries) {
+      await tx.appSetting.upsert({ where: { key: e.key }, create: { key: e.key, value: e.value }, update: { value: e.value } })
+    }
+    await logAuditTx(tx, userId, "SETTING_UPDATED", "AppSetting", undefined, { keys: entries.map((e) => e.key) })
+  })
+}
 
 // Single source of truth for every key any settings action may write.
 const CHURCH_INFO_KEYS = ["churchName", "churchAddress", "churchABN", "churchEmail", "churchWebsite"] as const
@@ -205,15 +221,16 @@ export async function upsertSetting(_prev: ActionResultWithSuccess, formData: Fo
     if (on?.value === "true") return { error: "Venue usage is enabled: keep a contact email or disable it first" }
   }
 
-  await prisma.appSetting.upsert({
-    where: { key },
-    create: { key, value },
-    update: { value },
-  })
-
   const userId = actorId(session)
-  // Log the key only — raw values can hold PII (emails) or 5000-char HTML.
-  await logAudit(userId, "SETTING_UPDATED", "AppSetting", undefined, { key })
+  // Log the key only — raw values can hold PII (emails) or 5000-char HTML. The audit row commits with the upsert.
+  await prisma.$transaction(async (tx) => {
+    await tx.appSetting.upsert({
+      where: { key },
+      create: { key, value },
+      update: { value },
+    })
+    await logAuditTx(tx, userId, "SETTING_UPDATED", "AppSetting", undefined, { key })
+  })
 
   // updateTag (not SWR revalidateTag) — the very next checkout must gross up at
   // the new rate, or the church absorbs the difference.
@@ -271,14 +288,7 @@ export async function updateChurchInfo(_prev: ActionResultWithSuccess, formData:
     if (!ALLOWED_KEYS.has(key)) return { error: "Invalid setting key" }
   }
 
-  await Promise.all(
-    entries.map((e) =>
-      prisma.appSetting.upsert({ where: { key: e.key }, create: { key: e.key, value: e.value }, update: { value: e.value } })
-    )
-  )
-
-  const userId = actorId(session)
-  await logAudit(userId, "SETTING_UPDATED", "AppSetting", undefined, { keys: entries.map((e) => e.key) })
+  await saveSettingsAudited(actorId(session), entries)
 
   // updateTag (not SWR revalidateTag) so receipts/emails read the new details on
   // the very next request instead of one stale render.
@@ -332,14 +342,7 @@ export async function updateBirthdayTemplate(_prev: ActionResultWithSuccess, for
     if (!ALLOWED_KEYS.has(key)) return { error: "Invalid setting key" }
   }
 
-  await Promise.all(
-    entries.map((e) =>
-      prisma.appSetting.upsert({ where: { key: e.key }, create: { key: e.key, value: e.value }, update: { value: e.value } }),
-    ),
-  )
-
-  const userId = actorId(session)
-  await logAudit(userId, "SETTING_UPDATED", "AppSetting", undefined, { keys: entries.map((e) => e.key) })
+  await saveSettingsAudited(actorId(session), entries)
 
   revalidatePath("/settings/email")
   return { success: "Birthday email template saved" }
@@ -424,14 +427,7 @@ export async function updateAnniversaryTemplate(_prev: ActionResultWithSuccess, 
     if (!ALLOWED_KEYS.has(key)) return { error: "Invalid setting key" }
   }
 
-  await Promise.all(
-    entries.map((e) =>
-      prisma.appSetting.upsert({ where: { key: e.key }, create: { key: e.key, value: e.value }, update: { value: e.value } }),
-    ),
-  )
-
-  const userId = actorId(session)
-  await logAudit(userId, "SETTING_UPDATED", "AppSetting", undefined, { keys: entries.map((e) => e.key) })
+  await saveSettingsAudited(actorId(session), entries)
 
   revalidatePath("/settings/email")
   return { success: "Anniversary email template saved" }
@@ -521,16 +517,13 @@ export async function updateAutoEmailFlags(_prev: ActionResultWithSuccess, formD
     if (!ALLOWED_KEYS.has(key)) return { error: "Invalid setting key" }
   }
 
-  // allSettled, not all: wait for every upsert so the resync read below sees the final state.
-  const results = await Promise.allSettled(
-    entries.map((e) =>
-      prisma.appSetting.upsert({ where: { key: e.key }, create: { key: e.key, value: e.value }, update: { value: e.value } }),
-    ),
-  )
-  // Audit every write that committed, even when a sibling write failed.
+  // allSettled, not all: wait for every write so the resync read below sees the final state.
+  // One transaction per key: each key's SETTING_UPDATED audit row commits with its own upsert, so a
+  // failed sibling write neither loses nor duplicates the audit row of one that committed.
+  const userId = actorId(session)
+  const results = await Promise.allSettled(entries.map((e) => saveSettingsAudited(userId, [e])))
   const saved = entries.filter((_, i) => results[i].status === "fulfilled")
   if (saved.length > 0) {
-    await logAudit(actorId(session), "SETTING_UPDATED", "AppSetting", undefined, { keys: saved.map((e) => e.key) })
     revalidatePath("/settings/email")
   }
   if (saved.length < entries.length) {
@@ -578,13 +571,14 @@ export async function updatePettyCashCustodian(_prev: ActionResultWithSuccess, f
     if (!person) return { error: "Selected person not found" }
   }
 
-  await prisma.appSetting.upsert({
-    where: { key: "pettyCashDefaultCustodianId" },
-    create: { key: "pettyCashDefaultCustodianId", value: value === "" ? "" : String(value) },
-    update: { value: value === "" ? "" : String(value) },
+  await prisma.$transaction(async (tx) => {
+    await tx.appSetting.upsert({
+      where: { key: "pettyCashDefaultCustodianId" },
+      create: { key: "pettyCashDefaultCustodianId", value: value === "" ? "" : String(value) },
+      update: { value: value === "" ? "" : String(value) },
+    })
+    await logAuditTx(tx, actorId(session), "SETTING_UPDATED", "AppSetting", undefined, { key: "pettyCashDefaultCustodianId" })
   })
-
-  await logAudit(actorId(session), "SETTING_UPDATED", "AppSetting", undefined, { key: "pettyCashDefaultCustodianId" })
 
   revalidatePath("/accounting/settings")
   revalidatePath("/accounting/petty-cash")
@@ -645,14 +639,7 @@ export async function updateLetterSettings(
     if (!ALLOWED_KEYS.has(key)) return { error: "Invalid setting key" }
   }
 
-  await Promise.all(
-    entries.map((e) =>
-      prisma.appSetting.upsert({ where: { key: e.key }, create: { key: e.key, value: e.value }, update: { value: e.value } })
-    )
-  )
-
-  const userId = actorId(session)
-  await logAudit(userId, "SETTING_UPDATED", "AppSetting", undefined, { keys: entries.map((e) => e.key) })
+  await saveSettingsAudited(actorId(session), entries)
 
   // Immediate expiry — the next welcome-letter draft must use the copy just saved.
   updateTag("letter-settings")
@@ -703,11 +690,7 @@ export async function updateMembershipSettings(
     { key: "membershipHomeAddressLabel", value: parsed.data.membershipHomeAddressLabel },
     { key: "membershipArrivalDateLabel", value: parsed.data.membershipArrivalDateLabel },
   ]
-  await prisma.$transaction(
-    entries.map((e) => prisma.appSetting.upsert({ where: { key: e.key }, create: e, update: { value: e.value } }))
-  )
-
-  await logAudit(actorId(session), "SETTING_UPDATED", "AppSetting", undefined, { keys: entries.map((e) => e.key) })
+  await saveSettingsAudited(actorId(session), entries)
   // updateTag (not SWR revalidateTag) — the submit action enforces minDues, so a
   // raised floor must apply to the very next application, not after a refresh.
   updateTag("membership-settings")

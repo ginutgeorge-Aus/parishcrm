@@ -4,11 +4,11 @@ import { markPaid, cancelRegistration, toggleAttendeeCheckIn, resetEventRegistra
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     registration: {
@@ -59,8 +59,17 @@ describe("markPaid", () => {
       where: { id: 1, eventId: 1, paymentStatus: "PENDING" },
       data: { paymentStatus: "PAID" },
     })
-    expect(logAudit).toHaveBeenCalledWith(1, "REGISTRATION_PAID", "Registration", 1, { eventId: 1 })
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "REGISTRATION_PAID", "Registration", 1, { eventId: 1 })
     expect(revalidatePath).toHaveBeenCalledWith("/events/1/registrations")
+  })
+
+  it("markPaid fails closed with the audit error when the in-transaction audit write fails", async () => {
+    mockSession("PASTOR")
+    ;(prisma.registration.findUnique as jest.Mock).mockResolvedValue({ eventId: 1, paymentStatus: "PENDING", totalAmount: "10.00" })
+    ;(prisma.registration.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db"))
+    expect(await markPaid(1, 1)).toEqual({ error: expect.stringContaining("audit log") })
+    expect(revalidatePath).not.toHaveBeenCalled()
   })
 
   it("AUD-4-02: refuses to mark a free ($0) PENDING registration paid", async () => {
@@ -69,7 +78,7 @@ describe("markPaid", () => {
     const result = await markPaid(1, 1)
     expect(result).toEqual({ error: "Nothing owing" })
     expect(prisma.registration.updateMany).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 
   it("does not overwrite a registration cancelled after the status read ( race)", async () => {
@@ -82,7 +91,7 @@ describe("markPaid", () => {
     ;(prisma.registration.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
     const result = await markPaid(1, 1)
     expect(result).toEqual({ error: "Cannot mark a cancelled registration as paid" })
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
     expect(revalidatePath).not.toHaveBeenCalled()
   })
 
@@ -100,7 +109,7 @@ describe("markPaid", () => {
     const result = await markPaid(1, 1)
     expect(result).toBeUndefined()
     expect(prisma.registration.update).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 
   it("blocks marking a CANCELLED registration as PAID (state-machine guard)", async () => {
@@ -109,7 +118,7 @@ describe("markPaid", () => {
     const result = await markPaid(1, 1)
     expect(result).toEqual({ error: "Cannot mark a cancelled registration as paid" })
     expect(prisma.registration.update).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })
 
@@ -129,7 +138,7 @@ describe("cancelRegistration", () => {
       where: { id: 1, eventId: 1, paymentStatus: { not: "CANCELLED" } },
       data: { paymentStatus: "CANCELLED" },
     })
-    expect(logAudit).toHaveBeenCalledWith(1, "REGISTRATION_CANCELLED", "Registration", 1, { eventId: 1 })
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "REGISTRATION_CANCELLED", "Registration", 1, { eventId: 1 })
     expect(revalidatePath).toHaveBeenCalledWith("/events/1/registrations")
   })
 
@@ -147,7 +156,7 @@ describe("cancelRegistration", () => {
     const result = await cancelRegistration(1, 1)
     expect(result).toBeUndefined()
     expect(prisma.registration.updateMany).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 
   it("cancels a PAID registration (refund path is allowed)", async () => {
@@ -159,7 +168,7 @@ describe("cancelRegistration", () => {
       where: { id: 1, eventId: 1, paymentStatus: { not: "CANCELLED" } },
       data: { paymentStatus: "CANCELLED" },
     })
-    expect(logAudit).toHaveBeenCalledWith(1, "REGISTRATION_CANCELLED", "Registration", 1, { eventId: 1 })
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "REGISTRATION_CANCELLED", "Registration", 1, { eventId: 1 })
   })
 
   it("returns not-found when the row is deleted between read and write", async () => {
@@ -170,7 +179,7 @@ describe("cancelRegistration", () => {
     ;(prisma.registration.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
     const result = await cancelRegistration(1, 1)
     expect(result).toEqual({ error: "Registration not found" })
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 
   it("is a no-op when a concurrent cancel won the race", async () => {
@@ -181,7 +190,7 @@ describe("cancelRegistration", () => {
     ;(prisma.registration.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
     const result = await cancelRegistration(1, 1)
     expect(result).toBeUndefined()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })
 
@@ -204,7 +213,7 @@ describe("toggleAttendeeCheckIn", () => {
     ;(prisma.attendee.update as jest.Mock).mockResolvedValue({})
     await toggleAttendeeCheckIn(5, 1, true)
     expect(prisma.attendee.update).toHaveBeenCalledWith({ where: { id: 5 }, data: { checkedInAt: expect.any(Date) } })
-    expect(logAudit).toHaveBeenCalledWith(1, "ATTENDEE_CHECKED_IN", "Attendee", 5, { eventId: 1 })
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "ATTENDEE_CHECKED_IN", "Attendee", 5, { eventId: 1 })
     expect(revalidatePath).toHaveBeenCalledWith("/events/1/check-in")
   })
 
@@ -214,7 +223,7 @@ describe("toggleAttendeeCheckIn", () => {
     ;(prisma.attendee.update as jest.Mock).mockResolvedValue({})
     await toggleAttendeeCheckIn(5, 1, false)
     expect(prisma.attendee.update).toHaveBeenCalledWith({ where: { id: 5 }, data: { checkedInAt: null } })
-    expect(logAudit).toHaveBeenCalledWith(1, "ATTENDEE_CHECKED_OUT", "Attendee", 5, { eventId: 1 })
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "ATTENDEE_CHECKED_OUT", "Attendee", 5, { eventId: 1 })
   })
 
   it("revalidates both the admin and organiser check-in pages", async () => {
@@ -310,7 +319,7 @@ describe("resetEventRegistrations", () => {
     expect(prisma.registration.deleteMany).not.toHaveBeenCalled()
     expect(prisma.waitlist.deleteMany).not.toHaveBeenCalled()
     expect(prisma.checkoutSession.deleteMany).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 
   it("refuses to reset while a card checkout is OPEN and deletes nothing", async () => {
@@ -322,7 +331,7 @@ describe("resetEventRegistrations", () => {
     expect(result).toEqual({ error: expect.stringContaining("payment is in progress") })
     expect(prisma.checkoutSession.count).toHaveBeenCalledWith({ where: { eventId: 1, fundraiserEntryId: null, OR: [{ status: "OPEN" }, { status: "EXPIRED", registrationId: null, payload: { not: "" } }, { status: "EXPIRED", registrationId: { not: null }, OR: [{ expiredAt: { gte: expect.any(Date) } }, { expiredAt: null, expiresAt: { gte: expect.any(Date) } }] }] } })
     expect(prisma.registration.deleteMany).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 
   it("refuses to reset when a COMPLETED/UNFULFILLED checkout records money taken", async () => {
@@ -359,7 +368,7 @@ describe("resetEventRegistrations", () => {
     // Fundraiser staging rows (fundraiserEntryId set) must survive a reset.
     expect(prisma.checkoutSession.deleteMany).toHaveBeenCalledWith({ where: { eventId: 1, fundraiserEntryId: null, status: "EXPIRED" } })
     expect(prisma.$transaction).toHaveBeenCalledTimes(1)
-    expect(logAudit).toHaveBeenCalledWith(1, "EVENT_REGISTRATIONS_RESET", "Event", 1, {
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "EVENT_REGISTRATIONS_RESET", "Event", 1, {
       deletedRegistrations: 3,
       deletedWaitlist: 1,
       deletedCheckouts: 2,
@@ -400,7 +409,7 @@ describe("resetEventRegistrations", () => {
     ;(prisma.$transaction as jest.Mock).mockRejectedValue(Object.assign(new Error("race"), { code: "P2034" }))
     expect(await resetEventRegistrations(1)).toEqual({ error: expect.stringContaining("registering for this event right now") })
     expect(prisma.$transaction).toHaveBeenCalledTimes(3)
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })
 

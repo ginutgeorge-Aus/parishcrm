@@ -10,6 +10,7 @@ import { redirect } from "next/navigation"
 import { canEdit, isAdmin } from "@/lib/roleGuard"
 import { syncEventToWebsite, syncEventDeletion, resyncAllEvents } from "@/lib/websiteSync"
 import { logAudit } from "@/lib/audit"
+import { logAuditGuardedTx, auditTxErrorResult, AuditWriteError, auditWriteFailedResult } from "@/lib/auditGuard"
 import { parseOptimisticEditVersion, parseOptimisticUpdatedAt, isValidPgId, isP2034 } from "@/lib/validation"
 import { Prisma } from "@/lib/generated/prisma/client"
 import { EventImageKind } from "@/lib/generated/prisma/enums"
@@ -56,32 +57,36 @@ export async function createEvent(_prev: ActionResult, formData: FormData): Prom
 
   let newEventId: number
   try {
-    const event = await prisma.event.create({
-      data: {
-        ...eventData(parsed, tiers),
-        customQuestions: customQuestions.length > 0 ? customQuestions : undefined,
-        organizers: organizers.length > 0 ? organizers : undefined,
-        ticketTypes: ticketTypes.length > 0
-          ? { create: ticketTypes.map(({ name, price, capacity, countsTowardWaiver }) => ({ name, price, capacity, countsTowardWaiver })) }
-          : undefined,
-      },
+    // The EVENT_CREATED audit row commits in the same transaction as the event row (audit failure rolls the create back).
+    const event = await prisma.$transaction(async (tx) => {
+      const created = await tx.event.create({
+        data: {
+          ...eventData(parsed, tiers),
+          customQuestions: customQuestions.length > 0 ? customQuestions : undefined,
+          organizers: organizers.length > 0 ? organizers : undefined,
+          ticketTypes: ticketTypes.length > 0
+            ? { create: ticketTypes.map(({ name, price, capacity, countsTowardWaiver }) => ({ name, price, capacity, countsTowardWaiver })) }
+            : undefined,
+        },
+      })
+      await logAuditGuardedTx(tx, actorId(session), "EVENT_CREATED", "Event", created.id, { slug: parsed.slug })
+      return created
     })
     newEventId = event.id
     // Intentionally non-atomic with event.create (brief-mandated): images are
-    // applied via `prisma` right after the row exists, not wrapped in a shared
+    // applied via `prisma` right after the row (and its audit row) exists, not wrapped in a shared
     // transaction. This asymmetry with updateEvent (which applies inside its
     // $transaction after the StaleEventError guard) is deliberate, not an oversight.
     await applyImageOp(prisma, event.id, EventImageKind.BANNER, banner)
     await applyImageOp(prisma, event.id, EventImageKind.POSTER, poster)
   } catch (e: unknown) {
+    const audited = auditTxErrorResult(e, "createEvent", "Another change was in progress. Please try again.")
+    if (audited) return audited
     const msg = e instanceof Error ? e.message : String(e)
     if (msg.includes("Unique constraint")) return { error: "Slug already in use" }
     throw e
   }
 
-  await logAudit(actorId(session), "EVENT_CREATED", "Event", newEventId, {
-    slug: parsed.slug,
-  })
   await syncEventToWebsite(newEventId)
   // Without this, the new event can be missing from the /events list until a
   // hard reload — updateEvent/deleteEvent/publishEvent all revalidate "/events"
@@ -315,10 +320,12 @@ export async function updateEvent(id: number, _prev: ActionResult, formData: For
 
       await applyImageOp(tx, id, EventImageKind.BANNER, banner)
       await applyImageOp(tx, id, EventImageKind.POSTER, poster)
+      await logAuditGuardedTx(tx, actorId(session), "EVENT_UPDATED", "Event", id, { slug: parsed.slug, removedTicketTypeIds })
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
     break
    } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e)
+    if (e instanceof AuditWriteError) return auditWriteFailedResult(e, "updateEvent")
     if (e instanceof StaleEventError) {
       return {
         error: "This event was changed by someone else since you opened it. Reload the page and reapply your edit.",
@@ -348,10 +355,6 @@ export async function updateEvent(id: number, _prev: ActionResult, formData: For
    }
   }
 
-  await logAudit(actorId(session), "EVENT_UPDATED", "Event", id, {
-    slug: parsed.slug,
-    removedTicketTypeIds,
-  })
   await syncEventToWebsite(id)
   revalidatePath(`/events/${id}/edit`)
   revalidatePath("/events")
@@ -478,9 +481,11 @@ export async function deleteEvent(id: number): Promise<ActionResult> {
       // checkouts, no money taken) may go; the guard above rejected the rest.
       await tx.checkoutSession.deleteMany({ where: { eventId: id, status: "EXPIRED" } })
       await tx.event.delete({ where: { id } })
+      await logAuditGuardedTx(tx, actorId(session), "EVENT_DELETED", "Event", id, {})
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
     break
    } catch (e: unknown) {
+    if (e instanceof AuditWriteError) return auditWriteFailedResult(e, "deleteEvent")
     // Serialization race — retry so count + delete re-run on fresh data.
     if (isP2034(e)) {
       if (attempt < MAX_TX_ATTEMPTS) continue
@@ -489,7 +494,6 @@ export async function deleteEvent(id: number): Promise<ActionResult> {
     return deleteEventFailureResult(e)
    }
   }
-  await logAudit(actorId(session), "EVENT_DELETED", "Event", id)
   await syncEventDeletion(id)
   revalidatePath("/events")
   if (exists.slug) revalidatePath(`/e/${exists.slug}`)
@@ -540,17 +544,26 @@ export async function publishEvent(id: number, publish: boolean): Promise<Action
   // between the read above and the write (DB CHECK is the final backstop), and
   // `isPublished: !publish` makes the write itself prove a real state change:
   // only the request that actually flipped the flag audits it, so a stale
-  // pre-write read can't skip or double an audit row (logAudit itself swallows errors).
+  // pre-write read can't skip or double an audit row (the audit row is written in the same transaction as the flip).
   // Publishing also pins editVersion to the row we validated: any concurrent save
   // (e.g. clearing bank details) increments it, so the write matches 0 rows instead
   // of publishing a paid event that no longer has a payment method.
   let count: number
   try {
-    ;({ count } = await prisma.event.updateMany({
-      where: publish ? { id, isPublished: false, slug: { not: null }, editVersion: exists.editVersion } : { id, isPublished: true },
-      data: { isPublished: publish },
-    }))
+    // The audit row commits with the flip, so only the request that flipped the flag audits it.
+    count = await prisma.$transaction(async (tx) => {
+      const res = await tx.event.updateMany({
+        where: publish ? { id, isPublished: false, slug: { not: null }, editVersion: exists.editVersion } : { id, isPublished: true },
+        data: { isPublished: publish },
+      })
+      if (res.count > 0) {
+        await logAuditGuardedTx(tx, actorId(session), publish ? "EVENT_PUBLISHED" : "EVENT_UNPUBLISHED", "Event", id, { published: publish })
+      }
+      return res.count
+    })
   } catch (e: unknown) {
+    const audited = auditTxErrorResult(e, "publishEvent", "Event changed concurrently, please try again")
+    if (audited) return audited
     const msg = e instanceof Error ? e.message : String(e)
     if (msg.includes(PUBLISHED_SLUG_CONSTRAINT)) return { error: "Set a slug before publishing" }
     throw e
@@ -562,8 +575,6 @@ export async function publishEvent(id: number, publish: boolean): Promise<Action
     // Derive the error from the real cause, not from the state a racing toggle may have just changed.
     if (publish && !now.slug) return { error: "Set a slug before publishing" }
     if (now.isPublished !== publish) return { error: "Event changed concurrently, please try again" }
-  } else {
-    await logAudit(actorId(session), publish ? "EVENT_PUBLISHED" : "EVENT_UNPUBLISHED", "Event", id, { published: publish })
   }
   await syncEventToWebsite(id)
   revalidatePath(`/events/${id}/edit`)
@@ -588,8 +599,16 @@ export async function setRegistrationClosed(id: number, closed: boolean): Promis
   const exists = await prisma.event.findUnique({ where: { id }, select: { id: true, slug: true } })
   if (!exists) return { error: "Event not found" }
 
-  await prisma.event.update({ where: { id }, data: { registrationClosed: closed } })
-  await logAudit(actorId(session), "EVENT_REGISTRATION_CLOSED", "Event", id, { closed })
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.event.update({ where: { id }, data: { registrationClosed: closed } })
+      await logAuditGuardedTx(tx, actorId(session), "EVENT_REGISTRATION_CLOSED", "Event", id, { closed })
+    })
+  } catch (e: unknown) {
+    const audited = auditTxErrorResult(e, "setRegistrationClosed", "Another change was in progress. Please try again.")
+    if (audited) return audited
+    throw e
+  }
   revalidatePath(`/events/${id}/edit`)
   if (exists.slug) revalidatePath(`/e/${exists.slug}`)
   revalidatePath("/events")
@@ -606,6 +625,7 @@ export async function resyncEventsToWebsite(): Promise<ActionResultWithSuccess> 
 
   const { synced, failed, truncated, disabled } = await resyncAllEvents()
   if (disabled) return { error: "Website sync is not configured — nothing was sent." }
+  // Audit-only event (no paired DB mutation: the push goes to the external website), so logAudit stays.
   // ADMIN-only bulk push of up to 500 events' public data — leave a trail of who
   // triggered a full resync and when, like every sibling event action.
   await logAudit(actorId(session), "EVENTS_RESYNCED", "Event", undefined, { synced, failed, truncated })
