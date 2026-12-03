@@ -174,3 +174,24 @@ describe("setVolunteerView runtime flag check (AUD-4-13)", () => {
     expect(prisma.event.update).not.toHaveBeenCalled()
   })
 })
+
+describe("audit failure inside the write transaction", () => {
+  const AUDIT = { error: expect.stringContaining("audit log") }
+  const BUSY = { error: "Another change was in progress. Please try again." }
+  const run: [string, () => Promise<unknown>][] = [
+    ["enable", () => setVolunteerView(1, true)],
+    ["disable", () => setVolunteerView(1, false)],
+    ["regenerate", () => regenerateVolunteerToken(1)],
+  ]
+  it.each(run)("%s returns the audit error when the audit insert fails", async (_n, act) => {
+    asRole("ADMIN")
+    ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(prisma.auditLog.create as jest.Mock).mockRejectedValueOnce(new Error("db"))
+    expect(await act()).toEqual(AUDIT)
+  })
+  it.each(run)("%s returns a retry message on a serialization conflict", async (_n, act) => {
+    asRole("ADMIN")
+    ;(prisma.event.updateMany as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "P2034" }))
+    expect(await act()).toEqual(BUSY)
+  })
+})

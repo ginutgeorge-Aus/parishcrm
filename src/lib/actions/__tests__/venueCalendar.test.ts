@@ -53,3 +53,9 @@ it("stores only a digest of a fresh token, audits without the token, returns the
   expect(logAuditTx).toHaveBeenCalledWith(prisma, 7, "VENUE_CALENDAR_LINK_RESET", "AppSetting", undefined, {})
   expect(JSON.stringify((logAuditTx as jest.Mock).mock.calls)).not.toContain("NEWTOKEN")
 })
+
+it("returns the audit error (no URL) when the audit write fails", async () => {
+  asRole("ADMIN")
+  ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db"))
+  expect(await resetVenueCalendarLink()).toEqual({ error: expect.stringContaining("audit log") })
+})

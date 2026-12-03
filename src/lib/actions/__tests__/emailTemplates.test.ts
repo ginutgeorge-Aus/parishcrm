@@ -245,3 +245,20 @@ describe("venue templates", () => {
     expect("html" in r && r.html).toContain("Sunday, 6 September")
   })
 })
+
+describe("audit failure inside the write transaction", () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+  })
+  const save = () => {
+    const fd = new FormData()
+    fd.set("key", "welcome"); fd.set("subject", "Hi"); fd.set("intro", "i"); fd.set("body", "b"); fd.set("signoff", "s")
+    return updateEmailTemplate(undefined, fd)
+  }
+  it.each([["save", save], ["reset", () => resetEmailTemplate("welcome")]] as const)("%s returns the audit error when the audit write fails", async (_n, act) => {
+    const { logAuditTx } = jest.requireMock("@/lib/audit") as { logAuditTx: jest.Mock }
+    logAuditTx.mockRejectedValueOnce(new Error("db"))
+    expect(await act()).toEqual({ error: expect.stringContaining("audit log") })
+  })
+})

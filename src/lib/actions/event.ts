@@ -10,7 +10,7 @@ import { redirect } from "next/navigation"
 import { canEdit, isAdmin } from "@/lib/roleGuard"
 import { syncEventToWebsite, syncEventDeletion, resyncAllEvents } from "@/lib/websiteSync"
 import { logAudit } from "@/lib/audit"
-import { logAuditGuardedTx, auditTxErrorResult, AuditWriteError, auditWriteFailedResult } from "@/lib/auditGuard"
+import { logAuditGuardedTx, auditTxErrorResult, AuditWriteError, auditWriteFailedResult, runAuditedWrite } from "@/lib/auditGuard"
 import { parseOptimisticEditVersion, parseOptimisticUpdatedAt, isValidPgId, isP2034 } from "@/lib/validation"
 import { Prisma } from "@/lib/generated/prisma/client"
 import { EventImageKind } from "@/lib/generated/prisma/enums"
@@ -599,16 +599,11 @@ export async function setRegistrationClosed(id: number, closed: boolean): Promis
   const exists = await prisma.event.findUnique({ where: { id }, select: { id: true, slug: true } })
   if (!exists) return { error: "Event not found" }
 
-  try {
-    await prisma.$transaction(async (tx) => {
-      await tx.event.update({ where: { id }, data: { registrationClosed: closed } })
-      await logAuditGuardedTx(tx, actorId(session), "EVENT_REGISTRATION_CLOSED", "Event", id, { closed })
-    })
-  } catch (e: unknown) {
-    const audited = auditTxErrorResult(e, "setRegistrationClosed", "Another change was in progress. Please try again.")
-    if (audited) return audited
-    throw e
-  }
+  const failed = await runAuditedWrite("setRegistrationClosed", () => prisma.$transaction(async (tx) => {
+    await tx.event.update({ where: { id }, data: { registrationClosed: closed } })
+    await logAuditGuardedTx(tx, actorId(session), "EVENT_REGISTRATION_CLOSED", "Event", id, { closed })
+  }))
+  if (failed) return failed
   revalidatePath(`/events/${id}/edit`)
   if (exists.slug) revalidatePath(`/e/${exists.slug}`)
   revalidatePath("/events")

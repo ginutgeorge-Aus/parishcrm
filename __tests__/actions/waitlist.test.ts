@@ -102,3 +102,13 @@ describe("markWaitlistNotified runtime argument checks", () => {
     expect(prisma.waitlist.findUnique).not.toHaveBeenCalled()
   })
 })
+
+describe("markWaitlistNotified serialization conflict", () => {
+  it("returns a retry message when the transaction hits P2034", async () => {
+    mockSession("ADMIN")
+    ;(prisma.waitlist.findUnique as jest.Mock).mockResolvedValue({ eventId: 1 })
+    ;(prisma.waitlist.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "P2034" }))
+    expect(await markWaitlistNotified(5, 1, true)).toEqual({ error: "Another change was in progress. Please try again." })
+  })
+})

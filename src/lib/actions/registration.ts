@@ -11,7 +11,7 @@ import { canManageEvent } from "@/lib/eventManager"
 import { isValidPgId, isValidEmail, isP2034 } from "@/lib/validation"
 import { Prisma } from "@/lib/generated/prisma/client"
 import { logAudit } from "@/lib/audit"
-import { logAuditGuardedTx, auditTxErrorResult, AuditWriteError, auditWriteFailedResult } from "@/lib/auditGuard"
+import { logAuditGuardedTx, auditTxErrorResult, AuditWriteError, auditWriteFailedResult, runAuditedWrite, runAuditedValue } from "@/lib/auditGuard"
 import { actorId } from "@/lib/actor"
 import { safeDecrypt, encrypt } from "@/lib/crypto"
 import { toAnswerMap } from "@/lib/eventAnswers"
@@ -52,21 +52,16 @@ export async function markPaid(registrationId: number, eventId: number): Promise
   // overwritten back to PAID. count === 0 means we lost that race — the
   // row is no longer PENDING, so re-derive the terminal outcome.
   // REGISTRATION_PAID audit row is written in the same transaction as the flip.
-  let res: { count: number }
-  try {
-    res = await prisma.$transaction(async (tx) => {
-      const r = await tx.registration.updateMany({
-        where: { id: registrationId, eventId, paymentStatus: "PENDING" },
-        data: { paymentStatus: "PAID" },
-      })
-      if (r.count > 0) await logAuditGuardedTx(tx, actorId(session), "REGISTRATION_PAID", "Registration", registrationId, { eventId })
-      return r
+  const run = await runAuditedValue("markPaid", () => prisma.$transaction(async (tx) => {
+    const r = await tx.registration.updateMany({
+      where: { id: registrationId, eventId, paymentStatus: "PENDING" },
+      data: { paymentStatus: "PAID" },
     })
-  } catch (e: unknown) {
-    const audited = auditTxErrorResult(e, "markPaid", "Another change was in progress. Please try again.")
-    if (audited) return audited
-    throw e
-  }
+    if (r.count > 0) await logAuditGuardedTx(tx, actorId(session), "REGISTRATION_PAID", "Registration", registrationId, { eventId })
+    return r
+  }))
+  if ("error" in run) return run
+  const res = run.value
   if (res.count === 0) {
     const cur = await prisma.registration.findUnique({ where: { id: registrationId }, select: { paymentStatus: true } })
     if (cur?.paymentStatus === "PAID") return
@@ -94,21 +89,16 @@ export async function cancelRegistration(registrationId: number, eventId: number
   // Guarded updateMany: the row may be deleted (resetEventRegistrations) or
   // cancelled concurrently after the read above; update() would throw P2025.
   // REGISTRATION_CANCELLED audit row is written in the same transaction as the flip.
-  let res: { count: number }
-  try {
-    res = await prisma.$transaction(async (tx) => {
-      const r = await tx.registration.updateMany({
-        where: { id: registrationId, eventId, paymentStatus: { not: "CANCELLED" } },
-        data: { paymentStatus: "CANCELLED" },
-      })
-      if (r.count > 0) await logAuditGuardedTx(tx, actorId(session), "REGISTRATION_CANCELLED", "Registration", registrationId, { eventId })
-      return r
+  const run = await runAuditedValue("cancelRegistration", () => prisma.$transaction(async (tx) => {
+    const r = await tx.registration.updateMany({
+      where: { id: registrationId, eventId, paymentStatus: { not: "CANCELLED" } },
+      data: { paymentStatus: "CANCELLED" },
     })
-  } catch (e: unknown) {
-    const audited = auditTxErrorResult(e, "cancelRegistration", "Another change was in progress. Please try again.")
-    if (audited) return audited
-    throw e
-  }
+    if (r.count > 0) await logAuditGuardedTx(tx, actorId(session), "REGISTRATION_CANCELLED", "Registration", registrationId, { eventId })
+    return r
+  }))
+  if ("error" in run) return run
+  const res = run.value
   if (res.count === 0) {
     const cur = await prisma.registration.findUnique({ where: { id: registrationId }, select: { paymentStatus: true } })
     if (cur?.paymentStatus === "CANCELLED") return
@@ -149,19 +139,14 @@ export async function toggleAttendeeCheckIn(
     return { error: "Attendee not found" }
   }
 
-  try {
-    await prisma.$transaction(async (tx) => {
-      await tx.attendee.update({
-        where: { id: attendeeId },
-        data: { checkedInAt: checkIn ? new Date() : null },
-      })
-      await logAuditGuardedTx(tx, actorId(session), checkIn ? "ATTENDEE_CHECKED_IN" : "ATTENDEE_CHECKED_OUT", "Attendee", attendeeId, { eventId })
+  const failed = await runAuditedWrite("toggleAttendeeCheckIn", () => prisma.$transaction(async (tx) => {
+    await tx.attendee.update({
+      where: { id: attendeeId },
+      data: { checkedInAt: checkIn ? new Date() : null },
     })
-  } catch (e: unknown) {
-    const audited = auditTxErrorResult(e, "toggleAttendeeCheckIn", "Another change was in progress. Please try again.")
-    if (audited) return audited
-    throw e
-  }
+    await logAuditGuardedTx(tx, actorId(session), checkIn ? "ATTENDEE_CHECKED_IN" : "ATTENDEE_CHECKED_OUT", "Attendee", attendeeId, { eventId })
+  }))
+  if (failed) return failed
   revalidatePath(`/events/${eventId}/check-in`)
   revalidatePath(`/my-events/${eventId}/check-in`)
 }

@@ -469,3 +469,32 @@ describe("AUD-4-13 runtime argument checks", () => {
     expect(prisma.eventManager.findUnique).not.toHaveBeenCalled()
   })
 })
+
+describe("audit failure inside the write transaction", () => {
+  const AUDIT = { error: expect.stringContaining("audit log") }
+  beforeEach(() => {
+    mockSession("ADMIN")
+    ;(prisma.registration.findUnique as jest.Mock).mockResolvedValue({ eventId: 1, paymentStatus: "PENDING" })
+    ;(prisma.registration.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(prisma.attendee.findUnique as jest.Mock).mockResolvedValue({ registrationItem: { registration: { eventId: 1 } } })
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 1, isPublished: false })
+    ;(prisma.registration.count as jest.Mock).mockResolvedValue(0)
+    ;(prisma.checkoutSession.count as jest.Mock).mockResolvedValue(0)
+  })
+  it.each([
+    ["cancel", () => cancelRegistration(1, 1)],
+    ["check-in", () => toggleAttendeeCheckIn(5, 1, true)],
+    ["reset", () => resetEventRegistrations(1)],
+  ] as const)("%s returns the audit error and revalidates nothing", async (_n, act) => {
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db"))
+    expect(await act()).toEqual(AUDIT)
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+  it.each([
+    ["cancel", () => cancelRegistration(1, 1)],
+    ["check-in", () => toggleAttendeeCheckIn(5, 1, true)],
+  ] as const)("%s returns a retry message on a serialization conflict", async (_n, act) => {
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "P2034" }))
+    expect(await act()).toEqual({ error: "Another change was in progress. Please try again." })
+  })
+})

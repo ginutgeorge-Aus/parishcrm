@@ -4,7 +4,7 @@ import sharp from "sharp"
 import { auth } from "@/auth"
 import { isAdmin } from "@/lib/roleGuard"
 import { prisma } from "@/lib/prisma"
-import { logAuditGuardedTx, auditTxErrorResult } from "@/lib/auditGuard"
+import { logAuditGuardedTx, auditTxErrorResult, runAuditedWrite } from "@/lib/auditGuard"
 import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
 import { lookupImageSlot } from "@/lib/branding"
@@ -77,20 +77,15 @@ export async function uploadBranding(param: string, formData: FormData): Promise
   }
 
   const bytes = new Uint8Array(png)
-  try {
-    await prisma.$transaction(async (tx) => {
-      await tx.brandingAsset.upsert({
-        where: { slot },
-        create: { slot, bytes, mimeType: "image/png", width, height },
-        update: { bytes, mimeType: "image/png", width, height },
-      })
-      await logAuditGuardedTx(tx, actorId(session), "BRANDING_UPLOAD", "BrandingAsset", undefined, { slot })
+  const failed = await runAuditedWrite("uploadBranding", () => prisma.$transaction(async (tx) => {
+    await tx.brandingAsset.upsert({
+      where: { slot },
+      create: { slot, bytes, mimeType: "image/png", width, height },
+      update: { bytes, mimeType: "image/png", width, height },
     })
-  } catch (e) {
-    const audited = auditTxErrorResult(e, "uploadBranding", "Another change was in progress. Please try again.")
-    if (audited) return audited
-    throw e
-  }
+    await logAuditGuardedTx(tx, actorId(session), "BRANDING_UPLOAD", "BrandingAsset", undefined, { slot })
+  }))
+  if (failed) return failed
   revalidatePath("/settings/branding")
   return { success: "Branding updated." }
 }

@@ -423,3 +423,15 @@ describe("upsertSetting emailFooter", () => {
     expect(mockRevalidate).toHaveBeenCalledWith("/settings")
   })
 })
+
+describe("audit failure inside the settings transaction", () => {
+  it("updateChurchInfo returns the audit error", async () => {
+    mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
+    mockLogAudit.mockRejectedValueOnce(new Error("fk"))
+    const res = await updateChurchInfo(
+      undefined,
+      churchForm({ churchName: "Example Church", churchAddress: "1 St", churchABN: "12 345 678 901" })
+    )
+    expect(res).toEqual({ error: expect.stringContaining("audit log") })
+  })
+})

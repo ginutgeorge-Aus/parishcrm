@@ -931,6 +931,19 @@ describe("event audit logging", () => {
     expect(syncEventToWebsite).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ["create", async () => { ;(prisma.event.create as jest.Mock).mockResolvedValue({ id: 4 }); return createEvent(undefined, baseForm()) }],
+    ["publish", async () => {
+      ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 3, slug: "x", isPublished: false, ticketTypes: [] })
+      ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+      return publishEvent(3, true)
+    }],
+  ])("%s maps a serialization conflict in the audit transaction to a retry message", async (_n, act) => {
+    adminSession()
+    mockLogAudit.mockRejectedValueOnce(Object.assign(new Error("conflict"), { code: "P2034" }))
+    expect(await act()).toEqual({ error: expect.stringContaining("try again") })
+  })
+
   it("EVENT_DELETED audit failure returns the audit error and skips the website push", async () => {
     adminSession()
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 2 })

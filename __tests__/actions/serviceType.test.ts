@@ -136,3 +136,16 @@ describe("createServiceType dedupe and audit placement", () => {
     expect(await createServiceType(undefined, fd({ name: "Sunday" }))).toEqual({ error: expect.stringContaining("audit log") })
   })
 })
+
+describe("audit failure inside the write transaction", () => {
+  it.each([
+    ["toggle", async () => { stFindUnique.mockResolvedValue({ id: 9, isActive: true }); return toggleServiceTypeActive(9) }],
+    ["delete", async () => { rcCount.mockResolvedValue(0); return deleteServiceType(9) }],
+    ["create", () => createServiceType(undefined, fd({ name: "Evening" }))],
+  ] as const)("%s returns the audit error, not a duplicate or in-use message", async (_n, act) => {
+    mockAuth.mockResolvedValue(ADMIN)
+    stCreate.mockResolvedValue({ id: 9 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("fk"), { code: "P2003" }))
+    expect(await act()).toEqual({ error: expect.stringContaining("audit log") })
+  })
+})

@@ -4,7 +4,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
 import { canEdit } from "@/lib/roleGuard"
-import { logAuditGuardedTx, auditTxErrorResult } from "@/lib/auditGuard"
+import { logAuditGuardedTx, runAuditedValue } from "@/lib/auditGuard"
 import { actorId } from "@/lib/actor"
 import type { ActionResult } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
@@ -31,21 +31,15 @@ export async function markWaitlistNotified(
   // updateMany: a concurrent resetEventRegistrations can delete the row after
   // the read above; update() would throw P2025 out of the action.
   // The audit row is written in the same transaction as the notified flag.
-  let count: number
-  try {
-    count = await prisma.$transaction(async (tx) => {
-      const res = await tx.waitlist.updateMany({
-        where: { id: waitlistId, eventId },
-        data: { notifiedAt: notified ? new Date() : null },
-      })
-      if (res.count > 0) await logAuditGuardedTx(tx, actorId(session), "WAITLIST_NOTIFIED", "Waitlist", waitlistId, { eventId })
-      return res.count
+  const run = await runAuditedValue("markWaitlistNotified", () => prisma.$transaction(async (tx) => {
+    const res = await tx.waitlist.updateMany({
+      where: { id: waitlistId, eventId },
+      data: { notifiedAt: notified ? new Date() : null },
     })
-  } catch (e: unknown) {
-    const audited = auditTxErrorResult(e, "markWaitlistNotified", "Another change was in progress. Please try again.")
-    if (audited) return audited
-    throw e
-  }
-  if (count === 0) return { error: "Waitlist entry not found" }
+    if (res.count > 0) await logAuditGuardedTx(tx, actorId(session), "WAITLIST_NOTIFIED", "Waitlist", waitlistId, { eventId })
+    return res.count
+  }))
+  if ("error" in run) return run
+  if (run.value === 0) return { error: "Waitlist entry not found" }
   revalidatePath(`/events/${eventId}/waitlist`)
 }
