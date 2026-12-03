@@ -213,7 +213,8 @@ export async function purgeMembershipApplicationPii(db: PrismaClient, opts: Purg
 /**
  * VenueUsage free-text retention purge (AUD-4-35). Blanks `purpose` and `notes` on bookings whose date is
  * more than VENUE_TEXT_RETENTION_MONTHS in the past. Dates, times, status and invoice markers stay (the
- * monthly invoice history needs them). Idempotent: rows already blank are not matched.
+ * monthly invoice history needs them). Idempotent: rows already blank are not matched. One updateMany (small
+ * table, no batching); it bumps `updatedAt`, which only matters for months older than the retention window.
  * @param db - Prisma client (the app singleton or a script's own client).
  * @param opts - Reference time, dry run vs apply, lease check.
  * @returns Count of bookings blanked (or that would be, in a dry run).

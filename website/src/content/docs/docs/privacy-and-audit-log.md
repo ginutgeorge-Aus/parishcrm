@@ -62,7 +62,7 @@ emailed, as part of receipt-audit accountability, but the recipient address is h
 roles without people access, so `AUDITOR` cannot see member PII (see [Roles-and-Permissions](/parishcrm/docs/roles-and-permissions/) for why `AUDITOR` is excluded from people/family records
 generally).
 
-**PII retention purges.** Two operator-run scripts anonymise personal data once it's no longer
+**PII retention purges.** Three retention purges (each with an operator script) anonymise personal data once it's no longer
 needed for its original purpose, while preserving the aggregate figures accounting still
 needs:
 
@@ -86,8 +86,8 @@ needs:
 
 - **Venue booking text** — the free-text purpose and notes on a venue booking are cleared 24 months after the booking date. The date, times, status and invoice history are kept. Purpose is shown on the public calendar link, so do not enter personal names in it.
 
-All purges are idempotent — each table tracks its own "already anonymised" marker so
-re-running is a no-op for rows already handled. The app's in-process scheduler runs both
+All purges are idempotent — registrations and applications track an "already anonymised" marker, and venue text is simply already blank, so
+re-running is a no-op for rows already handled. The app's in-process scheduler runs all three
 purges once a month (see [Scheduled Jobs](/parishcrm/docs/scheduled-jobs/)), so with the
 default setup there is nothing to schedule. If you turned the scheduler off
 (`IN_APP_CRON=false`), or want to preview or run a purge by hand, use the scripts. They share
@@ -97,6 +97,7 @@ production database from a checkout at the same tag as your deployment:
 ```bash
 npx tsx --env-file=.env scripts/purge-registration-pii.ts --apply --yes
 npx tsx --env-file=.env scripts/purge-membership-application-pii.ts --apply --yes
+npx tsx --env-file=.env scripts/purge-venue-usage-text.ts --apply --yes
 ```
 
 Run each without flags first to review the dry-run output. See

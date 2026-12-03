@@ -156,6 +156,13 @@ describe("runPiiPurgeJob (monthly scheduler job)", () => {
     expect(db.membershipApplication.update).toHaveBeenCalled()
   })
 
+  it("rethrows a venue purge failure after the other purges ran", async () => {
+    const { db, client } = mockDb({ apps: [4] })
+    db.venueUsage.updateMany.mockRejectedValue(new Error("venue down"))
+    await expect(runPiiPurgeJob(client, NOW)).rejects.toThrow("venue down")
+    expect(db.membershipApplication.update).toHaveBeenCalledTimes(1)
+  })
+
   it("still runs the membership purge when the registration purge fails, then rethrows", async () => {
     const { db, client } = mockDb({ apps: [4] })
     db.event.findMany.mockRejectedValue(new Error("db down"))
