@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma"
+import { SendOutcome } from "@/lib/generated/prisma/enums"
 import { logAudit } from "@/lib/audit"
 import { encrypt } from "@/lib/crypto"
 import { sendVenueUsageRequestEmail, isAmbiguousDeliveryError } from "@/lib/email"
@@ -258,7 +259,7 @@ async function claimSending(p: InvoicePrep, month: string, resend: boolean): Pro
       if (row?.sendingAt && row.sendingAt >= cutoff) return { refused: INVOICE_SEND_BUSY_ERROR }
       // Checked here, not only against `p.last`: a manual send can finish between the job's status read and its
       // prepare, so `p.last` already says SUCCESS and only `resend` tells a deliberate resend from a duplicate.
-      const alreadySent = row?.status === "SUCCESS" && (!resend || row.sentAt?.getTime() !== p.last?.sentAt?.getTime())
+      const alreadySent = row?.status === SendOutcome.SUCCESS && (!resend || row.sentAt?.getTime() !== p.last?.sentAt?.getTime())
       // A send the mail server accepted but whose outcome was never written counts as sent too (#857): only an explicit resend passes.
       // A resend is confirmed against the marker it saw at prepare: a changed marker means another resend went out since (#857).
       const markerChanged = row?.sentUnrecordedAt?.getTime() !== p.last?.sentUnrecordedAt?.getTime()
@@ -300,8 +301,8 @@ async function clearSending(month: string, stamp: Date): Promise<void> {
  * @param month "YYYY-MM"
  */
 async function markUnrecorded(p: InvoicePrep, month: string): Promise<void> {
-  const fence: Prisma.VenueUsageRequestWhereInput[] = [{ status: null }, { status: { not: "SUCCESS" } }]
-  if (p.last?.status === "SUCCESS" && p.last.sentAt) fence.push({ sentAt: p.last.sentAt })
+  const fence: Prisma.VenueUsageRequestWhereInput[] = [{ status: null }, { status: { not: SendOutcome.SUCCESS } }]
+  if (p.last?.status === SendOutcome.SUCCESS && p.last.sentAt) fence.push({ sentAt: p.last.sentAt })
   await afterSendWrite("could not write the sent-but-unrecorded marker", month, () => prisma.venueUsageRequest.updateMany({
     where: { month, OR: fence }, data: { sentUnrecordedAt: new Date() },
   }), 2)
@@ -385,7 +386,7 @@ export async function deliverInvoiceRequest(
   p: InvoicePrep,
   ctx: { month: string; userId: number | null; autoSent: boolean; resend: boolean },
 ): Promise<{
-  status: "SUCCESS" | "FAILED" | "BUSY"; errorMessage: string | null; recorded: boolean; stale: boolean; snapshot: { rowCount: number; hours: number }
+  status: typeof SendOutcome.SUCCESS | typeof SendOutcome.FAILED | "BUSY"; errorMessage: string | null; recorded: boolean; stale: boolean; snapshot: { rowCount: number; hours: number }
 }> {
   const snapshot = { rowCount: p.rows.length, hours: totalHours(p.rows) }
   const claim = await claimSending(p, ctx.month, ctx.resend)
@@ -393,7 +394,7 @@ export async function deliverInvoiceRequest(
     logger.warn("[venueInvoice] invoice request refused before sending", { month: ctx.month, reason: claim.refused })
     return { status: "BUSY", errorMessage: claim.refused, recorded: false, stale: false, snapshot }
   }
-  let status: "SUCCESS" | "FAILED" = "SUCCESS"
+  let status: typeof SendOutcome.SUCCESS | typeof SendOutcome.FAILED = SendOutcome.SUCCESS
   let errorMessage: string | null = null
   let ambiguous = false
   try {
@@ -408,7 +409,7 @@ export async function deliverInvoiceRequest(
       ambiguous = true
       logger.warn("[venueInvoice] send outcome ambiguous; treating as sent but not recorded", { month: ctx.month })
     } else {
-      status = "FAILED"
+      status = SendOutcome.FAILED
       // Fixed string: raw SMTP text can echo the recipient address and is stored on the row.
       errorMessage = "Email send failed"
     }
@@ -416,9 +417,9 @@ export async function deliverInvoiceRequest(
   const data = {
     sentAt: new Date(), sentTo: encrypt(p.to), status, errorMessage, sentById: ctx.userId, autoSent: ctx.autoSent, sendingAt: null,
     // A SUCCESS send replaces the stale flag and the sent snapshot; a FAILED one leaves them alone.
-    ...(status === "SUCCESS" ? { staleAt: null, sentUnrecordedAt: null, sentRowCount: snapshot.rowCount, sentHours: snapshot.hours } : {}),
+    ...(status === SendOutcome.SUCCESS ? { staleAt: null, sentUnrecordedAt: null, sentRowCount: snapshot.rowCount, sentHours: snapshot.hours } : {}),
     // A month sent by hand is closed for the monthly job too, so it stops re-claiming it on days 1-7.
-    ...(status === "SUCCESS" && !ctx.autoSent ? { reminderSentAt: new Date() } : {}),
+    ...(status === SendOutcome.SUCCESS && !ctx.autoSent ? { reminderSentAt: new Date() } : {}),
   }
   const record = () => prisma.venueUsageRequest.upsert({ where: { month: ctx.month }, create: { month: ctx.month, ...data }, update: data })
   let recorded = false
@@ -426,10 +427,10 @@ export async function deliverInvoiceRequest(
     if (ambiguous) {
       // No outcome row: the marker below (written before the claim is released) is the record.
       recorded = false
-    } else if (status === "SUCCESS") {
+    } else if (status === SendOutcome.SUCCESS) {
       recorded = await afterSendWrite("invoice request was SENT but the success was not recorded", ctx.month, record, 2)
     } else {
-      if (p.last?.status === "SUCCESS") {
+      if (p.last?.status === SendOutcome.SUCCESS) {
         await prisma.venueUsageRequest.update({ where: { month: ctx.month }, data: { errorMessage, sendingAt: null } })
       } else {
         await record()
@@ -442,13 +443,13 @@ export async function deliverInvoiceRequest(
       // and a non-resend send see the month as sent and cannot email the venue again (#857). Written BEFORE the claim is
       // released, so no concurrent send can slip into the gap. Best-effort: if the database is down for this write too,
       // the manual-send message and the job's own unrecorded handling remain the guard.
-      if (status === "SUCCESS") await markUnrecorded(p, ctx.month)
+      if (status === SendOutcome.SUCCESS) await markUnrecorded(p, ctx.month)
       // The outcome write also cleared the stamp; when it did not land, clear our own stamp so edits stop warning.
       await clearSending(ctx.month, claim.stamp)
     }
   }
   // Re-check only after the outcome is recorded, so no read sits between the send and its record.
-  const checked = status === "SUCCESS" ? await changedDuringSend(p, ctx.month) : false
+  const checked = status === SendOutcome.SUCCESS ? await changedDuringSend(p, ctx.month) : false
   const stale = checked === true
   // The re-check itself failed (not "unchanged"): the audit row must not claim a finished clean check (#550).
   const recheckFailed = checked === null
@@ -462,19 +463,19 @@ export async function deliverInvoiceRequest(
   }
   // A SUCCESS that could not be recorded over an earlier SUCCESS leaves that send's flag and snapshot on the row. Replace
   // them, and the send's provenance, with this send's (fenced on the earlier `sentAt`, so a later send's row is never touched); best-effort.
-  if (status === "SUCCESS" && !recorded && p.last?.status === "SUCCESS" && p.last.sentAt) {
+  if (status === SendOutcome.SUCCESS && !recorded && p.last?.status === SendOutcome.SUCCESS && p.last.sentAt) {
     await afterSendWrite("could not replace the earlier send's snapshot", ctx.month, () => prisma.venueUsageRequest.updateMany({
-      where: { month: ctx.month, status: "SUCCESS", sentAt: p.last!.sentAt! },
+      where: { month: ctx.month, status: SendOutcome.SUCCESS, sentAt: p.last!.sentAt! },
       data: { staleAt: stale ? new Date() : null, sentAt: data.sentAt, sentTo: data.sentTo, sentById: data.sentById, autoSent: data.autoSent, sentRowCount: snapshot.rowCount, sentHours: snapshot.hours },
     }), 2)
   }
   await afterSendWrite("audit write failed", ctx.month, () => logAudit(
-    ctx.userId, status === "SUCCESS" ? "VENUE_USAGE_REQUEST_SENT" : "VENUE_USAGE_REQUEST_FAILED", "VenueUsageRequest", undefined,
+    ctx.userId, status === SendOutcome.SUCCESS ? "VENUE_USAGE_REQUEST_SENT" : "VENUE_USAGE_REQUEST_FAILED", "VenueUsageRequest", undefined,
     {
       month: ctx.month, rows: snapshot.rowCount, resend: ctx.resend, autoSent: ctx.autoSent, ...(stale ? { stale: true } : {}), ...(ambiguous ? { ambiguous: true } : {}),
       // Ties the row to this send, so the notices-only retry can tell a finished stale check from a lost one (#550).
       // When the re-check itself failed, `sentAt` is left out and `recheckFailed` set, so the retry re-derives instead.
-      ...(status === "SUCCESS" ? (recheckFailed ? { recheckFailed: true } : { sentAt: data.sentAt.toISOString() }) : {}),
+      ...(status === SendOutcome.SUCCESS ? (recheckFailed ? { recheckFailed: true } : { sentAt: data.sentAt.toISOString() }) : {}),
     },
   ), 1)
   return { status, errorMessage, recorded, stale, snapshot }

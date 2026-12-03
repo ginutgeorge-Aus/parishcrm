@@ -1,6 +1,7 @@
 "use server"
 
 import { auth } from "@/auth"
+import { SendOutcome } from "@/lib/generated/prisma/enums"
 import { logger } from "@/lib/logger"
 import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
@@ -164,7 +165,7 @@ async function recheckReceiptRecipient(transactionId: number, toEmail: string): 
 // duplicate; that's a schema migration and is intentionally out of scope here.
 async function wasReceiptRecentlySent(transactionId: number, toEmail: string): Promise<boolean> {
   const recent = await prisma.receiptSend.findMany({
-    where: { transactionId, status: "SUCCESS", sentAt: { gte: new Date(Date.now() - RECEIPT_DEBOUNCE_MS) } },
+    where: { transactionId, status: SendOutcome.SUCCESS, sentAt: { gte: new Date(Date.now() - RECEIPT_DEBOUNCE_MS) } },
     select: { sentTo: true },
   })
   return recent.some((r) => safeDecrypt(r.sentTo).toLowerCase() === toEmail.toLowerCase())
@@ -222,7 +223,7 @@ export async function sendSingleReceipt(
     // address. Log a stable message + the non-PII transactionId only.
     logger.error("[receipt] sendSingleReceipt failed", { transactionId })
     await prisma.receiptSend.create({
-      data: { transactionId, sentTo: encrypt(toEmail), sentById, status: "FAILED", errorMessage: "Email delivery failed" },
+      data: { transactionId, sentTo: encrypt(toEmail), sentById, status: SendOutcome.FAILED, errorMessage: "Email delivery failed" },
     })
     return { error: "Email delivery failed" }
   }
@@ -233,7 +234,7 @@ export async function sendSingleReceipt(
   // resend a receipt that was never actually missing.
   try {
     await prisma.receiptSend.create({
-      data: { transactionId, sentTo: encrypt(toEmail), sentById, status: "SUCCESS" },
+      data: { transactionId, sentTo: encrypt(toEmail), sentById, status: SendOutcome.SUCCESS },
     })
   } catch (err) {
     logger.error("[receipt] failed to persist SUCCESS receiptSend after delivery", {
@@ -359,7 +360,7 @@ export async function sendBatchReceipts(
             transactionId: row.transactionId,
             sentTo: encrypt(row.toEmail),
             sentById,
-            status: "FAILED",
+            status: SendOutcome.FAILED,
             errorMessage: "Email delivery failed",
           },
         })
@@ -379,7 +380,7 @@ export async function sendBatchReceipts(
     // operator resend a receipt that was never actually missing.
     try {
       await prisma.receiptSend.create({
-        data: { transactionId: row.transactionId, sentTo: encrypt(row.toEmail), sentById, status: "SUCCESS" },
+        data: { transactionId: row.transactionId, sentTo: encrypt(row.toEmail), sentById, status: SendOutcome.SUCCESS },
       })
     } catch (err) {
       logger.error("[receipt] failed to persist SUCCESS receiptSend after delivery", {

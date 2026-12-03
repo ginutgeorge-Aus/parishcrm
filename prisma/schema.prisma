@@ -431,7 +431,7 @@ model ReceiptSend {
   sentAt        DateTime    @default(now())
   sentById      Int
   sentBy        User        @relation(fields: [sentById], references: [id])
-  status        String
+  status        SendOutcome
   errorMessage  String?
 
   // FK + audit indexes. Postgres does not auto-index FK scalars: the
@@ -449,7 +449,7 @@ model PaymentReminderSend {
   sentAt         DateTime     @default(now())
   sentById       Int
   sentBy         User         @relation(fields: [sentById], references: [id])
-  status         String // "SUCCESS" | "FAILED"
+  status         SendOutcome
   errorMessage   String?
 
   @@index([registrationId])
@@ -478,9 +478,9 @@ model Budget {
 // the claim, not the send, is what's raced on. Also used by manual
 // celebration sends so cron + manual share one dedupe ledger.
 model CelebrationSend {
-  id        Int      @id @default(autoincrement())
+  id        Int            @id @default(autoincrement())
   personId  Int
-  person    Person   @relation(fields: [personId], references: [id], onDelete: Cascade)
+  person    Person         @relation(fields: [personId], references: [id], onDelete: Cascade)
   action    String // "BIRTHDAY_EMAIL_SENT" | "ANNIVERSARY_EMAIL_SENT" — mirrors the AuditLog action
   // Sydney calendar date (YYYY-MM-DD) the send is reserved for — matches how
   // "today" is computed elsewhere in the sweep (sydneyTodayYMD), not a UTC day.
@@ -490,9 +490,9 @@ model CelebrationSend {
   // "UNKNOWN" (terminal, non-retryable: the mail may already be out but
   // the reservation can't be confirmed SENT, e.g. an ambiguous post-submission
   // SMTP error or a delivery whose SENT write failed; never reclaimed).
-  status    String   @default("PENDING")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  status    DeliveryStatus @default(PENDING)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
 
   @@unique([personId, action, sendDate])
   @@index([sendDate])
@@ -858,6 +858,33 @@ model Attendee {
   @@index([registrationItemId])
 }
 
+/// Outcome of one email send in a send ledger (ReceiptSend, PaymentReminderSend,
+/// FundraiserReminderSend, VenueUsageRequest). PENDING is a claimed send still in flight,
+/// written only by the fundraiser reminder claim.
+enum SendOutcome {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
+/// Reservation state of a CelebrationSend / GroupMessageRecipient delivery: PENDING (claimed or
+/// queued) | SENT | FAILED (clean failure, retryable) | UNKNOWN (terminal, mail may be out).
+enum DeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+  UNKNOWN
+}
+
+/// DgrReceipt lifecycle, see DGR_STATUS in src/lib/dgr.ts.
+enum DgrReceiptStatus {
+  DRAFT
+  SENDING
+  SENT
+  FAILED
+  UNKNOWN
+}
+
 enum PaymentStatus {
   PENDING
   PAID
@@ -1148,23 +1175,23 @@ model EmailTemplate {
 }
 
 model DgrReceipt {
-  id           Int       @id @default(autoincrement())
-  receiptNo    String    @unique
+  id           Int              @id @default(autoincrement())
+  receiptNo    String           @unique
   fyEndYear    Int
   seq          Int
   personId     Int?
-  person       Person?   @relation(fields: [personId], references: [id])
+  person       Person?          @relation(fields: [personId], references: [id])
   donorName    String
   donorEmail   String
   lines        Json
-  totalAmount  Decimal   @db.Decimal(10, 2)
-  status       String    @default("DRAFT")
+  totalAmount  Decimal          @db.Decimal(10, 2)
+  status       DgrReceiptStatus @default(DRAFT)
   sentAt       DateTime?
   sentById     Int?
-  sentBy       User?     @relation("DgrReceiptSentBy", fields: [sentById], references: [id])
-  createdAt    DateTime  @default(now())
+  sentBy       User?            @relation("DgrReceiptSentBy", fields: [sentById], references: [id])
+  createdAt    DateTime         @default(now())
   createdById  Int
-  createdBy    User      @relation("DgrReceiptCreatedBy", fields: [createdById], references: [id])
+  createdBy    User             @relation("DgrReceiptCreatedBy", fields: [createdById], references: [id])
   errorMessage String?
   /// Church identity, legal text and issue date frozen at send (DgrIssuerSnapshot), so a sent
   /// receipt never changes when settings are edited later. Null for drafts and for receipts sent
@@ -1560,14 +1587,14 @@ model VenueUsage {
 // `sentTo` is AES-256-GCM encrypted (like ReceiptSend.sentTo).
 // reminderSentAt/reminderClaimedAt back the monthly admin reminder (scheduler).
 model VenueUsageRequest {
-  id                Int       @id @default(autoincrement())
-  month             String    @unique
+  id                Int          @id @default(autoincrement())
+  month             String       @unique
   sentAt            DateTime?
   sentTo            String?
-  status            String?
+  status            SendOutcome?
   errorMessage      String?
   sentById          Int?
-  sentBy            User?     @relation("VenueUsageRequestSentBy", fields: [sentById], references: [id], onDelete: SetNull)
+  sentBy            User?        @relation("VenueUsageRequestSentBy", fields: [sentById], references: [id], onDelete: SetNull)
   reminderSentAt    DateTime?
   reminderClaimedAt DateTime?
   /// Set just before an invoice request email is sent, cleared when the outcome is recorded (in-flight marker).
@@ -1578,13 +1605,13 @@ model VenueUsageRequest {
   staleAt           DateTime?
   /// Rows and CONFIRMED hours the SUCCESS invoice request listed (#549); null on rows sent before this existed. Written with the SUCCESS outcome (a failed resend keeps the earlier send's values).
   sentRowCount      Int?
-  sentHours         Decimal?  @db.Decimal(7, 2)
+  sentHours         Decimal?     @db.Decimal(7, 2)
   approvedAt        DateTime?
   approvedById      Int?
-  approvedBy        User?     @relation("VenueUsageRequestApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
-  autoSent          Boolean   @default(false)
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  approvedBy        User?        @relation("VenueUsageRequestApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  autoSent          Boolean      @default(false)
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
 
   @@index([sentById])
   @@index([approvedById])
@@ -1667,7 +1694,7 @@ model FundraiserReminderSend {
   sentAt       DateTime        @default(now())
   sentById     Int
   sentBy       User            @relation(fields: [sentById], references: [id])
-  status       String // "SUCCESS" | "FAILED"
+  status       SendOutcome // PENDING (claimed, send in flight) | SUCCESS | FAILED
   errorMessage String?
 
   @@index([entryId])
@@ -1753,17 +1780,17 @@ model GroupMessage {
 /// MAX_DELIVERY_ATTEMPTS) | "UNKNOWN" (terminal: mail may be out, never reclaimed). No address is stored;
 /// it is decrypted from Person.email at send time.
 model GroupMessageRecipient {
-  id        Int          @id @default(autoincrement())
+  id        Int            @id @default(autoincrement())
   messageId Int
   personId  Int
-  status    String       @default("PENDING")
-  attempts  Int          @default(0)
+  status    DeliveryStatus @default(PENDING)
+  attempts  Int            @default(0)
   /// Lease clock for an in-flight claim: a PENDING row with a fresh claimedAt is being sent right now.
   claimedAt DateTime?
-  createdAt DateTime     @default(now())
-  updatedAt DateTime     @updatedAt
-  message   GroupMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
-  person    Person       @relation(fields: [personId], references: [id], onDelete: Cascade)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+  message   GroupMessage   @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  person    Person         @relation(fields: [personId], references: [id], onDelete: Cascade)
 
   @@unique([messageId, personId])
   @@index([status])

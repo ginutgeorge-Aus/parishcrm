@@ -161,7 +161,7 @@ describe("DGR receipt edit/delete guards", () => {
     ["UNKNOWN", false],
     ["DRAFT", false],
     ["FAILED", false],
-  ])("dgrShowsSentAt(%s) = %s", (status, expected) => {
+  ] as const)("dgrShowsSentAt(%s) = %s", (status, expected) => {
     expect(dgrShowsSentAt(status)).toBe(expected)
   })
 
@@ -181,7 +181,7 @@ describe("DGR receipt edit/delete guards", () => {
     ["UNKNOWN", false],
     ["DRAFT", false],
     ["FAILED", false],
-  ])("dgrShowsSentAt(%s) = %s", (status, expected) => {
+  ] as const)("dgrShowsSentAt(%s) = %s", (status, expected) => {
     expect(dgrShowsSentAt(status)).toBe(expected)
   })
 
@@ -191,7 +191,7 @@ describe("DGR receipt edit/delete guards", () => {
     ["SENDING", false],
     ["UNKNOWN", false],
     ["SENT", false],
-  ])("isDgrReceiptDeletable(%s) = %s", (status, expected) => {
+  ] as const)("isDgrReceiptDeletable(%s) = %s", (status, expected) => {
     expect(isDgrReceiptDeletable(status)).toBe(expected)
   })
 })

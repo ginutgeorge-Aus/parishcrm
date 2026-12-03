@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { SendOutcome } from "@/lib/generated/prisma/enums"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
@@ -60,7 +61,7 @@ export function InvoiceRequestPanel({ defaultMonth, dataVersion = 0, onApproved 
     return () => { cancelled = true }
   }, [reqMonth, reloadKey, dataVersion])
 
-  const alreadySent = preview?.last?.status === "SUCCESS"
+  const alreadySent = preview?.last?.status === SendOutcome.SUCCESS
 
   /** Send the request now for the month whose preview is shown (resend flag set when one already went out). */
   async function send() {
@@ -128,8 +129,8 @@ export function InvoiceRequestPanel({ defaultMonth, dataVersion = 0, onApproved 
           {preview.last?.status && (
             <p className="text-sm" aria-live="polite">
               Last request:{" "}
-              <Badge variant={preview.last.status === "SUCCESS" ? "default" : "destructive"}>
-                {preview.last.status === "SUCCESS" ? "Sent" : "Failed"}
+              <Badge variant={preview.last.status === SendOutcome.SUCCESS ? "default" : "destructive"}>
+                {preview.last.status === SendOutcome.SUCCESS ? "Sent" : "Failed"}
               </Badge>{" "}
               {preview.last.sentAt && <span className="text-muted-foreground">{formatSydneyDateTime(new Date(preview.last.sentAt))}</span>}
             </p>
@@ -176,7 +177,7 @@ export function InvoiceRequestPanel({ defaultMonth, dataVersion = 0, onApproved 
               )}
             </div>
           )}
-          {preview.autoSent && preview.last?.status === "SUCCESS" && (
+          {preview.autoSent && preview.last?.status === SendOutcome.SUCCESS && (
             <p className="text-sm text-muted-foreground">Sent automatically.</p>
           )}
           {preview.blockedReason ? (

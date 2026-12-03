@@ -1,4 +1,5 @@
 import "server-only"
+import { DeliveryStatus } from "@/lib/generated/prisma/enums"
 import { prisma } from "@/lib/prisma"
 import { safeDecrypt } from "@/lib/crypto"
 
@@ -49,7 +50,7 @@ export async function loadGroupMessageHistory(
   const [grouped, detailPerMessage] = await Promise.all([
     prisma.groupMessageRecipient.groupBy({ by: ["messageId", "status"], where: { messageId: { in: ids } }, _count: { _all: true } }),
     Promise.all(ids.map((id) => prisma.groupMessageRecipient.findMany({
-      where: { messageId: id, status: { not: "SENT" } },
+      where: { messageId: id, status: { not: DeliveryStatus.SENT } },
       orderBy: [{ person: { lastName: "asc" } }, { person: { firstName: "asc" } }],
       take: HISTORY_DETAIL_LIMIT,
       select: { messageId: true, status: true, person: { select: { id: true, firstName: true, lastName: true } } },
@@ -62,7 +63,7 @@ export async function loadGroupMessageHistory(
     const recipients = detail
       .filter((r) => r.messageId === m.id)
       .map((r) => ({ personId: r.person.id, name: `${r.person.firstName} ${r.person.lastName}`, status: r.status }))
-    const notSent = Object.entries(counts).reduce((n, [k, c]) => (k === "SENT" ? n : n + c), 0)
+    const notSent = Object.entries(counts).reduce((n, [k, c]) => (k === DeliveryStatus.SENT ? n : n + c), 0)
     return {
       id: m.id, subject: m.subject, body: safeDecrypt(m.body), createdAt: m.createdAt,
       sentBy: m.sentBy?.name ?? "Removed user",

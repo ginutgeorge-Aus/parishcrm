@@ -1,6 +1,7 @@
 "use server"
 
 import { z } from "zod"
+import { SendOutcome } from "@/lib/generated/prisma/enums"
 import { revalidatePath } from "next/cache"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
@@ -593,15 +594,15 @@ export async function getVenueRequestPreview(month: string): Promise<VenueReques
     blockedReason,
     // A send the mail server accepted but whose record was lost reads as Sent, so the panel offers "Send again" (confirm) not a plain send.
     last: p.last
-      ? { status: p.last.sentUnrecordedAt && p.last.status !== "SUCCESS" ? "SUCCESS" : p.last.status, sentAt: p.last.sentAt?.toISOString() ?? null, errorMessage: p.last.errorMessage }
+      ? { status: p.last.sentUnrecordedAt && p.last.status !== SendOutcome.SUCCESS ? SendOutcome.SUCCESS : p.last.status, sentAt: p.last.sentAt?.toISOString() ?? null, errorMessage: p.last.errorMessage }
       : null,
     isCurrentMonth,
     autoSendLabel: autoSendLabel(month),
     approval: p.last?.approvedAt ? { approvedAt: p.last.approvedAt.toISOString(), approvedBy: p.last.approvedByName } : null,
-    canApprove: isCurrentMonth && p.completeness.complete && !!p.to && p.last?.status !== "SUCCESS" && !p.last?.sentUnrecordedAt,
+    canApprove: isCurrentMonth && p.completeness.complete && !!p.to && p.last?.status !== SendOutcome.SUCCESS && !p.last?.sentUnrecordedAt,
     warnings: describeIncomplete(p.completeness),
     autoSent: p.last?.autoSent ?? false,
-    autoSendMissed: autoSendMissed(month, !!p.last?.approvedAt, p.last?.status === "SUCCESS" || !!p.last?.sentUnrecordedAt, new Date()),
+    autoSendMissed: autoSendMissed(month, !!p.last?.approvedAt, p.last?.status === SendOutcome.SUCCESS || !!p.last?.sentUnrecordedAt, new Date()),
   }
 }
 
@@ -627,7 +628,7 @@ export async function sendVenueUsageRequest(month: string, resend = false): Prom
   if (!p.settings.enabled) return { error: "Venue usage is not enabled" }
   if (!p.to) return { error: "Set the venue contact email in Settings first" }
   if (p.rows.length === 0) return { error: "No confirmed bookings in this month" }
-  if ((p.last?.status === "SUCCESS" || p.last?.sentUnrecordedAt) && !resend) {
+  if ((p.last?.status === SendOutcome.SUCCESS || p.last?.sentUnrecordedAt) && !resend) {
     return { error: "A request for this month was already sent. Confirm to send it again." }
   }
 
@@ -635,7 +636,7 @@ export async function sendVenueUsageRequest(month: string, resend = false): Prom
   revalidatePath("/venue-usage")
   // Refused before sending (another send in flight or just done, or the bookings changed): nothing was sent (#528).
   if (status === "BUSY") return { error: errorMessage ?? "Nothing was sent; try again." }
-  if (status === "FAILED") return { error: "Could not send the email. Check email settings and try again." }
+  if (status === SendOutcome.FAILED) return { error: "Could not send the email. Check email settings and try again." }
   // The invoice has been requested by hand: a pending automatic-send approval is now moot. The email has
   // already gone, so a failure here must not surface as an error (the user would send again).
   try {
