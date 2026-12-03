@@ -5,9 +5,10 @@ import { fillRates } from "@/lib/reports/eventAnalytics"
 import { toFloat } from "@/lib/utils"
 import { VolunteerView } from "@/components/events/VolunteerView"
 import { hashToken } from "@/lib/tokenHash"
+import { isEventEnded } from "@/lib/eventClose"
 
 // Always current; never cached or indexed. The token is the only secret, so the
-// page must not be crawled/archived.
+// page must not be crawled/archived. The link also expires once a one-off event is over (AUD-4-14).
 export const dynamic = "force-dynamic"
 export const metadata: Metadata = {
   title: "Event bookings",
@@ -19,14 +20,18 @@ type Props = { params: Promise<{ slug: string; token: string }> }
 export default async function CrewPage({ params }: Readonly<Props>) {
   const { slug, token } = await params
 
-  // Resolve by token (the secret). Fetch ONLY non-PII fields — names + ticket
-  // types + paid status. No email/phone/customAnswers/attendee names.
+  // Resolve by token (the secret). Selects attendee-facing fields only: registrant first/last names,
+  // payment status and total amount, ticket types. It does NOT select email/phone/customAnswers/attendee rows,
+  // but names and amounts are still personal data, hence the expiry below.
+  // A null/empty token never matches (the column holds a digest or null), and an ended event 404s.
+  if (!token) notFound()
   // The column holds a SHA-256 digest of the token; legacy raw tokens are no longer accepted (#800).
   const event = await prisma.event.findFirst({
     where: { volunteerToken: hashToken(token) },
     select: {
       title: true,
       date: true,
+      endDate: true,
       slug: true,
       ticketTypes: {
         select: {
@@ -56,6 +61,7 @@ export default async function CrewPage({ params }: Readonly<Props>) {
   // Slug is validated to match so a token can't be surfaced under an arbitrary
   // path; the token remains the actual gate.
   if (event?.slug !== slug) notFound()
+  if (isEventEnded(event)) notFound()
 
   return (
     <VolunteerView

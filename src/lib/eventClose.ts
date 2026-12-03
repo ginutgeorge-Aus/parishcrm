@@ -9,3 +9,18 @@ export function isRegistrationClosed(
   if (event.registrationDeadline && now > event.registrationDeadline) return true
   return false
 }
+
+/** Grace after an event's last day before its volunteer (crew) link stops working: covers a late finish and Sydney/UTC skew. */
+export const CREW_LINK_GRACE_MS = 36 * 60 * 60 * 1000
+
+/**
+ * Whether a one-off event is over, for expiring its crew link (AUD-4-14). The end is `endDate`, else `date`,
+ * plus {@link CREW_LINK_GRACE_MS}. Recurring events (no `date`) never end here: their link stays until staff turn it off.
+ * @param event the event's `date` and `endDate`
+ * @param now instant to test against
+ * @returns true once the end plus grace has passed
+ */
+export function isEventEnded(event: { date: Date | null; endDate: Date | null }, now: Date = new Date()): boolean {
+  const end = event.endDate ?? event.date
+  return end !== null && now.getTime() > end.getTime() + CREW_LINK_GRACE_MS
+}
