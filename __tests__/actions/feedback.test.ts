@@ -15,7 +15,6 @@ import { submitFeedback, syncMyReports } from "@/lib/actions/feedback"
 import { auth } from "@/auth"
 import { createIssue, getIssue } from "@/lib/github"
 import { logAuditTx } from "@/lib/audit"
-import { AUDIT_FAILED_ERROR } from "@/lib/auditGuard"
 import { prisma } from "@/lib/prisma"
 
 const mockAuth = auth as jest.Mock
@@ -156,7 +155,9 @@ describe("submitFeedback", () => {
   it("returns the audit error when the in-transaction audit write fails (issue already filed)", async () => {
     mockAuth.mockResolvedValue(session({ id: "14" }))
     mockLogAudit.mockRejectedValueOnce(new Error("db down"))
-    expect(await submitFeedback(bugInput)).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(await submitFeedback(bugInput)).toEqual({
+      error: "Issue #99 was filed, but the report could not be recorded here. Please don't submit it again; contact an administrator.",
+    })
   })
 
   it("rate-limits after 5 submits in the window for one user", async () => {

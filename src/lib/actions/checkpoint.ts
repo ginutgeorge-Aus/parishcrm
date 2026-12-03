@@ -118,7 +118,8 @@ export async function markBroken(
     })
     await logAuditGuardedTx(tx, userId, "CHECKPOINT_FAILED", "Report", issue.number, { checkpointId })
   }))
-  if (failed) return failed
+  // The issue exists on GitHub already: tell the user so a retry doesn't file a duplicate.
+  if (failed) return { error: `Issue #${issue.number} was filed, but the result could not be recorded here. Please don't mark it again; contact an administrator.` }
   revalidatePath("/verify")
   return { success: `Filed as issue #${issue.number}` }
 }

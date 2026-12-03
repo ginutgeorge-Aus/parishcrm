@@ -111,7 +111,9 @@ describe("markBroken", () => {
   it("returns the audit error when the in-transaction audit write fails after the issue is filed", async () => {
     mockCreateIssue.mockResolvedValue({ number: 42 })
     ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
-    expect(await markBroken(validId, "button does nothing")).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(await markBroken(validId, "button does nothing")).toEqual({
+      error: "Issue #42 was filed, but the result could not be recorded here. Please don't mark it again; contact an administrator.",
+    })
     expect(revalidatePath).not.toHaveBeenCalled()
   })
 

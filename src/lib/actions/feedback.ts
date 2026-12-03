@@ -137,7 +137,8 @@ export async function submitFeedback(input: FeedbackInput): Promise<FeedbackResu
     })
     await logAuditGuardedTx(tx, userId, "FEEDBACK_SUBMITTED", "Report", issue.number, { type, pageUrl })
   }))
-  if (failed) return failed
+  // The issue exists on GitHub already: tell the user so a retry doesn't file a duplicate.
+  if (failed) return { error: `Issue #${issue.number} was filed, but the report could not be recorded here. Please don't submit it again; contact an administrator.` }
 
   return { success: `Reported as issue #${issue.number}` }
 }

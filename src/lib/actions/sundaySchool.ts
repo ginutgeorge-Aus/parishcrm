@@ -197,10 +197,8 @@ export async function removeTeacher(classId: number, personId: number): Promise<
     const { count } = await tx.sundaySchoolTeacher.deleteMany({ where: { classId, personId } })
     // Nothing removed (no such link): no audit row (AUD-5-35).
     if (count > 0) await logAuditGuardedTx(tx, actorId(g.session), "SS_TEACHER_REMOVED", ENTITY, classId, { personId })
-    return count
   })
   if ("error" in r) return { error: r.error }
-  if (r.value === 0) return
   revalidatePath(`/sunday-school/${classId}`)
   revalidatePath("/sunday-school")
 }
@@ -327,10 +325,8 @@ export async function unenrolChild(classId: number, personId: number): Promise<A
     const { count } = await tx.sundaySchoolEnrolment.deleteMany({ where: { classId, personId } })
     // Nothing removed (no such enrolment): no audit row, like removeTeacher.
     if (count > 0) await logAuditGuardedTx(tx, actorId(g.session), "SS_UNENROLLED", ENTITY, classId, { personId })
-    return count
   })
   if ("error" in r) return { error: r.error }
-  if (r.value === 0) return
   revalidatePath(`/sunday-school/${classId}`)
   revalidatePath("/sunday-school")
 }

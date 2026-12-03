@@ -626,7 +626,8 @@ describe("audit in the same transaction (#3283)", () => {
     ;(prisma.sundaySchoolEnrolment.deleteMany as jest.Mock).mockResolvedValue({ count: 0 })
     expect(await unenrolChild(1, 5)).toBeUndefined()
     expect(logAuditTx).not.toHaveBeenCalled()
-    expect(revalidatePath).not.toHaveBeenCalled()
+    // Still refreshes a stale tab that shows the child.
+    expect(revalidatePath).toHaveBeenCalledWith("/sunday-school/1")
   })
   it("enrolChildren returns the audit error, or a retry message on P2034", async () => {
     as(UserRole.ADMIN); liveClass()
