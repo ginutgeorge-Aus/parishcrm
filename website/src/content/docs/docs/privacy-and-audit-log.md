@@ -84,7 +84,9 @@ needs:
   so the historical record of *that a decision was made* survives even though the underlying
   personal data doesn't.
 
-Both purges are idempotent — each table tracks its own "already anonymised" marker so
+- **Venue booking text** — the free-text purpose and notes on a venue booking are cleared 24 months after the booking date. The date, times, status and invoice history are kept. Purpose is shown on the public calendar link, so do not enter personal names in it.
+
+All purges are idempotent — each table tracks its own "already anonymised" marker so
 re-running is a no-op for rows already handled. The app's in-process scheduler runs both
 purges once a month (see [Scheduled Jobs](/parishcrm/docs/scheduled-jobs/)), so with the
 default setup there is nothing to schedule. If you turned the scheduler off
