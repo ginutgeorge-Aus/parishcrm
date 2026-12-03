@@ -7,8 +7,7 @@
 
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
-import { requireRole } from "@/lib/requireRole"
-import { actorId } from "@/lib/actor"
+import { requireRole, requireRoleOnly } from "@/lib/requireRole"
 import { logAuditTx } from "@/lib/audit"
 import { sydneyTodayYMD } from "@/lib/dates"
 import { assertNotDemo } from "@/lib/demoMode"
@@ -52,7 +51,7 @@ export async function getHeadcount(
   date: string,
   serviceTypeId: number,
 ): Promise<{ row: RecentHeadcount | null } | { error: string }> {
-  const gate = await requireRole(canEditAttendance)
+  const gate = await requireRoleOnly(canEditAttendance)
   if ("error" in gate) return gate
   if (!isValidYMD(date) || !isValidPgId(serviceTypeId)) return { row: null }
   return { row: await getHeadcountByKey(date, serviceTypeId) }
@@ -75,7 +74,7 @@ export async function saveHeadcount(input: {
   if (demo) return demo
   const gate = await requireRole(canEditAttendance)
   if ("error" in gate) return gate
-  const { session } = gate
+  const { actor: userId } = gate
 
   const parsed = SaveSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0].message }
@@ -88,7 +87,6 @@ export async function saveHeadcount(input: {
   if (!type) return { error: "Service type not found" }
   if (!type.isActive) return { error: "Service type is inactive" }
 
-  const userId = actorId(session)
   const serviceDate = ymdToUtcDate(date)
   const key = { serviceDate_serviceTypeId: { serviceDate, serviceTypeId } }
   // Notes are free text (may hold personal details) and the audit log is append-only,
@@ -156,10 +154,9 @@ export async function deleteHeadcount(id: number): Promise<ActionResult> {
   if (demo) return demo
   const gate = await requireRole(canEditAttendance)
   if ("error" in gate) return gate
-  const { session } = gate
+  const { actor: userId } = gate
   if (!isValidPgId(id)) return { error: "Invalid ID" }
 
-  const userId = actorId(session)
   try {
     await prisma.$transaction(async (tx) => {
       const row = await tx.serviceHeadcount.delete({ where: { id } })

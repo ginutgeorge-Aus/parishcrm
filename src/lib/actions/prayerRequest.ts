@@ -14,8 +14,7 @@
 
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
-import { requireRole } from "@/lib/requireRole"
-import { actorId } from "@/lib/actor"
+import { requireRole, requireRoleOnly } from "@/lib/requireRole"
 import { logAuditTx } from "@/lib/audit"
 import { decrypt, encrypt, safeDecrypt } from "@/lib/crypto"
 import { DECRYPTION_ERROR_PLACEHOLDER as DECRYPTION_ERROR } from "@/lib/cryptoCore"
@@ -218,14 +217,13 @@ export async function createPrayerRequest(input: PrayerRequestInput): Promise<{ 
   if (demo) return demo
   const gate = await requireRole(canManagePrayerRequests)
   if ("error" in gate) return gate
-  const { session } = gate
+  const { actor } = gate
   const parsed = PrayerSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0].message }
   const d = parsed.data
   const personError = await checkPerson(d.personId)
   if (personError) return { error: personError }
 
-  const actor = actorId(session)
   const id = await prisma.$transaction(async (tx) => {
     const created = await tx.prayerRequest.create({
       data: {
@@ -265,7 +263,7 @@ export async function updatePrayerRequest(id: number, input: PrayerRequestUpdate
   if (demo) return demo
   const gate = await requireRole(canManagePrayerRequests)
   if ("error" in gate) return gate
-  const { session } = gate
+  const { actor } = gate
   if (!isValidPgId(id)) return { error: NOT_FOUND }
   if (typeof input !== "object" || input === null || !UPDATE_KEYS.every((k) => k in input && (input as Record<string, unknown>)[k] !== undefined)) {
     return { error: "Missing prayer request fields" }
@@ -314,7 +312,6 @@ export async function updatePrayerRequest(id: number, input: PrayerRequestUpdate
     if (personError) return { error: personError }
     data.personId = d.personId
   }
-  const actor = actorId(session)
   // Consent covers the wording the requester agreed to. A text edit on a shared
   // request withdraws it; staff re-tick "OK to share" in a later save once the
   // requester agrees to the new wording.
@@ -364,9 +361,8 @@ export async function withdrawPrayerShareConsent(id: number): Promise<ActionResu
   if (demo) return demo
   const gate = await requireRole(canManagePrayerRequests)
   if ("error" in gate) return gate
-  const { session } = gate
+  const { actor } = gate
   if (!isValidPgId(id)) return { error: NOT_FOUND }
-  const actor = actorId(session)
   // shareConsent in the predicate: only a row still shared is written and
   // audited, so a repeat click is a no-op.
   const withdrawn = await prisma.$transaction(async (tx) => {
@@ -402,12 +398,11 @@ export async function setPrayerRequestStatus(id: number, status: PrayerRequestSt
   if (demo) return demo
   const gate = await requireRole(canManagePrayerRequests)
   if ("error" in gate) return gate
-  const { session } = gate
+  const { actor } = gate
   if (!isValidPgId(id) || !STATUSES.has(status)) return { error: NOT_FOUND }
   const existing = await prisma.prayerRequest.findUnique({ where: { id }, select: { status: true } })
   if (!existing) return { error: NOT_FOUND }
   if (existing.status === status) return { success: "No changes" }
-  const actor = actorId(session)
   const updated = await prisma.$transaction(async (tx) => {
     const r = await tx.prayerRequest.updateMany({ where: { id, status: existing.status }, data: { status } })
     if (r.count === 0) return false
@@ -435,7 +430,7 @@ export async function archivePrayerRequest(id: number): Promise<ActionResultWith
 export async function listPrayerRequests(
   rawStatuses: PrayerRequestStatus[] = [PrayerRequestStatus.ACTIVE],
 ): Promise<{ error: string } | { requests: PrayerRequestView[] }> {
-  const gate = await requireRole(canManagePrayerRequests)
+  const gate = await requireRoleOnly(canManagePrayerRequests)
   if ("error" in gate) return gate
   const parsedStatuses = z.array(z.string()).safeParse(rawStatuses)
   if (!parsedStatuses.success) return { error: "Invalid filter" }
@@ -456,7 +451,7 @@ export async function listPrayerRequests(
  * @param id PrayerRequest.id
  */
 export async function getPrayerRequest(id: number): Promise<{ error: string } | { request: PrayerRequestView }> {
-  const gate = await requireRole(canManagePrayerRequests)
+  const gate = await requireRoleOnly(canManagePrayerRequests)
   if ("error" in gate) return gate
   if (!isValidPgId(id)) return { error: NOT_FOUND }
   const row = await prisma.prayerRequest.findUnique({ where: { id }, select: VIEW_SELECT })
@@ -470,7 +465,7 @@ export async function getPrayerRequest(id: number): Promise<{ error: string } | 
  * date only — the requester's name and contact never leave the private views.
  */
 export async function listShareablePrayerRequests(): Promise<{ error: string } | { requests: SharedPrayerRequest[] }> {
-  const gate = await requireRole(canViewSharedPrayerRequests)
+  const gate = await requireRoleOnly(canViewSharedPrayerRequests)
   if ("error" in gate) return gate
   const rows = await prisma.prayerRequest.findMany({
     where: { status: PrayerRequestStatus.ACTIVE, shareConsent: true },

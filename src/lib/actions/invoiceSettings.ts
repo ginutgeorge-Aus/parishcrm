@@ -2,8 +2,7 @@
 
 import { createHash } from "node:crypto"
 import { revalidatePath } from "next/cache"
-import { auth } from "@/auth"
-import { actorId } from "@/lib/actor"
+import { requireRole } from "@/lib/requireRole"
 import { logAuditGuardedTx, auditTxErrorResult } from "@/lib/auditGuard"
 import { prisma } from "@/lib/prisma"
 import { isAdmin } from "@/lib/roleGuard"
@@ -23,8 +22,8 @@ export async function updateInvoiceSettings(input: {
 }): Promise<{ ok: true } | { error: string }> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("invoices")
   if (off) return off
   if (typeof input.gstRegistered !== "boolean" || typeof input.paymentDetails !== "string") return { error: "Invalid settings" }
@@ -36,7 +35,7 @@ export async function updateInvoiceSettings(input: {
     [INVOICE_SETTING_KEYS.gstRegistered, String(input.gstRegistered)],
     [INVOICE_SETTING_KEYS.paymentDetails, paymentDetails],
   ]
-  const uid = actorId(session)
+  const uid = gate.actor
   try {
     await prisma.$transaction(async (tx) => {
       const old = await tx.appSetting.findMany({

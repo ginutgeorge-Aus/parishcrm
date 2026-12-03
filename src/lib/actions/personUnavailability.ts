@@ -9,9 +9,7 @@
 // writes its audit row in the same transaction.
 
 import { revalidatePath } from "next/cache"
-import type { Session } from "next-auth"
-import { requireRole } from "@/lib/requireRole"
-import { actorId } from "@/lib/actor"
+import { requireRole, type RoleGranted } from "@/lib/requireRole"
 import { logAuditTx } from "@/lib/audit"
 import { sydneyToday, utcYmd } from "@/lib/dates"
 import { assertNotDemo } from "@/lib/demoMode"
@@ -33,7 +31,7 @@ const MAX_WARNED = 5
 /** A non-declined assignment on a covered date, as read for the warning text. */
 type Clash = { slot: { service: { title: string; date: Date } } }
 
-type Guard = { error: string } | { session: Session | null }
+type Guard = { error: string } | RoleGranted
 
 /** Demo block and coarse role check (DB-free): runs before any lookup so a VIEWER learns nothing about which ids exist. */
 async function roleSession(): Promise<Guard> {
@@ -41,8 +39,7 @@ async function roleSession(): Promise<Guard> {
   if (demo) return demo
   const gate = await requireRole(canEditOrOrganise)
   if ("error" in gate) return gate
-  const { session } = gate
-  return { session }
+  return gate
 }
 
 /** Coarse role check, valid id, then the per-person check. */
@@ -50,7 +47,7 @@ async function editorFor(personId: number): Promise<Guard> {
   const g = await roleSession()
   if ("error" in g) return g
   if (!isValidPgId(personId)) return { error: "Invalid person" }
-  if (!(await canEditPersonUnavailability(actorId(g.session), personId, g.session?.user?.role))) return { error: UNAUTHORIZED }
+  if (!(await canEditPersonUnavailability(g.actor, personId, g.session.user?.role))) return { error: UNAUTHORIZED }
   return g
 }
 
@@ -99,7 +96,7 @@ export async function addPersonUnavailability(
       return { error: `At most ${MAX_ROWS_PER_PERSON} current unavailable ranges per person; remove some first` }
     }
     const row = await tx.personUnavailability.create({ data: { personId, startDate, endDate }, select: { id: true } })
-    await logAuditTx(tx, actorId(g.session), "ROSTER_UNAVAILABLE_ADDED", "PersonUnavailability", row.id, { personId, from, to })
+    await logAuditTx(tx, g.actor, "ROSTER_UNAVAILABLE_ADDED", "PersonUnavailability", row.id, { personId, from, to })
     return { ok: true, clashes }
   })
   if ("error" in result) return result
@@ -133,7 +130,7 @@ export async function removePersonUnavailability(id: number): Promise<ActionResu
   const count = await prisma.$transaction(async (tx) => {
     const r = await tx.personUnavailability.deleteMany({ where: { id } })
     if (r.count > 0) {
-      await logAuditTx(tx, actorId(g.session), "ROSTER_UNAVAILABLE_REMOVED", "PersonUnavailability", id, {
+      await logAuditTx(tx, g.actor, "ROSTER_UNAVAILABLE_REMOVED", "PersonUnavailability", id, {
         personId: row.personId, from: utcYmd(row.startDate), to: utcYmd(row.endDate),
       })
     }

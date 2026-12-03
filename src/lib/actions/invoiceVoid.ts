@@ -1,8 +1,7 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
-import { auth } from "@/auth"
-import { actorId } from "@/lib/actor"
+import { requireRole } from "@/lib/requireRole"
 import { logAuditGuardedTx, auditTxErrorResult } from "@/lib/auditGuard"
 import { prisma } from "@/lib/prisma"
 import { canAccessAccounting } from "@/lib/roleGuard"
@@ -12,8 +11,8 @@ import { featureGuard } from "@/lib/featureFlags"
 
 /** Void a SENT invoice with a reason. The number stays used; PAID must be unmarked first. */
 export async function voidInvoice(id: number, reason: string): Promise<{ success: string } | { error: string }> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("invoices")
   if (off) return off
   const r = typeof reason === "string" ? reason.trim() : ""
@@ -23,7 +22,7 @@ export async function voidInvoice(id: number, reason: string): Promise<{ success
   if (!inv) return { error: "Invoice not found" }
   if (inv.status === InvoiceStatus.PAID) return { error: "Unmark the payment before voiding" }
   if (inv.status !== InvoiceStatus.SENT) return { error: "Only sent invoices can be voided — delete the draft instead" }
-  const uid = actorId(session)
+  const uid = gate.actor
   let changed: boolean
   try {
     changed = await prisma.$transaction(async (tx) => {

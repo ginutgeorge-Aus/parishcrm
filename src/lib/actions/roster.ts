@@ -9,9 +9,7 @@
 // over-filling a slot by a FOR UPDATE lock on the slot row while counting.
 
 import { revalidatePath } from "next/cache"
-import type { Session } from "next-auth"
-import { requireRole } from "@/lib/requireRole"
-import { actorId } from "@/lib/actor"
+import { requireRole, type RoleGranted } from "@/lib/requireRole"
 import { logAuditTx } from "@/lib/audit"
 import { utcYmd, sundaysBetween } from "@/lib/dates"
 import { assertNotDemo } from "@/lib/demoMode"
@@ -37,7 +35,7 @@ const GROUP_GONE = "Group not found"
 const DUPLICATE_ROLE = "A roster role with this name already exists (it may be archived)"
 const DUPLICATE_SERVICE = "A Sunday service already starts at that time"
 
-type Guard = { error: string } | { session: Session | null }
+type Guard = { error: string } | RoleGranted
 
 /** Demo block + staff roster role. Module-private ("use server" exports must be async actions). */
 async function manager(): Promise<Guard> {
@@ -45,8 +43,7 @@ async function manager(): Promise<Guard> {
   if (demo) return demo
   const gate = await requireRole(canManageRoster)
   if ("error" in gate) return gate
-  const { session } = gate
-  return { session }
+  return gate
 }
 
 /**
@@ -58,13 +55,12 @@ async function assignerSession(): Promise<Guard> {
   if (demo) return demo
   const gate = await requireRole(canEditOrOrganise)
   if ("error" in gate) return gate
-  const { session } = gate
-  return { session }
+  return gate
 }
 
 /** May this session edit the roster for a role drawn from `groupId`? */
-async function mayEditGroupRole(session: Session | null, groupId: number): Promise<boolean> {
-  return canEditRosterRole(actorId(session), groupId, session?.user?.role)
+async function mayEditGroupRole(g: RoleGranted, groupId: number): Promise<boolean> {
+  return canEditRosterRole(g.actor, groupId, g.session.user?.role)
 }
 
 /** The slot plus what the assignment actions need: its role's group and its service's day. */
@@ -84,15 +80,15 @@ async function loadSlot(slotId: number) {
 type LoadedSlot = NonNullable<Awaited<ReturnType<typeof loadSlot>>>
 
 /** Guard + load for slot-scoped assignment actions: valid id, slot exists, caller may edit its role. */
-async function slotEditor(slotId: number): Promise<{ error: string } | { session: Session | null; slot: LoadedSlot }> {
+async function slotEditor(slotId: number): Promise<{ error: string } | (RoleGranted & { slot: LoadedSlot })> {
   const g = await assignerSession()
   if ("error" in g) return g
   if (!isValidPgId(slotId)) return { error: "Invalid slot" }
   const slot = await loadSlot(slotId)
   if (!slot) return { error: SLOT_GONE }
   // Same error as a missing slot, so a caller cannot probe which slot ids exist.
-  if (!(await mayEditGroupRole(g.session, slot.role.groupId))) return { error: SLOT_GONE }
-  return { session: g.session, slot }
+  if (!(await mayEditGroupRole(g, slot.role.groupId))) return { error: SLOT_GONE }
+  return { ...g, slot }
 }
 
 /**
@@ -145,7 +141,7 @@ export async function createRosterRole(_prev: ActionResultWithSuccess, formData:
     const res = await prisma.$transaction(async (tx): Promise<{ error: string } | undefined> => {
       if (!(await lockLiveGroup(tx, parsed.data.groupId))) return { error: GROUP_GONE }
       const row = await tx.rosterRole.create({ data: parsed.data, select: { id: true } })
-      await logAuditTx(tx, actorId(g.session), "ROSTER_ROLE_CREATED", "RosterRole", row.id, { groupId: parsed.data.groupId })
+      await logAuditTx(tx, g.actor, "ROSTER_ROLE_CREATED", "RosterRole", row.id, { groupId: parsed.data.groupId })
       return undefined
     })
     if (res) return res
@@ -177,7 +173,7 @@ async function setRoleArchived(id: number, archive: boolean): Promise<ActionResu
       where: { id, archivedAt: archive ? null : { not: null } },
       data: { archivedAt: archive ? new Date() : null },
     })
-    if (r.count > 0) await logAuditTx(tx, actorId(g.session), archive ? "ROSTER_ROLE_ARCHIVED" : "ROSTER_ROLE_RESTORED", "RosterRole", id)
+    if (r.count > 0) await logAuditTx(tx, g.actor, archive ? "ROSTER_ROLE_ARCHIVED" : "ROSTER_ROLE_RESTORED", "RosterRole", id)
     return r.count
   })
   if (count === -1) return { error: "Restore the role's group first" }
@@ -237,7 +233,7 @@ export async function createRosterService(_prev: ActionResultWithSuccess, formDa
         data: { kind, title, location, ...times, weeklyKey: kind === "SUNDAY" ? times.startsAt : null, slots: { create: slots } },
         select: { id: true },
       })
-      await logAuditTx(tx, actorId(g.session), "ROSTER_SERVICE_CREATED", "RosterService", row.id, { kind, date, slots: slots.length })
+      await logAuditTx(tx, g.actor, "ROSTER_SERVICE_CREATED", "RosterService", row.id, { kind, date, slots: slots.length })
       return row.id
     })
   } catch (e) {
@@ -299,7 +295,7 @@ export async function generateSundayServices(_prev: ActionResultWithSuccess, for
     if (slots.length > 0) {
       await tx.rosterSlot.createMany({ data: rows.flatMap((r) => slots.map((s) => ({ serviceId: r.id, ...s }))) })
     }
-    await logAuditTx(tx, actorId(g.session), "ROSTER_SUNDAYS_GENERATED", "RosterService", undefined, {
+    await logAuditTx(tx, g.actor, "ROSTER_SUNDAYS_GENERATED", "RosterService", undefined, {
       from, to, created: rows.length, skipped: planned.length - rows.length,
     })
     return rows.length
@@ -332,7 +328,7 @@ export async function deleteRosterService(id: number): Promise<ActionResultWithS
     ])
     if (confirmed > 0) return { error: "Some people have confirmed for this service; remove them first" }
     const r = await tx.rosterService.deleteMany({ where: { id } })
-    if (r.count > 0) await logAuditTx(tx, actorId(g.session), "ROSTER_SERVICE_DELETED", "RosterService", id, { assignments })
+    if (r.count > 0) await logAuditTx(tx, g.actor, "ROSTER_SERVICE_DELETED", "RosterService", id, { assignments })
     return { count: r.count }
   })
   if ("error" in result) return result
@@ -360,7 +356,7 @@ export async function addRosterSlot(serviceId: number, roleId: number, needed: n
     const res = await prisma.$transaction(async (tx): Promise<{ error: string } | undefined> => {
       if (!(await lockLiveRole(tx, roleId))) return { error: ROLE_GONE }
       const row = await tx.rosterSlot.create({ data: { serviceId, roleId, needed: n.data }, select: { id: true } })
-      await logAuditTx(tx, actorId(g.session), "ROSTER_SLOT_ADDED", "RosterSlot", row.id, { serviceId, roleId, needed: n.data })
+      await logAuditTx(tx, g.actor, "ROSTER_SLOT_ADDED", "RosterSlot", row.id, { serviceId, roleId, needed: n.data })
       return undefined
     })
     if (res) return res
@@ -391,7 +387,7 @@ export async function updateRosterSlotNeeded(slotId: number, needed: number): Pr
     const held = slot.assignments.filter((a) => a.status !== "DECLINED").length
     if (n.data < held) return { error: `${held} people are already rostered; remove some first` }
     await tx.rosterSlot.update({ where: { id: slotId }, data: { needed: n.data } })
-    await logAuditTx(tx, actorId(g.session), "ROSTER_SLOT_UPDATED", "RosterSlot", slotId, { needed: n.data })
+    await logAuditTx(tx, g.actor, "ROSTER_SLOT_UPDATED", "RosterSlot", slotId, { needed: n.data })
     return { serviceId: slot.serviceId }
   })
   if ("error" in result) return result
@@ -413,7 +409,7 @@ export async function removeRosterSlot(slotId: number): Promise<ActionResultWith
     if (!slot) return { error: SLOT_GONE }
     if (slot._count.assignments > 0) return { error: "Remove the people rostered in this slot first" }
     await tx.rosterSlot.delete({ where: { id: slotId } })
-    await logAuditTx(tx, actorId(g.session), "ROSTER_SLOT_REMOVED", "RosterSlot", slotId, { serviceId: slot.serviceId, roleId: slot.roleId })
+    await logAuditTx(tx, g.actor, "ROSTER_SLOT_REMOVED", "RosterSlot", slotId, { serviceId: slot.serviceId, roleId: slot.roleId })
     return { serviceId: slot.serviceId }
   })
   if ("error" in result) return result
@@ -529,7 +525,7 @@ export async function assignToRosterSlot(slotId: number, personId: number): Prom
   if (!isValidPgId(personId)) return { error: "Invalid person" }
   const { slot } = g
   if (slot.role.archivedAt) return { error: ROLE_GONE }
-  const userId = actorId(g.session)
+  const userId = g.actor
 
   try {
     const result = await prisma.$transaction(async (tx): Promise<{ error: string } | { ok: true; id: number }> => {
@@ -590,16 +586,16 @@ export async function unassignRosterAssignment(assignmentId: number): Promise<Ac
   })
   if (!row) return { error: ASSIGNMENT_GONE }
   // Same error as a missing row, so a caller cannot probe which assignment ids exist.
-  if (!(await mayEditGroupRole(g.session, row.slot.role.groupId))) return { error: ASSIGNMENT_GONE }
+  if (!(await mayEditGroupRole(g, row.slot.role.groupId))) return { error: ASSIGNMENT_GONE }
   // A group leader's access ends with the group: only staff may edit an archived group's roster.
-  if (row.slot.role.group.archivedAt && !canManageRoster(g.session?.user?.role)) return { error: ASSIGNMENT_GONE }
+  if (row.slot.role.group.archivedAt && !canManageRoster(g.session.user?.role)) return { error: ASSIGNMENT_GONE }
   // A decline keeps the person off this service until staff clear it: a group
   // leader must not remove it and then re-roster them over their refusal.
-  if (row.status === "DECLINED" && !canManageRoster(g.session?.user?.role)) return { error: UNAUTHORIZED }
+  if (row.status === "DECLINED" && !canManageRoster(g.session.user?.role)) return { error: UNAUTHORIZED }
   const deleted = await prisma.$transaction(async (tx) => {
     const r = await tx.rosterAssignment.deleteMany({ where: { id: assignmentId } })
     if (r.count > 0) {
-      await logAuditTx(tx, actorId(g.session), "ROSTER_UNASSIGNED", "RosterAssignment", assignmentId, {
+      await logAuditTx(tx, g.actor, "ROSTER_UNASSIGNED", "RosterAssignment", assignmentId, {
         slotId: row.slotId, serviceId: row.serviceId, personId: row.personId, status: row.status,
       })
     }

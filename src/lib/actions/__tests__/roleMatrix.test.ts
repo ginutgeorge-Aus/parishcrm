@@ -243,7 +243,7 @@ function requireRoleGuards(body: string): string[] {
   const code = stripCommentsAndStrings(body)
   const db = code.search(FIRST_DB)
   const out: string[] = []
-  const re = /\bconst\s+(\w+)\s*=\s*await\s+requireRole\(\s*(\w+)\s*\)/g
+  const re = /\bconst\s+(\w+)\s*=\s*await\s+requireRole(?:Only)?\(\s*(\w+)\s*\)/g
   for (const m of code.matchAll(re)) {
     if (db !== -1 && m.index! > db) continue
     if (!HELPERS.includes(m[2])) continue

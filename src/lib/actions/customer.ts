@@ -4,7 +4,7 @@ import { z } from "zod"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { auth } from "@/auth"
-import { actorId } from "@/lib/actor"
+import { requireRole, requireRoleOnly } from "@/lib/requireRole"
 import { logAuditGuardedTx, auditTxErrorResult } from "@/lib/auditGuard"
 import { encryptOrNull, decryptOrNull } from "@/lib/nullableCrypto"
 import { prisma } from "@/lib/prisma"
@@ -60,13 +60,13 @@ async function createCustomerAudited(data: Prisma.CustomerCreateInput, uid: numb
 
 /** Create a saved outside customer (ADMIN | PASTOR). */
 export async function createCustomer(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("invoices")
   if (off) return off
   const parsed = parseCustomer(formData)
   if ("error" in parsed) return parsed
-  const uid = actorId(session)
+  const uid = gate.actor
   try {
     await createCustomerAudited(parsed.data, uid, {})
   } catch (e) {
@@ -80,14 +80,14 @@ export async function createCustomer(_prev: ActionResult, formData: FormData): P
 
 /** Update a customer's details (ADMIN | PASTOR). Existing invoices keep their recipient snapshot. */
 export async function updateCustomer(id: number, _prev: ActionResult, formData: FormData): Promise<ActionResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("invoices")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Customer not found" }
   const parsed = parseCustomer(formData)
   if ("error" in parsed) return parsed
-  const uid = actorId(session)
+  const uid = gate.actor
   try {
     await prisma.$transaction(async (tx) => {
       await tx.customer.update({ where: { id }, data: parsed.data })
@@ -102,13 +102,13 @@ export async function updateCustomer(id: number, _prev: ActionResult, formData: 
 
 /** Activate/deactivate a customer. Customers are never hard-deleted (invoices reference them). */
 export async function setCustomerActive(id: number, isActive: boolean): Promise<{ error: string } | { success: string }> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("invoices")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Customer not found" }
   if (typeof isActive !== "boolean") return { error: "Invalid request" }
-  const uid = actorId(session)
+  const uid = gate.actor
   try {
     await prisma.$transaction(async (tx) => {
       await tx.customer.update({ where: { id }, data: { isActive } })
@@ -123,8 +123,8 @@ export async function setCustomerActive(id: number, isActive: boolean): Promise<
 
 /** Quick-create from the invoice recipient picker; returns the new id + name. */
 export async function createCustomerInline(input: { name: string; email: string; address: string }): Promise<{ id: number; name: string } | { error: string }> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("invoices")
   if (off) return off
   const f = new FormData()
@@ -133,7 +133,7 @@ export async function createCustomerInline(input: { name: string; email: string;
   if ("error" in parsed) return parsed
   let row: { id: number; name: string }
   try {
-    row = await createCustomerAudited(parsed.data, actorId(session), { inline: true })
+    row = await createCustomerAudited(parsed.data, gate.actor, { inline: true })
   } catch (e) {
     const mapped = auditTxErrorResult(e, "createCustomerInline", BUSY_ERROR)
     if (mapped) return mapped
@@ -145,9 +145,9 @@ export async function createCustomerInline(input: { name: string; email: string;
 
 /** List customers for accounting viewers; AUDITOR gets names only (contact fields null, never decrypted). */
 export async function listCustomers(opts: { includeInactive?: boolean } = {}): Promise<CustomerView[] | { error: string }> {
-  const session = await auth()
-  const role = session?.user?.role
-  if (!canViewAccounting(role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canViewAccounting)
+  if ("error" in gate) return gate
+  const role = gate.session.user?.role
   const off = await featureGuard("invoices")
   if (off) return off
   const rows = await prisma.customer.findMany({

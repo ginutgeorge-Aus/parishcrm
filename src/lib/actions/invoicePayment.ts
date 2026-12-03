@@ -1,8 +1,7 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
-import { auth } from "@/auth"
-import { actorId } from "@/lib/actor"
+import { requireRole, requireRoleOnly } from "@/lib/requireRole"
 import { logAuditGuardedTx, AuditWriteError, auditWriteFailedResult } from "@/lib/auditGuard"
 import { encrypt, safeDecrypt } from "@/lib/crypto"
 import { prisma } from "@/lib/prisma"
@@ -191,8 +190,8 @@ async function sendPaidEmail(inv: SentInvoice, paidAt: Date): Promise<string | u
 
 /** Mark a SENT invoice paid by linking an existing income transaction or creating one; optionally email the recipient. */
 export async function markInvoicePaid(id: number, input: MarkPaidInput): Promise<{ success: string; warning?: string } | { error: string }> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("invoices")
   if (off) return off
   // Allow-list the mode: it is copied into the audit record (AUD-5-57).
@@ -201,7 +200,7 @@ export async function markInvoicePaid(id: number, input: MarkPaidInput): Promise
   if (!inv) return { error: "Invoice not found" }
   if (inv.status !== InvoiceStatus.SENT) return { error: "Only sent invoices can be marked paid" }
 
-  const uid = actorId(session)
+  const uid = gate.actor
   const res = input.mode === "link"
     ? await linkExisting(inv, input.transactionId, uid)
     : await createPayment(inv, input.date, input.paymentAccountId, uid)
@@ -238,15 +237,15 @@ async function lockedPaymentError(tx: Prisma.TransactionClient, date: Date | nul
  * not EXPENSE: EXPENSE rows must sit on EXPENSE accounts and would inflate expense totals instead of netting the income.
  */
 export async function unmarkInvoicePaid(id: number): Promise<{ success: string } | { error: string }> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("invoices")
   if (off) return off
   const inv = isValidPgId(id) ? await prisma.invoice.findUnique({ where: { id }, select: { status: true, invoiceNo: true, paidAt: true } }) : null
   if (inv?.status !== InvoiceStatus.PAID) return { error: "Only paid invoices can be unmarked" }
   // The reversal row is dated today (Sydney); a locked period must never receive a row.
   const reversalDate = sydneyToday()
-  const uid = actorId(session)
+  const uid = gate.actor
   const ok = await guarded(() => prisma.$transaction(async (tx) => {
     // Lock order: shared accounting advisory lock first, before any row lock or session-row write, so this
     // write and setAccountingLockDate (exclusive) never wait on each other in a cycle (AUD-3-08).
@@ -347,8 +346,8 @@ export async function unmarkInvoicePaid(id: number): Promise<{ success: string }
  * issue and outside the locked period. No PII returned.
  */
 export async function listPaymentCandidates(id: number): Promise<PaymentCandidate[] | { error: string }> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("invoices")
   if (off) return off
   const inv = isValidPgId(id) ? await prisma.invoice.findUnique({ where: { id }, select: { status: true, total: true, issueDate: true } }) : null

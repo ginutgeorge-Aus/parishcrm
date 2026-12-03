@@ -14,8 +14,6 @@
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
 import { requireRole } from "@/lib/requireRole"
-import { auth } from "@/auth"
-import { actorId } from "@/lib/actor"
 import { logAuditTx } from "@/lib/audit"
 import { encrypt, safeDecrypt } from "@/lib/crypto"
 import { DECRYPTION_ERROR_PLACEHOLDER as DECRYPTION_ERROR } from "@/lib/cryptoCore"
@@ -27,7 +25,7 @@ import {
   dueByTodayWhere,
   FOLLOW_UP_LIST_MAX,
   FOLLOW_UPS_PATH,
-  followUpViewerFromSession,
+  followUpVisibilityWhere,
   liveFollowUpTarget,
   type PastoralViewer,
 } from "@/lib/pastoralAccess"
@@ -142,7 +140,11 @@ type ViewRow = Prisma.FollowUpTaskGetPayload<{ select: typeof VIEW_SELECT }>
  * scope (wrong role).
  */
 async function currentViewer(): Promise<{ viewer: PastoralViewer; scope: { assigneeId?: number } } | null> {
-  return followUpViewerFromSession(await auth())
+  const gate = await requireRole((role) => followUpVisibilityWhere({ id: 0, role }) !== null)
+  if ("error" in gate) return null
+  const viewer: PastoralViewer = { id: gate.actor, role: gate.session.user?.role }
+  const scope = followUpVisibilityWhere(viewer)
+  return scope ? { viewer, scope } : null
 }
 
 /**
@@ -204,7 +206,7 @@ export async function createFollowUpTask(input: FollowUpTaskInput): Promise<{ er
   if (demo) return demo
   const gate = await requireRole(canManageFollowUps)
   if ("error" in gate) return gate
-  const { session } = gate
+  const { actor } = gate
   const parsed = CreateSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0].message }
   const d = parsed.data
@@ -219,7 +221,6 @@ export async function createFollowUpTask(input: FollowUpTaskInput): Promise<{ er
   const assigneeError = await checkAssignee(d.assigneeId)
   if (assigneeError) return { error: assigneeError }
 
-  const actor = actorId(session)
   let id: number
   try {
     id = await prisma.$transaction(async (tx) => {
@@ -264,7 +265,7 @@ export async function updateFollowUpTask(id: number, input: FollowUpTaskUpdate):
   if (demo) return demo
   const gate = await requireRole(canManageFollowUps)
   if ("error" in gate) return gate
-  const { session } = gate
+  const { actor } = gate
   if (!isValidPgId(id)) return { error: NOT_FOUND }
   if (typeof input !== "object" || input === null || !UPDATE_KEYS.every((k) => k in input && (input as Record<string, unknown>)[k] !== undefined)) {
     return { error: "Missing task fields" }
@@ -299,7 +300,6 @@ export async function updateFollowUpTask(id: number, input: FollowUpTaskUpdate):
   if (oldDue !== d.dueDate) data.dueDate = d.dueDate ? ymdToUtcDate(d.dueDate) : null
   if (Object.keys(data).length === 0) return { success: "No changes" }
 
-  const actor = actorId(session)
   const updated = await prisma.$transaction(async (tx) => {
     // updatedAt in the predicate: a concurrent edit since the read makes this
     // save stale instead of overwriting it.
@@ -366,9 +366,8 @@ export async function deleteFollowUpTask(id: number): Promise<ActionResultWithSu
   if (demo) return demo
   const gate = await requireRole(canManageFollowUps)
   if ("error" in gate) return gate
-  const { session } = gate
+  const { actor } = gate
   if (!isValidPgId(id)) return { error: NOT_FOUND }
-  const actor = actorId(session)
   const target = await prisma.$transaction(async (tx) => {
     const row = await tx.followUpTask.findFirst({
       where: { id, ...liveFollowUpTarget() },
