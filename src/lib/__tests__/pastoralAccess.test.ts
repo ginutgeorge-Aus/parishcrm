@@ -76,6 +76,11 @@ describe("followUpViewerFromSession", () => {
     expect(followUpViewerFromSession(s(UserRole.VIEWER))).toBeNull()
   })
 
+  it("throws for an allowed role with an invalid id, but a wrong role never reaches the id", () => {
+    expect(() => followUpViewerFromSession(s(UserRole.PASTOR, "abc"))).toThrow("missing a valid user id")
+    expect(followUpViewerFromSession(s(UserRole.VIEWER, "abc"))).toBeNull()
+  })
+
   it("managers get every task; an assignee is scoped to their own", () => {
     expect(followUpViewerFromSession(s(UserRole.PASTOR))).toEqual({ viewer: { id: 4, role: UserRole.PASTOR }, scope: {} })
     expect(followUpViewerFromSession(s(UserRole.OFFICE_ADMIN))).toEqual({

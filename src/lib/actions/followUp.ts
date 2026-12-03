@@ -13,6 +13,7 @@
 
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
+import { auth } from "@/auth"
 import { requireRole } from "@/lib/requireRole"
 import { logAuditTx } from "@/lib/audit"
 import { encrypt, safeDecrypt } from "@/lib/crypto"
@@ -25,7 +26,7 @@ import {
   dueByTodayWhere,
   FOLLOW_UP_LIST_MAX,
   FOLLOW_UPS_PATH,
-  followUpVisibilityWhere,
+  followUpViewerFromSession,
   liveFollowUpTarget,
   type PastoralViewer,
 } from "@/lib/pastoralAccess"
@@ -140,11 +141,7 @@ type ViewRow = Prisma.FollowUpTaskGetPayload<{ select: typeof VIEW_SELECT }>
  * scope (wrong role).
  */
 async function currentViewer(): Promise<{ viewer: PastoralViewer; scope: { assigneeId?: number } } | null> {
-  const gate = await requireRole((role) => followUpVisibilityWhere({ id: 0, role }) !== null)
-  if ("error" in gate) return null
-  const viewer: PastoralViewer = { id: gate.actor, role: gate.session.user?.role }
-  const scope = followUpVisibilityWhere(viewer)
-  return scope ? { viewer, scope } : null
+  return followUpViewerFromSession(await auth())
 }
 
 /**

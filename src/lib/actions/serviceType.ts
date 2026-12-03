@@ -40,9 +40,8 @@ export async function createServiceType(
   if (existing) return { error: "Service type already exists" }
   // name is @unique — a concurrent duplicate slips past the findFirst check and
   // throws a raw P2002. Map it to the same friendly error.
-  let created: { id: number }
   try {
-    created = await prisma.$transaction(async (tx) => {
+    await prisma.$transaction(async (tx) => {
       const row = await tx.serviceType.create({ data: { name: parsed.data.name } })
       await logAuditGuardedTx(tx, actorId(session), "SERVICE_TYPE_CREATED", "ServiceType", row.id, {})
       return row
