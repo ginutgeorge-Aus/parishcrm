@@ -2,7 +2,7 @@
 
 jest.mock("@/lib/featureFlags")
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(true) }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(true), logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/prisma", () => {
   const account = {
     findUnique: jest.fn(),
@@ -39,11 +39,21 @@ jest.mock("next/navigation", () => ({ redirect: jest.fn() }))
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
+import { AUDIT_FAILED_ERROR } from "@/lib/auditGuard"
 import { redirect } from "next/navigation"
 import { createAccount, updateAccount, deleteAccount } from "@/lib/actions/account"
 
 const mockSession = auth as jest.Mock
+/** Transaction double, distinct from the root client so a stray root-client audit call is detectable. */
+const txClient = {
+  account: prisma.account,
+  transaction: prisma.transaction,
+  invoice: prisma.invoice,
+  budget: prisma.budget,
+  pettyCashReceipt: prisma.pettyCashReceipt,
+  pettyCashExpense: prisma.pettyCashExpense,
+}
 const mockFindUnique = prisma.account.findUnique as jest.Mock
 const mockFindFirst = prisma.account.findFirst as jest.Mock
 const mockFindMany = prisma.account.findMany as jest.Mock
@@ -68,6 +78,7 @@ const validAccount = { code: "4010", name: "Sunday Offering", type: "INCOME", gr
 
 beforeEach(() => {
   jest.clearAllMocks()
+  ;(prisma.$transaction as jest.Mock).mockImplementation((fn: (tx: unknown) => unknown) => fn(txClient))
   mockGroupFind.mockResolvedValue({ id: 1, type: "INCOME" }) // selected group exists, matches INCOME by default
 })
 
@@ -131,7 +142,7 @@ describe("createAccount", () => {
     mockGroupFind.mockResolvedValue({ id: 1, type: "EXPENSE" })
     mockCreate.mockResolvedValue({ id: 77 })
     await createAccount(undefined, fd({ code: "", name: "Test", type: "EXPENSE", groupId: "1" }))
-    expect(logAudit).toHaveBeenCalledWith(999, "ACCOUNT_CREATED", "Account", 77, { code: "5001", type: "EXPENSE", groupId: 1 })
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 999, "ACCOUNT_CREATED", "Account", 77, { code: "5001", type: "EXPENSE", groupId: 1 })
   })
 
   it("auto-generates 5001 for first EXPENSE account when code left blank", async () => {
@@ -497,5 +508,81 @@ describe("createAccount input bounds", () => {
     const result = await createAccount(undefined, fd({ ...validAccount, description: "x".repeat(2001) }))
     expect(result?.error).toMatch(/too long/i)
     expect(mockCreate).not.toHaveBeenCalled()
+  })
+})
+
+describe("in-transaction audit (#3283)", () => {
+  beforeEach(() => mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } }))
+
+  it("createAccount returns the audit error when the audit write fails", async () => {
+    mockFindMany.mockResolvedValue([])
+    mockFindUnique.mockResolvedValue(null)
+    mockCreate.mockResolvedValue({ id: 77 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await createAccount(undefined, fd(validAccount))).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(mockRedirect).not.toHaveBeenCalled()
+  })
+
+  it("createAccount maps a P2034 conflict to the retry message", async () => {
+    mockFindUnique.mockResolvedValue(null)
+    mockCreate.mockRejectedValue({ code: "P2034" })
+    expect(await createAccount(undefined, fd(validAccount))).toEqual({ error: "This account was changed at the same time by someone else — try again." })
+  })
+
+  it("updateAccount audits before/after on the tx client", async () => {
+    mockFindUnique.mockResolvedValue({ id: 1, code: "4010", name: "Old", type: "INCOME", isActive: true, groupId: 1 })
+    mockFindFirst.mockResolvedValue(null)
+    await updateAccount(1, undefined, fd({ ...validAccount, name: "Changed" }))
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 999, "ACCOUNT_UPDATED", "Account", 1, {
+      before: { id: 1, code: "4010", name: "Old", type: "INCOME", isActive: true, groupId: 1 },
+      after: { code: "4010", name: "Changed", type: "INCOME", isActive: false, groupId: 1 },
+    })
+  })
+
+  it("updateAccount returns the audit error when the audit write fails", async () => {
+    mockFindUnique.mockResolvedValue({ id: 1, type: "INCOME" })
+    mockFindFirst.mockResolvedValue(null)
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await updateAccount(1, undefined, fd(validAccount))).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(mockRedirect).not.toHaveBeenCalled()
+  })
+
+  it("updateAccount writes no audit row when the type-change guard blocks", async () => {
+    mockFindUnique.mockResolvedValue({ id: 1, type: "EXPENSE" })
+    mockFindFirst.mockResolvedValue(null)
+    mockTxCount.mockResolvedValue(2)
+    await updateAccount(1, undefined, fd(validAccount))
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+
+  it("deleteAccount audits on the tx client", async () => {
+    mockTxCount.mockResolvedValue(0)
+    mockBudgetCount.mockResolvedValue(0)
+    mockPcReceiptCount.mockResolvedValue(0)
+    mockPcExpenseCount.mockResolvedValue(0)
+    mockFindUnique.mockResolvedValue({ id: 1, code: "4010" })
+    await deleteAccount(1)
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 999, "ACCOUNT_DELETED", "Account", 1, { code: "4010" })
+  })
+
+  it("deleteAccount returns the audit error when the audit write fails", async () => {
+    mockTxCount.mockResolvedValue(0)
+    mockBudgetCount.mockResolvedValue(0)
+    mockPcReceiptCount.mockResolvedValue(0)
+    mockPcExpenseCount.mockResolvedValue(0)
+    mockFindUnique.mockResolvedValue({ id: 1, code: "4010" })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await deleteAccount(1)).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(mockRevalidate).not.toHaveBeenCalled()
+  })
+
+  it("deleteAccount writes no audit row when a reference blocks the delete", async () => {
+    mockTxCount.mockResolvedValue(1)
+    mockBudgetCount.mockResolvedValue(0)
+    mockPcReceiptCount.mockResolvedValue(0)
+    mockPcExpenseCount.mockResolvedValue(0)
+    mockFindUnique.mockResolvedValue({ id: 1, code: "4010" })
+    await deleteAccount(1)
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })

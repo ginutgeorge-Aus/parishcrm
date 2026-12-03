@@ -3,10 +3,11 @@
 import { auth } from "@/auth"
 import { logger } from "@/lib/logger"
 import { toCents } from "@/lib/formatting"
-import { logAudit } from "@/lib/audit"
+import { logAuditGuardedTx, runAuditedWrite } from "@/lib/auditGuard"
 import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
 import { prisma } from "@/lib/prisma"
+import { Prisma } from "@/lib/generated/prisma/client"
 import { isAdmin, canAccessAccounting } from "@/lib/roleGuard"
 import { SIGNED_MONEY_DECIMAL_RE, MIN_YEAR, MAX_YEAR, isValidPgId } from "@/lib/validation"
 
@@ -97,31 +98,37 @@ export async function upsertBudgets(
   if (existing.length !== ids.length)
     return { error: "One or more accounts are inactive or no longer exist" }
 
-  // Old amounts, for the audit trail (changed lines only are recorded).
-  const before = await prisma.budget.findMany({ where: { year, accountId: { in: ids } }, select: { accountId: true, amount: true } })
-  const oldByAccount = new Map(before.map((b) => [b.accountId, b.amount?.toString() ?? null]))
-
   try {
-    await prisma.$transaction(
-      entries.map(({ accountId, amount }) =>
-        prisma.budget.upsert({
-          where: { year_accountId: { year, accountId } },
-          update: { amount },
-          create: { year, accountId, amount },
-        })
-      )
+    // Upserts + audit row commit together: an audit failure rolls the whole budget save back.
+    const failed = await runAuditedWrite("upsertBudgets", () =>
+      prisma.$transaction(async (tx) => {
+        // Old amounts for the audit trail. Serializable (below) makes this read and the upserts observe one
+        // snapshot: a concurrent save of the same lines aborts one side (P2034 -> retry) instead of leaving
+        // an audit diff computed against a value another save has already replaced.
+        const before = await tx.budget.findMany({ where: { year, accountId: { in: ids } }, select: { accountId: true, amount: true } })
+        const oldByAccount = new Map(before.map((b) => [b.accountId, b.amount?.toString() ?? null]))
+        const changes = entries
+          .map((e) => ({ accountId: e.accountId, old: oldByAccount.get(e.accountId) ?? null, new: String(e.amount) }))
+          .filter((c) => c.old === null || toCents(c.old) !== toCents(c.new))
+        for (const { accountId, amount } of entries) {
+          await tx.budget.upsert({
+            where: { year_accountId: { year, accountId } },
+            update: { amount },
+            create: { year, accountId, amount },
+          })
+        }
+        await logAuditGuardedTx(tx, actorId(session), "BUDGET_UPDATED", "Budget", undefined, { year, changedCount: changes.length, changes })
+      // Up to 500 sequential upserts: raise Prisma's 5s interactive-transaction default.
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30_000, maxWait: 10_000 }),
+      "The budget was changed at the same time by someone else — try again.",
     )
+    if (failed) return failed
   } catch (e) {
     // Include the error detail so a real failure (e.g. DB down) is diagnosable
     // in logs — the user still gets the generic message.
     logger.error("Budget upsert error", { error: e instanceof Error ? e.message : String(e) })
     return { error: "Failed to save budget" }
   }
-
-  const changes = entries
-    .map((e) => ({ accountId: e.accountId, old: oldByAccount.get(e.accountId) ?? null, new: String(e.amount) }))
-    .filter((c) => c.old === null || toCents(c.old) !== toCents(c.new))
-  await logAudit(actorId(session), "BUDGET_UPDATED", "Budget", undefined, { year, changedCount: changes.length, changes })
 
   revalidatePath("/accounting/budget")
   revalidatePath("/accounting/reports/budget-vs-actual") // report queries budget data

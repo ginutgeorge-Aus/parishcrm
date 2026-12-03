@@ -4,7 +4,7 @@ import { z } from "zod"
 import { prisma } from "@/lib/prisma"
 import { Prisma } from "@/lib/generated/prisma/client"
 import { isAdmin, canAccessAccounting, canViewAccounting } from "@/lib/roleGuard"
-import { logAudit } from "@/lib/audit"
+import { logAuditGuardedTx, runAuditedWrite, auditTxErrorResult, AuditWriteError, auditWriteFailedResult } from "@/lib/auditGuard"
 import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
@@ -34,8 +34,21 @@ export async function createFund(_prev: ActionResult, formData: FormData): Promi
       if (!parsed.success) return { error: parsed.error.issues[0].message }
       const existing = await prisma.fund.findUnique({ where: { name: parsed.data.name } })
       if (existing) return { error: "A fund with this name already exists" }
-      const created = await prisma.fund.create({ data: parsed.data })
-      await logAudit(actorId(session), "FUND_CREATED", "Fund", created?.id, { name: parsed.data.name, isActive: parsed.data.isActive })
+      // Create + audit row commit together: an audit failure rolls the fund back.
+      let failed: { error: string } | null
+      try {
+        failed = await runAuditedWrite("createFund", () =>
+          prisma.$transaction(async (tx) => {
+            const created = await tx.fund.create({ data: parsed.data })
+            await logAuditGuardedTx(tx, actorId(session), "FUND_CREATED", "Fund", created?.id, { name: parsed.data.name, isActive: parsed.data.isActive })
+          }),
+        )
+      } catch (e) {
+        // The findUnique pre-check is a TOCTOU: a concurrent create of the same name loses at insert.
+        if (isP2002(e)) return { error: "A fund with this name already exists" }
+        throw e
+      }
+      if (failed) return failed
       revalidateFunds()
       redirect("/accounting/settings/funds")
     },
@@ -70,18 +83,19 @@ export async function updateFund(
           const current = await tx.fund.findUnique({ where: { id }, select: { name: true, isActive: true, sortOrder: true } })
           if (!current) return null
           await tx.fund.update({ where: { id }, data: parsed.data })
+          await logAuditGuardedTx(tx, actorId(session), "FUND_UPDATED", "Fund", id, {
+            before: current,
+            after: { name: parsed.data.name, isActive: parsed.data.isActive, sortOrder: parsed.data.sortOrder },
+          })
           return current
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
       } catch (e) {
         if (isP2002(e)) return { error: "A fund with this name already exists" }
-        if (isP2034(e)) return { error: "This fund was changed at the same time by someone else — try again." }
+        const mapped = auditTxErrorResult(e, "updateFund", "This fund was changed at the same time by someone else — try again.")
+        if (mapped) return mapped
         throw e
       }
       if (!before) return { error: "Fund not found" }
-      await logAudit(actorId(session), "FUND_UPDATED", "Fund", id, {
-        before,
-        after: { name: parsed.data.name, isActive: parsed.data.isActive, sortOrder: parsed.data.sortOrder },
-      })
       revalidateFunds()
       redirect("/accounting/settings/funds")
     },
@@ -115,6 +129,7 @@ export async function deleteFund(id: number): Promise<ActionResult> {
             ])
             if (tx + rc + ex + inv > 0) return { error: "Reassign or remove entries in this fund first." }
             await txClient.fund.delete({ where: { id } })
+            await logAuditGuardedTx(txClient, actorId(session), "FUND_DELETED", "Fund", id, { name: fund.name })
             return undefined
           },
           { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
@@ -123,11 +138,11 @@ export async function deleteFund(id: number): Promise<ActionResult> {
         // P2034 = the Serializable transaction lost to a concurrent entry write that
         // referenced this fund. Surface the same "reassign first" message rather than
         // a 500 — the safe outcome, since a referencing row now exists.
+        if (e instanceof AuditWriteError) return auditWriteFailedResult(e, "deleteFund")
         if (isP2034(e)) return { error: "Reassign or remove entries in this fund first." }
         throw e
       }
       if (result?.error) return result
-      await logAudit(actorId(session), "FUND_DELETED", "Fund", id, { name: fund.name })
       revalidateFunds()
     },
   )
