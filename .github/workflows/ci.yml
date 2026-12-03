@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md', 'docs/**']
+    paths-ignore: ['*.md', 'docs/**', 'website/src/content/docs/**/*.md']
   # No paths-ignore on PRs: CI is a required check, and a skipped required
   # check blocks docs-only PRs from merging.
   pull_request:
@@ -19,7 +19,7 @@ permissions:
 jobs:
   # Static checks, build and tests run as parallel jobs; `checks` below is the
   # single required status that aggregates them (ruleset requires "checks").
-  # Docs-only PRs (every changed file is *.md or under docs/) skip the heavy
+  # Docs-only PRs (every changed file is a root *.md, under docs/, a docs-site page, .claude/*.md or .github/*.md) skip the heavy
   # jobs. Job-level `if` skips report as passing for required checks, unlike
   # a workflow-level paths-ignore, which would leave them pending forever.
   changes:
@@ -41,7 +41,9 @@ jobs:
             # A failing diff keeps code=true (fail open to the full suite).
             # -z (NUL-delimited) keeps non-ASCII paths unquoted; git otherwise prints "docs/fran\303\247ais.md".
             if git diff -z --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed.z"; then
-              if ! grep -zEv '\.md$|^docs/' "$RUNNER_TEMP/changed.z" | grep -qz .; then
+              # Truly non-code only: root *.md, docs/**, the docs-site pages, .claude/**/*.md, .github/*.md.
+              # A *.md under src/, prisma/, scripts/, __tests__/ etc. can be read by code or tests, so it is code.
+              if ! grep -zEv '^[^/]+\.md$|^docs/|^website/src/content/docs/.*\.md$|^\.claude/.*\.md$|^\.github/[^/]+\.md$' "$RUNNER_TEMP/changed.z" | grep -qz .; then
                 code=false
               fi
             fi
