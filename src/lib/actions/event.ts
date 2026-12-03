@@ -8,7 +8,7 @@ import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { canEdit, isAdmin } from "@/lib/roleGuard"
-import { syncEventToWebsite, syncEventDeletion, resyncAllEvents } from "@/lib/websiteSync"
+import { syncEventToWebsite, syncEventDeletion, resyncAllEvents, WEBSITE_SYNC_WARNING } from "@/lib/websiteSync"
 import { logAudit } from "@/lib/audit"
 import { logAuditGuardedTx, auditTxErrorResult, AuditWriteError, auditWriteFailedResult, runAuditedWrite } from "@/lib/auditGuard"
 import { parseOptimisticEditVersion, parseOptimisticUpdatedAt, isValidPgId, isP2034 } from "@/lib/validation"
@@ -87,12 +87,12 @@ export async function createEvent(_prev: ActionResult, formData: FormData): Prom
     throw e
   }
 
-  await syncEventToWebsite(newEventId)
+  const sync = await syncEventToWebsite(newEventId)
   // Without this, the new event can be missing from the /events list until a
   // hard reload — updateEvent/deleteEvent/publishEvent all revalidate "/events"
   // but createEvent never did.
   revalidatePath("/events")
-  redirect(`/events/${newEventId}/edit`)
+  redirect(`/events/${newEventId}/edit${sync.ok ? "" : "?sync=failed"}`)
 }
 
 /**
@@ -355,12 +355,12 @@ export async function updateEvent(id: number, _prev: ActionResult, formData: For
    }
   }
 
-  await syncEventToWebsite(id)
+  const sync = await syncEventToWebsite(id)
   revalidatePath(`/events/${id}/edit`)
   revalidatePath("/events")
   // ?saved=1 lets the edit page flash a success banner — the redirect back to
   // this same page otherwise gives the admin no signal the save landed (#save-feedback).
-  redirect(`/events/${id}/edit?saved=1`)
+  redirect(`/events/${id}/edit?saved=1${sync.ok ? "" : "&sync=failed"}`)
 }
 
 /**
@@ -494,14 +494,16 @@ export async function deleteEvent(id: number): Promise<ActionResult> {
     return deleteEventFailureResult(e)
    }
   }
-  await syncEventDeletion(id)
+  // A failed delete push leaves the event live on the website; Resync replays it
+  // from the EVENT_DELETED audit row, so flag it on the list page.
+  const sync = await syncEventDeletion(id)
   revalidatePath("/events")
   if (exists.slug) revalidatePath(`/e/${exists.slug}`)
-  redirect("/events")
+  redirect(sync.ok ? "/events" : "/events?sync=failed")
 }
 
 /** Publish or unpublish an event. Editors only. */
-export async function publishEvent(id: number, publish: boolean): Promise<ActionResult> {
+export async function publishEvent(id: number, publish: boolean): Promise<ActionResultWithSuccess> {
   const session = await auth()
   if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("events")
@@ -576,10 +578,12 @@ export async function publishEvent(id: number, publish: boolean): Promise<Action
     if (publish && !now.slug) return { error: "Set a slug before publishing" }
     if (now.isPublished !== publish) return { error: "Event changed concurrently, please try again" }
   }
-  await syncEventToWebsite(id)
+  const sync = await syncEventToWebsite(id)
   revalidatePath(`/events/${id}/edit`)
   if (exists.slug) revalidatePath(`/e/${exists.slug}`)
   revalidatePath("/events")
+  // An unpublish that failed to reach the website leaves the event live there.
+  if (!sync.ok) return { success: "Saved", warning: WEBSITE_SYNC_WARNING }
 }
 
 /**

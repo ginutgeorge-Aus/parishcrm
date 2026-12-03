@@ -201,8 +201,76 @@ export function isWebsiteSyncConfigured(): boolean {
   return !!process.env.WEBSITE_SYNC_URL && !!process.env.WEBSITE_SYNC_SECRET
 }
 
+/**
+ * Outcome of one website sync. `ok: true` also covers "sync disabled" and
+ * "skipped" (never-published draft) — nothing needed to reach the website.
+ * `ok: false` means the website may now disagree with the CRM (e.g. an
+ * unpublished or deleted event is still live) and the caller should warn the user.
+ */
+export type WebsiteSyncResult = { ok: true; skipped?: boolean } | { ok: false; error: string }
+
+/** User-facing warning shown when a website push failed after retries. */
+export const WEBSITE_SYNC_WARNING =
+  "Saved, but the website could not be updated. The public site may be out of date. An admin can use Resync website on the Events page."
+
+/** Thrown for HTTP/config failures; `retryable` is false for errors a retry cannot fix. */
+class WebsiteSyncError extends Error {
+  readonly retryable: boolean
+  constructor(message: string, retryable: boolean) {
+    super(message)
+    this.retryable = retryable
+  }
+}
+
+/**
+ * Retry policy for a single website push. Mutable so tests can inject a no-op
+ * `sleep` (default backoff is real: 500ms then 1500ms between attempts).
+ */
+export const syncRetryConfig: { attempts: number; delaysMs: number[]; sleep: (ms: number) => Promise<void> } = {
+  attempts: 3,
+  delaysMs: [500, 1500],
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+}
+
+/**
+ * Run a push with bounded retry and backoff. Non-retryable errors (4xx other
+ * than 408/429, blocked URL) fail immediately; transport errors, timeouts,
+ * 5xx, 408 and 429 are retried up to `syncRetryConfig.attempts` times.
+ * @param fn - the push to attempt.
+ * @throws the last error once attempts are exhausted or the error is non-retryable.
+ */
+async function withRetry(fn: () => Promise<void>): Promise<void> {
+  const { attempts, delaysMs, sleep } = syncRetryConfig
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await fn()
+      return
+    } catch (e) {
+      const retryable = !(e instanceof WebsiteSyncError) || e.retryable
+      if (!retryable || attempt >= attempts) throw e
+      await sleep(delaysMs[Math.min(attempt - 1, delaysMs.length - 1)] ?? 0)
+    }
+  }
+}
+
+/**
+ * Push with retry and convert the outcome to a `WebsiteSyncResult`; never throws.
+ * @param payload - the upsert/delete body.
+ * @param what - log label.
+ */
+async function pushWithResult(payload: object, what: string): Promise<WebsiteSyncResult> {
+  try {
+    await withRetry(() => postToWebsite(payload))
+    return { ok: true }
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e)
+    logger.error(`[website-sync] ${what} failed`, { error })
+    return { ok: false, error }
+  }
+}
+
 // POST a signed payload. No-op when sync env is unset (feature disabled). Throws on
-// transport/HTTP error so the caller can log — callers swallow it (best-effort).
+// transport/HTTP error; `pushWithResult` (retry + result) or the resync loop handles it.
 async function postToWebsite(payload: object): Promise<void> {
   const url = process.env.WEBSITE_SYNC_URL
   const secret = process.env.WEBSITE_SYNC_SECRET
@@ -218,7 +286,7 @@ async function postToWebsite(payload: object): Promise<void> {
     return
   }
   if (!isAllowedSyncUrl(url)) {
-    throw new Error("Website sync blocked: WEBSITE_SYNC_URL is not a public https URL")
+    throw new WebsiteSyncError("Website sync blocked: WEBSITE_SYNC_URL is not a public https URL", false)
   }
 
   // Per-request idempotency + replay token, carried inside the signed
@@ -246,18 +314,48 @@ async function postToWebsite(payload: object): Promise<void> {
     // signed payload to an arbitrary host.
     redirect: "error",
   })
-  if (!res.ok) throw new Error(`Website sync failed: ${res.status}`)
+  if (!res.ok) {
+    const retryable = res.status >= 500 || res.status === 408 || res.status === 429
+    throw new WebsiteSyncError(`Website sync failed: ${res.status}`, retryable)
+  }
 }
 
-// Push one event's current state (upsert). Covers create, update, publish and
-// unpublish — the website mirrors isPublished and hides drafts itself.
-export async function syncEventToWebsite(eventId: number): Promise<void> {
+/**
+ * Ids (from `ids`) that have an EVENT_PUBLISHED or EVENT_UNPUBLISHED audit row, i.e. the website may
+ * already hold them. Used to skip pushing drafts that were never published.
+ * @param ids - candidate Event.ids.
+ */
+async function everPublishedIds(ids: number[]): Promise<Set<number>> {
+  if (ids.length === 0) return new Set()
+  const rows = await prisma.auditLog.findMany({
+    where: { action: { in: ["EVENT_PUBLISHED", "EVENT_UNPUBLISHED"] }, resourceType: "Event", resourceId: { in: ids } },
+    select: { resourceId: true },
+    distinct: ["resourceId"],
+  })
+  return new Set(rows.flatMap((r) => (r.resourceId === null ? [] : [r.resourceId])))
+}
+
+/**
+ * Push one event's current state (upsert). Covers create, update, publish and
+ * unpublish — the website mirrors isPublished and hides drafts itself. A draft
+ * that was never published is skipped (nothing on the website to update).
+ * Retries transient failures; never throws.
+ * @param eventId - Event.id
+ * @returns `{ ok: false }` when the website could not be updated, so the action can warn the user.
+ */
+export async function syncEventToWebsite(eventId: number): Promise<WebsiteSyncResult> {
+  // Sync fully off (neither var set): skip the DB reads. A half-set pair still
+  // falls through so postToWebsite logs its misconfiguration warning.
+  if (!process.env.WEBSITE_SYNC_URL && !process.env.WEBSITE_SYNC_SECRET) return { ok: true, skipped: true }
   try {
     const event = await prisma.event.findUnique({ where: { id: eventId }, select: SYNC_SELECT })
-    if (!event) return
-    await postToWebsite({ action: "upsert", event: buildEventPayload(event) })
+    if (!event) return { ok: true, skipped: true }
+    if (!event.isPublished && !(await everPublishedIds([eventId])).has(eventId)) return { ok: true, skipped: true }
+    return await pushWithResult({ action: "upsert", event: buildEventPayload(event) }, "upsert")
   } catch (e) {
-    logger.error("[website-sync] upsert failed", { error: e instanceof Error ? e.message : String(e) })
+    const error = e instanceof Error ? e.message : String(e)
+    logger.error("[website-sync] upsert failed", { error })
+    return { ok: false, error }
   }
 }
 
@@ -273,13 +371,11 @@ function toRevision(d: Date): string {
 // delete (taken after the delete committed, so it is later than the event's last
 // `updatedAt`): the receiver keeps it as a tombstone and drops any upsert whose
 // revision is not newer, so an upsert that arrives late cannot resurrect the event.
-export async function syncEventDeletion(crmId: number): Promise<void> {
-  try {
-    const payload: WebsiteDeletePayload = { action: "delete", crmId, revision: toRevision(new Date()) }
-    await postToWebsite(payload)
-  } catch (e) {
-    logger.error("[website-sync] delete failed", { error: e instanceof Error ? e.message : String(e) })
-  }
+// Retries transient failures and never throws. On `{ ok: false }` the delete is
+// re-sent later by Resync, which replays it from the EVENT_DELETED audit row.
+export async function syncEventDeletion(crmId: number): Promise<WebsiteSyncResult> {
+  const payload: WebsiteDeletePayload = { action: "delete", crmId, revision: toRevision(new Date()) }
+  return pushWithResult(payload, "delete")
 }
 
 // Backstop: re-push every event (e.g. after a missed webhook or a website restore)
@@ -295,10 +391,15 @@ export async function resyncAllEvents(): Promise<{ synced: number; failed: numbe
     logger.warn("[website-sync] resync requested but sync is disabled (WEBSITE_SYNC_URL/SECRET unset)")
     return { synced: 0, failed: 0, truncated: false, disabled: true }
   }
-  const events = await prisma.event.findMany({ select: SYNC_SELECT, take: RESYNC_LIMIT, orderBy: { id: "asc" } })
+  const allEvents = await prisma.event.findMany({ select: SYNC_SELECT, take: RESYNC_LIMIT, orderBy: { id: "asc" } })
   // A full result set means there may be more events beyond the cap that were
   // never resynced — surface it so the admin isn't told "all synced" falsely.
-  const truncated = events.length === RESYNC_LIMIT
+  const truncated = allEvents.length === RESYNC_LIMIT
+  // Drafts that were never published are not on the website: skip them (they stay
+  // in `liveIds` below so a replayed delete is never sent for a live event).
+  const draftIds = allEvents.filter((e) => !e.isPublished).map((e) => e.id)
+  const published = await everPublishedIds(draftIds)
+  const events = allEvents.filter((e) => e.isPublished || published.has(e.id))
   if (truncated) {
     logger.warn("[website-sync] resync hit the event cap — events beyond it were not synced", { cap: RESYNC_LIMIT })
   }
@@ -322,7 +423,7 @@ export async function resyncAllEvents(): Promise<{ synced: number; failed: numbe
       }
     })
   }
-  const deletes = await replayDeletedEvents(new Set(events.map((e) => e.id)))
+  const deletes = await replayDeletedEvents(new Set(allEvents.map((e) => e.id)))
   synced += deletes.synced
   failed += deletes.failed
   // Truncation of either the live events or the audited-delete replays means some were not resynced.

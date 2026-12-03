@@ -3,8 +3,8 @@ import { parseCustomQuestions } from "@/lib/eventQuestions"
 
 jest.mock("@/auth", () => ({ auth: jest.fn(async () => ({ user: { id: "1", role: "ADMIN" } })) }))
 jest.mock("@/lib/websiteSync", () => ({
-  syncEventToWebsite: jest.fn(async () => {}),
-  syncEventDeletion: jest.fn(async () => {}),
+  syncEventToWebsite: jest.fn(async () => ({ ok: true })),
+  syncEventDeletion: jest.fn(async () => ({ ok: true })),
   resyncAllEvents: jest.fn(async () => {}),
 }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(async () => {}) }))

@@ -1,11 +1,16 @@
 /** @jest-environment node */
 import { createHmac } from "crypto"
-import { buildEventPayload, signBody, isAllowedSyncUrl, syncEventToWebsite, syncEventDeletion, resyncAllEvents, isWebsiteSyncConfigured } from "@/lib/websiteSync"
+import { buildEventPayload, signBody, isAllowedSyncUrl, syncEventToWebsite, syncEventDeletion, resyncAllEvents, isWebsiteSyncConfigured, syncRetryConfig } from "@/lib/websiteSync"
 import { prisma } from "@/lib/prisma"
 
 jest.mock("@/lib/prisma", () => ({
   prisma: { event: { findUnique: jest.fn(), findMany: jest.fn() }, auditLog: { findMany: jest.fn() } },
 }))
+
+// Retry backoff must not make tests slow: inject a recording no-op sleep.
+const sleepMock = jest.fn(async () => {})
+beforeAll(() => { syncRetryConfig.sleep = sleepMock })
+beforeEach(() => { sleepMock.mockClear() })
 
 const baseEvent = {
   id: 42,
@@ -289,7 +294,7 @@ describe("syncEventToWebsite", () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(baseEvent)
     const fetchSpy = jest.spyOn(global, "fetch" as never).mockResolvedValue({ ok: true } as never)
     const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
-    await expect(syncEventToWebsite(42)).resolves.toBeUndefined()
+    await expect(syncEventToWebsite(42)).resolves.toEqual({ ok: false, error: expect.any(String) })
     expect(fetchSpy).not.toHaveBeenCalled()
     expect(errSpy).toHaveBeenCalled()
   })
@@ -300,7 +305,7 @@ describe("syncEventToWebsite", () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(baseEvent)
     jest.spyOn(global, "fetch" as never).mockResolvedValue({ ok: false, status: 500 } as never)
     jest.spyOn(console, "error").mockImplementation(() => {})
-    await expect(syncEventToWebsite(42)).resolves.toBeUndefined()
+    await expect(syncEventToWebsite(42)).resolves.toEqual({ ok: false, error: expect.any(String) })
   })
 
   it("does not throw when fetch itself rejects (network down, timeout)", async () => {
@@ -309,7 +314,7 @@ describe("syncEventToWebsite", () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(baseEvent)
     jest.spyOn(global, "fetch" as never).mockRejectedValue(new Error("ECONNREFUSED") as never)
     const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
-    await expect(syncEventToWebsite(42)).resolves.toBeUndefined()
+    await expect(syncEventToWebsite(42)).resolves.toEqual({ ok: false, error: expect.any(String) })
     expect(errSpy).toHaveBeenCalled()
   })
 
@@ -556,5 +561,118 @@ describe("buildEventPayload — null slug (staff-only event)", () => {
     const p = buildEventPayload({ ...baseEvent, slug: null, imageUrl: null, images: [{ kind: "BANNER" }] })
     expect(p.registerUrl).toBeNull()
     expect(p.imageUrl).toBeNull()
+  })
+})
+
+describe("website sync result, retry, draft skip", () => {
+  const OLD = { url: process.env.WEBSITE_SYNC_URL, secret: process.env.WEBSITE_SYNC_SECRET }
+  beforeEach(() => {
+    process.env.WEBSITE_SYNC_URL = "https://example.org/api/crm-sync.php"
+    process.env.WEBSITE_SYNC_SECRET = "shared-secret"
+    ;(prisma.auditLog.findMany as jest.Mock).mockReset().mockResolvedValue([])
+    jest.spyOn(console, "error").mockImplementation(() => {})
+  })
+  afterEach(() => {
+    process.env.WEBSITE_SYNC_URL = OLD.url
+    process.env.WEBSITE_SYNC_SECRET = OLD.secret
+    jest.restoreAllMocks()
+  })
+
+  it("upsert returns { ok: true } on success", async () => {
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(baseEvent)
+    jest.spyOn(global, "fetch" as never).mockResolvedValue({ ok: true } as never)
+    await expect(syncEventToWebsite(42)).resolves.toEqual({ ok: true })
+  })
+
+  it("retries a 5xx up to 3 attempts with backoff, then reports failure", async () => {
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(baseEvent)
+    const fetchSpy = jest.spyOn(global, "fetch" as never).mockResolvedValue({ ok: false, status: 503 } as never)
+    await expect(syncEventToWebsite(42)).resolves.toEqual({ ok: false, error: "Website sync failed: 503" })
+    expect(fetchSpy).toHaveBeenCalledTimes(3)
+    expect(sleepMock).toHaveBeenCalledTimes(2)
+  })
+
+  it("succeeds when a later attempt works", async () => {
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(baseEvent)
+    const fetchSpy = jest.spyOn(global, "fetch" as never)
+      .mockRejectedValueOnce(new Error("ECONNRESET") as never)
+      .mockResolvedValue({ ok: true } as never)
+    await expect(syncEventToWebsite(42)).resolves.toEqual({ ok: true })
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it("does not retry a non-transient 4xx", async () => {
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(baseEvent)
+    const fetchSpy = jest.spyOn(global, "fetch" as never).mockResolvedValue({ ok: false, status: 401 } as never)
+    await expect(syncEventToWebsite(42)).resolves.toEqual({ ok: false, error: "Website sync failed: 401" })
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it("delete returns { ok: false } after retries so the action can warn", async () => {
+    const fetchSpy = jest.spyOn(global, "fetch" as never).mockRejectedValue(new Error("timeout") as never)
+    await expect(syncEventDeletion(42)).resolves.toEqual({ ok: false, error: "timeout" })
+    expect(fetchSpy).toHaveBeenCalledTimes(3)
+  })
+
+  it("delete returns { ok: true } on success", async () => {
+    jest.spyOn(global, "fetch" as never).mockResolvedValue({ ok: true } as never)
+    await expect(syncEventDeletion(42)).resolves.toEqual({ ok: true })
+  })
+
+  it("skips a never-published draft (no fetch)", async () => {
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ ...baseEvent, isPublished: false })
+    const fetchSpy = jest.spyOn(global, "fetch" as never)
+    await expect(syncEventToWebsite(42)).resolves.toEqual({ ok: true, skipped: true })
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it("still pushes an unpublished event that was published before", async () => {
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ ...baseEvent, isPublished: false })
+    ;(prisma.auditLog.findMany as jest.Mock).mockResolvedValue([{ resourceId: 42 }])
+    const fetchSpy = jest.spyOn(global, "fetch" as never).mockResolvedValue({ ok: true } as never)
+    await expect(syncEventToWebsite(42)).resolves.toEqual({ ok: true })
+    expect(JSON.parse((fetchSpy.mock.calls[0][1] as { body: string }).body).event.isPublished).toBe(false)
+  })
+
+  it("resync skips never-published drafts and still replays deletes", async () => {
+    ;(prisma.event.findMany as jest.Mock).mockResolvedValue([
+      baseEvent,
+      { ...baseEvent, id: 43, isPublished: false },
+      { ...baseEvent, id: 44, isPublished: false },
+    ])
+    ;(prisma.auditLog.findMany as jest.Mock).mockImplementation(async (args: { where: { action: string | object } }) =>
+      typeof args.where.action === "object"
+        ? [{ resourceId: 44 }]
+        : [{ resourceId: 7, createdAt: new Date("2026-05-01T00:00:00.000Z") }]
+    )
+    const fetchSpy = jest.spyOn(global, "fetch" as never).mockResolvedValue({ ok: true } as never)
+    await expect(resyncAllEvents()).resolves.toEqual({ synced: 3, failed: 0, truncated: false, disabled: false })
+    const bodies = fetchSpy.mock.calls.map((c) => JSON.parse((c[1] as { body: string }).body))
+    expect(bodies.filter((b) => b.action === "upsert").map((b) => b.event.crmId).sort()).toEqual([42, 44])
+    expect(bodies.filter((b) => b.action === "delete").map((b) => b.crmId)).toEqual([7])
+  })
+
+  it("resync does not retry (bounded wall time); a failure is counted", async () => {
+    ;(prisma.event.findMany as jest.Mock).mockResolvedValue([baseEvent])
+    const fetchSpy = jest.spyOn(global, "fetch" as never).mockResolvedValue({ ok: false, status: 502 } as never)
+    await expect(resyncAllEvents()).resolves.toEqual({ synced: 0, failed: 1, truncated: false, disabled: false })
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it("treats an event with only an EVENT_UNPUBLISHED audit row as previously published (still pushes)", async () => {
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ ...baseEvent, isPublished: false })
+    ;(prisma.auditLog.findMany as jest.Mock).mockResolvedValue([{ resourceId: 42 }])
+    jest.spyOn(global, "fetch" as never).mockResolvedValue({ ok: true } as never)
+    await syncEventToWebsite(42)
+    const where = (prisma.auditLog.findMany as jest.Mock).mock.calls[0][0].where
+    expect(where.action).toEqual({ in: ["EVENT_PUBLISHED", "EVENT_UNPUBLISHED"] })
+  })
+
+  it("makes no DB reads when sync is fully unconfigured", async () => {
+    delete process.env.WEBSITE_SYNC_URL
+    delete process.env.WEBSITE_SYNC_SECRET
+    ;(prisma.event.findUnique as jest.Mock).mockClear()
+    await expect(syncEventToWebsite(42)).resolves.toEqual({ ok: true, skipped: true })
+    expect(prisma.event.findUnique).not.toHaveBeenCalled()
   })
 })
