@@ -41,6 +41,8 @@ import {
 } from "@/lib/actions/accountGroup"
 
 const mockSession = auth as jest.Mock
+/** Transaction double, distinct from the root client so a stray root-client audit call is detectable. */
+const txClient = { account: prisma.account, accountGroup: prisma.accountGroup }
 const mockCreate = prisma.accountGroup.create as jest.Mock
 const mockUpdate = prisma.accountGroup.update as jest.Mock
 const mockDelete = prisma.accountGroup.delete as jest.Mock
@@ -57,7 +59,10 @@ function fd(fields: Record<string, string>) {
 
 const validGroup = { name: "Regular Income", type: "INCOME", sortOrder: "1" }
 
-beforeEach(() => jest.clearAllMocks())
+beforeEach(() => {
+  jest.clearAllMocks()
+  ;(prisma.$transaction as jest.Mock).mockImplementation((fn: (tx: unknown) => unknown) => fn(txClient))
+})
 
 describe("createAccountGroup", () => {
   it("blocks PASTOR", async () => {
@@ -267,7 +272,7 @@ describe("in-transaction audit (#3283)", () => {
     mockFindUnique.mockResolvedValue(null)
     mockCreate.mockResolvedValue({ id: 4 })
     await createAccountGroup(undefined, fd(validGroup))
-    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 999, "ACCOUNT_GROUP_CREATED", "AccountGroup", 4, { name: "Regular Income", type: "INCOME" })
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 999, "ACCOUNT_GROUP_CREATED", "AccountGroup", 4, { name: "Regular Income", type: "INCOME" })
   })
 
   it("createAccountGroup returns the audit error when the audit write fails", async () => {
@@ -287,7 +292,7 @@ describe("in-transaction audit (#3283)", () => {
   it("updateAccountGroup audits before/after on the tx client", async () => {
     mockFindUnique.mockResolvedValue({ id: 1, name: "Old", type: "INCOME", sortOrder: 0 })
     await updateAccountGroup(1, undefined, fd({ ...validGroup, name: "Updated" }))
-    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 999, "ACCOUNT_GROUP_UPDATED", "AccountGroup", 1, {
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 999, "ACCOUNT_GROUP_UPDATED", "AccountGroup", 1, {
       before: { id: 1, name: "Old", type: "INCOME", sortOrder: 0 },
       after: { name: "Updated", type: "INCOME", sortOrder: 1 },
     })
@@ -310,7 +315,7 @@ describe("in-transaction audit (#3283)", () => {
     mockAccountCount.mockResolvedValue(0)
     mockDelete.mockResolvedValueOnce({ id: 1, name: "Regular Income" })
     await deleteAccountGroup(1)
-    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 999, "ACCOUNT_GROUP_DELETED", "AccountGroup", 1, { name: "Regular Income" })
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 999, "ACCOUNT_GROUP_DELETED", "AccountGroup", 1, { name: "Regular Income" })
   })
 
   it("deleteAccountGroup returns the audit error when the audit write fails", async () => {

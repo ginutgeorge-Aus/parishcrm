@@ -31,6 +31,8 @@ const mockUpdateMany = prisma.budget.updateMany as jest.Mock
 const mockAccountFindMany = prisma.account.findMany as jest.Mock
 const mockTransaction = prisma.$transaction as jest.Mock
 const mockRevalidate = revalidatePath as jest.Mock
+/** Transaction double, distinct from the root client so a stray root-client audit call is detectable. */
+const txClient = { ...prisma } as typeof prisma
 
 function makeFormData(fields: Record<string, string>) {
   const fd = new FormData()
@@ -41,7 +43,7 @@ function makeFormData(fields: Record<string, string>) {
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(true), logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 beforeEach(() => {
   jest.clearAllMocks()
-  mockTransaction.mockImplementation(async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma))
+  mockTransaction.mockImplementation(async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(txClient))
   mockFindMany.mockResolvedValue([])
 })
 
@@ -99,7 +101,7 @@ describe("upsertBudgets", () => {
     expect(result).toEqual({ success: "Budget saved" })
     expect(mockRevalidate).toHaveBeenCalledWith("/accounting/budget")
     // Audit trail records old/new for each changed line (AUD-3-10).
-    expect(logAuditTx).toHaveBeenCalledWith(prisma, 999, "BUDGET_UPDATED", "Budget", undefined, expect.objectContaining({ year: 2026, changedCount: 2 }))
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 999, "BUDGET_UPDATED", "Budget", undefined, expect.objectContaining({ year: 2026, changedCount: 2 }))
   })
 
   it("returns success and skips upsert when all entries blank", async () => {
@@ -195,12 +197,12 @@ describe("upsertBudgets", () => {
     expect(result).toEqual({ success: "Budget saved" })
   })
 
-  it("raises the interactive-transaction timeout for large saves", async () => {
+  it("runs Serializable with a raised timeout so the prior-amount read and upserts share a snapshot", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
     mockAccountFindMany.mockResolvedValue([{ id: 5 }])
     mockUpsert.mockResolvedValue({})
     await upsertBudgets(undefined, makeFormData({ year: "2026", amount_5: "100" }))
-    expect(mockTransaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 30_000, maxWait: 10_000 })
+    expect(mockTransaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable", timeout: 30_000, maxWait: 10_000 })
   })
 
   it("returns the audit error when the in-transaction audit write fails", async () => {

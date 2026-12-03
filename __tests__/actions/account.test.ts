@@ -45,6 +45,15 @@ import { redirect } from "next/navigation"
 import { createAccount, updateAccount, deleteAccount } from "@/lib/actions/account"
 
 const mockSession = auth as jest.Mock
+/** Transaction double, distinct from the root client so a stray root-client audit call is detectable. */
+const txClient = {
+  account: prisma.account,
+  transaction: prisma.transaction,
+  invoice: prisma.invoice,
+  budget: prisma.budget,
+  pettyCashReceipt: prisma.pettyCashReceipt,
+  pettyCashExpense: prisma.pettyCashExpense,
+}
 const mockFindUnique = prisma.account.findUnique as jest.Mock
 const mockFindFirst = prisma.account.findFirst as jest.Mock
 const mockFindMany = prisma.account.findMany as jest.Mock
@@ -69,6 +78,7 @@ const validAccount = { code: "4010", name: "Sunday Offering", type: "INCOME", gr
 
 beforeEach(() => {
   jest.clearAllMocks()
+  ;(prisma.$transaction as jest.Mock).mockImplementation((fn: (tx: unknown) => unknown) => fn(txClient))
   mockGroupFind.mockResolvedValue({ id: 1, type: "INCOME" }) // selected group exists, matches INCOME by default
 })
 
@@ -132,7 +142,7 @@ describe("createAccount", () => {
     mockGroupFind.mockResolvedValue({ id: 1, type: "EXPENSE" })
     mockCreate.mockResolvedValue({ id: 77 })
     await createAccount(undefined, fd({ code: "", name: "Test", type: "EXPENSE", groupId: "1" }))
-    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 999, "ACCOUNT_CREATED", "Account", 77, { code: "5001", type: "EXPENSE", groupId: 1 })
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 999, "ACCOUNT_CREATED", "Account", 77, { code: "5001", type: "EXPENSE", groupId: 1 })
   })
 
   it("auto-generates 5001 for first EXPENSE account when code left blank", async () => {
@@ -523,7 +533,7 @@ describe("in-transaction audit (#3283)", () => {
     mockFindUnique.mockResolvedValue({ id: 1, code: "4010", name: "Old", type: "INCOME", isActive: true, groupId: 1 })
     mockFindFirst.mockResolvedValue(null)
     await updateAccount(1, undefined, fd({ ...validAccount, name: "Changed" }))
-    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 999, "ACCOUNT_UPDATED", "Account", 1, {
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 999, "ACCOUNT_UPDATED", "Account", 1, {
       before: { id: 1, code: "4010", name: "Old", type: "INCOME", isActive: true, groupId: 1 },
       after: { code: "4010", name: "Changed", type: "INCOME", isActive: false, groupId: 1 },
     })
@@ -552,7 +562,7 @@ describe("in-transaction audit (#3283)", () => {
     mockPcExpenseCount.mockResolvedValue(0)
     mockFindUnique.mockResolvedValue({ id: 1, code: "4010" })
     await deleteAccount(1)
-    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 999, "ACCOUNT_DELETED", "Account", 1, { code: "4010" })
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 999, "ACCOUNT_DELETED", "Account", 1, { code: "4010" })
   })
 
   it("deleteAccount returns the audit error when the audit write fails", async () => {
