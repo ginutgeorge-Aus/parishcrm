@@ -229,7 +229,7 @@ describe("reactivateRegistration (AUD-4-12)", () => {
     ;(prisma.registration.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
     expect(await reactivateRegistration(1, 1)).toBeUndefined()
     expect(prisma.registration.updateMany).toHaveBeenCalledWith({
-      where: { id: 1, eventId: 1, paymentStatus: "CANCELLED" },
+      where: { id: 1, eventId: 1, paymentStatus: "CANCELLED", anonymizedAt: null },
       data: { paymentStatus: "PENDING" },
     })
     expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "REGISTRATION_REACTIVATED", "Registration", 1, { eventId: 1, paymentStatus: "PENDING" })
@@ -274,6 +274,17 @@ describe("reactivateRegistration (AUD-4-12)", () => {
     const r = await reactivateRegistration(1, 1)
     expect(r?.error).toMatch(/purged/)
     expect(prisma.registration.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("lost race: purged after the outer read is refused, not revived", async () => {
+    mockSession("ADMIN")
+    ;(prisma.registration.findUnique as jest.Mock)
+      .mockResolvedValueOnce(cancelled())
+      .mockResolvedValueOnce({ paymentStatus: "CANCELLED", anonymizedAt: new Date() })
+    ;(prisma.registrationItem.findMany as jest.Mock).mockResolvedValue([])
+    ;(prisma.registration.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
+    const r = await reactivateRegistration(1, 1)
+    expect(r?.error).toMatch(/purged/)
   })
 
   it("lost race: concurrently reactivated is a no-op", async () => {

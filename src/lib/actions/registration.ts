@@ -159,7 +159,8 @@ export async function reactivateRegistration(registrationId: number, eventId: nu
             if ((agg._sum.quantity ?? 0) + item.quantity > cap) throw new Error(`${REACTIVATE_FULL}:${item.ticketType.name}`)
           }
           const r = await tx.registration.updateMany({
-            where: { id: registrationId, eventId, paymentStatus: "CANCELLED" },
+            // anonymizedAt: null — a purge committing after the outer read must not be revived.
+            where: { id: registrationId, eventId, paymentStatus: "CANCELLED", anonymizedAt: null },
             data: { paymentStatus: nextStatus },
           })
           if (r.count > 0) await logAuditGuardedTx(tx, actorId(session), "REGISTRATION_REACTIVATED", "Registration", registrationId, { eventId, paymentStatus: nextStatus })
@@ -168,7 +169,8 @@ export async function reactivateRegistration(registrationId: number, eventId: nu
         if ("error" in run) return run
         if (run.value.count === 0) {
           // Lost a race: reactivated (or deleted) concurrently.
-          const cur = await prisma.registration.findUnique({ where: { id: registrationId }, select: { paymentStatus: true } })
+          const cur = await prisma.registration.findUnique({ where: { id: registrationId }, select: { paymentStatus: true, anonymizedAt: true } })
+          if (cur?.anonymizedAt) return { error: "This registration's details were purged and it cannot be reactivated" }
           if (cur && cur.paymentStatus !== "CANCELLED") return
           return { error: cur ? "Registration changed, please reload and try again" : "Registration not found" }
         }
