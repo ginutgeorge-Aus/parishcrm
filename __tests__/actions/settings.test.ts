@@ -155,6 +155,13 @@ describe("upsertSetting", () => {
     await upsertSetting(undefined, makeFormData("ownerNotificationEmail", "owner@example.com"))
     expect(mockLogAudit).toHaveBeenCalledWith(prisma, 1, "SETTING_UPDATED", "AppSetting", undefined, { key: "ownerNotificationEmail" })
   })
+
+  it("returns the audit-failed error (not a 500) when the in-transaction audit write fails", async () => {
+    mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
+    mockLogAudit.mockRejectedValueOnce(new Error("fk"))
+    const result = await upsertSetting(undefined, makeFormData("ownerNotificationEmail", "owner@example.com"))
+    expect(result).toEqual({ error: expect.stringContaining("audit log") })
+  })
 })
 
 function churchForm(fields: Record<string, string>) {

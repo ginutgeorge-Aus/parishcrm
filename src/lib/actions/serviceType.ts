@@ -10,7 +10,7 @@ import { isValidPgId, isP2002 } from "@/lib/validation"
 import type { ActionResult } from "./types"
 import { assertNotDemo } from "@/lib/demoMode"
 import { featureGuard } from "@/lib/featureFlags"
-import { logAudit, logAuditTx } from "@/lib/audit"
+import { logAuditGuardedTx, AuditWriteError, auditWriteFailedResult, runAuditedWrite } from "@/lib/auditGuard"
 import { actorId } from "@/lib/actor"
 
 // --- Service types ---
@@ -44,10 +44,11 @@ export async function createServiceType(
   try {
     created = await prisma.$transaction(async (tx) => {
       const row = await tx.serviceType.create({ data: { name: parsed.data.name } })
-      await logAuditTx(tx, actorId(session), "SERVICE_TYPE_CREATED", "ServiceType", row.id, {})
+      await logAuditGuardedTx(tx, actorId(session), "SERVICE_TYPE_CREATED", "ServiceType", row.id, {})
       return row
     })
   } catch (e) {
+    if (e instanceof AuditWriteError) return auditWriteFailedResult(e, "createServiceType")
     if (isP2002(e)) return { error: "Service type already exists" }
     throw e
   }
@@ -66,10 +67,11 @@ export async function toggleServiceTypeActive(id: number): Promise<ActionResult>
   if (!isValidPgId(id)) return { error: "Invalid ID" }
   const existing = await prisma.serviceType.findUnique({ where: { id } })
   if (!existing) return { error: "Service type not found" }
-  await prisma.$transaction(async (tx) => {
+  const failed = await runAuditedWrite("toggleServiceTypeActive", () => prisma.$transaction(async (tx) => {
     await tx.serviceType.update({ where: { id }, data: { isActive: !existing.isActive } })
-    await logAuditTx(tx, actorId(session), "SERVICE_TYPE_TOGGLED", "ServiceType", id, { isActive: !existing.isActive })
-  })
+    await logAuditGuardedTx(tx, actorId(session), "SERVICE_TYPE_TOGGLED", "ServiceType", id, { isActive: !existing.isActive })
+  }))
+  if (failed) return failed
   revalidatePath("/accounting/petty-cash/service-types")
 }
 
@@ -89,13 +91,14 @@ export async function deleteServiceType(id: number): Promise<ActionResult> {
   if (headcounts > 0) return { error: `Cannot delete — ${headcounts} headcount record(s) use this service type` }
   // A receipt referencing this type can be created between the count and the
   // delete — the FK then throws a raw P2003. Map it to the same message.
-  // The audit row commits with the delete (logAudit swallows errors, so a separate write could leave no trail).
+  // The audit row commits with the delete (a separate best-effort write could leave no trail).
   try {
     await prisma.$transaction(async (tx) => {
       await tx.serviceType.delete({ where: { id } })
-      await logAuditTx(tx, actorId(session), "SERVICE_TYPE_DELETED", "ServiceType", id, {})
+      await logAuditGuardedTx(tx, actorId(session), "SERVICE_TYPE_DELETED", "ServiceType", id, {})
     })
   } catch (e) {
+    if (e instanceof AuditWriteError) return auditWriteFailedResult(e, "deleteServiceType")
     if (e && typeof e === "object" && "code" in e && e.code === "P2003")
       return { error: "Cannot delete — records use this service type" }
     throw e

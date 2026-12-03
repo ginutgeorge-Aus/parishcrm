@@ -133,6 +133,6 @@ describe("createServiceType dedupe and audit placement", () => {
     mockAuth.mockResolvedValue(ADMIN)
     stCreate.mockResolvedValue({ id: 9 })
     ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("audit db down"))
-    await expect(createServiceType(undefined, fd({ name: "Sunday" }))).rejects.toThrow("audit db down")
+    expect(await createServiceType(undefined, fd({ name: "Sunday" }))).toEqual({ error: expect.stringContaining("audit log") })
   })
 })

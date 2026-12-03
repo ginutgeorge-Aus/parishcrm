@@ -658,12 +658,12 @@ describe("updateVenueUsageSettings atomicity (AUD-4-34)", () => {
     expect(prisma.appSetting.upsert).toHaveBeenCalledTimes(7)
     expect(logAuditTx).toHaveBeenCalledWith(prisma, 7, "SETTING_UPDATED", "AppSetting", undefined, { keys: expect.arrayContaining(["venueUsage.enabled", "venueUsage.contactEmail"]) })
   })
-  it("rolls back (surfaces the error) when the audit write fails", async () => {
+  it("rolls back and returns the audit error when the audit write fails", async () => {
     asRole("ADMIN")
     ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("audit db down"))
     const f = new FormData()
     for (const [k, v] of Object.entries({ enabled: "on", venueName: "Example Hall", contactName: "Pat", contactEmail: "venue@example.com", ccEmail: "", replyToEmail: "" })) f.set(k, v)
-    await expect(updateVenueUsageSettings(undefined, f)).rejects.toThrow("audit db down")
+    expect(await updateVenueUsageSettings(undefined, f)).toEqual({ error: expect.stringContaining("audit log") })
   })
 })
 

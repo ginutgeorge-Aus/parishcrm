@@ -193,8 +193,8 @@ export async function updateEvent(id: number, _prev: ActionResult, formData: For
 
   const newData = eventData(parsed, tiers)
 
-  // Captured inside the $transaction callback; only valid for audit once the
-  // transaction commits — every failure path below returns/throws before logAudit.
+  // Captured inside the $transaction callback and read there when the audit row is written;
+  // a retried attempt reassigns it, so the committed attempt's value is the one audited.
   let removedTicketTypeIds: number[] = []
   // The capacity-below-sold guard aggregates sold quantity then writes the lower
   // cap; a registration committed between those steps could consume a seat under

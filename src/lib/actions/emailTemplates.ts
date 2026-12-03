@@ -9,7 +9,8 @@ import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { testSendRecipient } from "@/lib/actorEmail"
 import { isAdmin } from "@/lib/roleGuard"
-import { logAudit, logAuditTx } from "@/lib/audit"
+import { logAudit } from "@/lib/audit"
+import { logAuditGuardedTx, runAuditedWrite } from "@/lib/auditGuard"
 import {
   DEFAULT_EMAIL_TEMPLATES,
   EMAIL_TEMPLATE_KEYS,
@@ -177,15 +178,16 @@ export async function updateEmailTemplate(_prev: ActionResultWithSuccess, formDa
   if (!parsed.success) return { error: parsed.error.issues[0].message }
   const { key, subject, intro, body, signoff } = parsed.data
   const updatedBy = actorId(session)
-  await prisma.$transaction(async (tx) => {
+  const failed = await runAuditedWrite("updateEmailTemplate", () => prisma.$transaction(async (tx) => {
     await tx.emailTemplate.upsert({
       where: { key },
       create: { key, subject, intro, body, signoff, updatedBy },
       update: { subject, intro, body, signoff, updatedBy },
     })
     // Log the key only — template values can be long; never log raw values.
-    await logAuditTx(tx, updatedBy, "SETTING_UPDATED", "EmailTemplate", undefined, { template: key })
-  })
+    await logAuditGuardedTx(tx, updatedBy, "SETTING_UPDATED", "EmailTemplate", undefined, { template: key })
+  }))
+  if (failed) return failed
   revalidatePath("/settings/email")
   return { success: "Template saved" }
 }
@@ -201,14 +203,15 @@ export async function resetEmailTemplate(key: EmailTemplateKey): Promise<ActionR
   if (!KEY_SET.has(key)) return { error: "Invalid template" }
   const def = DEFAULT_EMAIL_TEMPLATES[key]
   const updatedBy = actorId(session)
-  await prisma.$transaction(async (tx) => {
+  const failed = await runAuditedWrite("resetEmailTemplate", () => prisma.$transaction(async (tx) => {
     await tx.emailTemplate.upsert({
       where: { key },
       create: { key, ...def, updatedBy },
       update: { ...def, updatedBy },
     })
-    await logAuditTx(tx, updatedBy, "SETTING_UPDATED", "EmailTemplate", undefined, { template: key, reset: true })
-  })
+    await logAuditGuardedTx(tx, updatedBy, "SETTING_UPDATED", "EmailTemplate", undefined, { template: key, reset: true })
+  }))
+  if (failed) return failed
   revalidatePath("/settings/email")
   return { success: "Template reset to default" }
 }

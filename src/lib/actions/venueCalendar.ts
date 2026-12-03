@@ -5,7 +5,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { actorId } from "@/lib/actor"
 import { isAdmin } from "@/lib/roleGuard"
-import { logAuditTx } from "@/lib/audit"
+import { logAuditGuardedTx, runAuditedWrite } from "@/lib/auditGuard"
 import { assertNotDemo } from "@/lib/demoMode"
 import { readVenueUsageSettings } from "@/lib/venueUsageSettings"
 import { VENUE_CALENDAR_TOKEN_KEY } from "@/lib/venueCalendar"
@@ -24,14 +24,15 @@ export async function resetVenueCalendarLink(): Promise<{ success: string; url: 
   const settings = await readVenueUsageSettings()
   if (!settings.enabled) return { error: "Venue usage is not enabled" }
   const token = mintCalendarToken()
-  await prisma.$transaction(async (tx) => {
+  const failed = await runAuditedWrite("resetVenueCalendarLink", () => prisma.$transaction(async (tx) => {
     await tx.appSetting.upsert({
       where: { key: VENUE_CALENDAR_TOKEN_KEY },
       create: { key: VENUE_CALENDAR_TOKEN_KEY, value: hashToken(token) },
       update: { value: hashToken(token) },
     })
-    await logAuditTx(tx, actorId(session), "VENUE_CALENDAR_LINK_RESET", "AppSetting", undefined, {})
-  })
+    await logAuditGuardedTx(tx, actorId(session), "VENUE_CALENDAR_LINK_RESET", "AppSetting", undefined, {})
+  }))
+  if (failed) return failed
   revalidatePath("/venue-usage")
   return { success: "Calendar link reset", url: calendarUrl(token) }
 }

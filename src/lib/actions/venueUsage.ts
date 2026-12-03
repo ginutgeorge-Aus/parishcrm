@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma"
 import { actorId } from "@/lib/actor"
 import { canEdit, isAdmin } from "@/lib/roleGuard"
 import { logAudit, logAuditTx, logAuditManyTx } from "@/lib/audit"
+import { logAuditGuardedTx, runAuditedWrite } from "@/lib/auditGuard"
 import { clearApprovalTx, monthOfDate, sentOrSendingMonthsTx, type SentMonths } from "@/lib/venueApproval"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { sendVenueUsageRequestEmail } from "@/lib/email"
@@ -553,12 +554,13 @@ export async function updateVenueUsageSettings(
   ]
   // One transaction: a failure part-way must not leave e.g. enabled=true with the old contact email (AUD-4-34).
   // The audit row commits in the same transaction (keys only: values hold email addresses).
-  await prisma.$transaction(async (tx) => {
+  const saveFailed = await runAuditedWrite("updateVenueUsageSettings", () => prisma.$transaction(async (tx) => {
     for (const e of entries) {
       await tx.appSetting.upsert({ where: { key: e.key }, create: e, update: { value: e.value } })
     }
-    await logAuditTx(tx, actorId(session), "SETTING_UPDATED", "AppSetting", undefined, { keys: entries.map((e) => e.key) })
-  })
+    await logAuditGuardedTx(tx, actorId(session), "SETTING_UPDATED", "AppSetting", undefined, { keys: entries.map((e) => e.key) })
+  }))
+  if (saveFailed) return saveFailed
   revalidatePath("/settings")
   revalidatePath("/", "layout")
   return { success: "Venue usage settings saved" }
@@ -640,7 +642,7 @@ export async function sendVenueUsageRequest(month: string, resend = false): Prom
     // AUD-4-37: the cleared approval is audited like every other clearing path, in the same transaction as the clear.
     await prisma.$transaction(async (tx) => {
       const cleared = await tx.venueUsageRequest.updateMany({ where: { month, approvedAt: { not: null } }, data: { approvedAt: null, approvedById: null } })
-      if (cleared.count > 0) await logAuditTx(tx, userId, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", undefined, { month, reason: "sent manually" })
+      if (cleared.count > 0) await logAuditGuardedTx(tx, userId, "VENUE_APPROVAL_CLEARED", "VenueUsageRequest", undefined, { month, reason: "sent manually" })
     })
   } catch (e) {
     logger.error("[venueUsage] could not clear approval after manual send", { month, error: e instanceof Error ? e.message : String(e) })
