@@ -1,7 +1,6 @@
 "use server"
 
-import { auth } from "@/auth"
-import { actorId } from "@/lib/actor"
+import { requireRole } from "@/lib/requireRole"
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
@@ -33,8 +32,8 @@ export async function createPaymentAccount(
   _prev: ActionResultWithSuccess,
   formData: FormData
 ): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("accounting")
   if (off) return off
   const parsed = NameKindSchema.safeParse(Object.fromEntries(formData))
@@ -45,7 +44,7 @@ export async function createPaymentAccount(
     const existingCash = await prisma.paymentAccount.findFirst({ where: { kind: "CASH", isActive: true } })
     if (existingCash) return { error: "Only one active cash account is allowed" }
   }
-  const uid = actorId(session)
+  const uid = gate.actor
   try {
     await prisma.$transaction(async (tx) => {
       const created = await tx.paymentAccount.create({ data: { name, kind } })
@@ -64,14 +63,14 @@ export async function renamePaymentAccount(
   _prev: ActionResultWithSuccess,
   formData: FormData
 ): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("accounting")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid account" }
   const parsed = NameSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { error: parsed.error.issues[0].message }
-  const uid = actorId(session)
+  const uid = gate.actor
   try {
     await prisma.$transaction(async (tx) => {
       await tx.paymentAccount.update({ where: { id }, data: { name: parsed.data.name } })
@@ -86,8 +85,8 @@ export async function renamePaymentAccount(
 
 /** Make a payment account the default. ADMIN only. */
 export async function setDefaultAccount(id: number): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("accounting")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid account" }
@@ -96,7 +95,7 @@ export async function setDefaultAccount(id: number): Promise<ActionResultWithSuc
   if (acct.kind !== "BANK") return { error: "The default account must be a bank account" }
   if (!acct.isActive) return { error: "Activate the account before making it the default" }
   // Unset the prior default and set the new one atomically (partial-unique index forbids two).
-  const uid = actorId(session)
+  const uid = gate.actor
   try {
     await prisma.$transaction(async (tx) => {
       await tx.paymentAccount.updateMany({ where: { isDefault: true }, data: { isDefault: false } })
@@ -133,8 +132,8 @@ async function checkAccountActiveChange(
 
 /** Activate or deactivate a payment account. ADMIN only. */
 export async function setAccountActive(id: number, active: boolean): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("accounting")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid account" }
@@ -142,7 +141,7 @@ export async function setAccountActive(id: number, active: boolean): Promise<Act
   if (!acct) return { error: "Account not found" }
   const activeChangeError = await checkAccountActiveChange(acct, active)
   if (activeChangeError) return { error: activeChangeError }
-  const uid = actorId(session)
+  const uid = gate.actor
   try {
     await prisma.$transaction(async (tx) => {
       await tx.paymentAccount.update({ where: { id }, data: { isActive: active } })

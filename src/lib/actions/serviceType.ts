@@ -1,6 +1,6 @@
 "use server"
 
-import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { z } from "zod"
@@ -11,7 +11,6 @@ import type { ActionResult } from "./types"
 import { assertNotDemo } from "@/lib/demoMode"
 import { featureGuard } from "@/lib/featureFlags"
 import { logAuditGuardedTx, auditTxErrorResult, runAuditedWrite } from "@/lib/auditGuard"
-import { actorId } from "@/lib/actor"
 
 // --- Service types ---
 
@@ -26,8 +25,8 @@ export async function createServiceType(
 ): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   const parsed = ServiceTypeSchema.safeParse(Object.fromEntries(formData))
@@ -43,7 +42,7 @@ export async function createServiceType(
   try {
     await prisma.$transaction(async (tx) => {
       const row = await tx.serviceType.create({ data: { name: parsed.data.name } })
-      await logAuditGuardedTx(tx, actorId(session), "SERVICE_TYPE_CREATED", "ServiceType", row.id, {})
+      await logAuditGuardedTx(tx, gate.actor, "SERVICE_TYPE_CREATED", "ServiceType", row.id, {})
       return row
     })
   } catch (e) {
@@ -60,8 +59,8 @@ export async function createServiceType(
 export async function toggleServiceTypeActive(id: number): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -69,7 +68,7 @@ export async function toggleServiceTypeActive(id: number): Promise<ActionResult>
   if (!existing) return { error: "Service type not found" }
   const failed = await runAuditedWrite("toggleServiceTypeActive", () => prisma.$transaction(async (tx) => {
     await tx.serviceType.update({ where: { id }, data: { isActive: !existing.isActive } })
-    await logAuditGuardedTx(tx, actorId(session), "SERVICE_TYPE_TOGGLED", "ServiceType", id, { isActive: !existing.isActive })
+    await logAuditGuardedTx(tx, gate.actor, "SERVICE_TYPE_TOGGLED", "ServiceType", id, { isActive: !existing.isActive })
   }))
   if (failed) return failed
   revalidatePath("/accounting/petty-cash/service-types")
@@ -79,8 +78,8 @@ export async function toggleServiceTypeActive(id: number): Promise<ActionResult>
 export async function deleteServiceType(id: number): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -95,7 +94,7 @@ export async function deleteServiceType(id: number): Promise<ActionResult> {
   try {
     await prisma.$transaction(async (tx) => {
       await tx.serviceType.delete({ where: { id } })
-      await logAuditGuardedTx(tx, actorId(session), "SERVICE_TYPE_DELETED", "ServiceType", id, {})
+      await logAuditGuardedTx(tx, gate.actor, "SERVICE_TYPE_DELETED", "ServiceType", id, {})
     })
   } catch (e) {
     const audited = auditTxErrorResult(e, "deleteServiceType", "Another change was in progress. Please try again.")
