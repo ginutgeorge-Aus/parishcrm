@@ -3,9 +3,8 @@
 import { z } from "zod"
 import { revalidatePath } from "next/cache"
 import { prisma } from "@/lib/prisma"
-import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { assertNotDemo } from "@/lib/demoMode"
-import { actorId } from "@/lib/actor"
 import { isAdmin } from "@/lib/roleGuard"
 import { logAuditGuardedTx, auditTxErrorResult } from "@/lib/auditGuard"
 import {
@@ -44,15 +43,14 @@ export async function updateReceiptSettings(
 ): Promise<{ ok: true; settings?: ReceiptSettings } | { error: string }> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Not authorised" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuardAny(["receipts", "dgrReceipts"])
   if (off) return off
 
   const parsed = InputSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0].message }
 
-  const uid = actorId(session)
   try {
     await prisma.$transaction(async (tx) => {
       for (const [key, value] of Object.entries(parsed.data)) {
@@ -62,7 +60,7 @@ export async function updateReceiptSettings(
           create: { key, value },
         })
       }
-      await logAuditGuardedTx(tx, uid, "RECEIPT_SETTINGS_UPDATED", "AppSetting", undefined, {
+      await logAuditGuardedTx(tx, gate.actor, "RECEIPT_SETTINGS_UPDATED", "AppSetting", undefined, {
         keys: Object.keys(parsed.data),
       })
     })
@@ -81,18 +79,17 @@ export async function updateReceiptSettings(
 export async function resetReceiptSettings(): Promise<{ ok: true } | { error: string }> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Not authorised" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuardAny(["receipts", "dgrReceipts"])
   if (off) return off
 
-  const uid = actorId(session)
   try {
     await prisma.$transaction(async (tx) => {
       await tx.appSetting.deleteMany({
         where: { key: { in: Array.from(RECEIPT_SETTING_KEYS) } },
       })
-      await logAuditGuardedTx(tx, uid, "RECEIPT_SETTINGS_RESET", "AppSetting", undefined, {
+      await logAuditGuardedTx(tx, gate.actor, "RECEIPT_SETTINGS_RESET", "AppSetting", undefined, {
         keys: RECEIPT_SETTING_KEYS,
       })
     })

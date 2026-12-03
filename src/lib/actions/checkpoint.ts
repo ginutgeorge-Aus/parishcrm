@@ -2,7 +2,7 @@
 
 import { z } from "zod"
 import { revalidatePath } from "next/cache"
-import { requireRoleOnly } from "@/lib/requireRole"
+import { requireRole } from "@/lib/requireRole"
 import { prisma } from "@/lib/prisma"
 import { isAdmin } from "@/lib/roleGuard"
 import { findCheckpoint } from "@/lib/testCheckpoints"
@@ -17,15 +17,13 @@ const noteSchema = z.string().trim().min(1, "A note is required").max(500, "Note
 
 /** Record a checkpoint as verified working by the acting admin. ADMIN only. */
 export async function markWorking(checkpointId: string): Promise<ActionResultWithSuccess> {
-  const gate = await requireRoleOnly(isAdmin)
+  const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
-  const { session } = gate
+  const { session, actor: userId } = gate
 
   const checkpoint = findCheckpoint(checkpointId)
   if (!checkpoint) return { error: "Unknown checkpoint" }
 
-  const userId = Number.parseInt(session!.user!.id, 10)
-  if (Number.isNaN(userId)) return { error: "Unauthorized" }
   const now = new Date()
   const failed = await runAuditedWrite("markWorking", () => prisma.$transaction(async (tx) => {
     await tx.checkpointResult.upsert({
@@ -45,9 +43,9 @@ export async function markBroken(
   checkpointId: string,
   note: string,
 ): Promise<ActionResultWithSuccess> {
-  const gate = await requireRoleOnly(isAdmin)
+  const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
-  const { session } = gate
+  const { session, actor: userId } = gate
 
   const checkpoint = findCheckpoint(checkpointId)
   if (!checkpoint) return { error: "Unknown checkpoint" }
@@ -56,8 +54,6 @@ export async function markBroken(
   if (!parsedNote.success) return { error: parsedNote.error.issues[0].message }
   const cleanNote = parsedNote.data
 
-  const userId = Number.parseInt(session!.user!.id, 10)
-  if (Number.isNaN(userId)) return { error: "Unauthorized" }
   const reporter = `${escapeMarkdown(session!.user!.name ?? "Unknown")} (${session!.user!.role}, user #${userId})`
   const submittedAt = new Date()
   const timestamp = new Intl.DateTimeFormat(APP_LOCALE, {

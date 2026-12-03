@@ -44,11 +44,10 @@ export async function createPaymentAccount(
     const existingCash = await prisma.paymentAccount.findFirst({ where: { kind: "CASH", isActive: true } })
     if (existingCash) return { error: "Only one active cash account is allowed" }
   }
-  const uid = gate.actor
   try {
     await prisma.$transaction(async (tx) => {
       const created = await tx.paymentAccount.create({ data: { name, kind } })
-      await logAuditGuardedTx(tx, uid, "SETTING_UPDATED", "PaymentAccount", created.id, { name, kind })
+      await logAuditGuardedTx(tx, gate.actor, "SETTING_UPDATED", "PaymentAccount", created.id, { name, kind })
     })
   } catch (e) {
     return auditTxErrorResult(e, "createPaymentAccount", BUSY) ?? { error: "Failed to save (name may already exist)" }
@@ -70,11 +69,10 @@ export async function renamePaymentAccount(
   if (!isValidPgId(id)) return { error: "Invalid account" }
   const parsed = NameSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { error: parsed.error.issues[0].message }
-  const uid = gate.actor
   try {
     await prisma.$transaction(async (tx) => {
       await tx.paymentAccount.update({ where: { id }, data: { name: parsed.data.name } })
-      await logAuditGuardedTx(tx, uid, "SETTING_UPDATED", "PaymentAccount", id, { name: parsed.data.name })
+      await logAuditGuardedTx(tx, gate.actor, "SETTING_UPDATED", "PaymentAccount", id, { name: parsed.data.name })
     })
   } catch (e) {
     return auditTxErrorResult(e, "renamePaymentAccount", BUSY) ?? { error: "Failed to save (name may already exist)" }
@@ -95,12 +93,11 @@ export async function setDefaultAccount(id: number): Promise<ActionResultWithSuc
   if (acct.kind !== "BANK") return { error: "The default account must be a bank account" }
   if (!acct.isActive) return { error: "Activate the account before making it the default" }
   // Unset the prior default and set the new one atomically (partial-unique index forbids two).
-  const uid = gate.actor
   try {
     await prisma.$transaction(async (tx) => {
       await tx.paymentAccount.updateMany({ where: { isDefault: true }, data: { isDefault: false } })
       await tx.paymentAccount.update({ where: { id }, data: { isDefault: true } })
-      await logAuditGuardedTx(tx, uid, "SETTING_UPDATED", "PaymentAccount", id, { isDefault: true })
+      await logAuditGuardedTx(tx, gate.actor, "SETTING_UPDATED", "PaymentAccount", id, { isDefault: true })
     })
   } catch (e) {
     return auditTxErrorResult(e, "setDefaultAccount", BUSY) ?? { error: "Failed to save" }
@@ -141,11 +138,10 @@ export async function setAccountActive(id: number, active: boolean): Promise<Act
   if (!acct) return { error: "Account not found" }
   const activeChangeError = await checkAccountActiveChange(acct, active)
   if (activeChangeError) return { error: activeChangeError }
-  const uid = gate.actor
   try {
     await prisma.$transaction(async (tx) => {
       await tx.paymentAccount.update({ where: { id }, data: { isActive: active } })
-      await logAuditGuardedTx(tx, uid, "SETTING_UPDATED", "PaymentAccount", id, { isActive: active })
+      await logAuditGuardedTx(tx, gate.actor, "SETTING_UPDATED", "PaymentAccount", id, { isActive: active })
     })
   } catch (e) {
     return auditTxErrorResult(e, "setAccountActive", BUSY) ?? { error: "Failed to save" }

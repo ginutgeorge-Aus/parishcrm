@@ -71,10 +71,10 @@ describe("ReceiptSettingsSection", () => {
   })
 
   it("shows the error message when save fails", async () => {
-    ;(updateReceiptSettings as jest.Mock).mockResolvedValue({ error: "Not authorised" })
+    ;(updateReceiptSettings as jest.Mock).mockResolvedValue({ error: "Unauthorized" })
     render(<ReceiptSettingsSection settings={DEFAULT_RECEIPT_SETTINGS} />)
     fireEvent.click(screen.getByRole("button", { name: /^save$/i }))
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/not authorised/i))
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/unauthorized/i))
   })
 
   it("shows the {churchName} and {from}/{to} variable hints", () => {
