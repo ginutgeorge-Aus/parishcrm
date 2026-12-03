@@ -328,7 +328,7 @@ describe("DEFAULT_JOBS feature gating", () => {
   })
 
   it("piiPurge runs the once-per-month purge even with every feature off (AUD-6-17)", async () => {
-    const out = { registrations: null, membershipApplications: { applications: 0 } }
+    const out = { registrations: null, membershipApplications: { applications: 0 }, venueUsage: null }
     const runPiiPurgeOncePerMonth = jest.fn(async () => out)
     jest.doMock("@/lib/piiPurgeJob", () => ({ runPiiPurgeOncePerMonth }))
     const { DEFAULT_JOBS } = await loadOff()

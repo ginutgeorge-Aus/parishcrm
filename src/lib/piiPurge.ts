@@ -10,6 +10,7 @@ import {
   anonymisedCheckoutSessionData,
 } from "./registrationRetention"
 import { membershipRetentionCutoff, anonymisedMembershipApplicationData } from "./membershipRetention"
+import { venueTextRetentionCutoff } from "./venueRetention"
 
 export type PurgeOptions = {
   /** Reference instant for the retention cutoff and the `anonymizedAt` stamp. */
@@ -210,8 +211,25 @@ export async function purgeMembershipApplicationPii(db: PrismaClient, opts: Purg
 }
 
 /**
- * Monthly in-app retention job (AUD-6-17): runs both purges for real, so a self-hoster with no external
- * workflow still purges. Each purge is independent; the first failure is rethrown after both have run, so
+ * VenueUsage free-text retention purge (AUD-4-35). Blanks `purpose` and `notes` on bookings whose date is
+ * more than VENUE_TEXT_RETENTION_MONTHS in the past. Dates, times, status and invoice markers stay (the
+ * monthly invoice history needs them). Idempotent: rows already blank are not matched. One updateMany (small
+ * table, no batching); it bumps `updatedAt`, which only matters for months older than the retention window.
+ * @param db - Prisma client (the app singleton or a script's own client).
+ * @param opts - Reference time, dry run vs apply, lease check.
+ * @returns Count of bookings blanked (or that would be, in a dry run).
+ */
+export async function purgeVenueUsageText(db: PrismaClient, opts: PurgeOptions): Promise<{ rows: number }> {
+  const where = { date: { lt: venueTextRetentionCutoff(opts.now) }, OR: [{ purpose: { not: null } }, { notes: { not: null } }] }
+  if (!opts.apply) return { rows: await db.venueUsage.count({ where }) }
+  opts.beforeWrite?.()
+  const { count } = await db.venueUsage.updateMany({ where, data: { purpose: null, notes: null } })
+  return { rows: count }
+}
+
+/**
+ * Monthly in-app retention job (AUD-6-17): runs all three purges for real, so a self-hoster with no external
+ * workflow still purges. Each purge is independent; the first failure is rethrown after all have run, so
  * the scheduler retries. The scheduler wraps this in a once-per-month lease (piiPurgeJob.ts) and passes its
  * lease check as `beforeWrite`.
  * @param db - Prisma client.
@@ -220,10 +238,11 @@ export async function purgeMembershipApplicationPii(db: PrismaClient, opts: Purg
  * @returns Counts per purge.
  */
 export async function runPiiPurgeJob(db: PrismaClient, now: Date = new Date(), beforeWrite?: () => void): Promise<PiiPurgeResult> {
-  const result: PiiPurgeResult = { registrations: null, membershipApplications: null }
+  const result: PiiPurgeResult = { registrations: null, membershipApplications: null, venueUsage: null }
   let failure: unknown = null
   try { result.registrations = await purgeRegistrationPii(db, { now, apply: true, beforeWrite }) } catch (e) { failure = e }
   try { result.membershipApplications = await purgeMembershipApplicationPii(db, { now, apply: true, beforeWrite }) } catch (e) { failure ??= e }
+  try { result.venueUsage = await purgeVenueUsageText(db, { now, apply: true, beforeWrite }) } catch (e) { failure ??= e }
   if (failure) throw failure
   return result
 }
@@ -232,4 +251,5 @@ export async function runPiiPurgeJob(db: PrismaClient, now: Date = new Date(), b
 export type PiiPurgeResult = {
   registrations: RegistrationPurgeResult | null
   membershipApplications: { applications: number } | null
+  venueUsage: { rows: number } | null
 }
