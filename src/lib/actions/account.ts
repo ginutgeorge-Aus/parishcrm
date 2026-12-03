@@ -1,13 +1,12 @@
 "use server"
 
-import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
 import { isAdmin } from "@/lib/roleGuard"
 import { logAuditGuardedTx, runAuditedWrite, auditTxErrorResult, AuditWriteError, auditWriteFailedResult } from "@/lib/auditGuard"
-import { actorId } from "@/lib/actor"
 import { Prisma } from "@/lib/generated/prisma/client"
 import { isValidPgId, isP2002, isP2003, isP2034 } from "@/lib/validation"
 import { XFER_CODE } from "@/lib/xferAccount"
@@ -48,8 +47,8 @@ export async function createAccount(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("accounting")
   if (off) return off
 
@@ -79,7 +78,7 @@ export async function createAccount(
     const failed = await runAuditedWrite("createAccount", () =>
       prisma.$transaction(async (tx) => {
         const created = await tx.account.create({ data: { ...parsed.data, code, isActive: true } })
-        await logAuditGuardedTx(tx, actorId(session), "ACCOUNT_CREATED", "Account", created?.id, { code, type: parsed.data.type, groupId: parsed.data.groupId })
+        await logAuditGuardedTx(tx, gate.actor, "ACCOUNT_CREATED", "Account", created?.id, { code, type: parsed.data.type, groupId: parsed.data.groupId })
       }),
       CONFLICT_ERROR,
     )
@@ -98,8 +97,8 @@ export async function updateAccount(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("accounting")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -151,7 +150,7 @@ export async function updateAccount(
         if (invoiceCount > 0) return "Cannot change account type while invoices use it"
       }
       await tx.account.update({ where: { id }, data: parsed.data })
-      await logAuditGuardedTx(tx, actorId(session), "ACCOUNT_UPDATED", "Account", id, {
+      await logAuditGuardedTx(tx, gate.actor, "ACCOUNT_UPDATED", "Account", id, {
         before: current,
         after: { code: parsed.data.code, name: parsed.data.name, type: parsed.data.type, isActive: parsed.data.isActive, groupId: parsed.data.groupId },
       })
@@ -173,8 +172,8 @@ export async function updateAccount(
 
 /** Delete an unused account (ADMIN). The reference checks and the delete share one Serializable transaction. */
 export async function deleteAccount(id: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("accounting")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -206,7 +205,7 @@ export async function deleteAccount(id: number): Promise<ActionResult> {
         return { error: `Cannot delete — ${pcReceiptCount + pcExpenseCount} petty-cash entr(ies) linked to this account` }
       }
       await tx.account.delete({ where: { id } })
-      await logAuditGuardedTx(tx, actorId(session), "ACCOUNT_DELETED", "Account", id, { code: current.code })
+      await logAuditGuardedTx(tx, gate.actor, "ACCOUNT_DELETED", "Account", id, { code: current.code })
       return undefined
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
   } catch (e) {

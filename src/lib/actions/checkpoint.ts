@@ -2,7 +2,7 @@
 
 import { z } from "zod"
 import { revalidatePath } from "next/cache"
-import { auth } from "@/auth"
+import { requireRoleOnly } from "@/lib/requireRole"
 import { prisma } from "@/lib/prisma"
 import { isAdmin } from "@/lib/roleGuard"
 import { findCheckpoint } from "@/lib/testCheckpoints"
@@ -15,9 +15,11 @@ import { zoneLabel } from "@/lib/dates"
 
 const noteSchema = z.string().trim().min(1, "A note is required").max(500, "Note is too long")
 
+/** Record a checkpoint as verified working by the acting admin. ADMIN only. */
 export async function markWorking(checkpointId: string): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
 
   const checkpoint = findCheckpoint(checkpointId)
   if (!checkpoint) return { error: "Unknown checkpoint" }
@@ -38,12 +40,14 @@ export async function markWorking(checkpointId: string): Promise<ActionResultWit
   return { success: "Marked working" }
 }
 
+/** Record a checkpoint as broken and file a GitHub issue with the note. ADMIN only. */
 export async function markBroken(
   checkpointId: string,
   note: string,
 ): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
 
   const checkpoint = findCheckpoint(checkpointId)
   if (!checkpoint) return { error: "Unknown checkpoint" }

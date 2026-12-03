@@ -1,12 +1,11 @@
 "use server"
 
 import { z } from "zod"
-import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { prisma } from "@/lib/prisma"
 import { Prisma } from "@/lib/generated/prisma/client"
 import { isAdmin } from "@/lib/roleGuard"
 import { logAuditGuardedTx, runAuditedWrite, auditTxErrorResult, AuditWriteError, auditWriteFailedResult } from "@/lib/auditGuard"
-import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { isValidPgId, isP2002, isP2034 } from "@/lib/validation"
@@ -25,8 +24,8 @@ export async function createAccountGroup(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("accounting")
   if (off) return off
 
@@ -46,7 +45,7 @@ export async function createAccountGroup(
     const failed = await runAuditedWrite("createAccountGroup", () =>
       prisma.$transaction(async (tx) => {
         const created = await tx.accountGroup.create({ data: parsed.data })
-        await logAuditGuardedTx(tx, actorId(session), "ACCOUNT_GROUP_CREATED", "AccountGroup", created?.id, { name: parsed.data.name, type: parsed.data.type })
+        await logAuditGuardedTx(tx, gate.actor, "ACCOUNT_GROUP_CREATED", "AccountGroup", created?.id, { name: parsed.data.name, type: parsed.data.type })
       }),
     )
     if (failed) return failed
@@ -68,8 +67,8 @@ export async function updateAccountGroup(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("accounting")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -100,7 +99,7 @@ export async function updateAccountGroup(
         if (accountCount > 0) return "Cannot change group type while accounts are assigned to it"
       }
       await tx.accountGroup.update({ where: { id }, data: parsed.data })
-      await logAuditGuardedTx(tx, actorId(session), "ACCOUNT_GROUP_UPDATED", "AccountGroup", id, {
+      await logAuditGuardedTx(tx, gate.actor, "ACCOUNT_GROUP_UPDATED", "AccountGroup", id, {
         before: current,
         after: { name: parsed.data.name, type: parsed.data.type, sortOrder: parsed.data.sortOrder },
       })
@@ -123,8 +122,8 @@ export async function updateAccountGroup(
 
 /** Delete an account group. ADMIN only. */
 export async function deleteAccountGroup(id: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("accounting")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -141,7 +140,7 @@ export async function deleteAccountGroup(id: number): Promise<ActionResult> {
         const accountCount = await txClient.account.count({ where: { groupId: id } })
         if (accountCount > 0) return true
         const deleted = await txClient.accountGroup.delete({ where: { id } })
-        await logAuditGuardedTx(txClient, actorId(session), "ACCOUNT_GROUP_DELETED", "AccountGroup", id, { name: deleted?.name })
+        await logAuditGuardedTx(txClient, gate.actor, "ACCOUNT_GROUP_DELETED", "AccountGroup", id, { name: deleted?.name })
         return false
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
