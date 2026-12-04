@@ -63,7 +63,7 @@ function RegistrationRowActions({ reg, eventId }: Readonly<{ reg: Reg; eventId: 
             description={
               `This cancels ${reg.firstName} ${reg.lastName}'s registration. It can be reactivated later if the event still has room.` +
               (reg.paymentRef
-                ? " Warning: a card payment is still held for this registration. Cancelling does not refund it; refund it in Stripe if needed."
+                ? " Warning: a card payment reference exists for this registration. Cancelling does not refund it; check the payment in Stripe before deciding whether to refund."
                 : "")
             }
             triggerLabel="Cancel"

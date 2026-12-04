@@ -145,6 +145,12 @@ export async function reactivateRegistration(registrationId: number, eventId: nu
       const nextStatus = "PENDING"
       try {
         const run = await runAuditedValue("reactivateRegistration", () => prisma.$transaction(async (tx) => {
+          // Re-read inside the tx: a concurrent reactivate already counts this row's seats,
+          // so the capacity check below would double-count and wrongly report "full".
+          // count 0 falls through to the caller's already-active no-op handling.
+          const fresh = await tx.registration.findUnique({ where: { id: registrationId }, select: { paymentStatus: true, anonymizedAt: true } })
+          // anonymizedAt: a purge that committed since the outer read must surface the purge error, not "full".
+          if (fresh?.paymentStatus !== "CANCELLED" || fresh.anonymizedAt) return { count: 0 }
           const items = await tx.registrationItem.findMany({
             where: { registrationId },
             select: { quantity: true, ticketTypeId: true, ticketType: { select: { name: true, capacity: true } } },

@@ -50,7 +50,7 @@ from whether a Stripe payment reference is present).
   capacity. Cancelling a paid registration is the normal path for a staff-approved refund done
   outside the app (the no-refund policy in [Card Payments Stripe](/parishcrm/docs/card-payments-stripe/) is about the app never
   *initiating* a Stripe refund itself, not staff never cancelling a booking). Cancelling a card-paid
-  registration shows a warning: the card payment is still held and is not refunded automatically.
+  registration shows a warning: a card payment reference exists and nothing is refunded automatically, so check the payment in Stripe before deciding whether to refund.
 - **Reactivate** — restores a `CANCELLED` registration. It re-checks capacity for each
   capacity-limited ticket type and is refused when the event is full. The registration returns to
   `PENDING` (re-confirm with Mark Paid; a leftover card payment may have been refunded). No email
