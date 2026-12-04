@@ -41,8 +41,8 @@ class ScoreRejected extends Error {}
 function isCheckViolation(e: unknown): boolean {
   let cur: unknown = e
   for (let i = 0; i < 5 && cur && typeof cur === "object"; i++) {
-    const o = cur as { code?: unknown; meta?: { code?: unknown; driverAdapterError?: { cause?: { originalCode?: unknown } } }; cause?: unknown }
-    if (o.code === "23514" || o.meta?.code === "23514" || o.meta?.driverAdapterError?.cause?.originalCode === "23514") return true
+    const o = cur as { code?: unknown; meta?: { code?: unknown; driverAdapterError?: { cause?: { originalCode?: unknown } } }; cause?: unknown; originalCode?: unknown }
+    if (o.originalCode === "23514" || o.code === "23514" || o.meta?.code === "23514" || o.meta?.driverAdapterError?.cause?.originalCode === "23514") return true
     cur = o.cause
   }
   return false

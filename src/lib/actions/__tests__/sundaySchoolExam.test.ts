@@ -130,6 +130,12 @@ describe("setExamScore", () => {
     p.sundaySchoolExamResult.upsert.mockRejectedValueOnce(Object.assign(new Error("score 50 exceeds exam total 10"), { code: "23514" }))
     expect(await setExamScore(9, 3, "5")).toEqual({ error: "Score cannot exceed the exam's total marks" })
   })
+  it("maps an unwrapped adapter error (cause.originalCode 23514) to the friendly error", async () => {
+    p.sundaySchoolExamResult.upsert.mockRejectedValueOnce(
+      Object.assign(new Error("DriverAdapterError"), { name: "DriverAdapterError", cause: { originalCode: "23514" } }),
+    )
+    expect(await setExamScore(9, 3, "5")).toEqual({ error: "Score cannot exceed the exam's total marks" })
+  })
   it("exam archived after the guard gives Exam not found", async () => {
     locks([3], false, null)
     expect(await setExamScore(9, 3, "5")).toEqual({ error: "Exam not found" })
