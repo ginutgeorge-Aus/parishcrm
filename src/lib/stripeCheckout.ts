@@ -17,6 +17,7 @@ import { completeFundraiserPayment, reverseFundraiserPayment } from "@/lib/fundr
 import { isP2002 } from "@/lib/validation"
 import { recordWebhookVerificationFailure } from "@/lib/stripeWebhookAlert"
 import { logger } from "@/lib/logger"
+import { isDemoMode } from "@/lib/demoMode"
 import { logAuditTx } from "@/lib/audit"
 import {
   isLateClaimable,
@@ -389,6 +390,14 @@ export async function handleStripeWebhook(
     logger.warn("[stripe-webhook] signature verification failed", { reason: "bad_signature" })
     recordWebhookVerificationFailure(true)
     return { status: 400 }
+  }
+  // AUD-4-22: a signed test-mode event reaching a production deployment (live
+  // endpoint wired to a test-mode secret) must not mark registrations PAID with no
+  // money received. Ack with 200 so Stripe does not retry it for 3 days. The demo
+  // deployment legitimately runs on test keys and is exempt.
+  if (event.livemode === false && process.env.NODE_ENV === "production" && !isDemoMode()) {
+    logger.warn("[stripe-webhook] ignoring test-mode event in production", { type: event.type })
+    return { status: 200 }
   }
   warnOnApiVersionMismatch(event.api_version)
 

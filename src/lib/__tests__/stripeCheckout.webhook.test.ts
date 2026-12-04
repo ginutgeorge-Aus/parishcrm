@@ -70,6 +70,49 @@ it("rejects a bad signature with 400", async () => {
 
 const { recordWebhookVerificationFailure } = require("@/lib/stripeWebhookAlert")
 
+describe("AUD-4-22 test-mode events in production", () => {
+  const env = process.env as Record<string, string | undefined>
+  const origNodeEnv = env.NODE_ENV
+  const origDemo = env.DEMO_MODE
+  afterEach(() => { env.NODE_ENV = origNodeEnv; env.DEMO_MODE = origDemo })
+
+  it("acks 200 and does no work for livemode:false in production", async () => {
+    env.NODE_ENV = "production"
+    delete env.DEMO_MODE
+    constructEvent.mockReturnValue({ ...completedEvent(), livemode: false })
+    expect(await handleStripeWebhook("{}", "t=1,v1=ok")).toEqual({ status: 200 })
+    expect(prisma.checkoutSession.findUnique).not.toHaveBeenCalled()
+    expect(persistRegistration).not.toHaveBeenCalled()
+  })
+
+  it("still processes livemode:true in production", async () => {
+    env.NODE_ENV = "production"
+    delete env.DEMO_MODE
+    prisma.checkoutSession.findUnique.mockResolvedValue(null)
+    constructEvent.mockReturnValue({ ...completedEvent(), livemode: true })
+    await handleStripeWebhook("{}", "t=1,v1=ok")
+    expect(prisma.checkoutSession.findUnique).toHaveBeenCalled()
+  })
+
+  it("does not skip livemode:false when not production (dev/test)", async () => {
+    env.NODE_ENV = "test"
+    prisma.checkoutSession.findUnique.mockResolvedValue(null)
+    constructEvent.mockReturnValue({ ...completedEvent(), livemode: false })
+    await handleStripeWebhook("{}", "t=1,v1=ok")
+    expect(prisma.checkoutSession.findUnique).toHaveBeenCalled()
+  })
+
+  it("does not skip livemode:false on the demo deployment", async () => {
+    env.NODE_ENV = "production"
+    env.DEMO_MODE = "true"
+    prisma.checkoutSession.findUnique.mockResolvedValue(null)
+    constructEvent.mockReturnValue({ ...completedEvent(), livemode: false })
+    await handleStripeWebhook("{}", "t=1,v1=ok")
+    expect(prisma.checkoutSession.findUnique).toHaveBeenCalled()
+  })
+})
+
+
 it("counts a bad signature toward the admin alert", async () => {
   constructEvent.mockImplementation(() => { throw new Error("bad sig") })
   await handleStripeWebhook("{}", "t=1,v1=bad")
