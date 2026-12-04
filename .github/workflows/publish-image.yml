@@ -8,6 +8,7 @@ name: Publish image
 # Trigger: called by release-please.yml when a release is cut. There is
 # deliberately no `push: tags` trigger: a pushed v* tag would publish a signed
 # image and move :latest with no tests and no check that it is on main.
+# The tag commit must also have a green CI `checks` run (the push-to-main run).
 # A released version is immutable: the build fails if the tag already exists in GHCR.
 #
 # Verify an image:  gh attestation verify oci://ghcr.io/<owner>/parishcrm:<tag> --repo <owner>/parishcrm
@@ -21,12 +22,14 @@ on:
 
 permissions:
   contents: read
+  checks: read
 
 jobs:
   publish:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      checks: read
       packages: write
       id-token: write
       attestations: write
@@ -52,6 +55,28 @@ jobs:
             exit 1
           }
           echo "GIT_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      # Only publish a commit whose CI passed: the aggregate `checks` job of the
+      # push-to-main CI run on this exact SHA must have concluded success. Waits
+      # up to ~20 min for a run that is still going; fails closed if absent/red.
+      - name: Require green CI on the tag commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          for i in $(seq 1 40); do
+            read -r status conclusion < <(gh api "repos/${REPO}/commits/${GIT_SHA}/check-runs?check_name=checks&filter=latest" \
+              -q '.check_runs | map(select(.app.slug=="github-actions")) | sort_by(.started_at) | last | "\(.status // "none") \(.conclusion // "none")"' || true)
+            echo "attempt ${i}: status=${status:-none} conclusion=${conclusion:-none}"
+            if [ "${status:-}" = "completed" ]; then
+              [ "$conclusion" = "success" ] && exit 0
+              echo "::error::CI 'checks' concluded ${conclusion} on ${GIT_SHA}; refusing to publish"
+              exit 1
+            fi
+            sleep 30
+          done
+          echo "::error::no completed CI 'checks' run for ${GIT_SHA}; refusing to publish"
+          exit 1
 
       - name: Set lowercase image name
         env:
