@@ -280,6 +280,7 @@ describe("reactivateRegistration (AUD-4-12)", () => {
     mockSession("ADMIN")
     ;(prisma.registration.findUnique as jest.Mock)
       .mockResolvedValueOnce(cancelled())
+      .mockResolvedValueOnce({ paymentStatus: "CANCELLED", anonymizedAt: null }) // in-tx re-read
       .mockResolvedValueOnce({ paymentStatus: "CANCELLED", anonymizedAt: new Date() })
     ;(prisma.registrationItem.findMany as jest.Mock).mockResolvedValue([])
     ;(prisma.registration.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
@@ -291,10 +292,38 @@ describe("reactivateRegistration (AUD-4-12)", () => {
     mockSession("ADMIN")
     ;(prisma.registration.findUnique as jest.Mock)
       .mockResolvedValueOnce(cancelled())
+      .mockResolvedValueOnce({ paymentStatus: "CANCELLED" }) // in-tx re-read
       .mockResolvedValueOnce({ paymentStatus: "PENDING" })
     ;(prisma.registrationItem.findMany as jest.Mock).mockResolvedValue([])
     ;(prisma.registration.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
     expect(await reactivateRegistration(1, 1)).toBeUndefined()
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+
+  it("purged inside the tx: purge error, not a false 'full'", async () => {
+    mockSession("ADMIN")
+    ;(prisma.registration.findUnique as jest.Mock)
+      .mockResolvedValueOnce(cancelled())
+      .mockResolvedValueOnce({ paymentStatus: "CANCELLED", anonymizedAt: new Date() }) // in-tx re-read
+      .mockResolvedValueOnce({ paymentStatus: "CANCELLED", anonymizedAt: new Date() })
+    const r = await reactivateRegistration(1, 1)
+    expect(r?.error).toMatch(/purged/)
+    expect(prisma.registrationItem.aggregate).not.toHaveBeenCalled()
+  })
+
+  it("already reactivated inside the tx: no capacity check (no false 'full'), no write", async () => {
+    mockSession("ADMIN")
+    ;(prisma.registration.findUnique as jest.Mock)
+      .mockResolvedValueOnce(cancelled())
+      .mockResolvedValueOnce({ paymentStatus: "PENDING" }) // in-tx re-read: concurrent reactivate won
+      .mockResolvedValueOnce({ paymentStatus: "PENDING", anonymizedAt: null })
+    ;(prisma.registrationItem.findMany as jest.Mock).mockResolvedValue([
+      { quantity: 3, ticketTypeId: 5, ticketType: { name: "Adult", capacity: 10 } },
+    ])
+    ;(prisma.registrationItem.aggregate as jest.Mock).mockResolvedValue({ _sum: { quantity: 9 } })
+    expect(await reactivateRegistration(1, 1)).toBeUndefined()
+    expect(prisma.registrationItem.aggregate).not.toHaveBeenCalled()
+    expect(prisma.registration.updateMany).not.toHaveBeenCalled()
     expect(logAuditTx).not.toHaveBeenCalled()
   })
 })
