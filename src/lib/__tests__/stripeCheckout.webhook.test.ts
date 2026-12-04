@@ -206,6 +206,22 @@ it("does NOT refund a GENUINE duplicate second charge (different PI) — keeps m
   errSpy.mockRestore()
 })
 
+it("duplicate:true with a holder whose paymentRef matches THIS PI is a redelivery: token written, no alert", async () => {
+  constructEvent.mockReturnValue(completedEvent("cs_2", "pi_same"))
+  prisma.checkoutSession.findUnique.mockResolvedValue({
+    id: 5, eventId: 7, status: "OPEN", surchargeCents: 0,
+    payload: "enc:" + JSON.stringify({ firstName: "A", totalAmount: 20, items: [], capacityChecks: [] }),
+  })
+  prisma.event.findUnique.mockResolvedValue({ id: 7, ticketTypes: [] })
+  persistRegistration.mockResolvedValue({ ok: true, ref: "REG-ORIG", duplicate: true })
+  // Same PaymentIntent already stored on the existing registration: same charge, not a second one.
+  prisma.registration.findUnique.mockResolvedValue({ id: 99, paymentRef: "pi_same" })
+  expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+  expect(prisma.checkoutSession.update).toHaveBeenCalledWith(
+    expect.objectContaining({ where: { id: 5 }, data: { publicToken: "REG-ORIG" } }))
+  expect(notifyStripeAlert).not.toHaveBeenCalled()
+})
+
 it("does NOT write the victim's publicToken onto this payer's CheckoutSession on a genuine duplicate (PII/QR leak)", async () => {
   const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
   constructEvent.mockReturnValue(completedEvent("cs_2", "pi_dup"))
