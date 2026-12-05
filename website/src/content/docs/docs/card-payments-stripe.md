@@ -71,6 +71,8 @@ or badly-signed request is rejected without being parsed or logged. Handles:
 | `charge.refunded` (full) | Resolves the registration by its Stripe PaymentIntent and flips it to `CANCELLED`, freeing the seat (audited as `REGISTRATION_CANCELLED_STRIPE`, System actor) |
 | `charge.refunded` (partial) | Left alone — surfaced as an ops alert for manual review, since the parish's refunds are all-or-nothing |
 | `charge.dispute.created` | Same cancel-by-PaymentIntent as a full refund |
+| `charge.dispute.closed` | Lost: nothing (the cancel stands). Won: ops alert only; the registration stays `CANCELLED` because the seat may have been resold, so reinstate it by hand if the seat is free |
+| `checkout.session.expired` | Releases the staged ticket hold now (row marked `EXPIRED`, staged data cleared) instead of waiting for the hourly sweep. A pay-now registration stays `PENDING` |
 
 The amount actually charged by Stripe is compared against the exact amount priced (net total
 plus the surcharge snapshotted at checkout time) before a registration is ever created — a

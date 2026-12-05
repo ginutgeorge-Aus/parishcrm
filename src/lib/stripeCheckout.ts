@@ -462,6 +462,10 @@ export async function handleStripeWebhook(
       })
       return { status: 200 }
     }
+    case "checkout.session.expired":
+      return releaseExpiredCheckout((event.data.object as import("stripe").Stripe.Checkout.Session).id)
+    case "charge.dispute.closed":
+      return handleDisputeClosed(event.data.object as import("stripe").Stripe.Dispute)
     case "charge.refunded": {
       const charge = event.data.object as import("stripe").Stripe.Charge
       // Only a FULL refund cancels the seat. A partial refund is an edge that
@@ -495,6 +499,35 @@ export async function handleStripeWebhook(
     default:
       return { status: 200 } // unhandled event type
   }
+}
+
+// Stripe expired the Checkout Session (24h lapse or merchant expire): it can
+// never be paid now, so release the hold immediately instead of waiting for the
+// hourly sweep. Staged ticket rows hold seats while OPEN; a pay-now row's
+// registration stays PENDING (the payer can start a new checkout). Scrubs the
+// staged PII. Idempotent: only an OPEN row matches, so a replay, a row the sweep
+// already expired, or a COMPLETED row is untouched. Never issues a refund.
+async function releaseExpiredCheckout(sessionId: string): Promise<{ status: number }> {
+  await prisma.checkoutSession.updateMany({
+    where: { stripeSessionId: sessionId, status: "OPEN" },
+    data: { status: "EXPIRED", expiredAt: new Date(), payload: "" },
+  })
+  return { status: 200 }
+}
+
+// Dispute resolved. Policy: no ticket refunds, and charge.dispute.created already
+// cancelled the seat. Lost (or any non-won outcome): money is gone, the cancel stands,
+// nothing to do. Won: the money returns, but the seat may have been resold, so do NOT
+// auto-reinstate; alert ops to reinstate by hand if the seat is still free. Replays
+// re-alert at most (ops signal only, no state change).
+async function handleDisputeClosed(dispute: import("stripe").Stripe.Dispute): Promise<{ status: number }> {
+  if (dispute.status !== "won") return { status: 200 }
+  const pi = piOf(dispute.payment_intent)
+  await notifyStripeAlert(
+    "dispute won — manual review",
+    `Dispute ${dispute.id} on PaymentIntent ${pi ?? "unknown"} was won. Any registration cancelled by the dispute stays CANCELLED (its seat may have been resold). Reinstate it by hand if the seat is still free.`,
+  )
+  return { status: 200 }
 }
 
 // A COMPLETED claim younger than this may still be mid-persist in another
