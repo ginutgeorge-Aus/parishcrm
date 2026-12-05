@@ -7,7 +7,6 @@
 
 import { revalidatePath } from "next/cache"
 import type { Session } from "next-auth"
-import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { logAuditGuardedTx } from "@/lib/auditGuard"
 import { sydneyTodayYMD } from "@/lib/dates"
@@ -22,6 +21,7 @@ import { parseAttendanceStatus, parseRollDate, ymdToDbDate } from "@/lib/sundayS
 import { isValidPgId } from "@/lib/validation"
 import type { ActionResult, ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 const ENTITY = "SundaySchoolClass"
 const NOT_IN_CLASS = "Child is not in this class"
@@ -37,8 +37,9 @@ type RollGuard = { error: string } | { actor: number; ymd: string }
 async function rollGuard(classId: number, ymd: string): Promise<RollGuard> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!session?.user || !canMarkSomeSundaySchool(session.user.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canMarkSomeSundaySchool)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("sundaySchool")
   if (off) return off
   if (!isValidPgId(classId)) return { error: "Invalid class" }
@@ -166,8 +167,9 @@ type EditorGuard = { error: string } | { session: Session | null }
 async function markerGuard(classId: number, userId: number): Promise<EditorGuard> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageSundaySchool(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canManageSundaySchool)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("sundaySchool")
   if (off) return off
   if (!isValidPgId(classId) || !isValidPgId(userId)) return { error: "Invalid input" }

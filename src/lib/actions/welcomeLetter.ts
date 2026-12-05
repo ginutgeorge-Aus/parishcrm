@@ -1,6 +1,5 @@
 "use server"
 
-import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { canEdit } from "@/lib/roleGuard"
 import { prisma } from "@/lib/prisma"
@@ -16,6 +15,7 @@ import type { ActionResultWithSuccess } from "./types"
 import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
 import { featureGuard } from "@/lib/featureFlags"
 import { isValidPgId } from "@/lib/validation"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 export type WelcomeLetterRecipient = { personId: number; name: string; email: string }
 export type DraftResult =
@@ -31,8 +31,8 @@ function todaySydney(): string {
 
 /** Build a welcome letter draft. Editors only. */
 export async function buildWelcomeLetterDraft(familyId: number): Promise<DraftResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("welcomeLetter")
   if (off) return off
   if (!Number.isInteger(familyId) || familyId <= 0 || familyId > 2147483647) return { error: "Invalid family" }
@@ -90,8 +90,9 @@ export type SendWelcomeLetterInput = {
 
 /** Email a welcome letter. Editors only. */
 export async function sendWelcomeLetter(input: SendWelcomeLetterInput): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("welcomeLetter")
   if (off) return off
 

@@ -24,6 +24,7 @@ import { makeReplayDone, makeOrReplay, resolveCreateWriteError, AuditWriteError,
 import type { ActionResult } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
 import { optionalPgIdFormField, pgIdFormField } from "@/lib/formFieldSchemas"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 // --- Expenses ---
 
@@ -155,8 +156,9 @@ export async function createExpense(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   const parsed = ExpenseSchema.safeParse(Object.fromEntries(formData))
@@ -382,8 +384,9 @@ export async function updateExpense(
 
 /** Delete a petty cash expense. ADMIN only. */
 export async function deleteExpense(id: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }

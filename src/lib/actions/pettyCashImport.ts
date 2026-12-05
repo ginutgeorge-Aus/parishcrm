@@ -1,7 +1,6 @@
 // src/lib/actions/petty-cash-import.ts
 "use server"
 
-import { auth } from "@/auth"
 import { assertNotDemo, isDemoMode, DEMO_IMPORT_MAX_BYTES } from "@/lib/demoMode"
 import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
@@ -23,6 +22,7 @@ import { sumCents, centsToNumber } from "@/lib/formatting"
 import { revalidatePath } from "next/cache"
 import { AuditWriteError, auditWriteFailedResult, logAuditGuardedTx } from "@/lib/auditGuard"
 import { featureGuard } from "@/lib/featureFlags"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 export interface ImportPreview {
   rows: ResolvedRow[]
@@ -36,8 +36,8 @@ export type PreviewResult = { error: string } | { preview: ImportPreview }
 
 /** Preview a petty cash spreadsheet import. ADMIN only. */
 export async function previewImport(formData: FormData): Promise<PreviewResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("pettyCash")
   if (off) return off
 
@@ -324,8 +324,9 @@ async function insertImportExpenses(
 export async function commitImport(formData: FormData): Promise<CommitResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("pettyCash")
   if (off) return off
 

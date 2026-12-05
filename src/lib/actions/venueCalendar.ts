@@ -1,7 +1,6 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
-import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { actorId } from "@/lib/actor"
 import { isAdmin } from "@/lib/roleGuard"
@@ -11,6 +10,7 @@ import { readVenueUsageSettings } from "@/lib/venueUsageSettings"
 import { VENUE_CALENDAR_TOKEN_KEY } from "@/lib/venueCalendar"
 import { calendarUrl, mintCalendarToken } from "@/lib/venueCalendarToken"
 import { hashToken } from "@/lib/tokenHash"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 /**
  * Create or replace the public calendar link (ADMIN only; blocked in demo mode; feature must be on).
@@ -19,8 +19,9 @@ import { hashToken } from "@/lib/tokenHash"
 export async function resetVenueCalendarLink(): Promise<{ success: string; url: string | null } | { error: string }> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const settings = await readVenueUsageSettings()
   if (!settings.enabled) return { error: "Venue usage is not enabled" }
   const token = mintCalendarToken()

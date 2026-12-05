@@ -5,7 +5,6 @@ import { render } from "@react-email/render"
 import { z } from "zod"
 import { revalidatePath } from "next/cache"
 import { prisma } from "@/lib/prisma"
-import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { testSendRecipient } from "@/lib/actorEmail"
 import { isAdmin } from "@/lib/roleGuard"
@@ -32,6 +31,7 @@ import { assertNotDemo } from "@/lib/demoMode"
 import { featureGuard } from "@/lib/featureFlags"
 import { isVenueUsageEnabled } from "@/lib/venueUsageSettings"
 import { buildBookingRequestEmail, buildRequestEmail } from "@/lib/venueUsage"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 const SAMPLE_APP_URL = process.env.AUTH_URL ?? "https://app.example.com"
 
@@ -170,8 +170,9 @@ async function templateFeatureGuard(key: unknown): Promise<{ error: string } | n
 export async function updateEmailTemplate(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await templateFeatureGuard(formData.get("key"))
   if (off) return off
   const parsed = FieldsSchema.safeParse(Object.fromEntries(formData))
@@ -196,8 +197,9 @@ export async function updateEmailTemplate(_prev: ActionResultWithSuccess, formDa
 export async function resetEmailTemplate(key: EmailTemplateKey): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await templateFeatureGuard(key)
   if (off) return off
   if (!KEY_SET.has(key)) return { error: "Invalid template" }
@@ -221,8 +223,8 @@ export async function previewEmailTemplate(
   key: EmailTemplateKey,
   draft: EmailTemplateFields,
 ): Promise<{ html: string } | { error: string }> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
   const off = await templateFeatureGuard(key)
   if (off) return off
   const parsed = FieldsSchema.safeParse({ key, ...draft })
@@ -234,8 +236,9 @@ export async function previewEmailTemplate(
 export async function sendTestEmail(key: EmailTemplateKey, draft: EmailTemplateFields): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await templateFeatureGuard(key)
   if (off) return off
   const parsed = FieldsSchema.safeParse({ key, ...draft })

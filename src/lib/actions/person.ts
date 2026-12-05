@@ -1,6 +1,5 @@
 "use server"
 
-import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
@@ -15,6 +14,7 @@ import { logAuditGuardedTx, auditTxErrorResult } from "@/lib/auditGuard"
 import { blockYearClosers, lockedYearRefs } from "@/lib/sundaySchoolYearLock"
 import { parseOptimisticUpdatedAt, isP2003, isP2034 } from "@/lib/validation"
 import { parseMinistryRoles } from "@/lib/ministryRoles"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 const PersonSchema = z.object({
   firstName: z.string().min(1, "First name is required").max(100),
@@ -85,8 +85,9 @@ export async function createPerson(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
 
   // Validate the bound familyId — a stale/deleted id otherwise throws an
   // uncaught P2003 (raw 500) instead of a clean error. Archived
@@ -143,8 +144,9 @@ export async function updatePerson(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
 
   // Scope the update to the expected family, mirroring deletePerson.
   // The caller binds the person's family at page load; a mismatched id/familyId
@@ -223,8 +225,9 @@ export async function updatePerson(
  * @param familyId expected family (IDOR guard)
  */
 export async function deletePerson(id: number, familyId: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
 
   // IDOR guard: supplied familyId must scope the delete, not just
   // drive revalidate/redirect.

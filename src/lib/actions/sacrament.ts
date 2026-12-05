@@ -24,6 +24,7 @@ import {
   type SacramentFields,
 } from "@/lib/sacraments"
 import type { ActionResultWithSuccess } from "./types"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 // Sacramental register entries (#606/#607, decisions in #605). ADMIN | PASTOR
 // create/edit/delete (canEditSacraments); OFFICE_ADMIN may only read
@@ -115,8 +116,9 @@ export async function createSacramentRecord(
   _prev: SacramentCreateResult | undefined,
   formData: FormData,
 ): Promise<SacramentCreateResult> {
-  const session = await auth()
-  if (!canEditSacraments(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEditSacraments)
+  if ("error" in gate) return gate
+  const { session } = gate
   const parsed = SacramentCreateSchema.safeParse(formFields(formData))
   if (!parsed.success) return { error: parsed.error.issues[0].message }
   const { type, personId, ...f } = parsed.data
@@ -193,8 +195,9 @@ export async function updateSacramentRecord(
   _prev: ActionResultWithSuccess,
   formData: FormData,
 ): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canEditSacraments(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEditSacraments)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: NOT_FOUND }
   const parsed = SacramentFieldsSchema.safeParse(formFields(formData))
   if (!parsed.success) return { error: parsed.error.issues[0].message }
@@ -253,8 +256,9 @@ export async function updateSacramentRecord(
  * @param id SacramentRecord.id
  */
 export async function deleteSacramentRecord(id: number): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canEditSacraments(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEditSacraments)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: NOT_FOUND }
   const existing = await prisma.sacramentRecord.findUnique({
     where: { id },

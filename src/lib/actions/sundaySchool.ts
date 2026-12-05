@@ -8,7 +8,6 @@ import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import type { Session } from "next-auth"
 import type { z } from "zod"
-import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { auditTxErrorResult, logAuditGuardedTx, runAuditedValue } from "@/lib/auditGuard"
 import { assertNotDemo } from "@/lib/demoMode"
@@ -21,6 +20,7 @@ import { enrolCandidateWhere } from "@/lib/sundaySchoolAccess"
 import { holdYear, isYearLockedTx, lockLiveClass, lockStateError, withAuditedLiveClass, YEAR_LOCKED } from "@/lib/sundaySchoolYearLock"
 import type { ActionResult, ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 const MAX_BATCH = 200
 const PERSON_GONE = "Person not found"
@@ -39,8 +39,9 @@ type ClassGuard = { error: string } | { session: Session | null; cls: { id: numb
 async function editor(): Promise<Guard> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageSundaySchool(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canManageSundaySchool)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("sundaySchool")
   if (off) return off
   return { session }
@@ -451,8 +452,9 @@ export async function rolloverYear(fromYear: number): Promise<ActionResultWithSu
 export async function lockSundaySchoolYear(year: number): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("sundaySchool")
   if (off) return off
   if (!Number.isInteger(year) || year < MIN_YEAR || year > MAX_YEAR) return { error: "Invalid school year" }
@@ -486,8 +488,9 @@ export async function lockSundaySchoolYear(year: number): Promise<ActionResultWi
 export async function unlockSundaySchoolYear(year: number): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("sundaySchool")
   if (off) return off
   if (!Number.isInteger(year) || year < MIN_YEAR || year > MAX_YEAR) return { error: "Invalid school year" }

@@ -1,7 +1,6 @@
 "use server"
 
 import { LATE_CLAIMABLE_WHERE, payNowLateClaimableWhere } from "@/lib/checkoutSweep"
-import { auth } from "@/auth"
 import { logger } from "@/lib/logger"
 import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
@@ -30,6 +29,7 @@ import { toCents } from "@/lib/formatting"
 import { featureGuard } from "@/lib/featureFlags"
 import { stripeConfigured } from "@/lib/stripe"
 import { paidEventLacksPaymentMethod, paidEventPaymentError } from "@/lib/eventPaymentRule"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 /** Error shown when a save would leave a published event without a slug. */
 const SLUG_REQUIRED_WHILE_PUBLISHED = "Slug can't be removed while the event is published. Unpublish first."
@@ -41,8 +41,9 @@ const PUBLISHED_SLUG_CONSTRAINT = "Event_published_requires_slug"
 
 /** Create an event. Editors only. */
 export async function createEvent(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("events")
   if (off) return off
 
@@ -112,8 +113,9 @@ function ticketPricesChanged(
 
 /** Update an event. Editors only. */
 export async function updateEvent(id: number, _prev: ActionResult, formData: FormData): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid event" }
@@ -450,8 +452,9 @@ function deleteEventFailureResult(e: unknown): ActionResult {
 
 /** Delete an event. ADMIN only. */
 export async function deleteEvent(id: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid event" }
@@ -504,8 +507,9 @@ export async function deleteEvent(id: number): Promise<ActionResult> {
 
 /** Publish or unpublish an event. Editors only. */
 export async function publishEvent(id: number, publish: boolean): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid event" }
@@ -591,8 +595,9 @@ export async function publishEvent(id: number, publish: boolean): Promise<Action
  * live and shows a "registration closed" panel. canEdit-gated.
  */
 export async function setRegistrationClosed(id: number, closed: boolean): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid event" }
@@ -617,8 +622,9 @@ export async function setRegistrationClosed(id: number, closed: boolean): Promis
  * Backstop for missed webhooks: re-push every event to the website. ADMIN only.
  */
 export async function resyncEventsToWebsite(): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("events")
   if (off) return off
 
