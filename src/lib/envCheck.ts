@@ -188,12 +188,12 @@ export function collectEnvErrors(): string[] {
  */
 export function collectTurnstileFeatureWarnings(enabled: ReadonlySet<FeatureKey>): string[] {
   if (process.env.NODE_ENV !== "production" || process.env.DEMO_MODE === "true") return []
-  if (process.env.TURNSTILE_SECRET_KEY) return []
+  if (process.env.TURNSTILE_SECRET_KEY?.trim()) return []
   const forms: string[] = []
   if (enabled.has("events")) forms.push("public event registration")
   if (enabled.has("memberships")) forms.push("the public membership form")
   if (forms.length === 0) return []
-  return [`TURNSTILE_SECRET_KEY is not set — ${forms.join(" and ")} has no CAPTCHA; set it (and TURNSTILE_SITE_KEY) to stop bots using the form${forms.length > 1 ? "s" : ""} to send mail and spam`]
+  return [`TURNSTILE_SECRET_KEY is not set — ${forms.join(" and ")} ${forms.length > 1 ? "have" : "has"} no CAPTCHA; set it (and TURNSTILE_SITE_KEY) to stop bots using the form${forms.length > 1 ? "s" : ""} to send mail and spam`]
 }
 
 // Non-fatal misconfiguration signals — logged once at boot (instrumentation.ts)
