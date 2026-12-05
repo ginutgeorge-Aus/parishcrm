@@ -4,6 +4,7 @@ import { isResendConfigured } from "@/lib/mailConfig"
 import { schedulerEnabled } from "@/lib/schedulerFlag"
 import { isDemoMode } from "@/lib/demoMode"
 import { classifyClientIpHeader } from "@/lib/clientIp"
+import type { FeatureKey } from "@/lib/features"
 
 const MIN_SECRET_LENGTH = 32
 // The sample value in .env.example — public, so never an acceptable secret.
@@ -178,6 +179,23 @@ export function collectEnvErrors(): string[] {
   return errors
 }
 
+/**
+ * AUD-2-03: without Turnstile the public event registration and membership forms have only
+ * per-IP/per-recipient throttles. Feature-aware, so it needs the enabled set (DB settings), which
+ * instrumentation.ts reads at boot. Warning only; production non-demo only.
+ * @param enabled features currently on
+ * @returns at most one warning naming the exposed public forms; never contains secrets
+ */
+export function collectTurnstileFeatureWarnings(enabled: ReadonlySet<FeatureKey>): string[] {
+  if (process.env.NODE_ENV !== "production" || process.env.DEMO_MODE === "true") return []
+  if (process.env.TURNSTILE_SECRET_KEY) return []
+  const forms: string[] = []
+  if (enabled.has("events")) forms.push("public event registration")
+  if (enabled.has("memberships")) forms.push("the public membership form")
+  if (forms.length === 0) return []
+  return [`TURNSTILE_SECRET_KEY is not set — ${forms.join(" and ")} has no CAPTCHA; set it (and TURNSTILE_SITE_KEY) to stop bots using the form${forms.length > 1 ? "s" : ""} to send mail and spam`]
+}
+
 // Non-fatal misconfiguration signals — logged once at boot (instrumentation.ts)
 // but never crash the container. Use for values that have a safe runtime
 // fallback yet usually indicate a deploy mistake.
@@ -224,12 +242,6 @@ export function collectEnvWarnings(): string[] {
   const legacySiteKey = "NEXT_PUBLIC_TURNSTILE_SITE_KEY"
   if (process.env.TURNSTILE_SECRET_KEY && !(process.env.TURNSTILE_SITE_KEY || process.env[legacySiteKey])) {
     warnings.push("TURNSTILE_SECRET_KEY is set but TURNSTILE_SITE_KEY is not set — no CAPTCHA widget renders, so public form submissions will fail verification")
-  }
-
-  // AUD-2-03: without Turnstile the public registration form has only per-IP
-  // and per-recipient throttles; recommend the CAPTCHA.
-  if (process.env.NODE_ENV === "production" && process.env.DEMO_MODE !== "true" && !process.env.TURNSTILE_SECRET_KEY) {
-    warnings.push("TURNSTILE_SECRET_KEY is not set — public event registration has no CAPTCHA; set it (and TURNSTILE_SITE_KEY) to stop bots using the form to send mail and hold seats")
   }
 
   // CLIENT_IP_HEADER (src/lib/clientIp.ts) silently falls back to rightmost x-forwarded-for when the
