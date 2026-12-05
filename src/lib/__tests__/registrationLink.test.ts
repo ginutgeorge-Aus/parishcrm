@@ -40,6 +40,9 @@ describe("mintRegistrationToken", () => {
   it("mints tokens that match REGISTRATION_TOKEN_RE", () => {
     expect(mintRegistrationToken()).toMatch(REGISTRATION_TOKEN_RE)
   })
+  it("carries 128 bits of entropy (32 hex chars)", () => {
+    expect(mintRegistrationToken()).toMatch(/^REG-[0-9A-F]{32}$/)
+  })
 
   it("mints distinct tokens", () => {
     expect(mintRegistrationToken()).not.toBe(mintRegistrationToken())
