@@ -1,13 +1,13 @@
 -- AUD-6-11 (unique Registration.paymentRef) + AUD-6-13 (CHECK constraints), roll-up #3324.
 --
 -- Rollback (Prisma has no down migrations):
---   DROP INDEX "Registration_paymentRef_key";
+--   DROP INDEX CONCURRENTLY "Registration_paymentRef_key";
 --   CREATE INDEX "Registration_paymentRef_idx" ON "Registration"("paymentRef");
 --   ALTER TABLE "Registration" DROP CONSTRAINT "Registration_totalAmount_check";
 --   (same DROP CONSTRAINT for each *_check below)
 --   DROP TRIGGER "SundaySchoolExamResult_score_max" ON "SundaySchoolExamResult";
 --   DROP FUNCTION "ss_exam_result_score_max"();
---   DELETE FROM "_prisma_migrations" WHERE migration_name IN ('20261205000000_paymentref_unique_and_checks','20261205000100_paymentref_checks_validate');
+--   DELETE FROM "_prisma_migrations" WHERE migration_name IN ('20261205000000_paymentref_unique_and_checks','20261205000050_paymentref_unique_index','20261205000060_paymentref_drop_old_index','20261205000100_paymentref_checks_validate');
 --
 -- Fail-safe: Prisma sends this multi-statement file as one implicit transaction (the reason
 -- CREATE INDEX CONCURRENTLY must sit alone in its own file, see 20261202000000). If any
@@ -27,11 +27,8 @@ BEGIN
   END IF;
 END $$;
 
--- One Stripe payment can be linked to at most one booking. NULLs stay distinct
--- (bank-transfer bookings have no paymentRef). The unique index also serves the
--- paymentRef lookups, so the plain index is dropped once the unique one exists.
-CREATE UNIQUE INDEX "Registration_paymentRef_key" ON "Registration"("paymentRef");
-DROP INDEX "Registration_paymentRef_idx";
+-- The unique index on Registration.paymentRef is built CONCURRENTLY in 20261205000050 (a plain build
+-- would block registration writes); the old plain index is dropped in 20261205000060.
 
 -- Mirror the app-side validation in the database (Prisma cannot model CHECKs).
 -- Numeric columns also reject 'NaN': Postgres sorts NaN above every number, so `>= 0`

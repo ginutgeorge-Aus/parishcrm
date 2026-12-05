@@ -8,6 +8,7 @@ name: Publish image
 # Trigger: called by release-please.yml when a release is cut. There is
 # deliberately no `push: tags` trigger: a pushed v* tag would publish a signed
 # image and move :latest with no tests and no check that it is on main.
+# The tag commit must also have a green push-to-main CI run.
 # A released version is immutable: the build fails if the tag already exists in GHCR.
 #
 # Verify an image:  gh attestation verify oci://ghcr.io/<owner>/parishcrm:<tag> --repo <owner>/parishcrm
@@ -21,12 +22,14 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   publish:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
       packages: write
       id-token: write
       attestations: write
@@ -52,6 +55,32 @@ jobs:
             exit 1
           }
           echo "GIT_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      # Only publish a commit whose CI passed: the push-to-main CI workflow run on
+      # this exact SHA (event=push, so a pull_request run never counts) must have
+      # concluded success; its aggregate `checks` job fails the run otherwise.
+      # Waits up to ~20 min for a run still going; fails closed if absent or red.
+      # A release commit always touches package.json, so ci.yml's docs-only
+      # paths-ignore on push never skips it.
+      - name: Require green CI on the tag commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          for ((i = 1; i <= 40; i++)); do
+            status=none; conclusion=none
+            read -r status conclusion < <(gh api "repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${GIT_SHA}&event=push" \
+              -q '.workflow_runs | sort_by(.created_at) | last | "\(.status // "none") \(.conclusion // "none")"' || true) || true
+            echo "attempt ${i}: status=${status} conclusion=${conclusion}"
+            if [ "$status" = "completed" ]; then
+              [ "$conclusion" = "success" ] && exit 0
+              echo "::error::CI concluded ${conclusion} on ${GIT_SHA}; refusing to publish"
+              exit 1
+            fi
+            sleep 30
+          done
+          echo "::error::no completed push CI run for ${GIT_SHA}; refusing to publish"
+          exit 1
 
       - name: Set lowercase image name
         env:

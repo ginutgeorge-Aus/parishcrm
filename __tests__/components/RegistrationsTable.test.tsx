@@ -39,16 +39,17 @@ describe("RegistrationsTable Cancel confirmation", () => {
 describe("RegistrationsTable cancel warning and reactivate (AUD-4-12)", () => {
   beforeEach(() => jest.clearAllMocks())
 
-  it("warns that a card payment is still held when cancelling a registration with paymentRef", async () => {
+  it("warns that a card payment reference exists when cancelling a registration with paymentRef", async () => {
     render(<RegistrationsTable registrations={[reg(1, "PAID", "pi_abc")] as never} eventId={9} canEdit />)
     await userEvent.click(within(screen.getByRole("table")).getByRole("button", { name: "Cancel" }))
-    expect(screen.getByText(/card payment is still held/i)).toBeInTheDocument()
+    expect(screen.getByText(/card payment reference exists/i)).toBeInTheDocument()
+    expect(screen.getByText(/check the payment in Stripe/i)).toBeInTheDocument()
   })
 
   it("shows no card warning when there is no paymentRef", async () => {
     render(<RegistrationsTable registrations={[reg(1, "PENDING")] as never} eventId={9} canEdit />)
     await userEvent.click(within(screen.getByRole("table")).getByRole("button", { name: "Cancel" }))
-    expect(screen.queryByText(/card payment is still held/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/card payment reference exists/i)).not.toBeInTheDocument()
   })
 
   it("offers Reactivate only on cancelled rows and fires only after confirm", async () => {
