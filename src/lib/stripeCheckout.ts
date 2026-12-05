@@ -523,9 +523,11 @@ async function releaseExpiredCheckout(sessionId: string): Promise<{ status: numb
 async function handleDisputeClosed(dispute: import("stripe").Stripe.Dispute): Promise<{ status: number }> {
   if (dispute.status !== "won") return { status: 200 }
   const pi = piOf(dispute.payment_intent)
+  // Durable fallback: notifyStripeAlert is best-effort and silent when no owner email is set.
+  console.error(`Stripe webhook: dispute ${dispute.id} on PI ${pi ?? "unknown"} was won; no auto-reinstate, manual review`)
   await notifyStripeAlert(
     "dispute won — manual review",
-    `Dispute ${dispute.id} on PaymentIntent ${pi ?? "unknown"} was won. Any registration cancelled by the dispute stays CANCELLED (its seat may have been resold). Reinstate it by hand if the seat is still free.`,
+    `Dispute ${dispute.id} on PaymentIntent ${pi ?? "unknown"} was won, so the funds return. A ticket registration that charge.dispute.created cancelled stays CANCELLED (its seat may have been resold): reinstate it by hand if the seat is still free. A fundraiser payment is unchanged by a dispute: nothing to reinstate.`,
   )
   return { status: 200 }
 }

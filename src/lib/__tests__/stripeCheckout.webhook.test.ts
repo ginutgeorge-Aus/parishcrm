@@ -920,6 +920,16 @@ describe("charge.dispute.closed", () => {
     expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
     expect(notifyStripeAlert).not.toHaveBeenCalled()
     expect(prisma.registration.update).not.toHaveBeenCalled()
+    expect(prisma.registration.updateMany).not.toHaveBeenCalled()
+    expect(refundsCreate).not.toHaveBeenCalled()
+  })
+
+  it("won: logs a durable ops line before the best-effort email", async () => {
+    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
+    constructEvent.mockReturnValue({ type: "charge.dispute.closed", data: { object: { id: "dp_3", status: "won", payment_intent: "pi_3" } } })
+    await handleStripeWebhook("{}", "sig")
+    expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("dp_3"))
+    errSpy.mockRestore()
   })
 })
 

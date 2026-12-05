@@ -72,7 +72,7 @@ or badly-signed request is rejected without being parsed or logged. Handles:
 | `charge.refunded` (partial) | Left alone — surfaced as an ops alert for manual review, since the parish's refunds are all-or-nothing |
 | `charge.dispute.created` | Same cancel-by-PaymentIntent as a full refund |
 | `charge.dispute.closed` | Lost: nothing (the cancel stands). Won: ops alert only; the registration stays `CANCELLED` because the seat may have been resold, so reinstate it by hand if the seat is free |
-| `checkout.session.expired` | Releases the staged ticket hold now (row marked `EXPIRED`, staged data cleared) instead of waiting for the hourly sweep. A pay-now registration stays `PENDING` |
+| `checkout.session.expired` | Releases the staged ticket hold now (an `OPEN` row is marked `EXPIRED` and its staged data cleared, so no late paid claim is possible) instead of waiting for the hourly sweep. A row the sweep already expired is left as is and keeps its payload until the 72-hour cleanup. A pay-now registration stays `PENDING` |
 
 The amount actually charged by Stripe is compared against the exact amount priced (net total
 plus the surcharge snapshotted at checkout time) before a registration is ever created — a
@@ -126,6 +126,6 @@ same window. A misconfigured/missing `CRON_SECRET` makes the sweep refuse every 
 | Var | Effect |
 |-----|--------|
 | `STRIPE_SECRET_KEY` | Enables the Stripe integration; without it, online payment is unavailable regardless of the event's toggle |
-| `STRIPE_WEBHOOK_SECRET` | Required for the webhook route to accept deliveries — register a webhook endpoint in the Stripe Dashboard pointed at `<your-app-url>/api/stripe/webhook`, subscribed at minimum to `checkout.session.completed`. For which API version to create the endpoint on, and when to recreate it, see [Environment variables](https://github.com/ginutgeorge-Aus/parishcrm/blob/main/docs/environment.md). |
+| `STRIPE_WEBHOOK_SECRET` | Required for the webhook route to accept deliveries — register a webhook endpoint in the Stripe Dashboard pointed at `<your-app-url>/api/stripe/webhook`, subscribed at minimum to `checkout.session.completed`; also subscribe to `checkout.session.expired`, `charge.refunded`, `charge.dispute.created` and `charge.dispute.closed` so holds release promptly and reversals are handled. For which API version to create the endpoint on, and when to recreate it, see [Environment variables](https://github.com/ginutgeorge-Aus/parishcrm/blob/main/docs/environment.md). |
 | `CRON_SECRET` | Bearer token the sweep-checkouts (and reminder) crons must present; unset disables the sweep |
 | Card fee rate | Admin application setting (percentage + fixed cents per charge), not an env var — see `docs/stripe-surcharge-compliance.md` in the source repo for the legal basis (surcharge may never exceed Stripe's actual cost of acceptance) |
