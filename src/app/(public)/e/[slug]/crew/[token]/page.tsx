@@ -23,8 +23,7 @@ export default async function CrewPage({ params }: Readonly<Props>) {
   // Resolve by token (the secret). Selects attendee-facing fields only: registrant first/last names,
   // payment status and total amount, ticket types. It does NOT select email/phone/customAnswers/attendee rows,
   // but names and amounts are still personal data, hence the expiry below.
-  // A null/empty token never matches (the column holds a digest or null), and an ended event 404s.
-  if (!token) notFound()
+  // A null/empty token never matches (the column holds a digest or null; a digest is never empty), and an ended event 404s.
   // The column holds a SHA-256 digest of the token; legacy raw tokens are no longer accepted (#800).
   const event = await prisma.event.findFirst({
     where: { volunteerToken: hashToken(token) },
