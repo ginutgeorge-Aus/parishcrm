@@ -1,5 +1,6 @@
 "use server"
 
+import { isPublicToken } from "@/lib/publicToken"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { lockFamilySubmissions } from "@/lib/familySubmissionLock"
@@ -142,6 +143,9 @@ export async function submitFamilyUpdate(input: SubmitInput): Promise<ActionResu
   // Honeypot: a real user never fills the hidden "website" field. Generic error.
   if (input.website && input.website.trim().length > 0) return { error: "Submission failed" }
 
+  // Malformed token (wrong type, alphabet or length): refused before any rate-limit bucket or DB read.
+  if (!isPublicToken("familyInvite", input.token)) return { error: "This link is no longer valid." }
+
   // Proxy-derived IP only (CLIENT_IP_HEADER, else rightmost x-forwarded-for); never client-supplied,
   // so a caller cannot choose its own rate-limit bucket. Keyed on "unknown" when no IP is available.
   const ip = rateKeyFromHeaders(await headers())
@@ -150,7 +154,7 @@ export async function submitFamilyUpdate(input: SubmitInput): Promise<ActionResu
   // A known IP always gets its own bucket, which the caller cannot dodge by varying the token.
   // With no IP available (all visitors would share "unknown"), fall back to a per-token bucket
   // so one visitor cannot exhaust every family's allowance.
-  const tokenKey = typeof input.token === "string" ? hashInviteToken(input.token).slice(0, 16) : "none"
+  const tokenKey = hashInviteToken(input.token).slice(0, 16)
   const rateKey = ip === "unknown" ? `familyUpdate:unknown:${tokenKey}` : `familyUpdate:${ip}`
   if (!rateLimit(rateKey, 5, 10 * 60_000)) return { error: "Too many requests" }
   // Public form: generic message, never the admin wording.

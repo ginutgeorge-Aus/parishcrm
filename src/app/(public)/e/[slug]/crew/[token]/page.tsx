@@ -5,6 +5,7 @@ import { fillRates } from "@/lib/reports/eventAnalytics"
 import { toFloat } from "@/lib/utils"
 import { VolunteerView } from "@/components/events/VolunteerView"
 import { hashToken } from "@/lib/tokenHash"
+import { isPublicToken } from "@/lib/publicToken"
 import { isEventEnded } from "@/lib/eventClose"
 
 // Always current; never cached or indexed. The token is the only secret, so the
@@ -24,7 +25,7 @@ export default async function CrewPage({ params }: Readonly<Props>) {
   // payment status and total amount, ticket types. It does NOT select email/phone/customAnswers/attendee rows,
   // but names and amounts are still personal data, hence the expiry below.
   // A null/empty token never matches (the column holds a digest or null), and an ended event 404s.
-  if (!token) notFound()
+  if (!isPublicToken("volunteer", token)) notFound()
   // The column holds a SHA-256 digest of the token; legacy raw tokens are no longer accepted (#800).
   const event = await prisma.event.findFirst({
     where: { volunteerToken: hashToken(token) },
