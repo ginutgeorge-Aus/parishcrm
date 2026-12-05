@@ -7,6 +7,7 @@ import { auth } from "@/auth"
 import { canViewAccounting } from "@/lib/roleGuard"
 import { getEnabledFeatures } from "@/lib/featureFlags"
 import type { FeatureKey } from "@/lib/features"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 
 export const metadata = { title: "Reports" }
@@ -50,8 +51,7 @@ export default async function ReportsHubPage() {
 
   return (
     <div className="max-w-5xl">
-      <h1 className="mb-1 text-2xl font-semibold text-foreground">Reports</h1>
-      <p className="mb-6 text-sm text-muted-foreground">Financial reports for the church&apos;s books.</p>
+      <PageHeader className="mb-6" title="Reports" description="Financial reports for the church's books." />
       <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {reports.map((report) => (
           <li key={report.href}>

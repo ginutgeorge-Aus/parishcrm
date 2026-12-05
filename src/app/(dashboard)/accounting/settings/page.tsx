@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation"
+import { PageHeader } from "@/components/shared/PageHeader"
 import Link from "next/link"
 import { auth } from "@/auth"
 import { isAdmin } from "@/lib/roleGuard"
@@ -51,7 +52,7 @@ export default async function AccountingSettingsPage() {
 
   return (
     <div className="max-w-xl space-y-6">
-      <h1 className="text-xl font-semibold text-foreground">Accounting settings</h1>
+      <PageHeader title="Accounting settings" />
 
       <div className="bg-card rounded-lg border border-border p-6">
         <h2 className="text-sm font-semibold text-muted-foreground mb-1">

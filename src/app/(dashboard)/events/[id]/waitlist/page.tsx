@@ -5,6 +5,7 @@ import { canEdit, canViewPeople } from "@/lib/roleGuard"
 import { safeDecrypt } from "@/lib/crypto"
 import { formatSydneyDate } from "@/lib/dates"
 import Link from "next/link"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { WaitlistNotifyToggle } from "@/components/events/WaitlistNotifyToggle"
 import { parseRouteId } from "@/lib/validation"
 import {
@@ -59,18 +60,19 @@ export default async function WaitlistPage(props: Readonly<Props>) {
 
   return (
     <div className="p-6">
-      <div className="mb-6">
-        <Link
-          href={`/events/${eventId}/registrations`}
-          className="text-xs text-muted-foreground hover:text-foreground mb-1 inline-block"
-        >
-          ← Registrations
-        </Link>
-        <h1 className="text-2xl font-bold text-foreground">{event.title} — Waitlist</h1>
-        <p className="text-muted-foreground text-sm mt-1">
-          {rows.length} {rows.length === 1 ? "person" : "people"} on waitlist
-        </p>
-      </div>
+      <PageHeader
+        className="mb-6"
+        eyebrow={
+          <Link
+            href={`/events/${eventId}/registrations`}
+            className="text-xs text-muted-foreground hover:text-foreground mb-1 inline-block"
+          >
+            ← Registrations
+          </Link>
+        }
+        title={`${event.title} — Waitlist`}
+        description={`${rows.length} ${rows.length === 1 ? "person" : "people"} on waitlist`}
+      />
 
       {rows.length === 0 ? (
         <p className="text-muted-foreground text-sm">No one on the waitlist yet.</p>

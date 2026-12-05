@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { auth } from "@/auth"
 import { redirect, notFound } from "next/navigation"
 import { actorId } from "@/lib/actor"
@@ -56,10 +57,11 @@ export default async function EditManagedEventPage(props: Readonly<Props>) {
       <Link href="/my-events" className="mb-1 inline-block text-xs text-muted-foreground hover:text-foreground">
         ← My Events
       </Link>
-      <h1 className="mb-1 text-2xl font-bold text-foreground">{event.title}</h1>
-      <p className="mb-6 text-sm text-muted-foreground">
-        Edit the public details. Pricing, publishing and registration settings are managed by an editor.
-      </p>
+      <PageHeader
+        className="mb-6"
+        title={event.title}
+        description="Edit the public details. Pricing, publishing and registration settings are managed by an editor."
+      />
       {sync === "failed" ? <WebsiteSyncWarning saved={!!saved} /> : saved && <EventSavedBanner />}
       <ManagedEventForm
         action={action}

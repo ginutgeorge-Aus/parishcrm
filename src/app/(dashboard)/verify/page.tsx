@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma"
 import { isAdmin } from "@/lib/roleGuard"
 import { TEST_CHECKPOINTS } from "@/lib/testCheckpoints"
 import { CheckpointRow } from "@/components/settings/CheckpointRow"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { cn } from "@/lib/utils"
 
 type Status = "PENDING" | "WORKING" | "BROKEN"
@@ -68,10 +69,11 @@ export default async function VerifyPage({
 
   return (
     <div className="max-w-3xl">
-      <h1 className="mb-1 text-2xl font-semibold text-foreground">Release Checks</h1>
-      <p className="mb-4 text-sm text-muted-foreground">
-        Check each change works. {pendingCount} pending verification.
-      </p>
+      <PageHeader
+        className="mb-4"
+        title="Release Checks"
+        description={`Check each change works. ${pendingCount} pending verification.`}
+      />
 
       <nav aria-label="Filter checkpoints" className="mb-6 flex flex-wrap gap-2">
         {FILTERS.map((f) => (

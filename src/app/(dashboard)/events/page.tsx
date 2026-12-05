@@ -21,6 +21,7 @@ import {
 import { fmtAUD } from "@/lib/formatting"
 import { rollupEventStats } from "@/lib/eventStats"
 import { isWebsiteSyncConfigured } from "@/lib/websiteSync"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { EmptyState } from "@/components/shared/EmptyState"
 import { CalendarDays } from "lucide-react"
 
@@ -97,18 +98,21 @@ export default async function EventsPage(
   return (
     <div className="p-6">
       {searchParams.sync === "failed" && <WebsiteSyncWarning />}
-      <div className="flex justify-between items-center mb-6">
-        <h1 className="text-2xl font-bold text-foreground">Events</h1>
-        <div className="flex items-center gap-3">
-          {isAdmin(session.user.role) && isWebsiteSyncConfigured() && <ResyncEventsButton />}
-          {/* With no events at all the empty state carries New event. */}
-          {canEdit(session.user.role) && hasAnyEvents && (
-            <Button asChild>
-              <Link href="/events/new">New event</Link>
-            </Button>
-          )}
-        </div>
-      </div>
+      <PageHeader
+        className="mb-6"
+        title="Events"
+        actions={
+          <>
+            {isAdmin(session.user.role) && isWebsiteSyncConfigured() && <ResyncEventsButton />}
+            {/* With no events at all the empty state carries New event. */}
+            {canEdit(session.user.role) && hasAnyEvents && (
+              <Button asChild>
+                <Link href="/events/new">New event</Link>
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {/* Filter tabs */}
       <div className="flex gap-2 mb-4">

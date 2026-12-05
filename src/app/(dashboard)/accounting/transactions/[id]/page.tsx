@@ -1,4 +1,5 @@
 import { notFound, redirect } from "next/navigation"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { SendOutcome } from "@/lib/generated/prisma/enums"
 import Link from "next/link"
 import { auth } from "@/auth"
@@ -114,26 +115,28 @@ export default async function TransactionDetailPage(props: Readonly<Props>) {
 
   return (
     <div className="max-w-2xl space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
+      <PageHeader
+        eyebrow={
           <Link
             href="/accounting/transactions"
             className="text-xs text-muted-foreground/70 hover:text-muted-foreground mb-1 inline-block"
           >
             ← Transactions
           </Link>
-          <h1 className="text-2xl font-semibold text-foreground">Transaction #{tx.id}</h1>
-          <RiskFlagBadges tx={tx} className="mt-1" />
-        </div>
-        {userCanEdit && (
-          <div className="flex gap-2">
-            <SendReceiptDialog transactionId={tx.id} defaultEmail={defaultEmail} />
-            <Button variant="outline" size="sm" asChild>
-              <Link href={`/accounting/transactions/${tx.id}/edit`}>Edit</Link>
-            </Button>
-          </div>
-        )}
-      </div>
+        }
+        title={`Transaction #${tx.id}`}
+        meta={<RiskFlagBadges tx={tx} className="mt-1" />}
+        actions={
+          userCanEdit ? (
+            <>
+              <SendReceiptDialog transactionId={tx.id} defaultEmail={defaultEmail} />
+              <Button variant="outline" size="sm" asChild>
+                <Link href={`/accounting/transactions/${tx.id}/edit`}>Edit</Link>
+              </Button>
+            </>
+          ) : undefined
+        }
+      />
 
       <div className="bg-card border border-border rounded-lg overflow-x-auto">
         <table className="w-full text-sm">
