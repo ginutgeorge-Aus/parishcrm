@@ -3,6 +3,7 @@
 import { useRef, useState, useTransition } from "react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
+import { useConfirm } from "@/components/shared/useConfirm"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -40,6 +41,7 @@ export function HeadcountForm({
   const [editing, setEditing] = useState(start !== undefined)
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState<Message | null>(null)
+  const { confirm, dialog } = useConfirm()
   const [isPending, startTransition] = useTransition()
   const formRef = useRef<HTMLFormElement>(null)
   const chooseSeq = useRef(0)
@@ -112,8 +114,8 @@ export function HeadcountForm({
   }
 
   /** Ask to confirm, then delete a recorded headcount. */
-  const remove = (row: RecentHeadcount) => {
-    if (!window.confirm(`Delete the ${row.serviceTypeName} headcount for ${row.date}? That week will show as a gap.`)) return
+  const remove = async (row: RecentHeadcount) => {
+    if (!(await confirm({ title: `Delete the ${row.serviceTypeName} headcount for ${row.date}?`, description: "That week will show as a gap.", confirmLabel: "Delete" }))) return
     setMessage(null)
     startTransition(async () => {
       const result = await deleteHeadcount(row.id)
@@ -128,6 +130,7 @@ export function HeadcountForm({
 
   return (
     <div className="space-y-8">
+      {dialog}
       <form ref={formRef} onSubmit={submit} className="mx-auto max-w-xl space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1">
