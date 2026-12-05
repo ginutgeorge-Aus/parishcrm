@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { sniffImageMime } from "@/lib/imageContentType"
 import { CATEGORIES, RECURS } from "@/lib/eventConstants"
 import { sydneyDatetimeLocalToUTC, isValidDatetimeLocal } from "@/lib/dates"
 import { parseCustomQuestions, MAX_CUSTOM_QUESTIONS } from "@/lib/eventQuestions"
@@ -184,7 +185,11 @@ export async function parseImageUpload(
     const ab = await file.arrayBuffer()
     const bytes = new Uint8Array(ab.byteLength)
     bytes.set(new Uint8Array(ab))
-    return { op: "upsert", bytes, mimeType: file.type }
+    // Never trust the browser-declared MIME: bytes must be a real raster image
+    // and the stored mimeType is the sniffed one (the serving route echoes it).
+    const sniffed = sniffImageMime(bytes)
+    if (!sniffed) return { error: "Image must be JPEG, PNG or WebP" }
+    return { op: "upsert", bytes, mimeType: sniffed }
   }
   if (formData.get(`${field}.remove`) === "true") return { op: "delete" }
   return { op: "skip" }

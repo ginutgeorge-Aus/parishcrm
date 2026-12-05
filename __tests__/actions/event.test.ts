@@ -1425,7 +1425,7 @@ describe("createEvent image upload", () => {
     mockSession("ADMIN")
     ;(prisma.event.create as jest.Mock).mockResolvedValue({ id: 42 })
     const fd = baseForm()
-    fd.set("posterFile", new File(["PNG"], "p.png", { type: "image/png" }))
+    fd.set("posterFile", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "p.png", { type: "image/png" }))
     await createEvent(undefined, fd)
     expect(prisma.eventImage.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1458,7 +1458,7 @@ describe("createEvent image upload", () => {
     ;(prisma.event.create as jest.Mock).mockResolvedValue({ id: 45 })
     const fd = baseForm()
     fd.set("banner.remove", "true")
-    fd.set("bannerFile", new File(["PNG"], "b.png", { type: "image/png" }))
+    fd.set("bannerFile", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "b.png", { type: "image/png" }))
     await createEvent(undefined, fd)
     expect(prisma.eventImage.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1486,7 +1486,7 @@ describe("updateEvent image upload", () => {
 
   it("upserts a valid poster inside the transaction on update", async () => {
     const fd = baseForm()
-    fd.set("posterFile", new File(["PNG"], "p.png", { type: "image/png" }))
+    fd.set("posterFile", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "p.png", { type: "image/png" }))
     await updateEvent(1, undefined, fd)
     expect(prisma.eventImage.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1498,7 +1498,7 @@ describe("updateEvent image upload", () => {
   it("does NOT upsert the image when the event is stale (updateMany count 0)", async () => {
     ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
     const fd = baseForm()
-    fd.set("posterFile", new File(["PNG"], "p.png", { type: "image/png" }))
+    fd.set("posterFile", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "p.png", { type: "image/png" }))
     const result = await updateEvent(1, undefined, fd)
     expect(result?.error).toMatch(/changed by someone else/i)
     expect(prisma.eventImage.upsert).not.toHaveBeenCalled()
