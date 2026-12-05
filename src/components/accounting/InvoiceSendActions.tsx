@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
+import { useConfirm } from "@/components/shared/useConfirm"
 import { sendInvoice, markInvoiceSent, resendInvoice } from "@/lib/actions/invoiceSend"
 import type { InvoiceStatus } from "@/lib/generated/prisma/enums"
 
@@ -11,8 +12,9 @@ export function InvoiceSendActions({ id, status, hasEmail }: Readonly<{ id: numb
   const router = useRouter()
   const [pending, start] = useTransition()
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
-  const run = (fn: (id: number) => Promise<{ success: string } | { error: string }>, confirmText: string) => {
-    if (!window.confirm(confirmText)) return
+  const { confirm, dialog } = useConfirm()
+  const run = async (fn: (id: number) => Promise<{ success: string } | { error: string }>, confirmText: string) => {
+    if (!(await confirm({ title: confirmText }))) return
     start(async () => {
       const r = await fn(id)
       setMsg("error" in r ? { ok: false, text: r.error } : { ok: true, text: r.success })
@@ -32,6 +34,7 @@ export function InvoiceSendActions({ id, status, hasEmail }: Readonly<{ id: numb
       {status === "SENT" && hasEmail && (
         <Button type="button" variant="outline" disabled={pending} onClick={() => run(resendInvoice, "Email this invoice again?")}>Re-send</Button>
       )}
+      {dialog}
       {msg && <p role={msg.ok ? "status" : "alert"} className={msg.ok ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>{msg.text}</p>}
     </div>
   )
