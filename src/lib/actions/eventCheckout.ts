@@ -15,7 +15,6 @@ import { trustedBaseUrl } from "@/lib/trustedBaseUrl"
 import { isPublicToken } from "@/lib/publicToken"
 import { REGISTRATION_LINK_EXPIRED_MESSAGE, isSlugArg, registrationLinkWhere } from "@/lib/registrationLink"
 
-// Fundraiser entry public tokens are base64url (mintEntryToken); reject anything else before a DB lookup.
 
 /**
  * Public entry point for the optional Stripe event-payments flow: prices the
@@ -183,7 +182,7 @@ export async function startFundraiserCheckout(
     return { ok: false, status: 400, error: "Online payment unavailable" }
   }
   // Malformed token: refused before the throttle bucket and any DB read.
-  if (!isPublicToken("fundraiser", publicToken)) return { ok: false, status: 404, error: "Not found" }
+  if (typeof publicToken !== "string" || !isPublicToken("fundraiser", publicToken)) return { ok: false, status: 404, error: "Not found" }
   const h = await headers()
   const key = rateKeyFromHeaders(h)
   if (!rateLimit(`fundraiser-checkout:${key}`, 10, 60_000)) {
