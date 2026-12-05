@@ -82,13 +82,13 @@ it("looks up the registration by opaque token + event, never by sequential id", 
   mockEventFindUnique.mockResolvedValue({ id: 10, slug: "gala", title: "Gala", isPublished: true, bankBsb: null, bankAccount: null })
   mockRegFindFirst.mockResolvedValue(null)
 
-  await render("gala", "REG-DEADBEEF12")
+  await render("gala", "REG-DEADBEEF1234")
 
   // Token lookup defeats REG-1..N enumeration; never an unscoped/by-id query
   expect(mockRegFindUnique).not.toHaveBeenCalled()
   expect(mockRegFindFirst).toHaveBeenCalledWith(
     expect.objectContaining({
-      where: expect.objectContaining({ publicToken: "REG-DEADBEEF12", eventId: 10 }),
+      where: expect.objectContaining({ publicToken: "REG-DEADBEEF1234", eventId: 10 }),
     })
   )
 })
@@ -96,7 +96,7 @@ it("looks up the registration by opaque token + event, never by sequential id", 
 it("renders a cancelled state — not an active booking with bank details — for a CANCELLED registration", async () => {
   mockEventFindUnique.mockResolvedValue({ id: 10, slug: "gala", title: "Gala", isPublished: true, bankBsb: "013-999", bankAccount: "12345678" })
   mockRegFindFirst.mockResolvedValue({
-    publicToken: "REG-CANCELLED1",
+    publicToken: "REG-C0000000000A",
     firstName: "Jo",
     lastName: "Blogs",
     paymentStatus: "CANCELLED",
@@ -104,7 +104,7 @@ it("renders a cancelled state — not an active booking with bank details — fo
     items: [],
   })
 
-  const html = renderToStaticMarkup(await render("gala", "REG-CANCELLED1"))
+  const html = renderToStaticMarkup(await render("gala", "REG-C0000000000A"))
 
   expect(html).toMatch(/cancelled/i)
   expect(html).not.toContain("Bank transfer details")
@@ -116,7 +116,7 @@ it("expires the token 30 days after registration, OR-authorised by a recent SUCC
   mockRegFindFirst.mockResolvedValue(null)
 
   const before = Date.now()
-  await render("gala", "REG-DEADBEEF12")
+  await render("gala", "REG-DEADBEEF1234")
   const after = Date.now()
 
   const where = mockRegFindFirst.mock.calls[0][0].where
@@ -142,7 +142,7 @@ it("throttles token lookups per IP and never queries when rate-limited", async (
   mockEventFindUnique.mockResolvedValue({ id: 10, slug: "gala", title: "Gala", isPublished: true, bankBsb: "013-999", bankAccount: "12345678" })
   mockRateLimit.mockReturnValue(false)
 
-  const html = renderToStaticMarkup(await render("gala", "REG-DEADBEEF12"))
+  const html = renderToStaticMarkup(await render("gala", "REG-DEADBEEF1234"))
 
   expect(html).toMatch(/too many requests/i)
   // A throttled request must not reach the DB or disclose bank details.
@@ -154,14 +154,14 @@ it("throttles token lookups per IP and never queries when rate-limited", async (
 it("renders a check-in QR of the publicToken on a confirmed registration", async () => {
   mockEventFindUnique.mockResolvedValue({ id: 10, slug: "gala", title: "Gala", isPublished: true, bankBsb: null, bankAccount: null })
   mockRegFindFirst.mockResolvedValue({
-    publicToken: "REG-DEADBEEF12",
+    publicToken: "REG-DEADBEEF1234",
     firstName: "Jo",
     lastName: "Blogs",
     totalAmount: { toString: () => "0" },
     items: [],
   })
 
-  const html = renderToStaticMarkup(await render("gala", "REG-DEADBEEF12"))
+  const html = renderToStaticMarkup(await render("gala", "REG-DEADBEEF1234"))
 
   expect(html).toMatch(/check-in code/i)
   expect(html).toContain("<svg")
@@ -193,9 +193,9 @@ it("shows a not-found message — not bank details — when the ref matches no r
 describe("card (pay-now) return via ?token= (Stripe event payments)", () => {
   it("resolves the registration through CheckoutSession.publicToken when the webhook has already stamped it", async () => {
     mockEventFindUnique.mockResolvedValue({ id: 10, slug: "gala", title: "Gala", isPublished: true, bankBsb: null, bankAccount: null })
-    mockCheckoutSessionFindUnique.mockResolvedValue({ eventId: 10, publicToken: "REG-CARDPAID01" })
+    mockCheckoutSessionFindUnique.mockResolvedValue({ eventId: 10, publicToken: "REG-C0000000000B" })
     mockRegFindFirst.mockResolvedValue({
-      publicToken: "REG-CARDPAID01",
+      publicToken: "REG-C0000000000B",
       firstName: "Jo",
       lastName: "Blogs",
       paymentStatus: "PAID",
@@ -207,7 +207,7 @@ describe("card (pay-now) return via ?token= (Stripe event payments)", () => {
 
     expect(mockCheckoutSessionFindUnique).toHaveBeenCalledWith({ where: { stripeSessionId: "cs_test_abc123" } })
     expect(mockRegFindFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ publicToken: "REG-CARDPAID01", eventId: 10 }) })
+      expect.objectContaining({ where: expect.objectContaining({ publicToken: "REG-C0000000000B", eventId: 10 }) })
     )
     expect(html).toMatch(/you&#x27;re registered/i)
   })
@@ -324,9 +324,9 @@ describe("card (pay-now) return via ?token= (Stripe event payments)", () => {
 
   it("coerces a duplicated ?token= array to its first value instead of crashing", async () => {
     mockEventFindUnique.mockResolvedValue({ id: 10, slug: "gala", title: "Gala", isPublished: true, bankBsb: null, bankAccount: null })
-    mockCheckoutSessionFindUnique.mockResolvedValue({ eventId: 10, publicToken: "REG-CARDPAID01" })
+    mockCheckoutSessionFindUnique.mockResolvedValue({ eventId: 10, publicToken: "REG-C0000000000B" })
     mockRegFindFirst.mockResolvedValue({
-      publicToken: "REG-CARDPAID01", firstName: "Jo", lastName: "Blogs",
+      publicToken: "REG-C0000000000B", firstName: "Jo", lastName: "Blogs",
       paymentStatus: "PAID", totalAmount: { toString: () => "5000" }, items: [],
     })
 
@@ -353,7 +353,7 @@ describe("card (pay-now) return via ?token= (Stripe event payments)", () => {
 
   it("does not resolve a CheckoutSession scoped to a different event (cross-event guard)", async () => {
     mockEventFindUnique.mockResolvedValue({ id: 10, slug: "gala", title: "Gala", isPublished: true, bankBsb: "013-999", bankAccount: "12345678" })
-    mockCheckoutSessionFindUnique.mockResolvedValue({ eventId: 999, publicToken: "REG-OTHEREVENT" })
+    mockCheckoutSessionFindUnique.mockResolvedValue({ eventId: 999, publicToken: "REG-E00000000001" })
 
     const html = renderToStaticMarkup(await renderWithToken("gala", "cs_test_othereventsession"))
 
@@ -366,7 +366,7 @@ describe("PAID registration — no bank-details leak", () => {
   it("shows 'Paid by card' instead of bank BSB/account when the registration is card-PAID (paymentRef present)", async () => {
     mockEventFindUnique.mockResolvedValue({ id: 10, slug: "gala", title: "Gala", isPublished: true, bankBsb: "013-999", bankAccount: "12345678" })
     mockRegFindFirst.mockResolvedValue({
-      publicToken: "REG-PAID0001",
+      publicToken: "REG-D00000000001",
       firstName: "Jo",
       lastName: "Blogs",
       paymentStatus: "PAID",
@@ -376,7 +376,7 @@ describe("PAID registration — no bank-details leak", () => {
       items: [],
     })
 
-    const html = renderToStaticMarkup(await render("gala", "REG-PAID0001"))
+    const html = renderToStaticMarkup(await render("gala", "REG-D00000000001"))
 
     expect(html).toMatch(/paid by card/i)
     expect(html).not.toContain("Bank transfer details")
@@ -387,7 +387,7 @@ describe("PAID registration — no bank-details leak", () => {
   it("shows 'Payment received' — NOT 'Paid by card' — for a manually-reconciled bank-transfer PAID registration (no paymentRef)", async () => {
     mockEventFindUnique.mockResolvedValue({ id: 10, slug: "gala", title: "Gala", isPublished: true, bankBsb: "013-999", bankAccount: "12345678" })
     mockRegFindFirst.mockResolvedValue({
-      publicToken: "REG-MANUAL01",
+      publicToken: "REG-A00000000001",
       firstName: "Jo",
       lastName: "Blogs",
       paymentStatus: "PAID",
@@ -397,7 +397,7 @@ describe("PAID registration — no bank-details leak", () => {
       items: [],
     })
 
-    const html = renderToStaticMarkup(await render("gala", "REG-MANUAL01"))
+    const html = renderToStaticMarkup(await render("gala", "REG-A00000000001"))
 
     expect(html).toMatch(/payment received/i)
     expect(html).not.toMatch(/paid by card/i)
@@ -409,7 +409,7 @@ describe("PAID registration — no bank-details leak", () => {
   it("still shows bank transfer details for a PENDING (pay-later) registration", async () => {
     mockEventFindUnique.mockResolvedValue({ id: 10, slug: "gala", title: "Gala", isPublished: true, bankBsb: "013-999", bankAccount: "12345678" })
     mockRegFindFirst.mockResolvedValue({
-      publicToken: "REG-PENDING1",
+      publicToken: "REG-1A0000000001",
       firstName: "Jo",
       lastName: "Blogs",
       paymentStatus: "PENDING",
@@ -417,7 +417,7 @@ describe("PAID registration — no bank-details leak", () => {
       items: [],
     })
 
-    const html = renderToStaticMarkup(await render("gala", "REG-PENDING1"))
+    const html = renderToStaticMarkup(await render("gala", "REG-1A0000000001"))
 
     expect(html).toContain("Bank transfer details")
     expect(html).toContain("12345678")
@@ -429,7 +429,7 @@ describe("$0 free registration — no payment required", () => {
   it("shows 'No payment required' — not bank details or the 7-day hold notice — for a PENDING $0 registration", async () => {
     mockEventFindUnique.mockResolvedValue({ id: 10, slug: "gala", title: "Gala", isPublished: true, bankBsb: "013-999", bankAccount: "12345678" })
     mockRegFindFirst.mockResolvedValue({
-      publicToken: "REG-FREE00001",
+      publicToken: "REG-F00000000001",
       firstName: "Jo",
       lastName: "Blogs",
       paymentStatus: "PENDING",
@@ -437,7 +437,7 @@ describe("$0 free registration — no payment required", () => {
       items: [],
     })
 
-    const html = renderToStaticMarkup(await render("gala", "REG-FREE00001"))
+    const html = renderToStaticMarkup(await render("gala", "REG-F00000000001"))
 
     expect(html).toMatch(/no payment required/i)
     expect(html).not.toContain("Bank transfer details")
@@ -454,7 +454,7 @@ describe("family waiver note", () => {
       familyWaiverEnabled: true, familyWaiverThreshold: 3,
     })
     mockRegFindFirst.mockResolvedValue({
-      publicToken: "REG-WAIVER001",
+      publicToken: "REG-A00000000002",
       firstName: "Jo",
       lastName: "Blogs",
       paymentStatus: "PENDING",
@@ -468,7 +468,7 @@ describe("family waiver note", () => {
       ],
     })
 
-    const html = renderToStaticMarkup(await render("gala", "REG-WAIVER001"))
+    const html = renderToStaticMarkup(await render("gala", "REG-A00000000002"))
 
     expect(html).toContain("Family waiver applied")
     expect(html).toContain("2 members free")
@@ -480,7 +480,7 @@ describe("family waiver note", () => {
       familyWaiverEnabled: false, familyWaiverThreshold: 3,
     })
     mockRegFindFirst.mockResolvedValue({
-      publicToken: "REG-NOWAIVER1",
+      publicToken: "REG-B00000000001",
       firstName: "Jo",
       lastName: "Blogs",
       paymentStatus: "PENDING",
@@ -494,7 +494,7 @@ describe("family waiver note", () => {
       ],
     })
 
-    const html = renderToStaticMarkup(await render("gala", "REG-NOWAIVER1"))
+    const html = renderToStaticMarkup(await render("gala", "REG-B00000000001"))
 
     expect(html).not.toContain("Family waiver applied")
   })
@@ -508,7 +508,7 @@ describe("pay-now-by-card button gating (Task 7)", () => {
       onlinePaymentEnabled: true, passCardFee: false,
     })
     mockRegFindFirst.mockResolvedValue({
-      publicToken: "REG-PENDING2",
+      publicToken: "REG-1A0000000002",
       firstName: "Jo",
       lastName: "Blogs",
       paymentStatus: "PENDING",
@@ -516,7 +516,7 @@ describe("pay-now-by-card button gating (Task 7)", () => {
       items: [],
     })
 
-    const html = renderToStaticMarkup(await render("gala", "REG-PENDING2"))
+    const html = renderToStaticMarkup(await render("gala", "REG-1A0000000002"))
 
     expect(html).toMatch(/pay now by card/i)
     expect(html).toContain('data-church-email="church@example.org"')
@@ -529,7 +529,7 @@ describe("pay-now-by-card button gating (Task 7)", () => {
       onlinePaymentEnabled: false, passCardFee: false,
     })
     mockRegFindFirst.mockResolvedValue({
-      publicToken: "REG-PENDING3",
+      publicToken: "REG-1A0000000003",
       firstName: "Jo",
       lastName: "Blogs",
       paymentStatus: "PENDING",
@@ -537,7 +537,7 @@ describe("pay-now-by-card button gating (Task 7)", () => {
       items: [],
     })
 
-    const html = renderToStaticMarkup(await render("gala", "REG-PENDING3"))
+    const html = renderToStaticMarkup(await render("gala", "REG-1A0000000003"))
 
     expect(html).not.toMatch(/pay now by card/i)
   })
@@ -549,7 +549,7 @@ describe("pay-now-by-card button gating (Task 7)", () => {
       onlinePaymentEnabled: true, passCardFee: false,
     })
     mockRegFindFirst.mockResolvedValue({
-      publicToken: "REG-PENDING4",
+      publicToken: "REG-1A0000000004",
       firstName: "Jo",
       lastName: "Blogs",
       paymentStatus: "PENDING",
@@ -557,7 +557,7 @@ describe("pay-now-by-card button gating (Task 7)", () => {
       items: [],
     })
 
-    const html = renderToStaticMarkup(await render("gala", "REG-PENDING4"))
+    const html = renderToStaticMarkup(await render("gala", "REG-1A0000000004"))
 
     expect(html).not.toMatch(/pay now by card/i)
   })
