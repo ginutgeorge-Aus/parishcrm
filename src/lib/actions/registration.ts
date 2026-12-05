@@ -178,10 +178,21 @@ export async function reactivateRegistration(registrationId: number, eventId: nu
             })
             const taken = (agg._sum.quantity ?? 0) + item.quantity
             if (taken > cap) throw new Error(`${REACTIVATE_FULL}:${item.ticketType.name}`)
-            // Waitlist entries already offered a seat (notified, details not purged) hold it until they register.
-            const offered = await tx.waitlist.count({
+            // Waitlist entries already offered a seat (notified, details not purged) hold it until they
+            // register; entries whose email now holds an active registration are already in `taken`.
+            const notified = await tx.waitlist.findMany({
               where: { eventId, ticketTypeId: item.ticketTypeId, notifiedAt: { not: null }, anonymizedAt: null },
+              select: { emailHash: true },
             })
+            const hashes = notified.map((w) => w.emailHash).filter((h): h is string => h != null)
+            const registered = hashes.length
+              ? await tx.registration.findMany({
+                  where: { eventId, emailHash: { in: hashes }, paymentStatus: { not: "CANCELLED" } },
+                  select: { emailHash: true },
+                })
+              : []
+            const done = new Set(registered.map((r) => r.emailHash))
+            const offered = notified.filter((w) => !w.emailHash || !done.has(w.emailHash)).length
             if (taken + offered > cap) throw new Error(`${REACTIVATE_OFFERED}:${item.ticketType.name}`)
           }
           const r = await tx.registration.updateMany({
