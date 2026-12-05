@@ -58,6 +58,8 @@ acceptance may breach ACCC rules.
 
 ### Webhook (`POST /api/stripe/webhook`, `src/lib/stripeCheckout.ts::handleStripeWebhook`)
 
+In production (outside `DEMO_MODE`), a signed event whose mode disagrees with `STRIPE_SECRET_KEY` (for example a test-mode event while a live key is configured) is acknowledged with 200 and ignored, so it can never mark a registration paid. Running consistently on test keys is unaffected.
+
 Verifies the Stripe signature over the raw request body before doing anything else; an unsigned
 or badly-signed request is rejected without being parsed or logged. Handles:
 

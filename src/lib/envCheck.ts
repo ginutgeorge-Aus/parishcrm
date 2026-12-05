@@ -275,9 +275,9 @@ export function collectEnvWarnings(): string[] {
     warnings.push("STRIPE_SECRET_KEY is set but STRIPE_WEBHOOK_SECRET is not — every Stripe webhook delivery will 400, so paid registrations stay unpaid; copy the endpoint's signing secret from the Stripe Dashboard")
   }
 
-  // AUD-4-22: test keys in production would show registrations PAID with no money received.
+  // AUD-4-22: test keys in production: events whose mode disagrees with the key are ignored.
   if (process.env.NODE_ENV === "production" && !isDemoMode() && /^(sk|rk)_test_/.test(process.env.STRIPE_SECRET_KEY?.trim() ?? "")) {
-    warnings.push("STRIPE_SECRET_KEY is a test key (sk_test_/rk_test_) in production — card payments would show PAID with no money received; use the live key")
+    warnings.push("STRIPE_SECRET_KEY is a test key (sk_test_/rk_test_) in production — test-mode Stripe webhook events are ignored in production, so card registrations never complete; use the live key")
   }
 
   if (isDemoMode()) {

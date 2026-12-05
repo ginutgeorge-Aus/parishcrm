@@ -61,4 +61,17 @@ describe("formToken", () => {
     expect(verifyFormToken(token, now)).toBe("bad")
     process.env.AUTH_SECRET = "test-secret-for-formtoken"
   })
+
+  it("a scoped token verifies only under the same scope", () => {
+    const now = 1_000_000_000_000
+    const token = issueFormToken(now - 5_000, "event:easter")
+    expect(verifyFormToken(token, now, "event:easter")).toBe("ok")
+    expect(verifyFormToken(token, now, "event:christmas")).toBe("bad")
+    expect(verifyFormToken(token, now)).toBe("bad")
+  })
+
+  it("an unscoped token is rejected where a scope is required", () => {
+    const now = 1_000_000_000_000
+    expect(verifyFormToken(issueFormToken(now - 5_000), now, "event:easter")).toBe("bad")
+  })
 })

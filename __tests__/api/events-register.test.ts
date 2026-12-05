@@ -9,7 +9,7 @@ import { sendRegistrationConfirmationEmail } from "@/lib/email"
 
 // A token stamped ~5s in the past clears the 3s timing trap and is well within
 // the 2h max age — injected into every request unless a test overrides it.
-const validToken = () => issueFormToken(Date.now() - 5_000)
+const validToken = () => issueFormToken(Date.now() - 5_000, "event:harvest")
 
 jest.mock("@/lib/prisma", () => ({
   prisma: {
@@ -67,6 +67,7 @@ const makeRequest = (body: object, ip?: string) => {
 
 const mockEvent = {
   id: 1,
+  slug: "harvest",
   isPublished: true,
   ticketTypes: [
     { id: 1, name: "Adult", price: 45, capacity: null, registrationItems: [] },
@@ -443,6 +444,7 @@ describe("POST /api/events/[slug]/register", () => {
 
   const cappedEvent = {
     id: 1,
+    slug: "harvest",
     isPublished: true,
     // outer pre-check passes (9 sold of 10, requesting 1), but a concurrent
     // registration filled the last seat — only the in-txn re-check catches it
@@ -750,14 +752,27 @@ describe("POST /api/events/[slug]/register — bot protection", () => {
   })
 
   it("rejects a submission faster than the 3s timing trap", async () => {
-    const res = await POST(makeRequest({ ...base, formToken: issueFormToken(Date.now() - 500) }), params)
+    const res = await POST(makeRequest({ ...base, formToken: issueFormToken(Date.now() - 500, "event:harvest") }), params)
     expect(res.status).toBe(400)
     expect((await res.json()).error).toBe("Registration failed")
     expect(prisma.$transaction).not.toHaveBeenCalled()
   })
 
+  it("rejects a token issued for a different event (#3312)", async () => {
+    const res = await POST(makeRequest({ ...base, formToken: issueFormToken(Date.now() - 5_000, "event:other") }), params)
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toMatch(/refresh/i)
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+  })
+
+  it("rejects an unscoped token (e.g. from the prayer-request form) (#3312)", async () => {
+    const res = await POST(makeRequest({ ...base, formToken: issueFormToken(Date.now() - 5_000) }), params)
+    expect(res.status).toBe(400)
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+  })
+
   it("rejects a stale token older than the 2h max age", async () => {
-    const res = await POST(makeRequest({ ...base, formToken: issueFormToken(Date.now() - 3 * 60 * 60 * 1000) }), params)
+    const res = await POST(makeRequest({ ...base, formToken: issueFormToken(Date.now() - 3 * 60 * 60 * 1000, "event:harvest") }), params)
     expect(res.status).toBe(400)
     expect((await res.json()).error).toMatch(/refresh/i)
   })
@@ -807,6 +822,7 @@ describe("POST /api/events/[slug]/register — per-attendee answers", () => {
   // Event with one attendee-scoped question and one order-scoped question
   const eventWithMixedQ = {
     id: 1,
+    slug: "harvest",
     isPublished: true,
     ticketTypes: [
       { id: 1, name: "Adult", price: 20, capacity: null, registrationItems: [] },
@@ -954,6 +970,7 @@ describe("POST /api/events/[slug]/register — per-ticket question applicability
 describe("POST /api/events/[slug]/register — confirmation email", () => {
   const richEvent = {
     id: 1,
+    slug: "harvest",
     isPublished: true,
     title: "Parish Picnic",
     date: new Date("2999-07-15T09:30:00Z"),

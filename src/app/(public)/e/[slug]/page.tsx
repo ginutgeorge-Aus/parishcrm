@@ -80,7 +80,7 @@ export default async function PublicEventPage(props: Readonly<Props>) {
   // Per-request bot-protection token. Date.now() is intentionally impure
   // here — this is a dynamic server component that must stamp each render.
   // eslint-disable-next-line react-hooks/purity
-  const formToken = issueFormToken(Date.now())
+  const formToken = issueFormToken(Date.now(), `event:${params.slug}`)
 
   // Card-fee rate for the display-only surcharge preview — only read when the
   // event passes the fee (avoids a needless AppSetting query otherwise).

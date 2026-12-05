@@ -47,11 +47,12 @@ function eventCloseResponse(event: {
 async function antiBotRejection(
   website: string | undefined,
   formToken: string | undefined,
+  slug: string,
   turnstileToken: string | undefined,
   remoteIp: string | undefined,
 ): Promise<NextResponse | null> {
   if (website && website.trim().length > 0) return NextResponse.json({ error: "Waitlist failed" }, { status: 400 })
-  switch (verifyFormToken(formToken, Date.now())) {
+  switch (verifyFormToken(formToken, Date.now(), `event:${slug}`)) {
     case "ok":
       break
     case "tooFast":
@@ -170,7 +171,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ slug: st
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 })
   const { ticketTypeId, name, email, website, formToken, turnstileToken } = parsed.data
 
-  const botRejection = await antiBotRejection(website, formToken, turnstileToken, auditIpFromRequest(req))
+  const botRejection = await antiBotRejection(website, formToken, params.slug, turnstileToken, auditIpFromRequest(req))
   if (botRejection) return botRejection
 
   const ticketType = event.ticketTypes.find(t => t.id === ticketTypeId)
