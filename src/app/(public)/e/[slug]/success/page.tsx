@@ -14,6 +14,7 @@ import { computeFamilyWaiver } from "@/lib/eventWaiver"
 import { PayNowButton } from "./PayNowButton"
 import { stripeConfigured } from "@/lib/stripe"
 import { registrationLinkWhere } from "@/lib/registrationLink"
+import { isPublicToken } from "@/lib/publicToken"
 import type { Organizer } from "@/lib/eventOrganizers"
 import type { Metadata } from "next"
 
@@ -437,6 +438,9 @@ export default async function SuccessPage(props: Readonly<Props>) {
   // Stripe redirects the pay-now flow back with ?token={CHECKOUT_SESSION_ID}
   // (a cs_... id) instead of our own ?ref= registration token.
   const cardToken = token?.startsWith("cs_") ? token : null
+
+  // A present but malformed ref is refused before the throttle bucket or any lookup.
+  if (ref && !isPublicToken("registration", ref)) return <NotFoundNotice churchEmail={churchEmail} />
 
   const rateLimited = await checkSuccessPageRateLimit(ref, cardToken, churchEmail)
   if (rateLimited) return rateLimited

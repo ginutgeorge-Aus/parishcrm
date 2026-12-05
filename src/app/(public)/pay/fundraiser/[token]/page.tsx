@@ -40,8 +40,8 @@ const money = (cents: number) => fmtAUD(centsToNumber(cents))
 export default async function FundraiserPayPage(props: Readonly<Props>) {
   const { token } = await props.params
   const searchParams = await props.searchParams
-  if (!(await isFeatureOn("events"))) notFound()
   if (!isPublicToken("fundraiser", token)) notFound()
+  if (!(await isFeatureOn("events"))) notFound()
 
   const { email: churchEmail } = await getChurchSettings()
   if (!rateLimit(`fundraiser-page:${rateKeyFromHeaders(await headers())}`, LOOKUP_LIMIT, LOOKUP_WINDOW_MS)) {

@@ -15,6 +15,7 @@ jest.mock("@/components/QrCode", () => ({ QrCode: () => null }))
 jest.mock("../PayNowButton", () => ({ PayNowButton: () => <div>PAY_NOW_MARKER</div> }))
 
 import { prisma } from "@/lib/prisma"
+import { rateLimit } from "@/lib/rateLimit"
 import { stripeConfigured } from "@/lib/stripe"
 import SuccessPage from "../page"
 
@@ -32,7 +33,7 @@ const registration = {
 const renderPage = async (extra: { dup?: string; mail?: string } = {}) => {
   const ui = await SuccessPage({
     params: Promise.resolve({ slug: "feast" }),
-    searchParams: Promise.resolve({ ref: "tok1", ...extra }),
+    searchParams: Promise.resolve({ ref: "REG-0123456789AB", ...extra }),
   })
   return render(ui).container.textContent ?? ""
 }
@@ -91,4 +92,16 @@ it("blank church email: no dangling 'Contact us at' and no empty footer paragrap
   expect(text).not.toMatch(/contact us at\s*(\.|$)/i)
   expect(text).not.toContain("Questions? Contact us at")
   expect(text).toContain("A confirmation email may not have been sent.")
+})
+
+it("malformed ref: not-found notice before the throttle or any registration lookup", async () => {
+  ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(event({ bankBsb: "123-456", bankAccount: "999" }))
+  ;(prisma.registration.findFirst as jest.Mock).mockClear()
+  ;(rateLimit as jest.Mock).mockClear()
+  for (const ref of ["tok1", "REG-0123456789AB\n", "REG-1"]) {
+    const ui = await SuccessPage({ params: Promise.resolve({ slug: "feast" }), searchParams: Promise.resolve({ ref }) })
+    expect(render(ui).container.textContent).not.toContain("Your reference")
+  }
+  expect(rateLimit).not.toHaveBeenCalled()
+  expect(prisma.registration.findFirst).not.toHaveBeenCalled()
 })

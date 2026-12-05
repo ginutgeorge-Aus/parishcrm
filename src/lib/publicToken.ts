@@ -9,7 +9,7 @@ import { ROSTER_RESPOND_TOKEN_RE } from "@/lib/rosterRespondPath"
  * - fundraiser: base64url entry token (mintEntryToken: 24 chars; historical bound 1-64 kept)
  * - volunteer: 18 random bytes, 24 base64url chars (generateVolunteerToken)
  * - venueCalendar: 24 random bytes, 32 base64url chars (mintCalendarToken)
- * - familyInvite: 32 random bytes, 43 base64url chars (generateInviteToken)
+ * - familyInvite: 32 random bytes, 43 base64url chars; last char carries 2 unused zero bits so only [048AEIMQUYcgkosw] (generateInviteToken)
  * - rosterFeed: 24 random bytes, 32 base64url chars (mintRosterFeedToken)
  * - rosterRespond: signed "payload.signature" token (issueRosterToken), capped at 512 chars
  */
@@ -18,7 +18,7 @@ export const PUBLIC_TOKEN_RES = {
   fundraiser: /^[A-Za-z0-9_-]{1,64}$/,
   volunteer: /^[A-Za-z0-9_-]{24}$/,
   venueCalendar: /^[A-Za-z0-9_-]{32}$/,
-  familyInvite: /^[A-Za-z0-9_-]{43}$/,
+  familyInvite: /^[A-Za-z0-9_-]{42}[048AEIMQUYcgkosw]$/,
   rosterFeed: /^[A-Za-z0-9_-]{32}$/,
   rosterRespond: ROSTER_RESPOND_TOKEN_RE,
 } as const satisfies Record<string, RegExp>
