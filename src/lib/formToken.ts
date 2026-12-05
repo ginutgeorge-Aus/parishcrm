@@ -29,7 +29,8 @@ function sign(ts: string, scope: string): string {
   if (!secret) throw new Error("AUTH_SECRET is required to sign form tokens")
   // The scope (e.g. "event:<slug>") is part of the signed payload, so a token
   // minted for one form cannot be replayed on another event or form (#3312).
-  return createHmac("sha256", secret).update(`${ts}|${scope}`).digest("base64url")
+  // Unscoped tokens sign `ts` alone, so forms open across a deploy stay valid.
+  return createHmac("sha256", secret).update(scope ? `${ts}|${scope}` : ts).digest("base64url")
 }
 
 /**
