@@ -20,6 +20,7 @@ import type { PendingReminderRow } from "@/components/events/SendPaymentReminder
 import { VolunteerViewToggle } from "@/components/events/VolunteerViewToggle"
 import { EventManagersPanel } from "@/components/events/EventManagersPanel"
 import { listAssignableOrganisers } from "@/lib/actions/eventAccess"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { parseRouteId } from "@/lib/validation"
@@ -122,15 +123,18 @@ export default async function RegistrationsPage(props: Readonly<Props>) {
 
   return (
     <div className="p-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between mb-6">
-        <div>
+      <PageHeader
+        className="mb-6"
+        align="start"
+        eyebrow={
           <Link href="/events" className="text-xs text-muted-foreground hover:text-foreground mb-1 inline-block">
             ← Events
           </Link>
-          <h1 className="text-2xl font-bold text-foreground">{event.title}</h1>
-          <p className="text-muted-foreground text-sm mt-1">{event.date ? formatSydneyDate(event.date) : (event.recursLabel || "Recurring")}</p>
-        </div>
-        <div className="flex flex-wrap gap-2 items-center">
+        }
+        title={event.title}
+        description={event.date ? formatSydneyDate(event.date) : (event.recursLabel || "Recurring")}
+        actions={
+          <>
           {canEdit(session.user.role) ? (
             <>
               <Button asChild variant="outline" size="sm">
@@ -162,8 +166,9 @@ export default async function RegistrationsPage(props: Readonly<Props>) {
           >
             {event.isPublished ? "Published" : "Draft"}
           </Badge>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {canEdit(session.user.role) && event.slug && (
         <VolunteerViewToggle eventId={eventId} slug={event.slug} initialEnabled={event.volunteerToken !== null} />

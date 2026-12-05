@@ -4,6 +4,7 @@ import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
 import { syncMyReports } from "@/lib/actions/feedback"
 import { Badge } from "@/components/ui/badge"
+import { PageHeader } from "@/components/shared/PageHeader"
 import type { ReportStatus, ReportType } from "@/lib/generated/prisma/enums"
 import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
 import { MAX_LISTED_REPORTS } from "@/lib/reportStatus"
@@ -51,11 +52,11 @@ export default async function ReportsPage() {
 
   return (
     <div className="max-w-2xl">
-      <h1 className="text-2xl font-semibold text-foreground mb-2">My Feedback</h1>
-      <p className="text-sm text-muted-foreground mb-6">
-        Bugs, features, and ideas you&apos;ve sent us, and where they stand. Use the Feedback
-        button in the sidebar to send a new one.
-      </p>
+      <PageHeader
+        className="mb-6"
+        title="My Feedback"
+        description="Bugs, features, and ideas you've sent us, and where they stand. Use the Feedback button in the sidebar to send a new one."
+      />
 
       {reports.length === 0 ? (
         <div className="rounded-lg border border-dashed p-6 text-center">

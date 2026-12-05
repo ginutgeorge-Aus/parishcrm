@@ -1,4 +1,5 @@
 import { auth } from "@/auth"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { redirect, notFound } from "next/navigation"
 import { prisma } from "@/lib/prisma"
 import { canManageEvent } from "@/lib/eventManager"
@@ -63,7 +64,7 @@ export default async function OrganiserCheckInPage(props: Readonly<Props>) {
       <Link href={`/my-events/${eventId}/registrations`} className="text-xs text-muted-foreground hover:text-foreground mb-1 inline-block">
         ← Registrations
       </Link>
-      <h1 className="text-2xl font-bold text-foreground mb-4">Check-in · {event.title}</h1>
+      <PageHeader className="mb-4" title={`Check-in · ${event.title}`} />
       <CheckInList eventId={eventId} attendees={attendees} />
     </div>
   )

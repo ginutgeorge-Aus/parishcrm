@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { notFound, redirect } from "next/navigation"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
@@ -31,18 +32,22 @@ export default async function MyGroupPage(props: Readonly<{ params: Promise<{ id
 
   return (
     <div className="max-w-3xl space-y-4">
-      <div>
-        <p className="mb-1 text-sm text-muted-foreground">
-          <Link href="/my-groups" className="inline-flex min-h-11 items-center hover:underline">My Groups</Link>
-          {` / ${group.name}`}
-        </p>
-        <h1 className="text-2xl font-bold text-foreground">{group.name}</h1>
-        <p className="text-sm text-muted-foreground">{GROUP_CATEGORY_LABELS[group.category]} · {members.length} {members.length === 1 ? "member" : "members"}</p>
-        <div className="mt-2 flex flex-wrap gap-2">
-          <Button variant="outline" asChild><Link href={`/my-groups/${group.id}/message`}>Email group</Link></Button>
-          <Button variant="outline" asChild><Link href={`/my-groups/${group.id}/messages`}>Sent messages</Link></Button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow={
+          <p className="mb-1 text-sm text-muted-foreground">
+            <Link href="/my-groups" className="inline-flex min-h-11 items-center hover:underline">My Groups</Link>
+            {` / ${group.name}`}
+          </p>
+        }
+        title={group.name}
+        description={`${GROUP_CATEGORY_LABELS[group.category]} · ${members.length} ${members.length === 1 ? "member" : "members"}`}
+        meta={
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button variant="outline" asChild><Link href={`/my-groups/${group.id}/message`}>Email group</Link></Button>
+            <Button variant="outline" asChild><Link href={`/my-groups/${group.id}/messages`}>Sent messages</Link></Button>
+          </div>
+        }
+      />
       <div className="rounded-lg border bg-card p-4">
         <MembersPanel groupId={group.id} members={members} />
       </div>
