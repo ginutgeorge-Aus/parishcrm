@@ -25,8 +25,8 @@ export async function GET(req?: Request) {
     // interpolation, no user input — the one allowed raw query in the app.
     // nosemgrep: crm-no-raw-sql
     await prisma.$queryRaw`SELECT 1`
-    // Body carries status only — version/db detail aids fingerprinting.
-    // Version is visible to authenticated users in /settings.
+    // Plain body carries status only — version/db detail aids fingerprinting.
+    // Version/commit are added only for an authenticated `?detail=1` request (below).
     // `scheduler` is coarse (ok|stale|off|unknown) and never fails the probe: a restart
     // loop would not fix a stuck timer, but monitors can alert on "stale".
     const body: Record<string, unknown> = { status: "ok", scheduler: await schedulerHealth() }

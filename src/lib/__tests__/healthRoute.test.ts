@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import { GET } from "@/app/api/health/route"
+import { bearerOk } from "@/lib/cronAuth"
 
 jest.mock("@/lib/prisma", () => ({ prisma: { $queryRaw: jest.fn().mockResolvedValue([1]) } }))
 jest.mock("@/lib/jobStatus", () => ({ schedulerHealth: jest.fn().mockResolvedValue("ok") }))
@@ -36,7 +37,11 @@ describe("GET /api/health", () => {
   })
   it("unset CRON_SECRET never grants detail", async () => {
     delete process.env.CRON_SECRET
-    expect(await (await GET(req("?detail=1", "Bearer "))).json()).toEqual(PLAIN)
+    expect(await (await GET(req("?detail=1", "Bearer x"))).json()).toEqual(PLAIN)
+  })
+  it("bearerOk rejects an empty secret even with an empty token", () => {
+    expect(bearerOk("Bearer ", "")).toBe(false)
+    expect(bearerOk("Bearer x", "")).toBe(false)
   })
   it("detail=1 with good bearer returns version + commit", async () => {
     const res = await GET(req("?detail=1", `Bearer ${"s".repeat(32)}`))
