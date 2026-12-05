@@ -4,7 +4,8 @@
 // import does pull it in, so stub the module.
 jest.mock("@/lib/crypto", () => ({ currentKeyId: () => "k1" }))
 
-import { collectEnvErrors, collectEnvWarnings } from "@/lib/envCheck"
+import { collectEnvErrors, collectEnvWarnings, collectTurnstileFeatureWarnings } from "@/lib/envCheck"
+import type { FeatureKey } from "@/lib/features"
 
 // AUD-7-14: the flag was removed, so it neither unlocks anything nor needs its own guard.
 describe("E2E_ALLOW_TEST_OVERRIDES is inert", () => {
@@ -169,25 +170,34 @@ describe("collectEnvWarnings — Turnstile key pairing", () => {
     expect(collectEnvWarnings().some((w) => w.includes("is set but TURNSTILE_SITE_KEY"))).toBe(false)
   })
 
-  it("AUD-2-03: in production warns when TURNSTILE_SECRET_KEY is unset, not when set or in the demo", () => {
+  it("AUD-2-03: feature-aware CAPTCHA warning", () => {
     const env = process.env as Record<string, string | undefined>
-    const origEnv = { node: env.NODE_ENV, demo: env.DEMO_MODE }
+    const origEnv = { node: env.NODE_ENV, demo: env.DEMO_MODE, secret: env.TURNSTILE_SECRET_KEY }
+    const both = new Set<FeatureKey>(["events", "memberships"])
     try {
       env.NODE_ENV = "production"
       delete env.DEMO_MODE
-      delete process.env.TURNSTILE_SECRET_KEY
-      expect(collectEnvWarnings().some((w) => w.includes("no CAPTCHA"))).toBe(true)
+      delete env.TURNSTILE_SECRET_KEY
+      const w = collectTurnstileFeatureWarnings(both)
+      expect(w).toHaveLength(1)
+      expect(w[0]).toContain("public event registration and the public membership form")
+      expect(collectTurnstileFeatureWarnings(new Set<FeatureKey>(["memberships"]))[0]).toContain("membership form")
+      expect(collectTurnstileFeatureWarnings(new Set<FeatureKey>(["events"]))[0]).not.toContain("membership")
+      // features off: silent
+      expect(collectTurnstileFeatureWarnings(new Set<FeatureKey>(["accounting"]))).toEqual([])
+      // demo: silent
       env.DEMO_MODE = "true"
-      expect(collectEnvWarnings().some((w) => w.includes("no CAPTCHA"))).toBe(false)
+      expect(collectTurnstileFeatureWarnings(both)).toEqual([])
       delete env.DEMO_MODE
-      process.env.TURNSTILE_SECRET_KEY = "secret"
-      process.env.TURNSTILE_SITE_KEY = "site"
-      expect(collectEnvWarnings().some((w) => w.includes("no CAPTCHA"))).toBe(false)
+      // Turnstile on: silent
+      env.TURNSTILE_SECRET_KEY = "secret"
+      expect(collectTurnstileFeatureWarnings(both)).toEqual([])
+      // non-production: silent
+      delete env.TURNSTILE_SECRET_KEY
       env.NODE_ENV = "development"
-      delete process.env.TURNSTILE_SECRET_KEY
-      expect(collectEnvWarnings().some((w) => w.includes("no CAPTCHA"))).toBe(false)
+      expect(collectTurnstileFeatureWarnings(both)).toEqual([])
     } finally {
-      for (const [k, v] of [["NODE_ENV", origEnv.node], ["DEMO_MODE", origEnv.demo]] as const) {
+      for (const [k, v] of [["NODE_ENV", origEnv.node], ["DEMO_MODE", origEnv.demo], ["TURNSTILE_SECRET_KEY", origEnv.secret]] as const) {
         if (v === undefined) delete env[k]
         else env[k] = v
       }

@@ -1,5 +1,12 @@
 /** @jest-environment node */
-jest.mock("@/lib/envCheck", () => ({ assertRequiredEnv: jest.fn(), collectEnvWarnings: jest.fn(() => []) }))
+const collectTurnstileFeatureWarnings = jest.fn((_f: ReadonlySet<string>): string[] => [])
+jest.mock("@/lib/envCheck", () => ({
+  assertRequiredEnv: jest.fn(),
+  collectEnvWarnings: jest.fn(() => []),
+  collectTurnstileFeatureWarnings: (f: ReadonlySet<string>) => collectTurnstileFeatureWarnings(f),
+}))
+const readRawOverrides = jest.fn(async (): Promise<Record<string, boolean>> => ({}))
+jest.mock("@/lib/featureFlags", () => ({ readRawOverrides: () => readRawOverrides() }))
 jest.mock("@/lib/crypto", () => ({ assertKeyringHealthy: jest.fn() }))
 const startScheduler = jest.fn()
 jest.mock("@/lib/schedulerRunner", () => ({ startScheduler }))
@@ -32,5 +39,46 @@ describe("register — in-app scheduler", () => {
     process.env.NEXT_RUNTIME = "edge"
     await register()
     expect(startScheduler).not.toHaveBeenCalled()
+  })
+})
+
+describe("register — Turnstile feature warning", () => {
+  const saved = { ...process.env }
+  let warn: jest.SpyInstance
+  beforeEach(() => {
+    process.env.NEXT_RUNTIME = "nodejs"
+    process.env.IN_APP_CRON = "false"
+    delete process.env.APPLICATIONINSIGHTS_CONNECTION_STRING
+    collectTurnstileFeatureWarnings.mockReset().mockReturnValue([])
+    readRawOverrides.mockReset().mockResolvedValue({})
+    warn = jest.spyOn(console, "warn").mockImplementation(() => {})
+  })
+  afterEach(() => { warn.mockRestore(); process.env = { ...saved } })
+  const flush = () => new Promise((r) => setImmediate(r))
+
+  it("logs the returned warning once as JSON", async () => {
+    collectTurnstileFeatureWarnings.mockReturnValue(["no captcha"])
+    await register()
+    await flush()
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(warn.mock.calls[0][0])).toEqual({ level: "warn", source: "env-check", message: "no captcha" })
+  })
+
+  it("applies stored overrides when resolving enabled features", async () => {
+    readRawOverrides.mockResolvedValue({ events: false, memberships: false })
+    await register()
+    await flush()
+    const enabled = collectTurnstileFeatureWarnings.mock.calls[0][0]
+    expect(enabled.has("events")).toBe(false)
+    expect(enabled.has("memberships")).toBe(false)
+  })
+
+  it("falls back to defaults and never throws when the settings read fails", async () => {
+    readRawOverrides.mockRejectedValue(new Error("db down"))
+    await expect(register()).resolves.toBeUndefined()
+    await flush()
+    const enabled = collectTurnstileFeatureWarnings.mock.calls[0][0]
+    expect(enabled.has("events")).toBe(true)
+    expect(enabled.has("memberships")).toBe(true)
   })
 })
