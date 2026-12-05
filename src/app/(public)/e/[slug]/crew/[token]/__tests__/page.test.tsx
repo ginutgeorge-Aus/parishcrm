@@ -3,8 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server"
 jest.mock("@/lib/prisma", () => ({ prisma: { event: { findFirst: jest.fn() } } }))
 const notFound = jest.fn(() => { throw new Error("NEXT_NOT_FOUND") })
 jest.mock("next/navigation", () => ({ notFound: () => notFound() }))
+jest.mock("next/headers", () => ({ headers: jest.fn().mockResolvedValue(new Map()) }))
+jest.mock("@/lib/clientIp", () => ({ rateKeyFromHeaders: () => "ip" }))
+jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn() }))
 
 import { prisma } from "@/lib/prisma"
+import { rateLimit } from "@/lib/rateLimit"
 import CrewPage from "@/app/(public)/e/[slug]/crew/[token]/page"
 
 const event = {
@@ -19,7 +23,19 @@ const event = {
   ],
 }
 
-beforeEach(() => jest.clearAllMocks())
+beforeEach(() => {
+  jest.clearAllMocks()
+  ;(rateLimit as jest.Mock).mockReturnValue(true)
+})
+
+it("rate limited → 404 without a DB lookup (#3312)", async () => {
+  ;(rateLimit as jest.Mock).mockReturnValue(false)
+  await expect(
+    CrewPage({ params: Promise.resolve({ slug: "picnic", token: "tok" }) }),
+  ).rejects.toThrow("NEXT_NOT_FOUND")
+  expect(prisma.event.findFirst).not.toHaveBeenCalled()
+  expect(rateLimit).toHaveBeenCalledWith("crew-page:ip", 20, 60_000)
+})
 
 it("renders the view for a valid token+slug", async () => {
   ;(prisma.event.findFirst as jest.Mock).mockResolvedValue(event)

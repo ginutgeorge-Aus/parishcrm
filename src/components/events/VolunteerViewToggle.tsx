@@ -96,12 +96,12 @@ export function VolunteerViewToggle({ eventId, slug, initialEnabled, expired = f
         </Button>
       </div>
 
-      {enabled && expired && !link && (
+      {enabled && expired && (
         <p className="mt-3 text-sm text-muted-foreground">
           The link has expired because the event is over. Turn the view off to clear it.
         </p>
       )}
-      {enabled && !(expired && !link) && (
+      {enabled && !expired && (
         <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
           {link ? (
             <Input

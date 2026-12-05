@@ -299,6 +299,20 @@ describe("reactivateRegistration (AUD-4-12)", () => {
     expect(await reactivateRegistration(1, 1)).toBeUndefined()
   })
 
+  it("does not count the reactivated person's own notified waitlist offer", async () => {
+    mockSession("ADMIN")
+    ;(prisma.registration.findUnique as jest.Mock).mockResolvedValue(cancelled({ emailHash: "h1" }))
+    ;(prisma.registration.findFirst as jest.Mock).mockResolvedValue(null)
+    ;(prisma.registrationItem.findMany as jest.Mock).mockResolvedValue([
+      { quantity: 2, ticketTypeId: 5, ticketType: { name: "Adult", capacity: 10 } },
+    ])
+    ;(prisma.registrationItem.aggregate as jest.Mock).mockResolvedValue({ _sum: { quantity: 8 } })
+    ;(prisma.waitlist.findMany as jest.Mock).mockResolvedValue([{ emailHash: "h1" }])
+    ;(prisma.registration.findMany as jest.Mock).mockResolvedValue([])
+    ;(prisma.registration.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    expect(await reactivateRegistration(1, 1)).toBeUndefined()
+  })
+
   it("skips the capacity check for unlimited ticket types", async () => {
     mockSession("ADMIN")
     ;(prisma.registration.findUnique as jest.Mock).mockResolvedValue(cancelled())

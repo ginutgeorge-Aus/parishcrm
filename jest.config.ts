@@ -44,12 +44,17 @@ const config: Config = {
     "!src/**/__mocks__/**", // Jest manual mocks — test infrastructure
     "!src/test-utils/**", // shared test helpers
   ],
-  // Floor set just under the 2026-11-27 measurement (stmts 87.8 / branches
-  // 82.7 / funcs 83.6 / lines 89.5, taken on Node 22 where 19 PDF/ESM suites
-  // could not load, so CI on Node 26 measures at or above this). Ratchet
-  // upward as coverage improves; never lower.
+  // Floors set just under the 2026-12-04 measurement on Node 24.22 (all 840
+  // suites loaded; whole repo stmts 90.5 / lines 92.2). Jest removes files
+  // matched by a path threshold from the "global" bucket, so the global floor
+  // below applies to everything OUTSIDE src/lib/actions and src/app/api
+  // (measured 88.15 / 82.12 / 82.52 / 89.45); those two paths have their own
+  // line floors (measured 98.0 / 97.4). A PR that deletes the tests for a whole
+  // money or login module must fail here. Ratchet upward; never lower.
   coverageThreshold: {
-    global: { statements: 87, branches: 81, functions: 82, lines: 88 },
+    global: { statements: 88, branches: 82, functions: 82, lines: 89 },
+    "./src/lib/actions/": { lines: 96 },
+    "./src/app/api/": { lines: 95 },
   },
   // Recycle a worker once its heap crosses this ceiling. The suite grew large
   // enough to OOM ("Ineffective mark-compacts near heap limit") the plain

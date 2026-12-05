@@ -62,7 +62,7 @@ function parseSeenUpdatedAt(seen: unknown): Date | null {
  * people are treated as not found, matching upsertClearance (callers answer "Not found").
  */
 async function loadClearance(clearanceId: string) {
-  if (!CUID_ID_RE.test(clearanceId)) return null
+  if (typeof clearanceId !== "string" || !CUID_ID_RE.test(clearanceId)) return null
   const row = await prisma.personClearance.findUnique({
     where: { id: clearanceId },
     select: { id: true, personId: true, type: true, number: true, expiresAt: true, updatedAt: true, person: { select: { archivedAt: true, dateOfBirth: true } } },

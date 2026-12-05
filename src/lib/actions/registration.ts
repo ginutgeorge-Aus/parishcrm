@@ -192,7 +192,8 @@ export async function reactivateRegistration(registrationId: number, eventId: nu
                 })
               : []
             const done = new Set(registered.map((r) => r.emailHash))
-            const offered = notified.filter((w) => !w.emailHash || !done.has(w.emailHash)).length
+            // The reactivated person's own offer is not a competing hold (cancelling kept their waitlist row).
+            const offered = notified.filter((w) => !w.emailHash || (w.emailHash !== fresh.emailHash && !done.has(w.emailHash))).length
             if (taken + offered > cap) throw new Error(`${REACTIVATE_OFFERED}:${item.ticketType.name}`)
           }
           const r = await tx.registration.updateMany({
