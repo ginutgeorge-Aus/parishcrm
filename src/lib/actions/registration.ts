@@ -187,7 +187,7 @@ export async function reactivateRegistration(registrationId: number, eventId: nu
             const hashes = notified.map((w) => w.emailHash).filter((h): h is string => h != null)
             const registered = hashes.length
               ? await tx.registration.findMany({
-                  where: { eventId, emailHash: { in: hashes }, paymentStatus: { not: "CANCELLED" } },
+                  where: { eventId, emailHash: { in: hashes }, paymentStatus: { not: "CANCELLED" }, items: { some: { ticketTypeId: item.ticketTypeId } } },
                   select: { emailHash: true },
                 })
               : []
