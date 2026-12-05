@@ -527,7 +527,7 @@ async function handleDisputeClosed(dispute: import("stripe").Stripe.Dispute): Pr
   console.error(`Stripe webhook: dispute ${dispute.id} on PI ${pi ?? "unknown"} was won; no auto-reinstate, manual review`)
   await notifyStripeAlert(
     "dispute won — manual review",
-    `Dispute ${dispute.id} on PaymentIntent ${pi ?? "unknown"} was won, so the funds return. A ticket registration that charge.dispute.created cancelled stays CANCELLED (its seat may have been resold): reinstate it by hand if the seat is still free. A fundraiser payment is unchanged by a dispute: nothing to reinstate.`,
+    `Dispute ${dispute.id} on PaymentIntent ${pi ?? "unknown"} was won, so the funds return. If charge.dispute.created cancelled a ticket registration, it stays CANCELLED (its seat may have been resold): reinstate it by hand if the seat is still free. If no registration was cancelled, there is nothing to do. A fundraiser payment is unchanged by a dispute: nothing to reinstate.`,
   )
   return { status: 200 }
 }
