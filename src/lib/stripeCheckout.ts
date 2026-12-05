@@ -391,12 +391,14 @@ export async function handleStripeWebhook(
     recordWebhookVerificationFailure(true)
     return { status: 400 }
   }
-  // AUD-4-22: a signed test-mode event reaching a production deployment (live
-  // endpoint wired to a test-mode secret) must not mark registrations PAID with no
-  // money received. Ack with 200 so Stripe does not retry it for 3 days. The demo
-  // deployment legitimately runs on test keys and is exempt.
-  if (event.livemode === false && process.env.NODE_ENV === "production" && !isDemoMode()) {
-    logger.warn("[stripe-webhook] ignoring test-mode event in production", { type: event.type })
+  // AUD-4-22: in production, a signed event whose mode disagrees with the configured
+  // Stripe key (e.g. a test-mode event on a live key) must not mark registrations
+  // PAID with no money received. Ack with 200 so Stripe does not retry it for 3 days.
+  // A self-hoster running consistently on test keys (key and event both test) is
+  // unaffected, and so is the demo deployment.
+  const liveKey = /^(sk|rk)_live_/.test(process.env.STRIPE_SECRET_KEY?.trim() ?? "")
+  if (process.env.NODE_ENV === "production" && !isDemoMode() && event.livemode !== liveKey) {
+    logger.warn("[stripe-webhook] ignoring event whose mode does not match STRIPE_SECRET_KEY", { type: event.type, id: event.id, livemode: event.livemode })
     return { status: 200 }
   }
   warnOnApiVersionMismatch(event.api_version)
