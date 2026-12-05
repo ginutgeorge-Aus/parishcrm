@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { safeDecrypt } from "@/lib/crypto"
@@ -163,9 +164,7 @@ export default async function ReconciliationPage(props: Readonly<{
   if (!selectedAccount) {
     return (
       <div>
-        <div className="flex items-center justify-between mb-6">
-          <h1 className="text-xl font-semibold text-foreground">Reconciliation</h1>
-        </div>
+        <PageHeader className="mb-6" title="Reconciliation" />
         <div className="p-3 bg-warning/10 border border-warning/40 rounded text-sm text-warning">
           No payment accounts configured yet. Add one in{" "}
           <a href="/accounting/settings" className="underline font-medium">
@@ -341,9 +340,7 @@ export default async function ReconciliationPage(props: Readonly<{
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-xl font-semibold text-foreground">Reconciliation</h1>
-      </div>
+      <PageHeader className="mb-6" title="Reconciliation" />
 
       <div className="mb-4">
         <ReconciliationFilters

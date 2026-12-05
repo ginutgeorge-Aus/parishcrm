@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { PERSON_PICKER_CAP } from "@/lib/constants"
@@ -17,7 +18,7 @@ export default async function PettyCashImportPage() {
   const custodians = people.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}` }))
   return (
     <div>
-      <h1 className="text-xl font-semibold text-foreground mb-4">Import petty cash (CSV)</h1>
+      <PageHeader className="mb-4" title="Import petty cash (CSV)" />
       <ImportClient custodians={custodians} />
     </div>
   )

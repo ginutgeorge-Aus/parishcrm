@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { redirect } from "next/navigation"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
@@ -29,7 +30,7 @@ export default async function MyGroupsPage() {
 
   return (
     <div className="max-w-3xl">
-      <h1 className="mb-6 text-2xl font-bold text-foreground">My Groups</h1>
+      <PageHeader className="mb-6" title="My Groups" />
       {groups.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           No groups linked to you yet. An administrator will add you to the groups you lead.

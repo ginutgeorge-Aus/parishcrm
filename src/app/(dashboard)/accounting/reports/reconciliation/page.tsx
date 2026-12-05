@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation"
+import { PageHeader } from "@/components/shared/PageHeader"
 import Link from "next/link"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
@@ -53,7 +54,7 @@ export default async function ReconciliationReportPage(props: Readonly<{
   if (!selectedAccount) {
     return (
       <div className="max-w-3xl mx-auto">
-        <h1 className="text-xl font-semibold text-foreground mb-4">Bank reconciliation report</h1>
+        <PageHeader className="mb-4" title="Bank reconciliation report" />
         <div className="p-3 bg-warning/10 border border-warning/40 rounded text-sm text-warning">
           No payment accounts configured yet. Add one in{" "}
           <Link href="/accounting/settings" className="underline font-medium">
@@ -230,12 +231,11 @@ export default async function ReconciliationReportPage(props: Readonly<{
   return (
     <div className="max-w-3xl mx-auto">
       {/* Screen header */}
-      <div className="mb-4 print:hidden">
-        <h1 className="text-xl font-semibold text-foreground">Bank reconciliation report</h1>
-        <p className="text-sm text-muted-foreground mt-0.5">
-          {churchName} · {fyLabel}
-        </p>
-      </div>
+      <PageHeader
+        className="mb-4 print:hidden"
+        title="Bank reconciliation report"
+        description={`${churchName} · ${fyLabel}`}
+      />
 
       {/* Controls */}
       <div className="mb-6">
