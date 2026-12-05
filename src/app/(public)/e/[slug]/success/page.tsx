@@ -415,19 +415,6 @@ export default async function SuccessPage(props: Readonly<Props>) {
   const params = await props.params;
   // Church identity from configured settings, mirroring other pages — not hardcoded.
   const { name: churchName, email: churchEmail } = await getChurchSettings()
-  const event = await prisma.event.findUnique({
-    where: { slug: params.slug },
-    select: {
-      id: true, title: true, isPublished: true, bankBsb: true, bankAccount: true,
-      date: true, endDate: true, description: true, location: true,
-      familyWaiverEnabled: true, familyWaiverThreshold: true, organizers: true,
-      onlinePaymentEnabled: true, passCardFee: true,
-    },
-  })
-  // isPublished guard: without it, any valid slug — including drafts —
-  // exposes the church bank BSB/account on this unauthenticated page.
-  if (!event?.isPublished) notFound()
-
   // A duplicated query param (?token=a&token=b) arrives as an array, so `token`
   // is typed string but can be string[] at runtime — `.startsWith` on an array
   // throws an unhandled TypeError (500). Take the first value defensively;
@@ -441,6 +428,19 @@ export default async function SuccessPage(props: Readonly<Props>) {
 
   // A present but malformed ref is refused before the throttle bucket or any lookup.
   if (ref && !isPublicToken("registration", ref)) return <NotFoundNotice churchEmail={churchEmail} />
+
+  const event = await prisma.event.findUnique({
+    where: { slug: params.slug },
+    select: {
+      id: true, title: true, isPublished: true, bankBsb: true, bankAccount: true,
+      date: true, endDate: true, description: true, location: true,
+      familyWaiverEnabled: true, familyWaiverThreshold: true, organizers: true,
+      onlinePaymentEnabled: true, passCardFee: true,
+    },
+  })
+  // isPublished guard: without it, any valid slug — including drafts —
+  // exposes the church bank BSB/account on this unauthenticated page.
+  if (!event?.isPublished) notFound()
 
   const rateLimited = await checkSuccessPageRateLimit(ref, cardToken, churchEmail)
   if (rateLimited) return rateLimited

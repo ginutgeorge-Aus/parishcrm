@@ -74,7 +74,7 @@ it("404s on an unpublished event — bank details must not leak", async () => {
     id: 10, slug: "gala", title: "Gala", isPublished: false, bankBsb: "013-999", bankAccount: "12345678",
   })
 
-  await expect(render("gala", "REG-00042")).rejects.toThrow("NOT_FOUND")
+  await expect(render("gala", "REG-DEADBEEF1234")).rejects.toThrow("NOT_FOUND")
   expect(mockRegFindFirst).not.toHaveBeenCalled()
 })
 
