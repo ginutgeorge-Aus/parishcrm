@@ -69,8 +69,8 @@ describe("expiry (AUD-4-14)", () => {
     ;(prisma.event.findFirst as jest.Mock).mockResolvedValue({ ...event, date: new Date(Date.now() - 2 * 60 * 60 * 1000) })
     expect(renderToStaticMarkup(await CrewPage({ params: Promise.resolve({ slug: "picnic", token: "tok" }) }))).toContain("Picnic")
   })
-  it("404s for an empty token without querying", async () => {
+  it("404s for an empty token (hash matches nothing)", async () => {
+    ;(prisma.event.findFirst as jest.Mock).mockResolvedValue(null)
     await expect(CrewPage({ params: Promise.resolve({ slug: "picnic", token: "" }) })).rejects.toThrow("NEXT_NOT_FOUND")
-    expect(prisma.event.findFirst).not.toHaveBeenCalled()
   })
 })

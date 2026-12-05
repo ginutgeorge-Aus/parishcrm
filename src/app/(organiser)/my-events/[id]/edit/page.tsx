@@ -7,13 +7,14 @@ import { canManageEvent } from "@/lib/eventManager"
 import { updateManagedEvent } from "@/lib/actions/eventManaged"
 import { ManagedEventForm } from "@/components/events/ManagedEventForm"
 import { EventSavedBanner } from "@/components/events/EventSavedBanner"
+import { WebsiteSyncWarning } from "@/components/events/WebsiteSyncWarning"
 import { toSydneyDatetimeLocal } from "@/lib/dates"
 import { parseRouteId } from "@/lib/validation"
 import type { Organizer } from "@/lib/eventOrganizers"
 
 type Props = {
   params: Promise<{ id: string }>
-  searchParams?: Promise<{ saved?: string }>
+  searchParams?: Promise<{ saved?: string; sync?: string }>
 }
 
 /**
@@ -26,7 +27,7 @@ type Props = {
  */
 export default async function EditManagedEventPage(props: Readonly<Props>) {
   const { id } = await props.params
-  const { saved } = (await props.searchParams) ?? {}
+  const { saved, sync } = (await props.searchParams) ?? {}
   const session = await auth()
   if (!session?.user) redirect("/login")
 
@@ -59,7 +60,7 @@ export default async function EditManagedEventPage(props: Readonly<Props>) {
       <p className="mb-6 text-sm text-muted-foreground">
         Edit the public details. Pricing, publishing and registration settings are managed by an editor.
       </p>
-      {saved && <EventSavedBanner />}
+      {sync === "failed" ? <WebsiteSyncWarning saved={!!saved} /> : saved && <EventSavedBanner />}
       <ManagedEventForm
         action={action}
         kind={event.kind === "recurring" ? "recurring" : "one_off"}

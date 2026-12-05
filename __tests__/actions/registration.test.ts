@@ -18,6 +18,7 @@ jest.mock("@/lib/prisma", () => ({
       findUnique: jest.fn(),
       deleteMany: jest.fn(),
       count: jest.fn(),
+      findFirst: jest.fn(),
     },
     attendee: {
       findUnique: jest.fn(),
@@ -25,7 +26,7 @@ jest.mock("@/lib/prisma", () => ({
     },
     eventManager: { findUnique: jest.fn() },
     event: { findUnique: jest.fn() },
-    waitlist: { deleteMany: jest.fn() },
+    waitlist: { deleteMany: jest.fn(), count: jest.fn() },
     checkoutSession: { deleteMany: jest.fn(), count: jest.fn() },
     $transaction: jest.fn(),
   },
@@ -41,6 +42,8 @@ beforeEach(() => {
   ;(prisma.$transaction as jest.Mock).mockImplementation(async (cb: (c: unknown) => unknown) => cb(prisma))
   ;(prisma.registration.deleteMany as jest.Mock).mockResolvedValue({ count: 0 })
   ;(prisma.waitlist.deleteMany as jest.Mock).mockResolvedValue({ count: 0 })
+  ;(prisma.waitlist.count as jest.Mock).mockResolvedValue(0)
+  ;(prisma.registration.findFirst as jest.Mock).mockResolvedValue(null)
   ;(prisma.checkoutSession.deleteMany as jest.Mock).mockResolvedValue({ count: 0 })
 })
 
@@ -255,6 +258,29 @@ describe("reactivateRegistration (AUD-4-12)", () => {
     expect(await reactivateRegistration(1, 1)).toEqual({ error: "Cannot reactivate: Adult is full" })
     expect(prisma.registration.updateMany).not.toHaveBeenCalled()
     expect(logAuditTx).not.toHaveBeenCalled()
+  })
+
+  it("rejects when the same email already has an active registration", async () => {
+    mockSession("ADMIN")
+    ;(prisma.registration.findUnique as jest.Mock).mockResolvedValue(cancelled({ emailHash: "h1" }))
+    ;(prisma.registration.findFirst as jest.Mock).mockResolvedValue({ id: 9 })
+    expect(await reactivateRegistration(1, 1)).toEqual({ error: "Cannot reactivate: this person already has an active registration for the event" })
+    expect(prisma.registration.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { eventId: 1, emailHash: "h1", paymentStatus: { not: "CANCELLED" }, id: { not: 1 } },
+    }))
+    expect(prisma.registration.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("rejects when the remaining seats are offered to the waitlist", async () => {
+    mockSession("ADMIN")
+    ;(prisma.registration.findUnique as jest.Mock).mockResolvedValue(cancelled())
+    ;(prisma.registrationItem.findMany as jest.Mock).mockResolvedValue([
+      { quantity: 2, ticketTypeId: 5, ticketType: { name: "Adult", capacity: 10 } },
+    ])
+    ;(prisma.registrationItem.aggregate as jest.Mock).mockResolvedValue({ _sum: { quantity: 7 } })
+    ;(prisma.waitlist.count as jest.Mock).mockResolvedValue(2)
+    expect(await reactivateRegistration(1, 1)).toEqual({ error: "Cannot reactivate: the remaining Adult seats are offered to the waitlist" })
+    expect(prisma.registration.updateMany).not.toHaveBeenCalled()
   })
 
   it("skips the capacity check for unlimited ticket types", async () => {

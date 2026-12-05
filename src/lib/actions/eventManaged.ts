@@ -33,7 +33,7 @@ import type { ActionResult } from "./types"
  * @param id - Event id (bound from the route).
  * @param _prev - Previous action state (unused).
  * @param formData - Submitted details form.
- * @returns `{ error }` on failure; on success redirects to the edit page.
+ * @returns `{ error }` on failure; on success redirects to the edit page (`&sync=failed` when the website push failed).
  */
 export async function updateManagedEvent(id: number, _prev: ActionResult, formData: FormData): Promise<ActionResult> {
   const demo = assertNotDemo()
@@ -133,9 +133,9 @@ export async function updateManagedEvent(id: number, _prev: ActionResult, formDa
     throw e
   }
 
-  await syncEventToWebsite(id)
+  const sync = await syncEventToWebsite(id)
   revalidatePath(`/my-events/${id}/edit`)
   revalidatePath("/my-events")
   revalidatePath("/events")
-  redirect(`/my-events/${id}/edit?saved=1`)
+  redirect(`/my-events/${id}/edit?saved=1${sync.ok ? "" : "&sync=failed"}`)
 }
