@@ -14,6 +14,7 @@ import { computeFamilyWaiver } from "@/lib/eventWaiver"
 import { PayNowButton } from "./PayNowButton"
 import { stripeConfigured } from "@/lib/stripe"
 import { registrationLinkWhere } from "@/lib/registrationLink"
+import { isPublicToken } from "@/lib/publicToken"
 import type { Organizer } from "@/lib/eventOrganizers"
 import type { Metadata } from "next"
 
@@ -414,6 +415,20 @@ export default async function SuccessPage(props: Readonly<Props>) {
   const params = await props.params;
   // Church identity from configured settings, mirroring other pages — not hardcoded.
   const { name: churchName, email: churchEmail } = await getChurchSettings()
+  // A duplicated query param (?token=a&token=b) arrives as an array, so `token`
+  // is typed string but can be string[] at runtime — `.startsWith` on an array
+  // throws an unhandled TypeError (500). Take the first value defensively;
+  // ref feeds a Prisma filter, so normalise it the same way.
+  const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
+  const ref = first(searchParams.ref) ?? ""
+  const token = first(searchParams.token)
+  // Stripe redirects the pay-now flow back with ?token={CHECKOUT_SESSION_ID}
+  // (a cs_... id) instead of our own ?ref= registration token.
+  const cardToken = token?.startsWith("cs_") ? token : null
+
+  // A present but malformed ref is refused before the throttle bucket or any lookup.
+  if (ref && !isPublicToken("registration", ref)) return <NotFoundNotice churchEmail={churchEmail} />
+
   const event = await prisma.event.findUnique({
     where: { slug: params.slug },
     select: {
@@ -426,17 +441,6 @@ export default async function SuccessPage(props: Readonly<Props>) {
   // isPublished guard: without it, any valid slug — including drafts —
   // exposes the church bank BSB/account on this unauthenticated page.
   if (!event?.isPublished) notFound()
-
-  // A duplicated query param (?token=a&token=b) arrives as an array, so `token`
-  // is typed string but can be string[] at runtime — `.startsWith` on an array
-  // throws an unhandled TypeError (500). Take the first value defensively;
-  // ref feeds a Prisma filter, so normalise it the same way.
-  const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
-  const ref = first(searchParams.ref) ?? ""
-  const token = first(searchParams.token)
-  // Stripe redirects the pay-now flow back with ?token={CHECKOUT_SESSION_ID}
-  // (a cs_... id) instead of our own ?ref= registration token.
-  const cardToken = token?.startsWith("cs_") ? token : null
 
   const rateLimited = await checkSuccessPageRateLimit(ref, cardToken, churchEmail)
   if (rateLimited) return rateLimited

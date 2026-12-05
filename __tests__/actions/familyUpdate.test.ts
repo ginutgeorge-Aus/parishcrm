@@ -113,7 +113,7 @@ describe("sendFamilyUpdateInvite", () => {
 
 
 const goodInput = {
-  token: "rawtoken", website: "", formToken: "ts.sig",
+  token: "Q".repeat(43), website: "", formToken: "ts.sig",
   payload: { family: { address: "1 St" }, members: [{ firstName: "Jon", lastName: "Smith" }] },
 }
 
@@ -139,7 +139,7 @@ describe("submitFamilyUpdate", () => {
   it("gives each invite token its own allowance when the IP is unknown", async () => {
     mockRequestHeaders.clear()
     await submitFamilyUpdate(goodInput)
-    await submitFamilyUpdate({ ...goodInput, token: "othertoken" })
+    await submitFamilyUpdate({ ...goodInput, token: "g".repeat(43) })
     const keys = (rateLimit as jest.Mock).mock.calls.map((c) => c[0])
     expect(new Set(keys).size).toBe(2)
   })

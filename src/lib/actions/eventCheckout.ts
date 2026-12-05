@@ -12,10 +12,9 @@ import { featureGuard } from "@/lib/featureFlags"
 import { rateKeyFromHeaders, resolveClientIp } from "@/lib/clientIp"
 import { entryTotals } from "@/lib/fundraiserMath"
 import { trustedBaseUrl } from "@/lib/trustedBaseUrl"
-import { REGISTRATION_TOKEN_RE, REGISTRATION_LINK_EXPIRED_MESSAGE, isSlugArg, registrationLinkWhere } from "@/lib/registrationLink"
+import { isPublicToken } from "@/lib/publicToken"
+import { REGISTRATION_LINK_EXPIRED_MESSAGE, isSlugArg, registrationLinkWhere } from "@/lib/registrationLink"
 
-// Fundraiser entry public tokens are base64url (mintEntryToken); reject anything else before a DB lookup.
-const FUNDRAISER_TOKEN_RE = /^[A-Za-z0-9_-]{1,64}$/
 
 /**
  * Public entry point for the optional Stripe event-payments flow: prices the
@@ -103,16 +102,16 @@ export async function startExistingRegistrationCheckout(
     return { ok: false, status: 400, error: "Online payment unavailable" }
   }
 
+  // Runtime types are caller-controlled: reject non-strings and malformed tokens before the throttle
+  // and before any DB read, so junk input costs no rate-limit bucket and no query.
+  if (!isSlugArg(slug)) return { ok: false, status: 404, error: "Event not found" }
+  if (!isPublicToken("registration", publicToken)) {
+    return { ok: false, status: 404, error: REGISTRATION_LINK_EXPIRED_MESSAGE }
+  }
   const h = await headers()
   const key = rateKeyFromHeaders(h)
   if (!rateLimit(`checkout:${key}`, 10, 60_000)) {
     return { ok: false, status: 429, error: "Too many attempts" }
-  }
-  // Runtime types are caller-controlled: reject non-strings and malformed tokens before any DB read
-  // (after the throttle, ahead of the settings read in featureGuard so junk input costs no query).
-  if (!isSlugArg(slug)) return { ok: false, status: 404, error: "Event not found" }
-  if (typeof publicToken !== "string" || !REGISTRATION_TOKEN_RE.test(publicToken)) {
-    return { ok: false, status: 404, error: REGISTRATION_LINK_EXPIRED_MESSAGE }
   }
   // Public caller gets the unpublished-event 404, not the admin wording.
   if (await featureGuard("events")) return { ok: false, status: 404, error: "Event not found" }
@@ -182,15 +181,14 @@ export async function startFundraiserCheckout(
   if (!stripeConfigured()) {
     return { ok: false, status: 400, error: "Online payment unavailable" }
   }
+  // Malformed token: refused before the throttle bucket and any DB read.
+  if (typeof publicToken !== "string" || !isPublicToken("fundraiser", publicToken)) return { ok: false, status: 404, error: "Not found" }
   const h = await headers()
   const key = rateKeyFromHeaders(h)
   if (!rateLimit(`fundraiser-checkout:${key}`, 10, 60_000)) {
     return { ok: false, status: 429, error: "Too many attempts" }
   }
   if (await featureGuard("events")) return { ok: false, status: 404, error: "Not found" }
-  if (typeof publicToken !== "string" || !FUNDRAISER_TOKEN_RE.test(publicToken)) {
-    return { ok: false, status: 404, error: "Not found" }
-  }
 
   const entry = await prisma.fundraiserEntry.findUnique({
     where: { publicToken },

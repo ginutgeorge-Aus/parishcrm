@@ -7,9 +7,10 @@
 // compared byte by byte in app code, and timing reveals nothing about the token.
 
 import { createHash, randomBytes } from "node:crypto"
+import { PUBLIC_TOKEN_RES } from "@/lib/publicToken"
 
 /** Shape of a minted token: 24 random bytes as 32 base64url characters. */
-export const ROSTER_FEED_TOKEN_RE = /^[A-Za-z0-9_-]{32}$/
+export const ROSTER_FEED_TOKEN_RE = PUBLIC_TOKEN_RES.rosterFeed
 
 /** A fresh feed token: 24 CSPRNG bytes (192 bits) as 32 base64url characters. */
 export function mintRosterFeedToken(): string {

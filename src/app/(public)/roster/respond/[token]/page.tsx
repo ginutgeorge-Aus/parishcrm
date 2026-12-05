@@ -3,7 +3,7 @@ import type { Metadata } from "next"
 import { resolveClientIp } from "@/lib/clientIp"
 import { previewRosterResponse } from "@/lib/rosterConfirm"
 import { respondToRoster } from "@/lib/actions/rosterRespond"
-import { ROSTER_RESPOND_TOKEN_RE } from "@/lib/rosterRespondPath"
+import { isPublicToken } from "@/lib/publicToken"
 
 // Always current; never cached or indexed. The token is the only credential.
 export const dynamic = "force-dynamic"
@@ -24,7 +24,7 @@ type Props = { params: Promise<{ token: string }> }
 export default async function RosterRespondPage({ params }: Readonly<Props>) {
   const { token } = await params
   const client = resolveClientIp(await headers())
-  const preview = ROSTER_RESPOND_TOKEN_RE.test(token) ? await previewRosterResponse(token, client) : { ok: false as const }
+  const preview = isPublicToken("rosterRespond", token) ? await previewRosterResponse(token, client) : { ok: false as const }
   if (!preview.ok) {
     const limited = "limited" in preview && preview.limited
     return (
