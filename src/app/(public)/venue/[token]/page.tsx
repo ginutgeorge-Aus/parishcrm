@@ -8,6 +8,7 @@ import { sydneyTodayYMD } from "@/lib/dates"
 import { readVenueUsageSettings } from "@/lib/venueUsageSettings"
 import { readCalendarToken } from "@/lib/venueCalendarToken"
 import { storedTokenMatches } from "@/lib/tokenHash"
+import { isPublicToken } from "@/lib/publicToken"
 import { clampCalendarMonth, type CalendarEntry } from "@/lib/venueCalendar"
 import { monthRange, utcDateToYmd } from "@/lib/venueUsage"
 import { MAX_ROWS_PER_MONTH } from "@/lib/venueInvoice"
@@ -32,6 +33,8 @@ type Props = { params: Promise<{ token: string }>; searchParams: Promise<{ month
  */
 export default async function VenueCalendarPage({ params, searchParams }: Readonly<Props>) {
   const { token } = await params
+  // Malformed token: 404 before the throttle bucket and any settings/DB read.
+  if (!isPublicToken("venueCalendar", token)) notFound()
   const ip = rateKeyFromHeaders(await headers())
   if (!rateLimit(`venueCal:${ip}`, 60, 60_000)) {
     return <p className="p-6 text-center text-sm">Too many requests. Please try again in a minute.</p>

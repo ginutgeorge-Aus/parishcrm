@@ -2,7 +2,8 @@ import { prisma } from "@/lib/prisma"
 import { rateLimit } from "@/lib/rateLimit"
 import { rateKeyFromRequest } from "@/lib/clientIp"
 import { buildRosterIcs, type RosterAssignment } from "@/lib/rosterIcs"
-import { ROSTER_FEED_TOKEN_RE, hashRosterFeedToken } from "@/lib/rosterFeed"
+import { isPublicToken } from "@/lib/publicToken"
+import { hashRosterFeedToken } from "@/lib/rosterFeed"
 import { PRODUCT_NAME } from "@/lib/settingsConstants"
 
 export const dynamic = "force-dynamic"
@@ -41,7 +42,7 @@ function notFound(req: Request): Response {
 export async function GET(req: Request, ctx: { params: Promise<{ token: string }> }): Promise<Response> {
   const raw = (await ctx.params).token
   const token = raw.endsWith(".ics") ? raw.slice(0, -4) : raw
-  if (!ROSTER_FEED_TOKEN_RE.test(token)) return notFound(req)
+  if (!isPublicToken("rosterFeed", token)) return notFound(req)
 
   const row = await prisma.rosterFeedToken.findUnique({
     where: { tokenHash: hashRosterFeedToken(token) },
