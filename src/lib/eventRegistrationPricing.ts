@@ -201,7 +201,7 @@ export async function validateAndPriceRegistration(
     return { ok: false, status: 400, error: "Registration failed" }
   }
   // Timing token: reject missing/forged/too-fast/stale submissions.
-  switch (verifyFormToken(parsed.data.formToken, Date.now())) {
+  switch (verifyFormToken(parsed.data.formToken, Date.now(), `event:${event.slug}`)) {
     case "ok":
       break
     case "tooFast":

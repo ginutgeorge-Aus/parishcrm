@@ -1,4 +1,7 @@
+import { headers } from "next/headers"
 import { prisma } from "@/lib/prisma"
+import { rateLimit } from "@/lib/rateLimit"
+import { rateKeyFromHeaders } from "@/lib/clientIp"
 import { notFound } from "next/navigation"
 import type { Metadata } from "next"
 import { fillRates } from "@/lib/reports/eventAnalytics"
@@ -15,6 +18,10 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 }
 
+// The token is the only secret, so throttle guessing per client (same shape as the fundraiser page, #3312).
+const LOOKUP_LIMIT = 20
+const LOOKUP_WINDOW_MS = 60_000
+
 type Props = { params: Promise<{ slug: string; token: string }> }
 
 export default async function CrewPage({ params }: Readonly<Props>) {
@@ -25,6 +32,7 @@ export default async function CrewPage({ params }: Readonly<Props>) {
   // but names and amounts are still personal data, hence the expiry below.
   // A null/empty token never matches (the column holds a digest or null), and an ended event 404s.
   if (!token) notFound()
+  if (!rateLimit(`crew-page:${rateKeyFromHeaders(await headers())}`, LOOKUP_LIMIT, LOOKUP_WINDOW_MS)) notFound()
   // The column holds a SHA-256 digest of the token; legacy raw tokens are no longer accepted (#800).
   const event = await prisma.event.findFirst({
     where: { volunteerToken: hashToken(token) },
