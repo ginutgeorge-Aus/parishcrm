@@ -34,7 +34,7 @@ beforeEach(() => {
 it("rate limited → 404 without a DB lookup (#3312)", async () => {
   ;(rateLimit as jest.Mock).mockReturnValue(false)
   await expect(
-    CrewPage({ params: Promise.resolve({ slug: "picnic", token: "tok" }) }),
+    CrewPage({ params: Promise.resolve({ slug: "picnic", token: TOK }) }),
   ).rejects.toThrow("NEXT_NOT_FOUND")
   expect(prisma.event.findFirst).not.toHaveBeenCalled()
   expect(rateLimit).toHaveBeenCalledWith("crew-page:ip", 20, 60_000)

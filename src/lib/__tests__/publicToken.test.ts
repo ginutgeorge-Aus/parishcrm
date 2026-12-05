@@ -27,6 +27,18 @@ describe("isPublicToken", () => {
     }
   })
 
+  it("rejects a valid token with a trailing line terminator", () => {
+    for (const kind of Object.keys(minted) as PublicTokenKind[]) {
+      const t = minted[kind]()
+      for (const tail of ["\n", "\r", "\u2028", "\r\n"]) expect(isPublicToken(kind, t + tail)).toBe(false)
+    }
+  })
+
+  it("accepts only canonical family-invite last chars (2 unused bits)", () => {
+    for (const c of "048AEIMQUYcgkosw") expect(isPublicToken("familyInvite", "a".repeat(42) + c)).toBe(true)
+    for (const c of "BCDFZaz1359_-") expect(isPublicToken("familyInvite", "a".repeat(42) + c)).toBe(false)
+  })
+
   it("enforces each kind's own length and alphabet", () => {
     expect(isPublicToken("volunteer", "a".repeat(23))).toBe(false)
     expect(isPublicToken("volunteer", "a".repeat(25))).toBe(false)
