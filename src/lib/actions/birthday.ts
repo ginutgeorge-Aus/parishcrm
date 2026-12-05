@@ -1,6 +1,5 @@
 "use server"
 
-import { auth } from "@/auth"
 import { logger } from "@/lib/logger"
 import { actorId } from "@/lib/actor"
 import { canEdit } from "@/lib/roleGuard"
@@ -17,11 +16,13 @@ import { claimCelebrationSend, BIRTHDAY_ACTION } from "@/lib/celebrationClaim"
 import { deliverCelebration } from "@/lib/celebrationDeliver"
 import type { ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 /** Send one birthday email. Editors only. */
 export async function sendBirthdayEmail(personId: number): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("celebrations")
   if (off) return off
 
@@ -126,8 +127,9 @@ async function sendBulkBirthdayEmail(
 export async function sendBirthdayEmailsBulk(
   windowDays: number,
 ): Promise<{ sent: number; skipped: number; failed: number } | { error: string }> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("celebrations")
   if (off) return off
   if (!BIRTHDAY_WINDOWS.includes(windowDays as (typeof BIRTHDAY_WINDOWS)[number])) {

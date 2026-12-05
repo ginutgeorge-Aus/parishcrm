@@ -16,7 +16,7 @@ jest.mock("@/lib/crypto", () => ({
   decrypt: jest.fn((v: string) => v.replace(/^enc:/, "")),
   safeDecrypt: jest.fn((v: string) => v.replace(/^enc:/, "")),
 }))
-jest.mock("@/lib/actions/familyActivity", () => ({
+jest.mock("@/lib/familyActivity", () => ({
   getFamilyLastUpdate: jest.fn(),
 }))
 jest.mock("next/navigation", () => ({
@@ -27,7 +27,7 @@ jest.mock("next/navigation", () => ({
 import { notFound } from "next/navigation"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
-import { getFamilyLastUpdate } from "@/lib/actions/familyActivity"
+import { getFamilyLastUpdate } from "@/lib/familyActivity"
 import FamilyDetailPage from "@/app/(dashboard)/families/[id]/page"
 
 const mockAuth = auth as jest.Mock

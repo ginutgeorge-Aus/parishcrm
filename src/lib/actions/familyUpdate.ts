@@ -1,6 +1,5 @@
 "use server"
 
-import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { lockFamilySubmissions } from "@/lib/familySubmissionLock"
 import { revalidatePath } from "next/cache"
@@ -25,6 +24,7 @@ import type { ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
 import { PUBLIC_FEATURE_OFF_MESSAGE } from "@/lib/features"
 import { rateKeyFromHeaders } from "@/lib/clientIp"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 // Thrown inside the approval transaction when the atomic PENDING→APPROVED claim
 // matches 0 rows (a concurrent approval already won). Caught to return a clean
@@ -38,8 +38,9 @@ export async function sendFamilyUpdateInvite(
   familyId: number,
   email: string
 ): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(familyId)) return { error: "Family not found" }
   if (typeof email !== "string") return { error: "A valid email address is required" }
   // After cheap argument checks so malformed calls skip the feature-settings read.
@@ -317,8 +318,9 @@ function mapApprovalError(e: unknown): string | undefined {
 
 /** Approve a submitted family update. Editors only. */
 export async function approveFamilyUpdate(submissionId: number): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("familyUpdates")
   if (off) return off
 
@@ -387,8 +389,9 @@ export async function approveFamilyUpdate(submissionId: number): Promise<ActionR
 
 /** Reject a submitted family update. Editors only. */
 export async function rejectFamilyUpdate(submissionId: number, note?: string): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("familyUpdates")
   if (off) return off
 

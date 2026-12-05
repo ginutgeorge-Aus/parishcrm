@@ -18,6 +18,7 @@ import { UserRole } from "@/lib/generated/prisma/enums"
 
 import type { ActionResult } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 export type VolunteerTokenResult = { error: string } | { token: string | null }
 
@@ -54,8 +55,9 @@ async function mintVolunteerToken(id: number, actor: number | null): Promise<{ t
  * @param enabled true to turn the volunteer view on, false to turn it off
  */
 export async function setVolunteerView(id: number, enabled: boolean): Promise<VolunteerTokenResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid event" }
@@ -90,8 +92,9 @@ export async function setVolunteerView(id: number, enabled: boolean): Promise<Vo
  * @param id event id
  */
 export async function regenerateVolunteerToken(id: number): Promise<VolunteerTokenResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid event" }
@@ -124,8 +127,9 @@ export async function regenerateVolunteerToken(id: number): Promise<VolunteerTok
  * link is a silent success.
  */
 export async function addEventManager(eventId: number, userId: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(eventId) || !isValidPgId(userId)) return { error: "Invalid input" }
@@ -154,8 +158,9 @@ export async function addEventManager(eventId: number, userId: number): Promise<
 
 /** Remove an organiser from an event. Editors only. */
 export async function removeEventManager(eventId: number, userId: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(eventId) || !isValidPgId(userId)) return { error: "Invalid input" }

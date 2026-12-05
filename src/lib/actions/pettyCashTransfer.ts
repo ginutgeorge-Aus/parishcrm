@@ -1,6 +1,5 @@
 "use server"
 
-import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { redirect } from "next/navigation"
 import { z } from "zod"
@@ -28,6 +27,7 @@ import { dateOnlyFormField } from "@/lib/formFieldSchemas"
 import { serializableWrite } from "@/lib/serializableWrite"
 import { AuditWriteError, auditWriteFailedResult, logAuditGuardedTx } from "@/lib/auditGuard"
 import { utcDayRange, utcYmd } from "@/lib/dates"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 /** Rejection for a manual transfer that would double-count an imported cash-out already adopted by another transfer (#492). */
 const DUPLICATE_ADOPTED_LEG_ERROR =
@@ -350,8 +350,9 @@ export async function createTransfer(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   const parsed = TransferSchema.safeParse(Object.fromEntries(formData))
@@ -573,8 +574,9 @@ export async function updateTransfer(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -685,8 +687,9 @@ export async function updateTransfer(
 
 /** Delete a petty cash transfer. ADMIN only. */
 export async function deleteTransfer(id: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }

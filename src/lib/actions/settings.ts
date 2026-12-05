@@ -26,6 +26,7 @@ import { EMAIL_FOOTER_KEY, EMAIL_FOOTER_MAX } from "@/lib/emailTemplates"
 import { assertNotDemo } from "@/lib/demoMode"
 import { featureGuard } from "@/lib/featureFlags"
 import type { FeatureKey } from "@/lib/features"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 /**
  * Upsert AppSetting rows and write the SETTING_UPDATED audit row in ONE transaction, so a failed
@@ -219,8 +220,9 @@ function validateSettingValue(key: string, value: string): { error: string } | {
 export async function upsertSetting(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
 
   const key = ((formData.get("key") as string) ?? "").trim()
   const rawValue = ((formData.get("value") as string) ?? "").trim()
@@ -301,8 +303,9 @@ const ChurchInfoSchema = z.object({
 export async function updateChurchInfo(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
 
   const parsed = ChurchInfoSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { error: parsed.error.issues[0].message }
@@ -361,8 +364,9 @@ const BirthdayTemplateSchema = z.object({
 export async function updateBirthdayTemplate(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("celebrations")
   if (off) return off
 
@@ -392,8 +396,9 @@ export async function updateBirthdayTemplate(_prev: ActionResultWithSuccess, for
 export async function sendTestBirthdayEmail(draft: BirthdayTemplate): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("celebrations")
   if (off) return off
 
@@ -447,8 +452,9 @@ const AnniversaryTemplateSchema = z.object({
 export async function updateAnniversaryTemplate(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("celebrations")
   if (off) return off
 
@@ -477,8 +483,9 @@ export async function updateAnniversaryTemplate(_prev: ActionResultWithSuccess, 
 export async function sendTestAnniversaryEmail(draft: AnniversaryTemplate): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("celebrations")
   if (off) return off
 
@@ -537,8 +544,9 @@ export type AutoEmailResult = ({ error: string; flags?: AutoEmailFlags } | { suc
 export async function updateAutoEmailFlags(_prev: ActionResultWithSuccess, formData: FormData): Promise<AutoEmailResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("celebrations")
   if (off) return off
 
@@ -594,8 +602,9 @@ const PettyCashCustodianSchema = z.object({
 export async function updatePettyCashCustodian(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("pettyCash")
   if (off) return off
 
@@ -666,8 +675,9 @@ export async function updateLetterSettings(
 ): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("welcomeLetter")
   if (off) return off
 
@@ -712,8 +722,9 @@ export async function updateMembershipSettings(
 ): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("memberships")
   if (off) return off
 

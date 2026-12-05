@@ -18,6 +18,7 @@ import { getChurchSettingsForReceipt } from "@/lib/churchSettings"
 import { isValidEmail } from "@/lib/validation"
 import { featureGuard } from "@/lib/featureFlags"
 import { NOT_XFER, XFER_CODE } from "@/lib/xferAccount"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 // Double-click debounce window: a repeat send of the same receipt to the
 // same recipient inside this window is treated as a no-op so a donor never gets
@@ -176,8 +177,9 @@ export async function sendSingleReceipt(
   transactionId: number,
   toEmail: string
 ): Promise<SingleReceiptResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("receipts")
   if (off) return off
 

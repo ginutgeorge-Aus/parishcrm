@@ -27,11 +27,13 @@ import { logger } from "@/lib/logger"
 import type { ActionResult } from "./types"
 import { assertFeature, featureGuard } from "@/lib/featureFlags"
 import { guardedAction, pgIdArg } from "@/lib/guardedAction"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 /** Mark a registration paid. Editors only. */
 export async function markPaid(registrationId: number, eventId: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("events")
   if (off) return off
 
@@ -74,8 +76,9 @@ export async function markPaid(registrationId: number, eventId: number): Promise
 
 /** Cancel a registration. Editors only. */
 export async function cancelRegistration(registrationId: number, eventId: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("events")
   if (off) return off
 
@@ -289,8 +292,9 @@ async function assertResetAllowed(tx: Prisma.TransactionClient, eventId: number)
  * removal path.
  */
 export async function resetEventRegistrations(eventId: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(eventId)) return { error: "Invalid event" }

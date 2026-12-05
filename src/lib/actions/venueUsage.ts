@@ -3,7 +3,6 @@
 import { z } from "zod"
 import { SendOutcome } from "@/lib/generated/prisma/enums"
 import { revalidatePath } from "next/cache"
-import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { actorId } from "@/lib/actor"
 import { canEdit, isAdmin } from "@/lib/roleGuard"
@@ -29,6 +28,7 @@ import {
   validateTimeRange, ymdToUtcDate, VENUE_USAGE_SETTING_KEYS,
 } from "@/lib/venueUsage"
 import type { ActionResultWithSuccess } from "./types"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 const emptyToNull = (max: number) =>
   z.string().max(max, "Too long").optional().transform((v) => v?.trim() || null)
@@ -172,8 +172,9 @@ const MOVE_MONTH_FULL_ERROR = `That month already holds the maximum of ${MAX_ROW
  * @param input date, times, status, purpose and notes
  */
 export async function createVenueUsage(input: VenueUsageInput): Promise<VenueMutationResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const settings = await readVenueUsageSettings()
   if (!settings.enabled) return { error: "Venue usage is not enabled" }
 
@@ -220,8 +221,9 @@ export async function createVenueUsage(input: VenueUsageInput): Promise<VenueMut
  * @param input new field values
  */
 export async function updateVenueUsage(id: number, input: VenueUsageInput): Promise<VenueMutationResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: "Invalid booking" }
   const settings = await readVenueUsageSettings()
   if (!settings.enabled) return { error: "Venue usage is not enabled" }
@@ -307,8 +309,9 @@ export async function updateVenueUsage(id: number, input: VenueUsageInput): Prom
  * @param id VenueUsage id
  */
 export async function deleteVenueUsage(id: number): Promise<VenueMutationResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: "Invalid booking" }
   const settings = await readVenueUsageSettings()
   if (!settings.enabled) return { error: "Venue usage is not enabled" }
@@ -351,8 +354,9 @@ const AddAllSchema = z.object({
  * @param input month "YYYY-MM", shared start/end time and optional public purpose
  */
 export async function addAllSundays(input: { month: string; startTime: string; endTime: string; purpose?: string }): Promise<VenueMutationResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const settings = await readVenueUsageSettings()
   if (!settings.enabled) return { error: "Venue usage is not enabled" }
   const parsed = AddAllSchema.safeParse(input)
@@ -412,8 +416,9 @@ export async function setVenueUsageStatus(
     const demo = assertNotDemo()
     if (demo) return demo
   }
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   // Allow-list: this bulk path must not write any other status (e.g. REQUESTED) or echo arbitrary text.
   if (status !== "CONFIRMED" && status !== "CANCELLED") return { error: "Invalid status" }
   if (!Array.isArray(ids) || ids.length === 0) return { error: "Select at least one booking" }
@@ -536,8 +541,9 @@ export async function updateVenueUsageSettings(
 ): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
 
   const parsed = SettingsSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { error: parsed.error.issues[0].message }
@@ -572,8 +578,9 @@ export async function updateVenueUsageSettings(
  * @param month "YYYY-MM"
  */
 export async function getVenueRequestPreview(month: string): Promise<VenueRequestPreview | { error: string }> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidMonth(month)) return { error: "Invalid month" }
   const p = await prepareInvoiceRequest(month, await loadActor(actorId(session)))
   if (!p.settings.enabled) return { error: "Venue usage is not enabled" }
@@ -619,8 +626,9 @@ export async function getVenueRequestPreview(month: string): Promise<VenueReques
 export async function sendVenueUsageRequest(month: string, resend = false): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidMonth(month)) return { error: "Invalid month" }
 
   const userId = actorId(session)

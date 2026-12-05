@@ -22,6 +22,7 @@ import { UserRole } from "@/lib/generated/prisma/enums"
 import { assertNotDemo } from "@/lib/demoMode"
 import { ROLE_LABELS } from "@/lib/roleLabels"
 import { userEmailField, isEmailTaken, normalizeEmail } from "@/lib/userLookup"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 const ROLE_VALUES = Object.values(UserRole) as [UserRole, ...UserRole[]]
 
@@ -243,8 +244,9 @@ export async function createUser(
 ): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageUsers(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canManageUsers)
+  if ("error" in gate) return gate
+  const { session } = gate
 
   const parsed = CreateUserSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { error: parsed.error.issues[0].message }
@@ -428,8 +430,9 @@ export async function updateUser(
 ): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageUsers(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canManageUsers)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: "User not found" }
 
   const parsed = UpdateUserSchema.safeParse(Object.fromEntries(formData))
@@ -510,8 +513,9 @@ export async function updateUser(
 export async function unlockUser(id: number): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageUsers(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canManageUsers)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: "User not found" }
   if (actorId(session) === id) return { error: "Cannot unlock your own account" }
 
@@ -548,8 +552,9 @@ export async function unlockUser(id: number): Promise<ActionResult> {
 export async function resetUserTotp(id: number): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageUsers(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canManageUsers)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: "User not found" }
   if (actorId(session) === id) return { error: "Use My Account to manage your own authenticator" }
 
@@ -592,8 +597,9 @@ export async function resetUserTotp(id: number): Promise<ActionResult> {
 export async function revokeUserPasskeys(id: number): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageUsers(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canManageUsers)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: "User not found" }
   if (actorId(session) === id) return { error: "Use My Account to manage your own passkeys" }
 
@@ -712,8 +718,9 @@ export async function deleteUser(id: number): Promise<ActionResult> {
 export async function resendWelcome(id: number): Promise<{ success: true } | { error: string }> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageUsers(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canManageUsers)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: "User not found" }
 
   const target = await prisma.user.findUnique({

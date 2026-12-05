@@ -18,6 +18,7 @@ import { toCents } from "@/lib/formatting"
 import { endOfDayUTC } from "@/lib/dates"
 import type { ActionResult } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 const INVOICES_PATH = "/accounting/invoices"
 const CHANGED = { error: "This invoice has changed. Reload and try again." }
@@ -104,8 +105,9 @@ function toDraftData(d: InvoiceDraftInput, gstEnabled: boolean) {
 
 /** Create a DRAFT invoice (ADMIN | PASTOR). No number is allocated until it is sent. */
 export async function createInvoice(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("invoices")
   if (off) return off
   const parsed = parseInvoiceDraft(formData)
@@ -130,8 +132,9 @@ export async function createInvoice(_prev: ActionResult, formData: FormData): Pr
 
 /** Update a DRAFT invoice; sent/paid/void invoices are frozen. */
 export async function updateInvoice(id: number, _prev: ActionResult, formData: FormData): Promise<ActionResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("invoices")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invoice not found" }
@@ -165,8 +168,9 @@ export async function updateInvoice(id: number, _prev: ActionResult, formData: F
 
 /** Delete a DRAFT invoice. Numbered drafts (failed send) cannot be deleted — keeps the sequence gap-free. */
 export async function deleteDraftInvoice(id: number): Promise<{ error: string } | { success: string }> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("invoices")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invoice not found" }
@@ -236,8 +240,8 @@ function keysetWhere(c: InvoiceCursor, op: "lt" | "gt") {
  * `from` / `to` that isn't a real YYYY-MM-DD date (an Invalid Date would make Prisma throw).
  */
 export async function listInvoices(filter: InvoiceListFilter = {}): Promise<InvoicePage | { error: string }> {
-  const session = await auth()
-  if (!canViewAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canViewAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("invoices")
   if (off) return off
   const issueDate: { gte?: Date; lte?: Date } = {}
@@ -277,8 +281,8 @@ export type InvoiceSummary = { outstandingCents: number; outstandingCount: numbe
 
 /** Outstanding (all SENT) plus paid and GST collected for invoices paid within [from, to] (cash basis), in cents. */
 export async function getInvoiceSummary(period: { from: string; to: string }): Promise<InvoiceSummary | { error: string }> {
-  const session = await auth()
-  if (!canViewAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canViewAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("invoices")
   if (off) return off
   if (!isRealCalendarDate(period?.from) || !isRealCalendarDate(period?.to) || period.from > period.to) return { error: "Invalid period" }
@@ -297,8 +301,8 @@ export async function getInvoiceSummary(period: { from: string; to: string }): P
 
 /** Prefill contact for the picker: a member's email + their family address, or a customer's saved details. */
 export async function getRecipientContact(kind: "person" | "customer", id: number): Promise<{ email: string; address: string } | { error: string }> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("invoices")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Not found" }

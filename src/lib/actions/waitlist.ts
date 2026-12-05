@@ -1,6 +1,5 @@
 "use server"
 
-import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
 import { canEdit } from "@/lib/roleGuard"
@@ -9,6 +8,7 @@ import { actorId } from "@/lib/actor"
 import type { ActionResult } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
 import { isValidPgId } from "@/lib/validation"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 /** Mark a waitlist entry notified. Editors only. */
 export async function markWaitlistNotified(
@@ -16,8 +16,9 @@ export async function markWaitlistNotified(
   eventId: number,
   notified: boolean,
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("events")
   if (off) return off
 

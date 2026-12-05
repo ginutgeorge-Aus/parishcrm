@@ -24,6 +24,7 @@ import { makeReplayDone, makeOrReplay, resolveCreateWriteError, AuditWriteError,
 import type { ActionResult } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
 import { optionalPgIdFormField, pgIdFormField } from "@/lib/formFieldSchemas"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 // --- Receipts ---
 
@@ -143,8 +144,9 @@ export async function createReceipt(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   const parsed = ReceiptSchema.safeParse(Object.fromEntries(formData))
@@ -425,8 +427,9 @@ function reduceReceiptWarning(amount: string, afterCents: number): string {
  * @param confirmNegative true once the user has accepted the negative-float warning
  */
 export async function deleteReceipt(id: number, confirmNegative = false): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }

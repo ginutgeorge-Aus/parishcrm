@@ -1,7 +1,6 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
-import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { actorId } from "@/lib/actor"
 import { logger } from "@/lib/logger"
@@ -22,6 +21,7 @@ import {
   STATEMENT_SKIPPED,
 } from "@/lib/givingStatement"
 import { loadStatements, loadStatementSummaries, loadStatementFamilies, type StatementFamily } from "@/lib/givingStatementData"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 const LIST_PATH = "/accounting/giving-statements"
 const MAX_BATCH = 200
@@ -216,8 +216,8 @@ function loadErrorMessage(e: unknown): string {
 }
 
 export async function listGivingStatements(year: number): Promise<StatementListRow[] | { error: string }> {
-  const session = await auth()
-  if (!canViewAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canViewAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("receipts")
   if (off) return off
   const fy = parseStatementYear(year)
@@ -366,8 +366,9 @@ export async function sendGivingStatements(
   familyIds: number[],
   skipAlreadySent = true
 ): Promise<StatementSendResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("receipts")
   if (off) return off
   const fy = parseStatementYear(year)
@@ -479,8 +480,8 @@ function skipReason(action: string, metadata: unknown): { reason?: string } {
  * @param year FY start year
  */
 export async function listStatementSendLog(year: number): Promise<StatementLogRow[] | { error: string }> {
-  const session = await auth()
-  if (!canViewAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canViewAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("receipts")
   if (off) return off
   const fy = parseStatementYear(year)

@@ -2,7 +2,6 @@
 
 import { randomInt } from "node:crypto"
 import { SendOutcome } from "@/lib/generated/prisma/enums"
-import { auth } from "@/auth"
 import type { Session } from "next-auth"
 import { CheckoutStatus, FundraiserPaymentMethod } from "@/lib/generated/prisma/enums"
 import { prisma } from "@/lib/prisma"
@@ -36,6 +35,7 @@ import { logger } from "@/lib/logger"
 import { z } from "zod"
 import { guardedAction } from "@/lib/guardedAction"
 import type { ActionResult, ActionResultWithSuccess } from "./types"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 const MAX_NAME = 120
 const MAX_LABEL = 40
@@ -173,8 +173,9 @@ type Guarded = { session: Session } | { error: string }
 async function guardManage(): Promise<Guarded> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!session?.user || !canManageFundraiser(session.user.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canManageFundraiser)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("events")
   if (off) return off
   return { session }
@@ -740,8 +741,8 @@ export type ReminderPlanResult =
  * @returns counts plus the last-sent date label (configured timezone), or `{ error }`.
  */
 export async function getReminderPlan(fundraiserId: number): Promise<ReminderPlanResult> {
-  const session = await auth()
-  if (!session?.user || !canManageFundraiser(session.user.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canManageFundraiser)
+  if ("error" in gate) return gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(fundraiserId)) return { error: "Invalid fundraiser" }

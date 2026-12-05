@@ -1,6 +1,5 @@
 "use server"
 
-import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
@@ -21,6 +20,7 @@ import { AuditWriteError, auditWriteFailedResult, auditTxErrorResult, logAuditGu
 import { expireOpenFundraiserCheckouts } from "@/lib/fundraiserCheckout"
 import { isFeatureOn } from "@/lib/featureFlags"
 import { lockMergeSubmissions } from "@/lib/familySubmissionLock"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 // Upper bound on monthly subscription dues — sanity cap, not a business rule.
 const MAX_MONTHLY_DUES_DOLLARS = 100_000
@@ -75,8 +75,9 @@ export async function createFamily(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
 
   const parsed = FamilySchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { error: parsed.error.issues[0].message }
@@ -118,8 +119,9 @@ export async function updateFamily(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
 
   const existing = await prisma.family.findUnique({ where: { id }, select: { id: true, archivedAt: true } })
   if (!existing) return { error: "Not found" }
@@ -193,8 +195,9 @@ const WRITE_CONFLICT_ERROR = "Another change to this family was saved at the sam
  * @param id Family.id
  */
 export async function deleteFamily(id: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
 
   const target = await prisma.family.findUnique({ where: { id }, select: { id: true } })
   if (!target) return { error: "Not found" }
@@ -325,8 +328,9 @@ export async function deleteFamily(id: number): Promise<ActionResult> {
 }
 
 export async function archiveFamily(id: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
 
   const family = await prisma.family.findUnique({ where: { id }, select: { id: true } })
   if (!family) return { error: "Not found" }
@@ -353,8 +357,9 @@ export async function archiveFamily(id: number): Promise<ActionResult> {
 }
 
 export async function unarchiveFamily(id: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
 
   const family = await prisma.family.findUnique({ where: { id }, select: { id: true } })
   if (!family) return { error: "Not found" }
@@ -465,8 +470,8 @@ export async function previewMerge(
   sourceId: number,
   targetId: number
 ): Promise<MergePreview | { error: string }> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
   return _previewMergeCore(sourceId, targetId)
 }
 
@@ -485,8 +490,9 @@ export async function mergeFamilies(
   sourceId: number,
   targetId: number
 ): Promise<{ success?: true; error?: string; conflicts?: string[]; fundraiser?: FundraiserReassignCounts }> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (sourceId === targetId) return { error: "Source and target must be different families." }
 
   const preview = await _previewMergeCore(sourceId, targetId)

@@ -1,7 +1,6 @@
 "use server"
 
 import { z } from "zod"
-import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { actorId } from "@/lib/actor"
 import type { DgrReceiptStatus } from "@/lib/generated/prisma/enums"
@@ -34,6 +33,7 @@ import { sumCents, centsToNumber, formatLongDate } from "@/lib/formatting"
 import { isValidEmail, MIN_YEAR, MAX_YEAR, isP2002, isTwoDecimalMoney, isValidPgId, isRealCalendarDate } from "@/lib/validation"
 import { featureGuard } from "@/lib/featureFlags"
 import { serializableWrite } from "@/lib/serializableWrite"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 const LIST_PATH = "/accounting/dgr-receipts"
 
@@ -133,8 +133,9 @@ export async function createDgrReceipt(
   _prev: { error: string } | undefined,
   formData: FormData
 ): Promise<{ error: string } | undefined> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("dgrReceipts")
   if (off) return off
   const uid = actorId(session)
@@ -212,8 +213,9 @@ export async function updateDgrReceipt(
   _prev: { error: string } | undefined,
   formData: FormData
 ): Promise<{ error: string } | undefined> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("dgrReceipts")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -309,8 +311,9 @@ export async function updateDgrReceipt(
 
 /** Delete a DGR receipt. ADMIN/PASTOR only. */
 export async function deleteDgrReceipt(id: number): Promise<{ error: string } | { success: string }> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("dgrReceipts")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -384,8 +387,9 @@ async function claimLostError(id: number, readStatus: DgrReceiptStatus): Promise
  *   so the receipt can only go to the address that was confirmed.
  */
 export async function sendDgrReceipt(id: number, confirmedEmail?: string | null): Promise<{ error: string } | { success: string }> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("dgrReceipts")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -586,8 +590,8 @@ export async function sendDgrReceipt(id: number, confirmedEmail?: string | null)
  * mutation-adjacent action — accounting editors only.
  */
 export async function getDonorEmail(personId: number): Promise<{ email: string | null } | { error: string }> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("dgrReceipts")
   if (off) return off
   if (!Number.isInteger(personId) || personId <= 0) return { error: "Invalid person." }
@@ -612,8 +616,8 @@ export type DgrReceiptListRow = {
 export async function listDgrReceipts(
   fyEndYear?: number
 ): Promise<DgrReceiptListRow[] | { error: string }> {
-  const session = await auth()
-  if (!canViewAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canViewAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("dgrReceipts")
   if (off) return off
 

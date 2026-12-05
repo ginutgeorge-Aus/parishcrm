@@ -1,6 +1,5 @@
 "use server"
 
-import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
 import { prisma } from "@/lib/prisma"
@@ -17,6 +16,7 @@ import { BULK_VERIFY_MAX } from "@/lib/clearanceComplianceView"
 import { wwccPortalFields } from "@/lib/clearanceCompliance"
 import type { ActionResult, ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 // WWCC / Safe Ministry clearances on a person. Storage mirrors
 // TransactionAttachment (transactionAttachment.ts): the file is base64-encoded,
@@ -88,8 +88,9 @@ export async function upsertClearance(
 ): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageClearances(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canManageClearances)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("clearances")
   if (off) return off
   if (!isValidPgId(personId) || !CLEARANCE_TYPES.has(type)) return { error: "Not found" }
@@ -237,8 +238,9 @@ export async function verifyClearance(
 ): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageClearances(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canManageClearances)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("clearances")
   if (off) return off
 
@@ -291,8 +293,9 @@ export async function verifyClearance(
 export async function unverifyClearance(clearanceId: string, seenUpdatedAt: string): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageClearances(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canManageClearances)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("clearances")
   if (off) return off
 
@@ -329,8 +332,9 @@ export async function unverifyClearance(clearanceId: string, seenUpdatedAt: stri
 export async function deleteClearance(clearanceId: string, seenUpdatedAt: string): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageClearances(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canManageClearances)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("clearances")
   if (off) return off
 
@@ -377,8 +381,9 @@ export async function verifyClearancesBulk(
 ): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageClearances(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canManageClearances)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("clearances")
   if (off) return off
 

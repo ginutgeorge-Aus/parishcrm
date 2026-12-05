@@ -1,5 +1,4 @@
 "use server"
-import { auth } from "@/auth"
 import { canEdit } from "@/lib/roleGuard"
 import { prisma } from "@/lib/prisma"
 import { decrypt, safeDecrypt } from "@/lib/crypto"
@@ -18,13 +17,15 @@ import { claimCelebrationSend, ANNIVERSARY_ACTION } from "@/lib/celebrationClaim
 import { deliverCelebration } from "@/lib/celebrationDeliver"
 import type { ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 const COUPLE = { in: ["HEAD", "SPOUSE"] as FamilyRoleLite[] }
 
 /** Send one anniversary email. Editors only. */
 export async function sendAnniversaryEmail(familyId: number): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("celebrations")
   if (off) return off
 
@@ -80,8 +81,9 @@ export async function sendAnniversaryEmail(familyId: number): Promise<ActionResu
 export async function sendAnniversaryEmailsBulk(
   windowDays: number,
 ): Promise<{ sent: number; skipped: number; failed: number } | { error: string }> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("celebrations")
   if (off) return off
   if (!ANNIVERSARY_WINDOWS.includes(windowDays as (typeof ANNIVERSARY_WINDOWS)[number])) return { error: "Invalid window" }
