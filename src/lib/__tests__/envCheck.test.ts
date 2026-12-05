@@ -182,9 +182,9 @@ describe("collectEnvWarnings — Turnstile key pairing", () => {
       expect(w).toHaveLength(1)
       expect(w[0]).toContain("public event registration and the public membership form have no CAPTCHA")
       expect(collectTurnstileFeatureWarnings(new Set<FeatureKey>(["events"]))[0]).toContain("registration has no CAPTCHA")
-      // whitespace-only secret counts as unset
+      // presence check matches isTurnstileEnabled(): a whitespace-only value counts as configured
       env.TURNSTILE_SECRET_KEY = "   "
-      expect(collectTurnstileFeatureWarnings(both)).toHaveLength(1)
+      expect(collectTurnstileFeatureWarnings(both)).toEqual([])
       delete env.TURNSTILE_SECRET_KEY
       expect(collectTurnstileFeatureWarnings(new Set<FeatureKey>(["memberships"]))[0]).toContain("membership form")
       expect(collectTurnstileFeatureWarnings(new Set<FeatureKey>(["events"]))[0]).not.toContain("membership")

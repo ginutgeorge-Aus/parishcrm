@@ -188,7 +188,7 @@ export function collectEnvErrors(): string[] {
  */
 export function collectTurnstileFeatureWarnings(enabled: ReadonlySet<FeatureKey>): string[] {
   if (process.env.NODE_ENV !== "production" || process.env.DEMO_MODE === "true") return []
-  if (process.env.TURNSTILE_SECRET_KEY?.trim()) return []
+  if (process.env.TURNSTILE_SECRET_KEY) return []
   const forms: string[] = []
   if (enabled.has("events")) forms.push("public event registration")
   if (enabled.has("memberships")) forms.push("the public membership form")
