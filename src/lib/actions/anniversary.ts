@@ -1,10 +1,9 @@
 "use server"
-import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { canEdit } from "@/lib/roleGuard"
 import { prisma } from "@/lib/prisma"
 import { decrypt, safeDecrypt } from "@/lib/crypto"
 import { logAudit } from "@/lib/audit"
-import { actorId } from "@/lib/actor"
 import { logger } from "@/lib/logger"
 import { sydneyToday, sydneyTodayYMD } from "@/lib/dates"
 import { getAnniversaryTemplate } from "@/lib/actions/settings"
@@ -23,8 +22,8 @@ const COUPLE = { in: ["HEAD", "SPOUSE"] as FamilyRoleLite[] }
 
 /** Send one anniversary email. Editors only. */
 export async function sendAnniversaryEmail(familyId: number): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("celebrations")
   if (off) return off
 
@@ -63,7 +62,7 @@ export async function sendAnniversaryEmail(familyId: number): Promise<ActionResu
     if (!claimed) { alreadySent++; continue }
     // one bad address must not abort the couple; sendEmail already retries transient SMTP
     if (await deliverCelebration(r.email, subject, html, text, r.id, ANNIVERSARY_ACTION, sendDate)) {
-      await logAudit(actorId(session), "ANNIVERSARY_EMAIL_SENT", "Person", r.id)
+      await logAudit(gate.actor, "ANNIVERSARY_EMAIL_SENT", "Person", r.id)
       sent++
     }
   }
@@ -80,8 +79,8 @@ export async function sendAnniversaryEmail(familyId: number): Promise<ActionResu
 export async function sendAnniversaryEmailsBulk(
   windowDays: number,
 ): Promise<{ sent: number; skipped: number; failed: number } | { error: string }> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("celebrations")
   if (off) return off
   if (!ANNIVERSARY_WINDOWS.includes(windowDays as (typeof ANNIVERSARY_WINDOWS)[number])) return { error: "Invalid window" }
@@ -118,11 +117,11 @@ export async function sendAnniversaryEmailsBulk(
       const claimed = await claimCelebrationSend(r.id, ANNIVERSARY_ACTION, sendDate)
       if (!claimed) { skipped++; continue }
       if (await deliverCelebration(r.email, subject, html, text, r.id, ANNIVERSARY_ACTION, sendDate)) {
-        await logAudit(actorId(session), "ANNIVERSARY_EMAIL_SENT", "Person", r.id)
+        await logAudit(gate.actor, "ANNIVERSARY_EMAIL_SENT", "Person", r.id)
         sent++
       } else failed++
     }
   }
-  await logAudit(actorId(session), "ANNIVERSARY_EMAIL_BATCH_SENT", "Family", undefined, { window: windowDays, sent, skipped, failed })
+  await logAudit(gate.actor, "ANNIVERSARY_EMAIL_BATCH_SENT", "Family", undefined, { window: windowDays, sent, skipped, failed })
   return { sent, skipped, failed }
 }

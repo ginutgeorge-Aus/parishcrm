@@ -1,9 +1,8 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
-import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { prisma } from "@/lib/prisma"
-import { actorId } from "@/lib/actor"
 import { isAdmin } from "@/lib/roleGuard"
 import { logAuditGuardedTx, runAuditedWrite } from "@/lib/auditGuard"
 import { assertNotDemo } from "@/lib/demoMode"
@@ -19,8 +18,8 @@ import { hashToken } from "@/lib/tokenHash"
 export async function resetVenueCalendarLink(): Promise<{ success: string; url: string | null } | { error: string }> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const settings = await readVenueUsageSettings()
   if (!settings.enabled) return { error: "Venue usage is not enabled" }
   const token = mintCalendarToken()
@@ -30,7 +29,7 @@ export async function resetVenueCalendarLink(): Promise<{ success: string; url: 
       create: { key: VENUE_CALENDAR_TOKEN_KEY, value: hashToken(token) },
       update: { value: hashToken(token) },
     })
-    await logAuditGuardedTx(tx, actorId(session), "VENUE_CALENDAR_LINK_RESET", "AppSetting", undefined, {})
+    await logAuditGuardedTx(tx, gate.actor, "VENUE_CALENDAR_LINK_RESET", "AppSetting", undefined, {})
   }))
   if (failed) return failed
   revalidatePath("/venue-usage")
