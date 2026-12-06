@@ -22,6 +22,11 @@ export async function register() {
     console.warn(JSON.stringify({ level: "warn", source: "env-check", message: w }))
   }
 
+  // Feature-aware Turnstile warning. Enablement lives in DB settings, so read it
+  // here, off the boot path: never blocks, never throws. A failed read falls back
+  // to registry defaults (both public forms on), so the warning still shows.
+  void warnTurnstileGaps()
+
   // /: fail-fast on a weak ENCRYPTION_KEY (production) and warn about
   // retirable keys. Boot-only — never in the per-call decrypt path.
   const { assertKeyringHealthy } = await import("@/lib/crypto")
@@ -53,6 +58,25 @@ export async function register() {
     // would otherwise leak single-use tokens into Reader-visible telemetry.
     spanProcessors: [new UrlRedactingSpanProcessor()],
   })
+}
+
+async function warnTurnstileGaps(): Promise<void> {
+  try {
+    const { collectTurnstileFeatureWarnings } = await import("@/lib/envCheck")
+    const { resolveFeatures } = await import("@/lib/features")
+    let overrides = {}
+    try {
+      const { readRawOverrides } = await import("@/lib/featureFlags")
+      overrides = await readRawOverrides()
+    } catch {
+      // DB unreachable or not migrated yet: use registry defaults.
+    }
+    for (const w of collectTurnstileFeatureWarnings(resolveFeatures(overrides))) {
+      console.warn(JSON.stringify({ level: "warn", source: "env-check", message: w }))
+    }
+  } catch {
+    // Warning-only: never affect boot.
+  }
 }
 
 /**
