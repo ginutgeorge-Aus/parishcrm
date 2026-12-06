@@ -2,30 +2,26 @@
  * @jest-environment node
  */
 // ZAP DAST #3299: static-asset header rules in next.config.mjs.
+// Reads the config as text: importing the .mjs breaks under jest --coverage
+// (instrumented ESM fails with "exports is not defined").
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 
-type HeaderRule = { source: string; headers: { key: string; value: string }[] }
-
-async function loadRules(): Promise<HeaderRule[]> {
-  const mod = await import("../../next.config.mjs")
-  const headers = mod.default.headers as () => Promise<HeaderRule[]>
-  return headers()
-}
-
-const find = (rules: HeaderRule[], source: string, key: string) =>
-  rules.find((r) => r.source === source)?.headers.find((h) => h.key === key)?.value
+const config = readFileSync(join(__dirname, "../../next.config.mjs"), "utf8")
 
 describe("next.config headers()", () => {
-  it("gives robots.txt an explicit public cache lifetime", async () => {
-    const rules = await loadRules()
-    expect(find(rules, "/robots.txt", "Cache-Control")).toBe("public, max-age=3600")
+  it("gives robots.txt an explicit public cache lifetime", () => {
+    expect(config).toMatch(
+      /source:\s*"\/robots\.txt"[\s\S]*?key:\s*"Cache-Control",\s*value:\s*"public, max-age=3600"/,
+    )
   })
 
   it.each(["/_next/static/:path*", "/_next/image/:path*", "/favicon.ico"])(
-    "keeps nosniff + HSTS on %s",
-    async (source) => {
-      const rules = await loadRules()
-      expect(find(rules, source, "X-Content-Type-Options")).toBe("nosniff")
-      expect(find(rules, source, "Strict-Transport-Security")).toContain("max-age=63072000")
+    "applies nosniff + HSTS asset headers to %s",
+    (source) => {
+      expect(config).toContain(`source: "${source}", headers: assetHeaders`)
+      expect(config).toMatch(/key: "X-Content-Type-Options", value: "nosniff"/)
+      expect(config).toMatch(/key: "Strict-Transport-Security", value: "max-age=63072000/)
     },
   )
 })
