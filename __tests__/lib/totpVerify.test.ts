@@ -18,6 +18,7 @@ jest.mock("@/lib/crypto", () => ({
 }))
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn(), warn: jest.fn() } }))
 
+import type { Prisma } from "@/lib/generated/prisma/client"
 import { prisma } from "@/lib/prisma"
 import { verifySecondFactor } from "@/lib/totpVerify"
 
@@ -144,6 +145,19 @@ describe("verifySecondFactor", () => {
       where: { id: "b1", usedAt: null },
       data: { usedAt: expect.any(Date) },
     })
+  })
+
+  it("with a caller tx, consumes the backup code on that tx and opens no transaction of its own", async () => {
+    const tx = {
+      user: { updateMany: jest.fn(), update: jest.fn() },
+      backupCode: { findMany: jest.fn().mockResolvedValue([{ id: "b1", codeHash: await hash("AB3CDEF4GH", 4) }]), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    }
+    await expect(
+      verifySecondFactor(user, "AB3CD-EF4GH", { now: NOW, tx: tx as unknown as Prisma.TransactionClient }),
+    ).resolves.toEqual({ ok: true, via: "backup", remaining: 0 })
+    expect(tx.backupCode.updateMany).toHaveBeenCalledWith({ where: { id: "b1", usedAt: null }, data: { usedAt: expect.any(Date) } })
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+    expect(prisma.backupCode.updateMany).not.toHaveBeenCalled()
   })
 
   it("rejects a backup code consumed concurrently (zero rows)", async () => {

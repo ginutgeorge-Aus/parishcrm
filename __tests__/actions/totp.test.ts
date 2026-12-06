@@ -230,6 +230,7 @@ describe("disableTotp", () => {
     ;(verifySecondFactor as jest.Mock).mockResolvedValue({ ok: true, via, remaining: 3 })
     ;(prisma.user.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
     await expect(disableTotp("123456")).resolves.toEqual({ success: true })
+    expect(verifySecondFactor).toHaveBeenCalledWith(enrolled, "123456", { tx: txClient })
     expect(prisma.user.updateMany).toHaveBeenCalledWith({
       where: { id: 7, totpSecret: enrolled.totpSecret, totpEnabledAt: { not: null } },
       data: { totpSecret: null, totpPendingSecret: null, totpEnabledAt: null, totpLastStep: null },
@@ -250,11 +251,37 @@ describe("disableTotp", () => {
     expect(sendEmail).not.toHaveBeenCalled()
   })
 
+  it("rolls back the backup-code consumption when the audit write fails", async () => {
+    // Stateful fake: $transaction snapshots and restores on throw, like Postgres.
+    const db = { backupCodeUsed: false }
+    ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: typeof prisma) => unknown) => {
+      const snapshot = { ...db }
+      try {
+        return await fn(txClient)
+      } catch (err) {
+        Object.assign(db, snapshot)
+        throw err
+      }
+    })
+    ;(prisma.user.findUnique as jest.Mock).mockResolvedValue(enrolled)
+    ;(prisma.user.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    // Consumption only happens through the tx handed in by disableTotp.
+    ;(verifySecondFactor as jest.Mock).mockImplementation(async (_u, _c, opts?: { tx?: unknown }) => {
+      if (opts?.tx !== txClient) throw new Error("consumed outside the disable transaction")
+      db.backupCodeUsed = true
+      return { ok: true, via: "backup", remaining: 3 }
+    })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("audit down"))
+    await expect(disableTotp("abcd-efgh")).rejects.toThrow("audit down")
+    expect(db.backupCodeUsed).toBe(false)
+  })
+
   it("does not wipe an enrolment that changed mid-request", async () => {
     ;(prisma.user.findUnique as jest.Mock).mockResolvedValue(enrolled)
     ;(verifySecondFactor as jest.Mock).mockResolvedValue({ ok: true, via: "totp" })
     ;(prisma.user.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
     await expect(disableTotp("123456")).resolves.toEqual({ error: "Authenticator is not enabled" })
+    expect(verifySecondFactor).not.toHaveBeenCalled()
     expect(prisma.backupCode.deleteMany).not.toHaveBeenCalled()
     expect(logAuditTx).not.toHaveBeenCalled()
     expect(sendEmail).not.toHaveBeenCalled()
@@ -270,16 +297,20 @@ describe("disableTotp", () => {
 
   it("explains a replayed code", async () => {
     ;(prisma.user.findUnique as jest.Mock).mockResolvedValue(enrolled)
+    ;(prisma.user.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
     ;(verifySecondFactor as jest.Mock).mockResolvedValue({ ok: false, reason: "totp_replay" })
     await expect(disableTotp("123456")).resolves.toEqual({ error: "That code was already used — wait for the next code" })
-    expect(prisma.user.updateMany).not.toHaveBeenCalled()
+    expect(prisma.user.updateMany).toHaveBeenCalledTimes(1) // lock only, no clear
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 
   it("rejects an invalid code", async () => {
     ;(prisma.user.findUnique as jest.Mock).mockResolvedValue(enrolled)
+    ;(prisma.user.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
     ;(verifySecondFactor as jest.Mock).mockResolvedValue({ ok: false, reason: "backup_invalid" })
     await expect(disableTotp("123456")).resolves.toEqual({ error: "Invalid code" })
-    expect(prisma.user.updateMany).not.toHaveBeenCalled()
+    expect(prisma.user.updateMany).toHaveBeenCalledTimes(1) // lock only, no clear
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 
   it("is rate-limited", async () => {

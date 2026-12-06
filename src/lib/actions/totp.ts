@@ -224,21 +224,31 @@ export async function disableTotp(code: string): Promise<{ error: string } | { s
   if (!(await codeAttemptAllowed(userId))) return RATE_LIMITED
   const user = await enrolledUser(userId)
   if (!user?.totpEnabledAt) return { error: "Authenticator is not enabled" }
-  const result = await verifySecondFactor(user, typeof code === "string" ? code : "")
-  if (!result.ok) return result.reason === "totp_replay" ? REPLAY : { error: "Invalid code" }
-
-  // Bound to the verified enrolment: a stale request must not wipe a newer one.
-  const disabled = await prisma.$transaction(async (tx) => {
-    const { count } = await tx.user.updateMany({
+  // Verify INSIDE the transaction so a consumed backup code (and the TOTP step)
+  // roll back with the disable if the audit write fails. Bound to the verified
+  // enrolment: a stale request must not wipe a newer one.
+  const outcome = await prisma.$transaction(async (tx) => {
+    // No-op conditional write row-locks the user first (lock order: User, then
+    // BackupCode — same as regenerate/login), and fails if the enrolment moved.
+    const { count: locked } = await tx.user.updateMany({
+      where: { id: userId, totpSecret: user.totpSecret, totpEnabledAt: { not: null } },
+      data: { totpEnabledAt: user.totpEnabledAt },
+    })
+    if (locked !== 1) return { kind: "gone" } as const
+    const result = await verifySecondFactor(user, typeof code === "string" ? code : "", { tx })
+    if (!result.ok) return { kind: "rejected", result } as const
+    await tx.user.updateMany({
       where: { id: userId, totpSecret: user.totpSecret, totpEnabledAt: { not: null } },
       data: TOTP_CLEARED,
     })
-    if (count !== 1) return false
     await tx.backupCode.deleteMany({ where: { userId } })
     await logAuditTx(tx, userId, "TOTP_DISABLED", "User", userId, { via: result.via })
-    return true
+    return { kind: "disabled" } as const
   })
-  if (!disabled) return { error: "Authenticator is not enabled" }
+  if (outcome.kind === "gone") return { error: "Authenticator is not enabled" }
+  if (outcome.kind === "rejected") {
+    return outcome.result.reason === "totp_replay" ? REPLAY : { error: "Invalid code" }
+  }
   await notifyTotpChange(userId, user.email, false)
   revalidatePath("/account")
   return { success: true }

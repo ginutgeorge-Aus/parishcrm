@@ -1,5 +1,6 @@
 import "server-only"
 import { compare } from "bcryptjs"
+import type { Prisma } from "@/lib/generated/prisma/client"
 import { prisma } from "@/lib/prisma"
 import { decryptStrict } from "@/lib/crypto"
 import { logger } from "@/lib/logger"
@@ -25,8 +26,11 @@ class BackupCodeTaken extends Error {}
 export async function verifySecondFactor(
   user: SecondFactorUser,
   input: string,
-  { now = Date.now(), resetLockouts = false }: { now?: number; resetLockouts?: boolean } = {},
+  { now = Date.now(), resetLockouts = false, tx }: { now?: number; resetLockouts?: boolean; tx?: Prisma.TransactionClient } = {},
 ): Promise<SecondFactorResult> {
+  // With `tx`, every write (TOTP step, backup-code consume) joins the caller's
+  // transaction, so the caller's rollback also un-consumes the code.
+  const db = tx ?? prisma
   const trimmed = input.trim()
 
   if (TOTP_CODE_RE.test(trimmed)) {
@@ -44,7 +48,7 @@ export async function verifySecondFactor(
     // the secret we verified against, so a reset/re-enrol mid-request (which
     // nulls totpLastStep) can't let the old authenticator through. DB errors
     // propagate (not an unreadable secret).
-    const { count } = await prisma.user.updateMany({
+    const { count } = await db.user.updateMany({
       where: { id: user.id, totpSecret: user.totpSecret, OR: [{ totpLastStep: null }, { totpLastStep: { lt: step } }] },
       data: { totpLastStep: step, ...(resetLockouts ? LOCKOUT_RESET : {}) },
     })
@@ -53,24 +57,26 @@ export async function verifySecondFactor(
 
   const normalised = normaliseBackupCode(trimmed)
   if (!BACKUP_CODE_RE.test(normalised)) return { ok: false, reason: "backup_invalid" }
-  const codes = await prisma.backupCode.findMany({
+  const codes = await db.backupCode.findMany({
     where: { userId: user.id, usedAt: null },
     select: { id: true, codeHash: true },
   })
   for (const c of codes) {
     if (await compare(normalised, c.codeHash)) {
-      try {
-        await prisma.$transaction(async (tx) => {
-          // User row before BackupCode — same lock order as the totp actions
-          // (disable/regenerate), so they can't deadlock. A lost consume race
-          // throws to roll the counter reset back.
-          if (resetLockouts) await tx.user.update({ where: { id: user.id }, data: LOCKOUT_RESET })
-          const { count } = await tx.backupCode.updateMany({
-            where: { id: c.id, usedAt: null },
-            data: { usedAt: new Date() },
-          })
-          if (count !== 1) throw new BackupCodeTaken()
+      const consume = async (client: Prisma.TransactionClient) => {
+        // User row before BackupCode — same lock order as the totp actions
+        // (disable/regenerate), so they can't deadlock. A lost consume race
+        // throws to roll the counter reset back.
+        if (resetLockouts) await client.user.update({ where: { id: user.id }, data: LOCKOUT_RESET })
+        const { count } = await client.backupCode.updateMany({
+          where: { id: c.id, usedAt: null },
+          data: { usedAt: new Date() },
         })
+        if (count !== 1) throw new BackupCodeTaken()
+      }
+      try {
+        if (tx) await consume(tx)
+        else await prisma.$transaction(consume)
       } catch (err: unknown) {
         if (err instanceof BackupCodeTaken) return { ok: false, reason: "backup_invalid" }
         throw err
