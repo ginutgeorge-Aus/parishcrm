@@ -1,9 +1,8 @@
 "use server"
 
 import { LATE_CLAIMABLE_WHERE, payNowLateClaimableWhere } from "@/lib/checkoutSweep"
-import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { logger } from "@/lib/logger"
-import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
@@ -41,8 +40,8 @@ const PUBLISHED_SLUG_CONSTRAINT = "Event_published_requires_slug"
 
 /** Create an event. Editors only. */
 export async function createEvent(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("events")
   if (off) return off
 
@@ -69,7 +68,7 @@ export async function createEvent(_prev: ActionResult, formData: FormData): Prom
             : undefined,
         },
       })
-      await logAuditGuardedTx(tx, actorId(session), "EVENT_CREATED", "Event", created.id, { slug: parsed.slug })
+      await logAuditGuardedTx(tx, gate.actor, "EVENT_CREATED", "Event", created.id, { slug: parsed.slug })
       return created
     })
     newEventId = event.id
@@ -112,8 +111,8 @@ function ticketPricesChanged(
 
 /** Update an event. Editors only. */
 export async function updateEvent(id: number, _prev: ActionResult, formData: FormData): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid event" }
@@ -320,7 +319,7 @@ export async function updateEvent(id: number, _prev: ActionResult, formData: For
 
       await applyImageOp(tx, id, EventImageKind.BANNER, banner)
       await applyImageOp(tx, id, EventImageKind.POSTER, poster)
-      await logAuditGuardedTx(tx, actorId(session), "EVENT_UPDATED", "Event", id, { slug: parsed.slug, removedTicketTypeIds })
+      await logAuditGuardedTx(tx, gate.actor, "EVENT_UPDATED", "Event", id, { slug: parsed.slug, removedTicketTypeIds })
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
     break
    } catch (e: unknown) {
@@ -450,8 +449,8 @@ function deleteEventFailureResult(e: unknown): ActionResult {
 
 /** Delete an event. ADMIN only. */
 export async function deleteEvent(id: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid event" }
@@ -481,7 +480,7 @@ export async function deleteEvent(id: number): Promise<ActionResult> {
       // checkouts, no money taken) may go; the guard above rejected the rest.
       await tx.checkoutSession.deleteMany({ where: { eventId: id, status: "EXPIRED" } })
       await tx.event.delete({ where: { id } })
-      await logAuditGuardedTx(tx, actorId(session), "EVENT_DELETED", "Event", id, {})
+      await logAuditGuardedTx(tx, gate.actor, "EVENT_DELETED", "Event", id, {})
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
     break
    } catch (e: unknown) {
@@ -504,8 +503,8 @@ export async function deleteEvent(id: number): Promise<ActionResult> {
 
 /** Publish or unpublish an event. Editors only. */
 export async function publishEvent(id: number, publish: boolean): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid event" }
@@ -559,7 +558,7 @@ export async function publishEvent(id: number, publish: boolean): Promise<Action
         data: { isPublished: publish },
       })
       if (res.count > 0) {
-        await logAuditGuardedTx(tx, actorId(session), publish ? "EVENT_PUBLISHED" : "EVENT_UNPUBLISHED", "Event", id, { published: publish })
+        await logAuditGuardedTx(tx, gate.actor, publish ? "EVENT_PUBLISHED" : "EVENT_UNPUBLISHED", "Event", id, { published: publish })
       }
       return res.count
     })
@@ -591,8 +590,8 @@ export async function publishEvent(id: number, publish: boolean): Promise<Action
  * live and shows a "registration closed" panel. canEdit-gated.
  */
 export async function setRegistrationClosed(id: number, closed: boolean): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid event" }
@@ -605,7 +604,7 @@ export async function setRegistrationClosed(id: number, closed: boolean): Promis
 
   const failed = await runAuditedWrite("setRegistrationClosed", () => prisma.$transaction(async (tx) => {
     await tx.event.update({ where: { id }, data: { registrationClosed: closed } })
-    await logAuditGuardedTx(tx, actorId(session), "EVENT_REGISTRATION_CLOSED", "Event", id, { closed })
+    await logAuditGuardedTx(tx, gate.actor, "EVENT_REGISTRATION_CLOSED", "Event", id, { closed })
   }))
   if (failed) return failed
   revalidatePath(`/events/${id}/edit`)
@@ -617,8 +616,8 @@ export async function setRegistrationClosed(id: number, closed: boolean): Promis
  * Backstop for missed webhooks: re-push every event to the website. ADMIN only.
  */
 export async function resyncEventsToWebsite(): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("events")
   if (off) return off
 
@@ -627,7 +626,7 @@ export async function resyncEventsToWebsite(): Promise<ActionResultWithSuccess> 
   // Audit-only event (no paired DB mutation: the push goes to the external website), so logAudit stays.
   // ADMIN-only bulk push of up to 500 events' public data — leave a trail of who
   // triggered a full resync and when, like every sibling event action.
-  await logAudit(actorId(session), "EVENTS_RESYNCED", "Event", undefined, { synced, failed, truncated })
+  await logAudit(gate.actor, "EVENTS_RESYNCED", "Event", undefined, { synced, failed, truncated })
   return { success: `Synced ${synced} event${synced === 1 ? "" : "s"} to website${failed ? `, ${failed} failed` : ""}${truncated ? " (capped at 500 — some events or deletions not synced)" : ""}` }
 }
 

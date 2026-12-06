@@ -1,8 +1,8 @@
 "use server"
 
 import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { revalidatePath } from "next/cache"
-import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
 import { canEditSacraments, canViewSacraments } from "@/lib/roleGuard"
 import { AuditWriteError, auditWriteFailedResult, logAuditGuardedTx } from "@/lib/auditGuard"
@@ -115,15 +115,15 @@ export async function createSacramentRecord(
   _prev: SacramentCreateResult | undefined,
   formData: FormData,
 ): Promise<SacramentCreateResult> {
-  const session = await auth()
-  if (!canEditSacraments(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEditSacraments)
+  if ("error" in gate) return gate
   const parsed = SacramentCreateSchema.safeParse(formFields(formData))
   if (!parsed.success) return { error: parsed.error.issues[0].message }
   const { type, personId, ...f } = parsed.data
   const ruleError = checkSacramentRules(type, personId, f, sydneyTodayYMD())
   if (ruleError) return { error: ruleError }
 
-  const uid = actorId(session)
+  const uid = gate.actor
   const date = ymdToUtcDate(f.date)
   const year = date.getUTCFullYear()
   const enc = encryptedFields(f)
@@ -193,8 +193,8 @@ export async function updateSacramentRecord(
   _prev: ActionResultWithSuccess,
   formData: FormData,
 ): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canEditSacraments(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEditSacraments)
+  if ("error" in gate) return gate
   if (!isValidPgId(id)) return { error: NOT_FOUND }
   const parsed = SacramentFieldsSchema.safeParse(formFields(formData))
   if (!parsed.success) return { error: parsed.error.issues[0].message }
@@ -213,7 +213,7 @@ export async function updateSacramentRecord(
     return { error: `${existing.registerNo} is numbered in ${existing.year}; the date must stay in that year.` }
   }
 
-  const uid = actorId(session)
+  const uid = gate.actor
   const enc = encryptedFields(f)
   let result: ActionResultWithSuccess
   try {
@@ -253,8 +253,8 @@ export async function updateSacramentRecord(
  * @param id SacramentRecord.id
  */
 export async function deleteSacramentRecord(id: number): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canEditSacraments(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEditSacraments)
+  if ("error" in gate) return gate
   if (!isValidPgId(id)) return { error: NOT_FOUND }
   const existing = await prisma.sacramentRecord.findUnique({
     where: { id },
@@ -262,7 +262,7 @@ export async function deleteSacramentRecord(id: number): Promise<ActionResultWit
   })
   if (!existing) return { error: NOT_FOUND }
 
-  const uid = actorId(session)
+  const uid = gate.actor
   try {
     const deleted = await prisma.$transaction(async (tx) => {
       const res = await tx.sacramentRecord.deleteMany({ where: { id } })

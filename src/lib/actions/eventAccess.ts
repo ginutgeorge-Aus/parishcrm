@@ -6,7 +6,7 @@
 // concerns, distinct from create/update/delete/publish.
 
 import { auth } from "@/auth"
-import { actorId } from "@/lib/actor"
+import { requireRole } from "@/lib/requireRole"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
 import { canEdit } from "@/lib/roleGuard"
@@ -70,8 +70,8 @@ async function mintVolunteerToken(id: number, actor: number | null): Promise<{ t
  * @param enabled true to turn the volunteer view on, false to turn it off
  */
 export async function setVolunteerView(id: number, enabled: boolean): Promise<VolunteerTokenResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid event" }
@@ -81,7 +81,7 @@ export async function setVolunteerView(id: number, enabled: boolean): Promise<Vo
   if (enabled) {
     const ended = await endedEventError(id)
     if (ended) return ended
-    const run =await runAuditedValue("setVolunteerView", () => mintVolunteerToken(id, actorId(session)))
+    const run = await runAuditedValue("setVolunteerView", () => mintVolunteerToken(id, gate.actor))
     if ("error" in run) return run
     if ("error" in run.value) return run.value
     token = run.value.token
@@ -91,7 +91,7 @@ export async function setVolunteerView(id: number, enabled: boolean): Promise<Vo
     // The VOLUNTEER_VIEW_DISABLED audit row commits with the token wipe.
     const run = await runAuditedValue("setVolunteerView", () => prisma.$transaction(async (tx) => {
       const res = await tx.event.updateMany({ where: { id }, data: { volunteerToken: null } })
-      if (res.count > 0) await logAuditGuardedTx(tx, actorId(session), "VOLUNTEER_VIEW_DISABLED", "Event", id, {})
+      if (res.count > 0) await logAuditGuardedTx(tx, gate.actor, "VOLUNTEER_VIEW_DISABLED", "Event", id, {})
       return res.count
     }))
     if ("error" in run) return run
@@ -108,8 +108,8 @@ export async function setVolunteerView(id: number, enabled: boolean): Promise<Vo
  * @param id event id
  */
 export async function regenerateVolunteerToken(id: number): Promise<VolunteerTokenResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid event" }
@@ -123,7 +123,7 @@ export async function regenerateVolunteerToken(id: number): Promise<VolunteerTok
       where: { id, volunteerToken: { not: null } },
       data: { volunteerToken: hashToken(token) },
     })
-    if (res.count > 0) await logAuditGuardedTx(tx, actorId(session), "VOLUNTEER_VIEW_REGENERATED", "Event", id, {})
+    if (res.count > 0) await logAuditGuardedTx(tx, gate.actor, "VOLUNTEER_VIEW_REGENERATED", "Event", id, {})
     return res.count
   }))
   if ("error" in run) return run
@@ -144,8 +144,8 @@ export async function regenerateVolunteerToken(id: number): Promise<VolunteerTok
  * link is a silent success.
  */
 export async function addEventManager(eventId: number, userId: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(eventId) || !isValidPgId(userId)) return { error: "Invalid input" }
@@ -161,7 +161,7 @@ export async function addEventManager(eventId: number, userId: number): Promise<
   try {
     await prisma.$transaction(async (tx) => {
       await tx.eventManager.create({ data: { eventId, userId } })
-      await logAuditGuardedTx(tx, actorId(session), "EVENT_MANAGER_ADDED", "Event", eventId, { targetUserId: userId })
+      await logAuditGuardedTx(tx, gate.actor, "EVENT_MANAGER_ADDED", "Event", eventId, { targetUserId: userId })
     })
   } catch (e) {
     const audited = auditTxErrorResult(e, "addEventManager", "Another change was in progress. Please try again.")
@@ -174,15 +174,15 @@ export async function addEventManager(eventId: number, userId: number): Promise<
 
 /** Remove an organiser from an event. Editors only. */
 export async function removeEventManager(eventId: number, userId: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(eventId) || !isValidPgId(userId)) return { error: "Invalid input" }
 
   const failed = await runAuditedWrite("removeEventManager", () => prisma.$transaction(async (tx) => {
     await tx.eventManager.deleteMany({ where: { eventId, userId } })
-    await logAuditGuardedTx(tx, actorId(session), "EVENT_MANAGER_REMOVED", "Event", eventId, { targetUserId: userId })
+    await logAuditGuardedTx(tx, gate.actor, "EVENT_MANAGER_REMOVED", "Event", eventId, { targetUserId: userId })
   }))
   if (failed) return failed
   revalidatePath(`/events/${eventId}/registrations`)

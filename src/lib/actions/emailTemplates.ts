@@ -5,7 +5,7 @@ import { render } from "@react-email/render"
 import { z } from "zod"
 import { revalidatePath } from "next/cache"
 import { prisma } from "@/lib/prisma"
-import { auth } from "@/auth"
+import { requireRole, requireRoleOnly } from "@/lib/requireRole"
 import { actorId } from "@/lib/actor"
 import { testSendRecipient } from "@/lib/actorEmail"
 import { isAdmin } from "@/lib/roleGuard"
@@ -170,14 +170,14 @@ async function templateFeatureGuard(key: unknown): Promise<{ error: string } | n
 export async function updateEmailTemplate(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await templateFeatureGuard(formData.get("key"))
   if (off) return off
   const parsed = FieldsSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { error: parsed.error.issues[0].message }
   const { key, subject, intro, body, signoff } = parsed.data
-  const updatedBy = actorId(session)
+  const updatedBy = gate.actor
   const failed = await runAuditedWrite("updateEmailTemplate", () => prisma.$transaction(async (tx) => {
     await tx.emailTemplate.upsert({
       where: { key },
@@ -196,13 +196,13 @@ export async function updateEmailTemplate(_prev: ActionResultWithSuccess, formDa
 export async function resetEmailTemplate(key: EmailTemplateKey): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await templateFeatureGuard(key)
   if (off) return off
   if (!KEY_SET.has(key)) return { error: "Invalid template" }
   const def = DEFAULT_EMAIL_TEMPLATES[key]
-  const updatedBy = actorId(session)
+  const updatedBy = gate.actor
   const failed = await runAuditedWrite("resetEmailTemplate", () => prisma.$transaction(async (tx) => {
     await tx.emailTemplate.upsert({
       where: { key },
@@ -221,8 +221,8 @@ export async function previewEmailTemplate(
   key: EmailTemplateKey,
   draft: EmailTemplateFields,
 ): Promise<{ html: string } | { error: string }> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
   const off = await templateFeatureGuard(key)
   if (off) return off
   const parsed = FieldsSchema.safeParse({ key, ...draft })
@@ -234,8 +234,9 @@ export async function previewEmailTemplate(
 export async function sendTestEmail(key: EmailTemplateKey, draft: EmailTemplateFields): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await templateFeatureGuard(key)
   if (off) return off
   const parsed = FieldsSchema.safeParse({ key, ...draft })

@@ -4,6 +4,7 @@ import { LATE_CLAIMABLE_WHERE, payNowLateClaimableWhere } from "@/lib/checkoutSw
 import { SendOutcome } from "@/lib/generated/prisma/enums"
 import { z } from "zod"
 import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { paymentMethodOf } from "@/lib/paymentMethod"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
@@ -28,10 +29,41 @@ import type { ActionResult } from "./types"
 import { assertFeature, featureGuard } from "@/lib/featureFlags"
 import { guardedAction, pgIdArg } from "@/lib/guardedAction"
 
+/**
+ * Guarded registration status flip: updateMany with the source state in the
+ * predicate, plus the audit row in the same transaction (only when a row changed).
+ * @param name the audited-run label
+ * @param actor the acting user id
+ * @param registrationId the registration to flip
+ * @param eventId the owning event
+ * @param fromStatus the Prisma `paymentStatus` predicate for the source state
+ * @param toStatus the new status
+ * @param auditAction the audit action to record
+ * @returns the audited run result carrying the updateMany count
+ */
+function flipRegistrationStatus(
+  name: string,
+  actor: number,
+  registrationId: number,
+  eventId: number,
+  fromStatus: Prisma.RegistrationWhereInput["paymentStatus"],
+  toStatus: "PAID" | "CANCELLED",
+  auditAction: "REGISTRATION_PAID" | "REGISTRATION_CANCELLED",
+) {
+  return runAuditedValue(name, () => prisma.$transaction(async (tx) => {
+    const r = await tx.registration.updateMany({
+      where: { id: registrationId, eventId, paymentStatus: fromStatus },
+      data: { paymentStatus: toStatus },
+    })
+    if (r.count > 0) await logAuditGuardedTx(tx, actor, auditAction, "Registration", registrationId, { eventId })
+    return r
+  }))
+}
+
 /** Mark a registration paid. Editors only. */
 export async function markPaid(registrationId: number, eventId: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("events")
   if (off) return off
 
@@ -54,14 +86,7 @@ export async function markPaid(registrationId: number, eventId: number): Promise
   // overwritten back to PAID. count === 0 means we lost that race — the
   // row is no longer PENDING, so re-derive the terminal outcome.
   // REGISTRATION_PAID audit row is written in the same transaction as the flip.
-  const run = await runAuditedValue("markPaid", () => prisma.$transaction(async (tx) => {
-    const r = await tx.registration.updateMany({
-      where: { id: registrationId, eventId, paymentStatus: "PENDING" },
-      data: { paymentStatus: "PAID" },
-    })
-    if (r.count > 0) await logAuditGuardedTx(tx, actorId(session), "REGISTRATION_PAID", "Registration", registrationId, { eventId })
-    return r
-  }))
+  const run = await flipRegistrationStatus("markPaid", gate.actor, registrationId, eventId, "PENDING", "PAID", "REGISTRATION_PAID")
   if ("error" in run) return run
   const res = run.value
   if (res.count === 0) {
@@ -74,8 +99,8 @@ export async function markPaid(registrationId: number, eventId: number): Promise
 
 /** Cancel a registration. Editors only. */
 export async function cancelRegistration(registrationId: number, eventId: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("events")
   if (off) return off
 
@@ -91,14 +116,7 @@ export async function cancelRegistration(registrationId: number, eventId: number
   // Guarded updateMany: the row may be deleted (resetEventRegistrations) or
   // cancelled concurrently after the read above; update() would throw P2025.
   // REGISTRATION_CANCELLED audit row is written in the same transaction as the flip.
-  const run = await runAuditedValue("cancelRegistration", () => prisma.$transaction(async (tx) => {
-    const r = await tx.registration.updateMany({
-      where: { id: registrationId, eventId, paymentStatus: { not: "CANCELLED" } },
-      data: { paymentStatus: "CANCELLED" },
-    })
-    if (r.count > 0) await logAuditGuardedTx(tx, actorId(session), "REGISTRATION_CANCELLED", "Registration", registrationId, { eventId })
-    return r
-  }))
+  const run = await flipRegistrationStatus("cancelRegistration", gate.actor, registrationId, eventId, { not: "CANCELLED" }, "CANCELLED", "REGISTRATION_CANCELLED")
   if ("error" in run) return run
   const res = run.value
   if (res.count === 0) {
@@ -326,8 +344,8 @@ async function assertResetAllowed(tx: Prisma.TransactionClient, eventId: number)
  * removal path.
  */
 export async function resetEventRegistrations(eventId: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(eventId)) return { error: "Invalid event" }
@@ -359,7 +377,7 @@ export async function resetEventRegistrations(eventId: number): Promise<ActionRe
             where: { eventId, fundraiserEntryId: null, status: "EXPIRED" },
           })
           const result = { regs: regs.count, waitlist: waitlist.count, checkouts: checkouts.count }
-          await logAuditGuardedTx(tx, actorId(session), "EVENT_REGISTRATIONS_RESET", "Event", eventId, {
+          await logAuditGuardedTx(tx, gate.actor, "EVENT_REGISTRATIONS_RESET", "Event", eventId, {
             deletedRegistrations: result.regs,
             deletedWaitlist: result.waitlist,
             deletedCheckouts: result.checkouts,

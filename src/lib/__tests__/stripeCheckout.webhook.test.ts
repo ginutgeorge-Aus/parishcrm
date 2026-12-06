@@ -877,6 +877,62 @@ it("expires the staging row + clears payload on async_payment_failed, no registr
   })
 })
 
+describe("checkout.session.expired", () => {
+  it("expires an OPEN staging row, scrubs payload, no registration, no refund", async () => {
+    constructEvent.mockReturnValue({ type: "checkout.session.expired", data: { object: { id: "cs_exp" } } })
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+    expect(prisma.checkoutSession.updateMany).toHaveBeenCalledWith({
+      where: { stripeSessionId: "cs_exp", status: "OPEN" },
+      data: { status: "EXPIRED", expiredAt: expect.any(Date), payload: "" },
+    })
+    expect(persistRegistration).not.toHaveBeenCalled()
+    expect(refundsCreate).not.toHaveBeenCalled()
+  })
+
+  it("is idempotent: a replay (no OPEN row left) still acks 200", async () => {
+    prisma.checkoutSession.updateMany.mockResolvedValue({ count: 0 })
+    constructEvent.mockReturnValue({ type: "checkout.session.expired", data: { object: { id: "cs_exp" } } })
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+  })
+
+  it("ignores a Payment Link session", async () => {
+    const infoSpy = jest.spyOn(console, "info").mockImplementation(() => {})
+    constructEvent.mockReturnValue({ type: "checkout.session.expired", data: { object: { id: "cs_l", payment_link: "plink_1" } } })
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+    expect(prisma.checkoutSession.updateMany).not.toHaveBeenCalled()
+    infoSpy.mockRestore()
+  })
+})
+
+describe("charge.dispute.closed", () => {
+  it("won: alerts ops, does not reinstate or touch the registration, no refund", async () => {
+    constructEvent.mockReturnValue({ type: "charge.dispute.closed", data: { object: { id: "dp_1", status: "won", payment_intent: "pi_1" } } })
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+    expect(notifyStripeAlert).toHaveBeenCalledWith("dispute won — manual review", expect.stringContaining("pi_1"))
+    expect(prisma.registration.update).not.toHaveBeenCalled()
+    expect(prisma.registration.updateMany).not.toHaveBeenCalled()
+    expect(refundsCreate).not.toHaveBeenCalled()
+  })
+
+  it.each(["lost", "warning_closed", "needs_response"])("%s: acks with no side effects", async (status) => {
+    constructEvent.mockReturnValue({ type: "charge.dispute.closed", data: { object: { id: "dp_2", status, payment_intent: "pi_2" } } })
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+    expect(notifyStripeAlert).not.toHaveBeenCalled()
+    expect(prisma.registration.update).not.toHaveBeenCalled()
+    expect(prisma.registration.updateMany).not.toHaveBeenCalled()
+    expect(refundsCreate).not.toHaveBeenCalled()
+  })
+
+  it("won: logs a durable ops line before the best-effort email", async () => {
+    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
+    constructEvent.mockReturnValue({ type: "charge.dispute.closed", data: { object: { id: "dp_3", status: "won", payment_intent: "pi_3" } } })
+    await handleStripeWebhook("{}", "sig")
+    expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("dp_3"))
+    errSpy.mockRestore()
+  })
+})
+
 it("cancels the registration on a FULL charge.refunded", async () => {
   const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
   constructEvent.mockReturnValue({ type: "charge.refunded",

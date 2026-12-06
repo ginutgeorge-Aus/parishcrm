@@ -3,10 +3,9 @@
 import { randomUUID } from "node:crypto"
 import { SendOutcome } from "@/lib/generated/prisma/enums"
 import { revalidatePath } from "next/cache"
-import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { prisma } from "@/lib/prisma"
 import { serializableWrite } from "@/lib/serializableWrite"
-import { actorId } from "@/lib/actor"
 import { canEdit } from "@/lib/roleGuard"
 import { logAudit, logAuditTx } from "@/lib/audit"
 import { assertNotDemo } from "@/lib/demoMode"
@@ -48,11 +47,12 @@ export type BookingRequestPreview = {
  * @returns the session, venue settings and acting user id, or `{ error }`
  */
 async function gate() {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" } as const
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
   const settings = await readVenueUsageSettings()
   if (!settings.enabled) return { error: "Venue usage is not enabled" } as const
-  return { session, settings, userId: actorId(session) } as const
+  return { session, settings, userId: gate.actor } as const
 }
 
 /** Time the lease must still have left at the pre-send check, so an SMTP send can finish inside it. */

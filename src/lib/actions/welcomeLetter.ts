@@ -1,7 +1,6 @@
 "use server"
 
-import { auth } from "@/auth"
-import { actorId } from "@/lib/actor"
+import { requireRole, requireRoleOnly } from "@/lib/requireRole"
 import { canEdit } from "@/lib/roleGuard"
 import { prisma } from "@/lib/prisma"
 import { safeDecrypt } from "@/lib/cryptoCore"
@@ -31,8 +30,8 @@ function todaySydney(): string {
 
 /** Build a welcome letter draft. Editors only. */
 export async function buildWelcomeLetterDraft(familyId: number): Promise<DraftResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("welcomeLetter")
   if (off) return off
   if (!Number.isInteger(familyId) || familyId <= 0 || familyId > 2147483647) return { error: "Invalid family" }
@@ -90,8 +89,8 @@ export type SendWelcomeLetterInput = {
 
 /** Email a welcome letter. Editors only. */
 export async function sendWelcomeLetter(input: SendWelcomeLetterInput): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("welcomeLetter")
   if (off) return off
 
@@ -128,7 +127,7 @@ export async function sendWelcomeLetter(input: SendWelcomeLetterInput): Promise<
   const pdf = await renderWelcomeLetterPdf(model)
   await sendWelcomeLetterEmail(emails.join(", "), model, pdf)
 
-  const userId = actorId(session)
+  const userId = gate.actor
   await logAudit(userId, "WELCOME_LETTER_SENT", "Family", familyId, { recipientCount: emails.length })
 
   return { success: `Welcome letter sent to ${emails.length} recipient${emails.length === 1 ? "" : "s"}` }

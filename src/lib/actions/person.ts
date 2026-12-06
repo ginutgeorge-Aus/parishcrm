@@ -1,7 +1,6 @@
 "use server"
 
-import { auth } from "@/auth"
-import { actorId } from "@/lib/actor"
+import { requireRole } from "@/lib/requireRole"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { z } from "zod"
@@ -85,8 +84,9 @@ export async function createPerson(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
 
   // Validate the bound familyId — a stale/deleted id otherwise throws an
   // uncaught P2003 (raw 500) instead of a clean error. Archived
@@ -115,7 +115,7 @@ export async function createPerson(
     // Audit row commits with the create (AuditWriteError rolls it back).
     person = await prisma.$transaction(async (tx) => {
       const created = await tx.person.create({ data: { ...createData, ministryRoles, familyId, consentUpdatedAt: new Date() } })
-      await logAuditGuardedTx(tx, actorId(session), "PERSON_CREATED", "Person", created.id, { familyId })
+      await logAuditGuardedTx(tx, gate.actor, "PERSON_CREATED", "Person", created.id, { familyId })
       return created
     })
   } catch (e: unknown) {
@@ -143,8 +143,9 @@ export async function updatePerson(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
+  const { session } = gate
 
   // Scope the update to the expected family, mirroring deletePerson.
   // The caller binds the person's family at page load; a mismatched id/familyId
@@ -190,7 +191,7 @@ export async function updatePerson(
         where: seenAt ? { id, updatedAt: seenAt } : { id },
         data: { ...updateData, ministryRoles, consentUpdatedAt: new Date() },
       })
-      if (res.count > 0) await logAuditGuardedTx(tx, actorId(session), "PERSON_UPDATED", "Person", id, { familyId, ministryRoles })
+      if (res.count > 0) await logAuditGuardedTx(tx, gate.actor, "PERSON_UPDATED", "Person", id, { familyId, ministryRoles })
       return res
     })
   } catch (e: unknown) {
@@ -223,8 +224,8 @@ export async function updatePerson(
  * @param familyId expected family (IDOR guard)
  */
 export async function deletePerson(id: number, familyId: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
 
   // IDOR guard: supplied familyId must scope the delete, not just
   // drive revalidate/redirect.
@@ -254,7 +255,7 @@ export async function deletePerson(id: number, familyId: number): Promise<Action
     | { blocked: null }
   // PersonClearance cascades on person delete; its ids/types are captured
   // inside the transaction so the removal can be audited (no decrypted values).
-  const actor = actorId(session)
+  const actor = gate.actor
   let outcome: DeleteOutcome
   try {
     outcome = await prisma.$transaction(
