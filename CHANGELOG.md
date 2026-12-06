@@ -12,6 +12,13 @@ short, plain-English, user-facing highlights, on the release PR's branch.
 Also add checkpoints for that version to `TEST_CHECKPOINTS` in
 `src/lib/testCheckpoints.ts` (the `/verify` page); a test fails until you do.
 
+## [1.20.1](https://github.com/ginutgeorge-Aus/parishcrm/compare/v1.20.0...v1.20.1) (2026-12-06)
+
+
+### Fixed
+
+* **docker:** upgrade busybox for CVE-2026-140044 ([#1173](https://github.com/ginutgeorge-Aus/parishcrm/issues/1173)) ([eef9519](https://github.com/ginutgeorge-Aus/parishcrm/commit/eef951931dc1f79721447ca6c4acd290c0531b47))
+
 ## [1.20.0](https://github.com/ginutgeorge-Aus/parishcrm/compare/v1.19.0...v1.20.0) (2026-12-06)
 
 
