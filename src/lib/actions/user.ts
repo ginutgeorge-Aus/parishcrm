@@ -1,8 +1,7 @@
 "use server"
 
-import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { logger } from "@/lib/logger"
-import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
 import { headers } from "next/headers"
 import { redirect } from "next/navigation"
@@ -243,8 +242,9 @@ export async function createUser(
 ): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageUsers(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canManageUsers)
+  if ("error" in gate) return gate
+  const { session } = gate
 
   const parsed = CreateUserSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { error: parsed.error.issues[0].message }
@@ -261,7 +261,7 @@ export async function createUser(
   // Unusable random password — the account cannot be logged into until the
   // user completes the set-password invite below.
   const passwordHash = await hash(randomBytes(32).toString("hex"), 12)
-  const userId = actorId(session)
+  const userId = gate.actor
   const ip = await requestAuditIp()
   let newUser
   let createdRow = false
@@ -428,8 +428,9 @@ export async function updateUser(
 ): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageUsers(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canManageUsers)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: "User not found" }
 
   const parsed = UpdateUserSchema.safeParse(Object.fromEntries(formData))
@@ -438,7 +439,7 @@ export async function updateUser(
   const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true, email: true, archivedAt: true } })
   if (!target || target.archivedAt) return { error: "User not found" }
 
-  const userId = actorId(session)
+  const userId = gate.actor
   const isSelf = userId === id
   if (isSelf) {
     // Self-edit here is name only: changing your own email, role or password
@@ -510,10 +511,11 @@ export async function updateUser(
 export async function unlockUser(id: number): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageUsers(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canManageUsers)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: "User not found" }
-  if (actorId(session) === id) return { error: "Cannot unlock your own account" }
+  if (gate.actor === id) return { error: "Cannot unlock your own account" }
 
   const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true, archivedAt: true } })
   if (!target || target.archivedAt) return { error: "User not found" }
@@ -529,7 +531,7 @@ export async function unlockUser(id: number): Promise<ActionResult> {
         data: { failedLoginAttempts: 0, lockedUntil: null, failedOtpAttempts: 0, otpLockedUntil: null },
         select: { role: true },
       })
-      await auditUserTx(tx, actorId(session), "USER_UNLOCKED", id, { targetUserId: id, targetRole: updated?.role ?? target.role }, ip)
+      await auditUserTx(tx, gate.actor, "USER_UNLOCKED", id, { targetUserId: id, targetRole: updated?.role ?? target.role }, ip)
     })
   } catch (e) {
     const message = targetWriteErrorMessage(e)
@@ -548,10 +550,11 @@ export async function unlockUser(id: number): Promise<ActionResult> {
 export async function resetUserTotp(id: number): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageUsers(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canManageUsers)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: "User not found" }
-  if (actorId(session) === id) return { error: "Use My Account to manage your own authenticator" }
+  if (gate.actor === id) return { error: "Use My Account to manage your own authenticator" }
 
   const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true, archivedAt: true } })
   if (!target || target.archivedAt) return { error: "User not found" }
@@ -573,7 +576,7 @@ export async function resetUserTotp(id: number): Promise<ActionResult> {
       await tx.trustedDevice.deleteMany({ where: { userId: id } })
       // A lost phone usually holds a passkey too.
       await tx.passkey.deleteMany({ where: { userId: id } })
-      await auditUserTx(tx, actorId(session), "TOTP_RESET", id, { targetUserId: id, targetRole: updated?.role ?? target.role }, ip)
+      await auditUserTx(tx, gate.actor, "TOTP_RESET", id, { targetUserId: id, targetRole: updated?.role ?? target.role }, ip)
     })
   } catch (e) {
     const message = targetWriteErrorMessage(e)
@@ -592,10 +595,11 @@ export async function resetUserTotp(id: number): Promise<ActionResult> {
 export async function revokeUserPasskeys(id: number): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageUsers(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canManageUsers)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: "User not found" }
-  if (actorId(session) === id) return { error: "Use My Account to manage your own passkeys" }
+  if (gate.actor === id) return { error: "Use My Account to manage your own passkeys" }
 
   const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true, archivedAt: true } })
   if (!target || target.archivedAt) return { error: "User not found" }
@@ -614,7 +618,7 @@ export async function revokeUserPasskeys(id: number): Promise<ActionResult> {
       await tx.passkey.deleteMany({ where: { userId: id } })
       // Trusted devices skip OTP after the password; the lost device may hold one.
       await tx.trustedDevice.deleteMany({ where: { userId: id } })
-      await auditUserTx(tx, actorId(session), "PASSKEYS_REVOKED", id, { targetUserId: id, targetRole: updated?.role ?? target.role }, ip)
+      await auditUserTx(tx, gate.actor, "PASSKEYS_REVOKED", id, { targetUserId: id, targetRole: updated?.role ?? target.role }, ip)
     })
   } catch (e) {
     const message = targetWriteErrorMessage(e)
@@ -632,11 +636,12 @@ export async function revokeUserPasskeys(id: number): Promise<ActionResult> {
 export async function deleteUser(id: number): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageUsers(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canManageUsers)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: "User not found" }
 
-  const userId = actorId(session)
+  const userId = gate.actor
   if (userId === id) return { error: "Cannot delete your own account" }
 
   const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true, email: true, archivedAt: true } })
@@ -712,8 +717,9 @@ export async function deleteUser(id: number): Promise<ActionResult> {
 export async function resendWelcome(id: number): Promise<{ success: true } | { error: string }> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageUsers(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canManageUsers)
+  if ("error" in gate) return gate
+  const { session } = gate
   if (!isValidPgId(id)) return { error: "User not found" }
 
   const target = await prisma.user.findUnique({
@@ -735,7 +741,7 @@ export async function resendWelcome(id: number): Promise<{ success: true } | { e
   }
 
   const sent = await issueWelcomeInvite(target, assignableTargetWhere(session?.user?.role))
-  await logAudit(actorId(session), sent ? "WELCOME_EMAIL_SENT" : "WELCOME_EMAIL_FAILED", "User", id, {
+  await logAudit(gate.actor, sent ? "WELCOME_EMAIL_SENT" : "WELCOME_EMAIL_FAILED", "User", id, {
     targetUserId: id,
   })
   revalidatePath("/users")

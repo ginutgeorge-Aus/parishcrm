@@ -3,9 +3,8 @@
 import { z } from "zod"
 import { SendOutcome } from "@/lib/generated/prisma/enums"
 import { revalidatePath } from "next/cache"
-import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { prisma } from "@/lib/prisma"
-import { actorId } from "@/lib/actor"
 import { canEdit, isAdmin } from "@/lib/roleGuard"
 import { logAudit, logAuditTx, logAuditManyTx } from "@/lib/audit"
 import { logAuditGuardedTx, runAuditedWrite } from "@/lib/auditGuard"
@@ -172,8 +171,8 @@ const MOVE_MONTH_FULL_ERROR = `That month already holds the maximum of ${MAX_ROW
  * @param input date, times, status, purpose and notes
  */
 export async function createVenueUsage(input: VenueUsageInput): Promise<VenueMutationResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const settings = await readVenueUsageSettings()
   if (!settings.enabled) return { error: "Venue usage is not enabled" }
 
@@ -181,7 +180,7 @@ export async function createVenueUsage(input: VenueUsageInput): Promise<VenueMut
   if (!parsed.success) return { error: parsed.error.issues[0].message }
   const { date, ...rest } = parsed.data
 
-  const userId = actorId(session)
+  const userId = gate.actor
   const outcome = await serializableWrite(async (tx) => {
     if (await monthWouldOverflow(tx, date.slice(0, 7), 1)) return null
     const row = await tx.venueUsage.create({
@@ -220,8 +219,8 @@ export async function createVenueUsage(input: VenueUsageInput): Promise<VenueMut
  * @param input new field values
  */
 export async function updateVenueUsage(id: number, input: VenueUsageInput): Promise<VenueMutationResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   if (!isValidPgId(id)) return { error: "Invalid booking" }
   const settings = await readVenueUsageSettings()
   if (!settings.enabled) return { error: "Venue usage is not enabled" }
@@ -230,7 +229,7 @@ export async function updateVenueUsage(id: number, input: VenueUsageInput): Prom
   if (!parsed.success) return { error: parsed.error.issues[0].message }
   const { date, ...rest } = parsed.data
 
-  const userId = actorId(session)
+  const userId = gate.actor
   // Set once any attempt saw an unclaimed row with a timing edit: a retry after a P2034 conflict that then finds the
   // row venue-known was claimed meanwhile, so it must say so (not the generic "already asked" lock message).
   let sawUnclaimedTimingEdit = false
@@ -307,13 +306,13 @@ export async function updateVenueUsage(id: number, input: VenueUsageInput): Prom
  * @param id VenueUsage id
  */
 export async function deleteVenueUsage(id: number): Promise<VenueMutationResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   if (!isValidPgId(id)) return { error: "Invalid booking" }
   const settings = await readVenueUsageSettings()
   if (!settings.enabled) return { error: "Venue usage is not enabled" }
 
-  const userId = actorId(session)
+  const userId = gate.actor
   // Read the row inside the transaction so a concurrent move or delete cannot leave a stale month.
   const outcome = await serializableWrite(async (tx) => {
     const existing = await tx.venueUsage.findUnique({
@@ -351,8 +350,8 @@ const AddAllSchema = z.object({
  * @param input month "YYYY-MM", shared start/end time and optional public purpose
  */
 export async function addAllSundays(input: { month: string; startTime: string; endTime: string; purpose?: string }): Promise<VenueMutationResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const settings = await readVenueUsageSettings()
   if (!settings.enabled) return { error: "Venue usage is not enabled" }
   const parsed = AddAllSchema.safeParse(input)
@@ -361,7 +360,7 @@ export async function addAllSundays(input: { month: string; startTime: string; e
   const timeError = validateTimeRange(startTime, endTime)
   if (timeError) return { error: timeError }
 
-  const userId = actorId(session)
+  const userId = gate.actor
   const sundays = sundaysInMonth(month)
   const today = sydneyTodayYMD()
   const outcome = await serializableWrite(async (tx) => {
@@ -412,8 +411,8 @@ export async function setVenueUsageStatus(
     const demo = assertNotDemo()
     if (demo) return demo
   }
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   // Allow-list: this bulk path must not write any other status (e.g. REQUESTED) or echo arbitrary text.
   if (status !== "CONFIRMED" && status !== "CANCELLED") return { error: "Invalid status" }
   if (!Array.isArray(ids) || ids.length === 0) return { error: "Select at least one booking" }
@@ -422,7 +421,7 @@ export async function setVenueUsageStatus(
   const settings = await readVenueUsageSettings()
   if (!settings.enabled) return { error: "Venue usage is not enabled" }
 
-  const userId = actorId(session)
+  const userId = gate.actor
   const uniqueIds = Array.from(new Set(ids))
   const result = await serializableWrite(async (tx) => {
     const rows = await tx.venueUsage.findMany({
@@ -536,8 +535,8 @@ export async function updateVenueUsageSettings(
 ): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
 
   const parsed = SettingsSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { error: parsed.error.issues[0].message }
@@ -559,7 +558,7 @@ export async function updateVenueUsageSettings(
     for (const e of entries) {
       await tx.appSetting.upsert({ where: { key: e.key }, create: e, update: { value: e.value } })
     }
-    await logAuditGuardedTx(tx, actorId(session), "SETTING_UPDATED", "AppSetting", undefined, { keys: entries.map((e) => e.key) })
+    await logAuditGuardedTx(tx, gate.actor, "SETTING_UPDATED", "AppSetting", undefined, { keys: entries.map((e) => e.key) })
   }))
   if (saveFailed) return saveFailed
   revalidatePath("/settings")
@@ -572,10 +571,10 @@ export async function updateVenueUsageSettings(
  * @param month "YYYY-MM"
  */
 export async function getVenueRequestPreview(month: string): Promise<VenueRequestPreview | { error: string }> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   if (!isValidMonth(month)) return { error: "Invalid month" }
-  const p = await prepareInvoiceRequest(month, await loadActor(actorId(session)))
+  const p = await prepareInvoiceRequest(month, await loadActor(gate.actor))
   if (!p.settings.enabled) return { error: "Venue usage is not enabled" }
 
   let blockedReason: string | null = null
@@ -619,11 +618,11 @@ export async function getVenueRequestPreview(month: string): Promise<VenueReques
 export async function sendVenueUsageRequest(month: string, resend = false): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   if (!isValidMonth(month)) return { error: "Invalid month" }
 
-  const userId = actorId(session)
+  const userId = gate.actor
   const p = await prepareInvoiceRequest(month, await loadActor(userId))
   if (!p.settings.enabled) return { error: "Venue usage is not enabled" }
   if (!p.to) return { error: "Set the venue contact email in Settings first" }

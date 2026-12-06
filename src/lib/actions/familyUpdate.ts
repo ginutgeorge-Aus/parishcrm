@@ -1,7 +1,6 @@
 "use server"
 
-import { auth } from "@/auth"
-import { actorId } from "@/lib/actor"
+import { requireRole } from "@/lib/requireRole"
 import { lockFamilySubmissions } from "@/lib/familySubmissionLock"
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
@@ -38,8 +37,8 @@ export async function sendFamilyUpdateInvite(
   familyId: number,
   email: string
 ): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   if (!isValidPgId(familyId)) return { error: "Family not found" }
   if (typeof email !== "string") return { error: "A valid email address is required" }
   // After cheap argument checks so malformed calls skip the feature-settings read.
@@ -83,7 +82,7 @@ export async function sendFamilyUpdateInvite(
       tokenHash,
       email: encrypt(parsedEmail.data),
       expiresAt: new Date(Date.now() + INVITE_TTL_MS),
-      createdById: actorId(session),
+      createdById: gate.actor,
     },
     select: { id: true },
   })
@@ -105,7 +104,7 @@ export async function sendFamilyUpdateInvite(
   })
 
   // Audit-only: the invite email already left, so an audit failure must not roll back the supersede.
-  await logAudit(actorId(session), "FAMILY_INVITE_SENT", "Family", familyId)
+  await logAudit(gate.actor, "FAMILY_INVITE_SENT", "Family", familyId)
   revalidatePath(`/families/${familyId}`)
   return { success: "Invite sent" }
 }
@@ -317,8 +316,8 @@ function mapApprovalError(e: unknown): string | undefined {
 
 /** Approve a submitted family update. Editors only. */
 export async function approveFamilyUpdate(submissionId: number): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("familyUpdates")
   if (off) return off
 
@@ -365,12 +364,12 @@ export async function approveFamilyUpdate(submissionId: number): Promise<ActionR
       // — no duplicate members.
       const claimed = await tx.familyUpdateSubmission.updateMany({
         where: { id: submissionId, status: "PENDING" },
-        data: { status: "APPROVED", reviewedById: actorId(session), reviewedAt: new Date() },
+        data: { status: "APPROVED", reviewedById: gate.actor, reviewedAt: new Date() },
       })
       if (claimed.count === 0) throw new AlreadyReviewedError()
       await tx.family.update({ where: { id: submission.familyId }, data: famData })
       await applyFamilyUpdateMembers(tx, submission.familyId, decoded.data.members)
-      await logAuditGuardedTx(tx, actorId(session), "FAMILY_UPDATE_APPROVED", "Family", submission.familyId, { submissionId })
+      await logAuditGuardedTx(tx, gate.actor, "FAMILY_UPDATE_APPROVED", "Family", submission.familyId, { submissionId })
     })
   } catch (e: unknown) {
     const audited = auditTxErrorResult(e, "approveFamilyUpdate", "Another change was in progress. Please try again.")
@@ -387,8 +386,8 @@ export async function approveFamilyUpdate(submissionId: number): Promise<ActionR
 
 /** Reject a submitted family update. Editors only. */
 export async function rejectFamilyUpdate(submissionId: number, note?: string): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("familyUpdates")
   if (off) return off
 
@@ -411,7 +410,7 @@ export async function rejectFamilyUpdate(submissionId: number, note?: string): P
         status: "REJECTED",
         // Free-text reviewer note: encrypted at rest. Read it back via readReviewNote (src/lib/reviewNote.ts).
         reviewNote: reviewNote ? encrypt(reviewNote) : null,
-        reviewedById: actorId(session),
+        reviewedById: gate.actor,
         reviewedAt: new Date(),
       },
     })
@@ -427,7 +426,7 @@ export async function rejectFamilyUpdate(submissionId: number, note?: string): P
       where: { id: submission.inviteId },
       data: { status: "REVOKED" },
     })
-    await logAuditGuardedTx(tx, actorId(session), "FAMILY_UPDATE_REJECTED", "Family", submission.familyId, { submissionId })
+    await logAuditGuardedTx(tx, gate.actor, "FAMILY_UPDATE_REJECTED", "Family", submission.familyId, { submissionId })
     return updated.count
     })
   } catch (e: unknown) {

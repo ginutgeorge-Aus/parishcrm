@@ -4,6 +4,7 @@ import { LATE_CLAIMABLE_WHERE, payNowLateClaimableWhere } from "@/lib/checkoutSw
 import { SendOutcome } from "@/lib/generated/prisma/enums"
 import { z } from "zod"
 import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { paymentMethodOf } from "@/lib/paymentMethod"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
@@ -30,8 +31,8 @@ import { guardedAction, pgIdArg } from "@/lib/guardedAction"
 
 /** Mark a registration paid. Editors only. */
 export async function markPaid(registrationId: number, eventId: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("events")
   if (off) return off
 
@@ -59,7 +60,7 @@ export async function markPaid(registrationId: number, eventId: number): Promise
       where: { id: registrationId, eventId, paymentStatus: "PENDING" },
       data: { paymentStatus: "PAID" },
     })
-    if (r.count > 0) await logAuditGuardedTx(tx, actorId(session), "REGISTRATION_PAID", "Registration", registrationId, { eventId })
+    if (r.count > 0) await logAuditGuardedTx(tx, gate.actor, "REGISTRATION_PAID", "Registration", registrationId, { eventId })
     return r
   }))
   if ("error" in run) return run
@@ -74,8 +75,8 @@ export async function markPaid(registrationId: number, eventId: number): Promise
 
 /** Cancel a registration. Editors only. */
 export async function cancelRegistration(registrationId: number, eventId: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
   const off = await featureGuard("events")
   if (off) return off
 
@@ -96,7 +97,7 @@ export async function cancelRegistration(registrationId: number, eventId: number
       where: { id: registrationId, eventId, paymentStatus: { not: "CANCELLED" } },
       data: { paymentStatus: "CANCELLED" },
     })
-    if (r.count > 0) await logAuditGuardedTx(tx, actorId(session), "REGISTRATION_CANCELLED", "Registration", registrationId, { eventId })
+    if (r.count > 0) await logAuditGuardedTx(tx, gate.actor, "REGISTRATION_CANCELLED", "Registration", registrationId, { eventId })
     return r
   }))
   if ("error" in run) return run
@@ -289,8 +290,8 @@ async function assertResetAllowed(tx: Prisma.TransactionClient, eventId: number)
  * removal path.
  */
 export async function resetEventRegistrations(eventId: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(eventId)) return { error: "Invalid event" }
@@ -322,7 +323,7 @@ export async function resetEventRegistrations(eventId: number): Promise<ActionRe
             where: { eventId, fundraiserEntryId: null, status: "EXPIRED" },
           })
           const result = { regs: regs.count, waitlist: waitlist.count, checkouts: checkouts.count }
-          await logAuditGuardedTx(tx, actorId(session), "EVENT_REGISTRATIONS_RESET", "Event", eventId, {
+          await logAuditGuardedTx(tx, gate.actor, "EVENT_REGISTRATIONS_RESET", "Event", eventId, {
             deletedRegistrations: result.regs,
             deletedWaitlist: result.waitlist,
             deletedCheckouts: result.checkouts,
