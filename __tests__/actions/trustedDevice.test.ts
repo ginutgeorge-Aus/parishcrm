@@ -23,8 +23,11 @@ import { prisma } from "@/lib/prisma"
 import { logAuditTx } from "@/lib/audit"
 import { trustDevice, revokeTrustedDevice, listTrustedDevices } from "@/lib/actions/trustedDevice"
 
+// Distinct from the root client: a call that used `prisma` instead of the tx client would fail the assertions.
+const txClient = { ...prisma }
+
 beforeEach(() => {
-  ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: typeof prisma) => unknown) => fn(prisma))
+  ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: typeof prisma) => unknown) => fn(txClient))
 })
 
 describe("trustDevice", () => {
@@ -56,7 +59,7 @@ describe("trustDevice", () => {
     expect(opts).toMatchObject({ httpOnly: true, sameSite: "lax", path: "/" })
 
     // granting a 14-day OTP-bypass is a security-boundary action → audit.
-    expect(logAuditTx).toHaveBeenCalledWith(prisma, 7, "TRUSTED_DEVICE_GRANTED", "TrustedDevice", undefined, { deviceId: "d1" })
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 7, "TRUSTED_DEVICE_GRANTED", "TrustedDevice", undefined, { deviceId: "d1" })
   })
 })
 
@@ -95,7 +98,7 @@ describe("revokeTrustedDevice", () => {
     const r = await revokeTrustedDevice("d1")
     expect(r).toEqual({ success: true })
     expect(prisma.trustedDevice.deleteMany).toHaveBeenCalledWith({ where: { id: "d1", userId: 7 } })
-    expect(logAuditTx).toHaveBeenCalledWith(prisma, 7, "TRUSTED_DEVICE_REVOKED", "TrustedDevice", undefined, { deviceId: "d1" })
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 7, "TRUSTED_DEVICE_REVOKED", "TrustedDevice", undefined, { deviceId: "d1" })
   })
 
   it("rejects when unauthenticated", async () => {

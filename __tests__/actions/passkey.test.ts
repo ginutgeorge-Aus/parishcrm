@@ -42,6 +42,9 @@ import {
   getPasskeyStatus, startPasskeyRegistration, finishPasskeyRegistration, removePasskey, startPasskeyLogin,
 } from "@/lib/actions/passkey"
 
+// Distinct from the root client: a call that used `prisma` instead of the tx client would fail the assertions.
+const txClient = { ...prisma }
+
 const RP = { rpID: "crm.example.org", origin: "https://crm.example.org" }
 const session = { user: { id: "7", role: "VIEWER" } }
 const user = { email: "admin@example.com", name: "Admin", passwordHash: "hash", archivedAt: null }
@@ -57,7 +60,7 @@ const verifiedReg = {
 const OLD_DEMO = process.env.DEMO_MODE
 beforeEach(() => {
   jest.clearAllMocks()
-  ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: typeof prisma) => unknown) => fn(prisma))
+  ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: typeof prisma) => unknown) => fn(txClient))
   delete process.env.DEMO_MODE
   ;(auth as jest.Mock).mockResolvedValue(session)
   ;(getRelyingParty as jest.Mock).mockReturnValue(RP)
@@ -198,7 +201,7 @@ describe("finishPasskeyRegistration", () => {
     const data = pk.create.mock.calls[0][0].data
     expect(data).toMatchObject({ userId: 7, credentialId: "cred-1", counter: BigInt(0), transports: ["internal"], name: "Phone", backedUp: true })
     expect(Buffer.isBuffer(data.publicKey)).toBe(true)
-    expect(logAuditTx).toHaveBeenCalledWith(prisma, 7, "PASSKEY_REGISTERED", "User", 7, { passkeyId: "pk-new" })
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 7, "PASSKEY_REGISTERED", "User", 7, { passkeyId: "pk-new" })
     expect(sendEmail).toHaveBeenCalledWith("admin@example.com", expect.stringContaining("Passkey added"), expect.any(String), expect.any(String))
   })
 
@@ -232,7 +235,7 @@ describe("removePasskey", () => {
     await expect(removePasskey("pk1")).resolves.toEqual({ success: true })
     expect(pk.deleteMany).toHaveBeenCalledWith({ where: { id: "pk1", userId: 7 } })
     expect(pk.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "pk1", userId: 7 } }))
-    expect(logAuditTx).toHaveBeenCalledWith(prisma, 7, "PASSKEY_REMOVED", "User", 7, { passkeyId: "pk1" })
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 7, "PASSKEY_REMOVED", "User", 7, { passkeyId: "pk1" })
     expect(sendEmail).toHaveBeenCalledWith("admin@example.com", expect.stringContaining("Passkey removed"), expect.any(String), expect.any(String))
   })
 

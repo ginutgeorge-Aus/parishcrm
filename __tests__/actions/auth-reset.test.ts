@@ -41,6 +41,9 @@ beforeEach(() => {
 
 import { requestPasswordReset, resetPassword } from "@/lib/actions/auth"
 
+// Distinct from the root client: a call that used `prisma` instead of the tx client would fail the assertions.
+const txClient = { ...prisma }
+
 describe("requestPasswordReset", () => {
   beforeEach(() => {
     jest.clearAllMocks()
@@ -144,7 +147,7 @@ describe("requestPasswordReset", () => {
 
 describe("resetPassword", () => {
   beforeEach(() => {
-    ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: typeof prisma) => unknown) => fn(prisma))
+    ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: typeof prisma) => unknown) => fn(txClient))
   })
 
   beforeEach(() => jest.clearAllMocks())
@@ -203,7 +206,7 @@ describe("resetPassword", () => {
     mockFindUnique.mockResolvedValue({ id: 1, email: "owner@example.com", passwordResetExpires: new Date(Date.now() + 60000) })
     mockUpdateMany.mockResolvedValue({ count: 1 })
     expect(await resetPassword(VALID_TOKEN, "StrongPass1!")).toEqual({ success: true })
-    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "PASSWORD_RESET_COMPLETED", "User", 1, undefined, "9.9.9.9")
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 1, "PASSWORD_RESET_COMPLETED", "User", 1, undefined, "9.9.9.9")
     expect(sendEmail).toHaveBeenCalledWith("owner@example.com", expect.stringContaining("password"), expect.any(String), expect.any(String))
   })
 
