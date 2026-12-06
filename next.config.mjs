@@ -61,6 +61,13 @@ const nextConfig = {
       { source: "/_next/static/:path*", headers: assetHeaders },
       { source: "/_next/image/:path*", headers: assetHeaders },
       { source: "/favicon.ico", headers: assetHeaders },
+      // ZAP 10015/10049: Next serves public/ files with `public, max-age=0`, which
+      // ZAP flags as storable-but-non-cacheable. robots.txt is a static
+      // Disallow-all file with no PII, so a short explicit cache is safe.
+      {
+        source: "/robots.txt",
+        headers: [{ key: "Cache-Control", value: "public, max-age=3600" }],
+      },
     ];
   },
 };
