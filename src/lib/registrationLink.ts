@@ -6,15 +6,15 @@ import { PUBLIC_TOKEN_RES } from "@/lib/publicToken"
 /** How long a registration receipt / pay-now link stays valid after registration (or after the last staff reminder). */
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000
 
-/** Registration public tokens are minted as "REG-" + 12 hex chars; the upper bound leaves room for a longer token. */
+/** Registration public tokens are minted as "REG-" + 32 hex chars (128 bits; legacy 12-char tokens still resolve); the upper bound leaves room for a longer token. */
 export const REGISTRATION_TOKEN_RE = PUBLIC_TOKEN_RES.registration
 
 /**
- * Mint a registration public token: "REG-" + 12 uppercase hex chars (CSPRNG), matching REGISTRATION_TOKEN_RE.
+ * Mint a registration public token: "REG-" + 32 uppercase hex chars (128-bit CSPRNG), matching REGISTRATION_TOKEN_RE.
  * @returns a new opaque token
  */
 export function mintRegistrationToken(): string {
-  return "REG-" + randomBytes(6).toString("hex").toUpperCase()
+  return "REG-" + randomBytes(16).toString("hex").toUpperCase()
 }
 
 /** Shown when a pay-now link is malformed, unknown or past its 30-day window; gives the attendee a way forward. */

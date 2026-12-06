@@ -5,7 +5,7 @@ import { ROSTER_RESPOND_TOKEN_RE } from "@/lib/rosterRespondPath"
  * exactly what that kind's generator mints (alphabet and length), so no valid token is rejected.
  * Pure and client-safe. A malformed value must be refused before any DB query or rate-limit bucket.
  *
- * - registration: "REG-" + uppercase hex (mintRegistrationToken: 12 chars; upper bound leaves room)
+ * - registration: "REG-" + uppercase hex (mintRegistrationToken: 32 chars, legacy 12; upper bound leaves room)
  * - fundraiser: base64url entry token (mintEntryToken: 24 chars; historical bound 1-64 kept)
  * - volunteer: 18 random bytes, 24 base64url chars (generateVolunteerToken)
  * - venueCalendar: 24 random bytes, 32 base64url chars (mintCalendarToken)

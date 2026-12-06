@@ -2,6 +2,7 @@
 
 import { resolveMergedRole } from "@/lib/membershipMerge"
 import { revalidatePath } from "next/cache"
+import { isValidSignatureDataUrl } from "@/lib/signatureImage"
 import { headers } from "next/headers"
 import { prisma } from "@/lib/prisma"
 import { auth } from "@/auth"
@@ -65,8 +66,9 @@ export async function submitMembershipApplication(input: SubmitMembershipInput):
   // Public form: generic message, never the admin wording.
   if (await featureGuard("memberships")) return { error: PUBLIC_FEATURE_OFF_MESSAGE }
 
-  if (!input.signature?.startsWith("data:image/")) return { error: "Signature is required" }
+  if (typeof input.signature !== "string" || !input.signature.startsWith("data:image/")) return { error: "Signature is required" }
   if (input.signature.length > MAX_SIGNATURE_LEN) return { error: "Signature image too large" }
+  if (!isValidSignatureDataUrl(input.signature)) return { error: "Signature must be a PNG or JPEG image" }
 
   const parsed = membershipSubmitSchema.safeParse(input.payload)
   if (!parsed.success) return firstIssueMessage(parsed.error)
