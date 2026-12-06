@@ -175,6 +175,46 @@ describe("setVolunteerView runtime flag check (AUD-4-13)", () => {
   })
 })
 
+describe("ended events (crew link would 404)", () => {
+  const ENDED = { error: "The event is over, so a volunteer link would not work. Turn the view off instead." }
+  const past = { date: new Date("2020-01-01T00:00:00Z"), endDate: null }
+
+  it("refuses to turn the view on for an ended event, without writing", async () => {
+    asRole("ADMIN")
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(past)
+    expect(await setVolunteerView(1, true)).toEqual(ENDED)
+    expect(prisma.event.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("refuses to regenerate the link for an ended event, without writing", async () => {
+    asRole("ADMIN")
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(past)
+    expect(await regenerateVolunteerToken(1)).toEqual(ENDED)
+    expect(prisma.event.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("still lets staff turn the view off for an ended event", async () => {
+    asRole("ADMIN")
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(past)
+    ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    expect(await setVolunteerView(1, false)).toEqual({ token: null })
+  })
+
+  it("allows a recurring event (no date), which never ends", async () => {
+    asRole("ADMIN")
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ date: null, endDate: null })
+    ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    expect(await setVolunteerView(1, true)).toHaveProperty("token", expect.any(String))
+  })
+
+  it("allows an upcoming event", async () => {
+    asRole("ADMIN")
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ date: new Date(Date.now() + 86_400_000), endDate: null })
+    ;(prisma.event.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    expect(await regenerateVolunteerToken(1)).toHaveProperty("token", expect.any(String))
+  })
+})
+
 describe("audit failure inside the write transaction", () => {
   const AUDIT = { error: expect.stringContaining("audit log") }
   const BUSY = { error: "Another change was in progress. Please try again." }

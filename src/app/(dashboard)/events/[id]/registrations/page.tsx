@@ -17,6 +17,7 @@ import { RegistrationsTable } from "@/components/events/RegistrationsTable"
 import { ExportButtons } from "@/components/events/ExportButtons"
 import { SendPaymentRemindersClient } from "@/components/events/SendPaymentRemindersClient"
 import type { PendingReminderRow } from "@/components/events/SendPaymentRemindersClient"
+import { isEventEnded } from "@/lib/eventClose"
 import { VolunteerViewToggle } from "@/components/events/VolunteerViewToggle"
 import { EventManagersPanel } from "@/components/events/EventManagersPanel"
 import { listAssignableOrganisers } from "@/lib/actions/eventAccess"
@@ -171,7 +172,7 @@ export default async function RegistrationsPage(props: Readonly<Props>) {
       />
 
       {canEdit(session.user.role) && event.slug && (
-        <VolunteerViewToggle eventId={eventId} slug={event.slug} initialEnabled={event.volunteerToken !== null} />
+        <VolunteerViewToggle eventId={eventId} slug={event.slug} initialEnabled={event.volunteerToken !== null} expired={isEventEnded(event)} />
       )}
 
       {canEdit(session.user.role) && (

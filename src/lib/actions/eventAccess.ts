@@ -14,12 +14,28 @@ import { logAuditGuardedTx, auditTxErrorResult, runAuditedWrite, runAuditedValue
 import { isValidPgId, isP2002 } from "@/lib/validation"
 import { generateVolunteerToken } from "@/lib/volunteerToken"
 import { hashToken } from "@/lib/tokenHash"
+import { isEventEnded } from "@/lib/eventClose"
 import { UserRole } from "@/lib/generated/prisma/enums"
 
 import type { ActionResult } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
 
 export type VolunteerTokenResult = { error: string } | { token: string | null }
+
+const ENDED_ERROR = "The event is over, so a volunteer link would not work. Turn the view off instead."
+
+/**
+ * Refuse to mint a crew link for an ended event: the crew page 404s once the event is over
+ * (AUD-4-14), so a new link would look live to staff but never open. The crew page still enforces
+ * the expiry itself, so an end date edited after this read cannot expose data.
+ * @param id event id
+ * @returns the ended-event error, or null when the event is not over (or missing: the write reports that)
+ */
+async function endedEventError(id: number): Promise<{ error: string } | null> {
+  const ev = await prisma.event.findUnique({ where: { id }, select: { date: true, endDate: true } })
+  // No `date` = recurring event, which never ends here (see isEventEnded).
+  return ev?.date && isEventEnded({ date: ev.date, endDate: ev.endDate ?? null }) ? { error: ENDED_ERROR } : null
+}
 
 /**
  * Turn the volunteer view on: mint a fresh token and store its digest, only while no token exists.
@@ -63,6 +79,8 @@ export async function setVolunteerView(id: number, enabled: boolean): Promise<Vo
 
   let token: string | null = null
   if (enabled) {
+    const ended = await endedEventError(id)
+    if (ended) return ended
     const run = await runAuditedValue("setVolunteerView", () => mintVolunteerToken(id, gate.actor))
     if ("error" in run) return run
     if ("error" in run.value) return run.value
@@ -95,6 +113,8 @@ export async function regenerateVolunteerToken(id: number): Promise<VolunteerTok
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid event" }
+  const ended = await endedEventError(id)
+  if (ended) return ended
 
   const token = generateVolunteerToken()
   // The VOLUNTEER_VIEW_REGENERATED audit row commits with the new token digest.
