@@ -128,19 +128,24 @@ export async function cancelRegistration(registrationId: number, eventId: number
 }
 
 const REACTIVATE_FULL = "REACTIVATE_FULL"
+const REACTIVATE_OFFERED = "REACTIVATE_OFFERED"
+const REACTIVATE_DUPLICATE = "REACTIVATE_DUPLICATE"
 
 /**
  * Reactivate a CANCELLED registration (AUD-4-12). Editors only; the page also
  * gates the button on `canEdit`. Re-checks capacity for every capacity-limited
  * ticket type on the registration (cancelled rows free their seats, so another
- * sign-up may have taken them) and rejects when it no longer fits.
+ * sign-up may have taken them) and rejects when it no longer fits. Seats already
+ * offered to the waitlist (notified, not yet taken) count as held, so a reactivation
+ * cannot take a seat that was promised to someone else. Also rejects when the same
+ * email already has an active registration for the event.
  *
  * Status after reactivation is always PENDING (staff re-confirm with Mark Paid:
  * a leftover `paymentRef` may belong to a refunded or charged-back payment).
  * No email is sent and nothing is refunded or charged.
  * @param registrationId - Registration.id
  * @param eventId - Event.id the registration must belong to (IDOR guard)
- * @returns `{ error }` on denial, not found, not cancelled, or event full; otherwise undefined.
+ * @returns `{ error }` on denial, not found, duplicate active registration, event full, or seat offered to the waitlist; otherwise undefined.
  */
 export async function reactivateRegistration(registrationId: number, eventId: number): Promise<ActionResult> {
   return guardedAction(
@@ -166,9 +171,17 @@ export async function reactivateRegistration(registrationId: number, eventId: nu
           // Re-read inside the tx: a concurrent reactivate already counts this row's seats,
           // so the capacity check below would double-count and wrongly report "full".
           // count 0 falls through to the caller's already-active no-op handling.
-          const fresh = await tx.registration.findUnique({ where: { id: registrationId }, select: { paymentStatus: true, anonymizedAt: true } })
+          const fresh = await tx.registration.findUnique({ where: { id: registrationId }, select: { paymentStatus: true, anonymizedAt: true, emailHash: true } })
           // anonymizedAt: a purge that committed since the outer read must surface the purge error, not "full".
           if (fresh?.paymentStatus !== "CANCELLED" || fresh.anonymizedAt) return { count: 0 }
+          // Same person re-registered after cancelling: reviving this row would double-book them.
+          if (fresh.emailHash) {
+            const dup = await tx.registration.findFirst({
+              where: { eventId, emailHash: fresh.emailHash, paymentStatus: { not: "CANCELLED" }, id: { not: registrationId } },
+              select: { id: true },
+            })
+            if (dup) throw new Error(REACTIVATE_DUPLICATE)
+          }
           const items = await tx.registrationItem.findMany({
             where: { registrationId },
             select: { quantity: true, ticketTypeId: true, ticketType: { select: { name: true, capacity: true } } },
@@ -181,7 +194,25 @@ export async function reactivateRegistration(registrationId: number, eventId: nu
               where: { ticketTypeId: item.ticketTypeId, registration: { paymentStatus: { not: "CANCELLED" } } },
               _sum: { quantity: true },
             })
-            if ((agg._sum.quantity ?? 0) + item.quantity > cap) throw new Error(`${REACTIVATE_FULL}:${item.ticketType.name}`)
+            const taken = (agg._sum.quantity ?? 0) + item.quantity
+            if (taken > cap) throw new Error(`${REACTIVATE_FULL}:${item.ticketType.name}`)
+            // Waitlist entries already offered a seat (notified, details not purged) hold it until they
+            // register; entries whose email now holds an active registration are already in `taken`.
+            const notified = await tx.waitlist.findMany({
+              where: { eventId, ticketTypeId: item.ticketTypeId, notifiedAt: { not: null }, anonymizedAt: null },
+              select: { emailHash: true },
+            })
+            const hashes = notified.map((w) => w.emailHash).filter((h): h is string => h != null)
+            const registered = hashes.length
+              ? await tx.registration.findMany({
+                  where: { eventId, emailHash: { in: hashes }, paymentStatus: { not: "CANCELLED" }, items: { some: { ticketTypeId: item.ticketTypeId } } },
+                  select: { emailHash: true },
+                })
+              : []
+            const done = new Set(registered.map((r) => r.emailHash))
+            // The reactivated person's own offer is not a competing hold (cancelling kept their waitlist row).
+            const offered = notified.filter((w) => !w.emailHash || (w.emailHash !== fresh.emailHash && !done.has(w.emailHash))).length
+            if (taken + offered > cap) throw new Error(`${REACTIVATE_OFFERED}:${item.ticketType.name}`)
           }
           const r = await tx.registration.updateMany({
             // anonymizedAt: null — a purge committing after the outer read must not be revived.
@@ -203,6 +234,12 @@ export async function reactivateRegistration(registrationId: number, eventId: nu
         const msg = e instanceof Error ? e.message : String(e)
         if (msg.startsWith(`${REACTIVATE_FULL}:`)) {
           return { error: `Cannot reactivate: ${msg.slice(REACTIVATE_FULL.length + 1)} is full` }
+        }
+        if (msg.startsWith(`${REACTIVATE_OFFERED}:`)) {
+          return { error: `Cannot reactivate: the remaining ${msg.slice(REACTIVATE_OFFERED.length + 1)} seats are offered to the waitlist` }
+        }
+        if (msg === REACTIVATE_DUPLICATE) {
+          return { error: "Cannot reactivate: this person already has an active registration for the event" }
         }
         throw e
       }

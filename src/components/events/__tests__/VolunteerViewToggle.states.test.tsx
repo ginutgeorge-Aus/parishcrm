@@ -25,6 +25,25 @@ describe("VolunteerViewToggle states", () => {
     expect(screen.getByRole("button", { name: "Regenerate" })).toBeInTheDocument()
   })
 
+  it("expired at load: shows the expired state, not the active message or Regenerate", () => {
+    render(<VolunteerViewToggle eventId={1} slug="picnic" initialEnabled expired />)
+    expect(screen.getByText(/link has expired/)).toBeInTheDocument()
+    expect(screen.queryByText(/link is active/)).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Regenerate" })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Turn off" })).toBeInTheDocument()
+  })
+
+  it("expired: re-enabling after turn-off never shows an active link", async () => {
+    mockSet.mockResolvedValueOnce({ token: null }).mockResolvedValueOnce({ token: "tok999" })
+    render(<VolunteerViewToggle eventId={1} slug="picnic" initialEnabled expired />)
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Turn on" }))
+    expect(await screen.findByText(/link has expired/)).toBeInTheDocument()
+    expect(screen.queryByDisplayValue(/tok999/)).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Copy" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Regenerate" })).not.toBeInTheDocument()
+  })
+
   it("turning on reveals the link once with Copy", async () => {
     mockSet.mockResolvedValue({ token: "tok123" })
     render(<VolunteerViewToggle eventId={1} slug="picnic" initialEnabled={false} />)

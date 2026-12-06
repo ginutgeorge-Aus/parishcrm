@@ -21,14 +21,14 @@ function RegenerateButton({ onConfirm }: Readonly<{ onConfirm: () => Promise<{ e
   )
 }
 
-type Props = { eventId: number; slug: string; initialEnabled: boolean }
+type Props = { eventId: number; slug: string; initialEnabled: boolean; expired?: boolean }
 
 /**
  * Volunteer-view switch. Only a digest of the link token is stored, so the link is shown once, right
  * after it is created or regenerated; afterwards the admin must regenerate to get a new one.
- * @param props event id, slug, and whether the view is currently on
+ * @param props event id, slug, whether the view is currently on, and whether the stored link has expired (event over)
  */
-export function VolunteerViewToggle({ eventId, slug, initialEnabled }: Readonly<Props>) {
+export function VolunteerViewToggle({ eventId, slug, initialEnabled, expired = false }: Readonly<Props>) {
   // `token` is only set in this session right after creating/regenerating; `enabled` survives reloads.
   const [enabled, setEnabled] = useState(initialEnabled)
   const [token, setToken] = useState<string | null>(null)
@@ -96,7 +96,12 @@ export function VolunteerViewToggle({ eventId, slug, initialEnabled }: Readonly<
         </Button>
       </div>
 
-      {enabled && (
+      {enabled && expired && (
+        <p className="mt-3 text-sm text-muted-foreground">
+          The link has expired because the event is over. Turn the view off to clear it.
+        </p>
+      )}
+      {enabled && !expired && (
         <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
           {link ? (
             <Input
