@@ -21,6 +21,30 @@ export type TestCheckpoint = {
 
 export const TEST_CHECKPOINTS: TestCheckpoint[] = [
   {
+    id: "v1.20.0-events-reactivate-registration",
+    version: "v1.20.0",
+    area: "Events",
+    title: "Cancelled registrations can be reactivated",
+    steps:
+      "Open an event with a cancelled registration → click Reactivate → confirm it returns to active and counts toward capacity.",
+  },
+  {
+    id: "v1.20.0-bank-import-learned-rules",
+    version: "v1.20.0",
+    area: "Accounting",
+    title: "Bank import learns categorisation rules",
+    steps:
+      "Import a bank PDF → change a row's category and approve → import another statement with the same payee → confirm it is pre-categorised.",
+  },
+  {
+    id: "v1.20.0-password-min-length",
+    version: "v1.20.0",
+    area: "Security",
+    title: "Passwords need at least 10 characters",
+    steps:
+      "Try to set a 9-character or common password → confirm it is rejected; set a 10+ character unique password → confirm it saves.",
+  },
+  {
     id: "v1.19.0-roster-organiser-portal",
     version: "v1.19.0",
     area: "Roster",
