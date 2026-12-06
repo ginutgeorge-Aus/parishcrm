@@ -20,6 +20,16 @@ export type WhatsNewEntry = {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: "v1.20.0",
+    date: "2026-12-07",
+    highlights: [
+      "Events: cancelled registrations can be reactivated, and event sync problems with the website now show up and retry.",
+      "Bank import: the system learns your categorisation choices and applies them next time.",
+      "Payments: expired card checkouts and disputes are handled automatically.",
+      "Safer sign-in: passwords need 10+ characters, and many security and audit-trail improvements.",
+    ],
+  },
+  {
     version: "v1.19.0",
     date: "2026-11-30",
     highlights: [
