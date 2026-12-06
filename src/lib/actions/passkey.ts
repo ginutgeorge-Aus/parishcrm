@@ -13,7 +13,7 @@ import {
 } from "@simplewebauthn/server"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
-import { logAuditTx } from "@/lib/audit"
+import { logAuditGuardedTx } from "@/lib/auditGuard"
 import { dbRateLimit } from "@/lib/dbRateLimit"
 import { actorId } from "@/lib/actor"
 import { sendEmail } from "@/lib/email"
@@ -170,7 +170,7 @@ export async function finishPasskeyRegistration(
         select: { id: true },
       })
       // Same transaction: a failed audit write rolls the registration back.
-      await logAuditTx(tx, userId, "PASSKEY_REGISTERED", "User", userId, { passkeyId: created.id })
+      await logAuditGuardedTx(tx, userId, "PASSKEY_REGISTERED", "User", userId, { passkeyId: created.id })
     })
   } catch (e) {
     if ((e as { code?: unknown })?.code === "P2002") return { error: "This passkey is already registered" }
@@ -197,7 +197,7 @@ export async function removePasskey(id: string): Promise<{ error: string } | { s
   const removed = await prisma.$transaction(async (tx) => {
     const { count } = await tx.passkey.deleteMany({ where: { id, userId } })
     if (count === 0) return false
-    await logAuditTx(tx, userId, "PASSKEY_REMOVED", "User", userId, { passkeyId: id })
+    await logAuditGuardedTx(tx, userId, "PASSKEY_REMOVED", "User", userId, { passkeyId: id })
     return true
   })
   if (!removed) return { error: "Passkey not found" }

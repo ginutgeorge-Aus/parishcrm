@@ -159,7 +159,11 @@ describe("createFirstAdmin", () => {
   })
   it("rethrows an audit write failure from inside the transaction (admin insert rolls back)", async () => {
     ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("audit down"))
-    await expect(createFirstAdmin(fd(valid))).rejects.toThrow("audit down")
+    await expect(createFirstAdmin(fd(valid))).rejects.toThrow("audit write failed")
+  })
+  it("does not map an audit-insert P2002 to the setup-closed response", async () => {
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("seq"), { code: "P2002" }))
+    await expect(createFirstAdmin(fd(valid))).rejects.toThrow("audit write failed")
   })
   it("rethrows unexpected DB errors", async () => {
     ;(prisma.$transaction as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("boom"), { code: "P1001" }))

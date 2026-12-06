@@ -210,8 +210,13 @@ describe("finishPasskeyRegistration", () => {
 
   it("rolls back (no success, no email) when the audit write fails", async () => {
     ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("audit down"))
-    await expect(finishPasskeyRegistration("ch1", {}, "Phone")).rejects.toThrow("audit down")
+    await expect(finishPasskeyRegistration("ch1", {}, "Phone")).rejects.toThrow("audit write failed")
     expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it("does not report an audit-insert P2002 as a duplicate passkey", async () => {
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("seq"), { code: "P2002" }))
+    await expect(finishPasskeyRegistration("ch1", {}, "Phone")).rejects.toThrow("audit write failed")
   })
 
   it("maps a duplicate credential", async () => {
@@ -235,7 +240,7 @@ describe("removePasskey", () => {
     pk.findFirst.mockResolvedValue({ name: "Phone", user: { email: "admin@example.com" } })
     pk.deleteMany.mockResolvedValue({ count: 1 })
     ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("audit down"))
-    await expect(removePasskey("pk1")).rejects.toThrow("audit down")
+    await expect(removePasskey("pk1")).rejects.toThrow("audit write failed")
     expect(sendEmail).not.toHaveBeenCalled()
   })
 

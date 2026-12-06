@@ -82,7 +82,9 @@ export async function revokeTrustedDevice(id: string): Promise<{ success: true }
   // scope below is the real ownership guard — another user's id deletes nothing.
   if (typeof id !== "string" || id.length === 0 || id.length > 64) return { error: "Invalid device" }
   await prisma.$transaction(async (tx) => {
-    await tx.trustedDevice.deleteMany({ where: { id, userId } })
+    const { count } = await tx.trustedDevice.deleteMany({ where: { id, userId } })
+    // Nothing deleted (unknown id, someone else's, or already revoked): no revocation happened, so no audit row.
+    if (count === 0) return
     await logAuditTx(tx, userId, "TRUSTED_DEVICE_REVOKED", "TrustedDevice", undefined, { deviceId: id })
   })
   return { success: true }

@@ -73,8 +73,16 @@ describe("audit atomicity", () => {
 
   it("revokeTrustedDevice propagates an audit failure so the delete rolls back", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "7", role: "VIEWER" } })
+    ;(prisma.trustedDevice.deleteMany as jest.Mock).mockResolvedValue({ count: 1 })
     ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("audit down"))
     await expect(revokeTrustedDevice("d1")).rejects.toThrow("audit down")
+  })
+
+  it("revokeTrustedDevice writes no audit row when nothing was deleted", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "7", role: "VIEWER" } })
+    ;(prisma.trustedDevice.deleteMany as jest.Mock).mockResolvedValue({ count: 0 })
+    await expect(revokeTrustedDevice("nope")).resolves.toEqual({ success: true })
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })
 
