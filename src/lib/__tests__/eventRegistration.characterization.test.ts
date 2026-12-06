@@ -148,7 +148,7 @@ describe("createEventRegistration — happy path & pricing", () => {
         phone: null,
         customAnswers: undefined,
         totalAmount: 20,
-        publicToken: expect.stringMatching(/^REG-[0-9A-F]{12}$/),
+        publicToken: expect.stringMatching(/^REG-[0-9A-F]{32}$/),
       }),
     })
     // Serializable isolation is load-bearing for the sold-out/idempotency

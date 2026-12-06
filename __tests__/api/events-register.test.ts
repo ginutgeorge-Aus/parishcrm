@@ -218,7 +218,7 @@ describe("POST /api/events/[slug]/register", () => {
       makeRequest({ firstName: "A", lastName: "B", email: "a@b.com", tickets: { "1": 1 } }),
       { params: Promise.resolve({ slug: "harvest" }) }
     )
-    expect(create.mock.calls[0][0].data.publicToken).toMatch(/^REG-[0-9A-F]{12}$/)
+    expect(create.mock.calls[0][0].data.publicToken).toMatch(/^REG-[0-9A-F]{32}$/)
   })
 
   it("returns 413 when Content-Length exceeds the cap, before parsing the body", async () => {
