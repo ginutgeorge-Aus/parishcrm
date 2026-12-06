@@ -2,7 +2,7 @@
 
 import { randomInt } from "node:crypto"
 import { SendOutcome } from "@/lib/generated/prisma/enums"
-import { requireRoleOnly } from "@/lib/requireRole"
+import { requireRole, requireRoleOnly } from "@/lib/requireRole"
 import type { Session } from "next-auth"
 import { CheckoutStatus, FundraiserPaymentMethod } from "@/lib/generated/prisma/enums"
 import { prisma } from "@/lib/prisma"
@@ -173,7 +173,7 @@ type Guarded = { session: Session } | { error: string }
 async function guardManage(): Promise<Guarded> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const gate = await requireRoleOnly(canManageFundraiser)
+  const gate = await requireRole(canManageFundraiser)
   if ("error" in gate) return gate
   const { session } = gate
   const off = await featureGuard("events")
