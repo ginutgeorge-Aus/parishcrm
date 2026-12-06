@@ -151,12 +151,19 @@ export async function finishPasskeyRegistration(
   }
   if (!verification.verified || !verification.registrationInfo) return NOT_VERIFIED
 
-  // Re-check: two registrations started in parallel could both pass the start-time cap.
-  if ((await prisma.passkey.count({ where: { userId } })) >= MAX_PASSKEYS_PER_USER) return AT_CAP
-
   const { credential, credentialBackedUp } = verification.registrationInfo
   try {
-    await prisma.$transaction(async (tx) => {
+    const atCap = await prisma.$transaction(async (tx) => {
+      // Re-check the cap under a User row lock: two registrations finishing in
+      // parallel serialise here, so the second one counts the first one's row
+      // and cannot push the user past MAX_PASSKEYS_PER_USER. The no-op
+      // increment is a real UPDATE (row lock held to commit), not a value change.
+      const { count: locked } = await tx.user.updateMany({
+        where: { id: userId },
+        data: { failedLoginAttempts: { increment: 0 } },
+      })
+      if (locked !== 1) throw new Error("passkey registration: user row missing")
+      if ((await tx.passkey.count({ where: { userId } })) >= MAX_PASSKEYS_PER_USER) return true
       const created = await tx.passkey.create({
         data: {
           userId,
@@ -171,7 +178,9 @@ export async function finishPasskeyRegistration(
       })
       // Same transaction: a failed audit write rolls the registration back.
       await logAuditGuardedTx(tx, userId, "PASSKEY_REGISTERED", "User", userId, { passkeyId: created.id })
+      return false
     })
+    if (atCap) return AT_CAP
   } catch (e) {
     if ((e as { code?: unknown })?.code === "P2002") return { error: "This passkey is already registered" }
     throw e

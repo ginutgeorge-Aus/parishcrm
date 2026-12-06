@@ -13,16 +13,49 @@ export type SecondFactorResult =
   | { ok: true; via: "backup"; remaining: number }
   | { ok: false; reason: SecondFactorFailure }
 
-// One routine for "is this a valid authenticator OR backup code for this user",
-// used by login and by the self-service management actions. A 6-digit input is
-// treated as TOTP; anything else as a backup code. Lockout counting is the
-// caller's job (login vs. management actions count differently), but login can
-// pass `resetLockouts` to clear the password/OTP counters in the same write that
-// records the step or consumes the backup code.
 const LOCKOUT_RESET = { failedLoginAttempts: 0, lockedUntil: null, failedOtpAttempts: 0, otpLockedUntil: null }
 
 class BackupCodeTaken extends Error {}
 
+/**
+ * Marks one backup code used, only if it is still unused, so concurrent
+ * submissions of the same code have exactly one winner.
+ *
+ * @param client - transaction client to write on.
+ * @param id - the BackupCode row id.
+ * @throws BackupCodeTaken when the code was already consumed (zero rows updated).
+ */
+async function claimBackupCode(client: Prisma.TransactionClient, id: string): Promise<void> {
+  const { count } = await client.backupCode.updateMany({
+    where: { id, usedAt: null },
+    data: { usedAt: new Date() },
+  })
+  if (count !== 1) throw new BackupCodeTaken()
+}
+
+/**
+ * Checks whether `input` is a valid authenticator code OR an unused backup code
+ * for `user`; used by login and by the self-service management actions. A
+ * 6-digit input is treated as TOTP; anything else as a backup code. A TOTP match
+ * records its step (replay guard) and a backup-code match consumes the code,
+ * both atomically so concurrent submissions have exactly one winner.
+ *
+ * Lockout counting is the caller's job (login vs. management actions count
+ * differently), but login can pass `resetLockouts` to clear the password/OTP
+ * counters in the same write or transaction that records the step or consumes
+ * the backup code. The reset only lands when verification succeeds.
+ *
+ * With `tx`, every write joins the caller's transaction (so the caller's
+ * rollback also un-consumes the code) and no transaction is opened here. The
+ * caller must already hold the User row lock (lock order User, then BackupCode).
+ *
+ * @param user - the user being verified (id + encrypted TOTP secret).
+ * @param input - the raw code the user typed.
+ * @param opts.now - clock override in ms (tests).
+ * @param opts.resetLockouts - clear password/OTP lockout counters on success.
+ * @param opts.tx - caller transaction client to run every write on.
+ * @returns `ok` with the factor used (and remaining backup codes), or the failure reason.
+ */
 export async function verifySecondFactor(
   user: SecondFactorUser,
   input: string,
@@ -63,20 +96,28 @@ export async function verifySecondFactor(
   })
   for (const c of codes) {
     if (await compare(normalised, c.codeHash)) {
-      const consume = async (client: Prisma.TransactionClient) => {
-        // User row before BackupCode — same lock order as the totp actions
-        // (disable/regenerate), so they can't deadlock. A lost consume race
-        // throws to roll the counter reset back.
+      /**
+       * Claims backup code `c` on our own transaction. The lockout reset runs
+       * first so the User row is locked before BackupCode (same lock order as
+       * the totp actions, no deadlock); a lost race throws, rolling that reset back.
+       *
+       * @param client - our own transaction client.
+       * @throws BackupCodeTaken when a concurrent request consumed the code first.
+       */
+      const consumeOwnTx = async (client: Prisma.TransactionClient) => {
         if (resetLockouts) await client.user.update({ where: { id: user.id }, data: LOCKOUT_RESET })
-        const { count } = await client.backupCode.updateMany({
-          where: { id: c.id, usedAt: null },
-          data: { usedAt: new Date() },
-        })
-        if (count !== 1) throw new BackupCodeTaken()
+        await claimBackupCode(client, c.id)
       }
       try {
-        if (tx) await consume(tx)
-        else await prisma.$transaction(consume)
+        if (tx) {
+          // The caller's tx is not ours to roll back, so claim first and reset
+          // only on a win: a lost race must leave the counters untouched. The
+          // caller already holds the User lock, so lock order stays User first.
+          await claimBackupCode(tx, c.id)
+          if (resetLockouts) await tx.user.update({ where: { id: user.id }, data: LOCKOUT_RESET })
+        } else {
+          await prisma.$transaction(consumeOwnTx)
+        }
       } catch (err: unknown) {
         if (err instanceof BackupCodeTaken) return { ok: false, reason: "backup_invalid" }
         throw err

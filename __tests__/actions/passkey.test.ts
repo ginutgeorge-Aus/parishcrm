@@ -4,7 +4,7 @@ jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: jest.fn(),
-    user: { findUnique: jest.fn() },
+    user: { findUnique: jest.fn(), updateMany: jest.fn() },
     passkey: { findMany: jest.fn(), findFirst: jest.fn(), count: jest.fn(), create: jest.fn(), deleteMany: jest.fn() },
   },
 }))
@@ -72,6 +72,7 @@ beforeEach(() => {
   ;(prisma.user.findUnique as jest.Mock).mockResolvedValue(user)
   pk.findMany.mockResolvedValue([])
   pk.count.mockResolvedValue(0)
+  ;(prisma.user.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
   ;(dbRateLimit as jest.Mock).mockResolvedValue(true)
 })
 afterAll(() => { process.env.DEMO_MODE = OLD_DEMO })
@@ -211,10 +212,24 @@ describe("finishPasskeyRegistration", () => {
     expect(sendEmail).toHaveBeenCalledWith("admin@example.com", expect.stringContaining("Passkey added"), expect.any(String), expect.any(String))
   })
 
-  it("re-checks the cap at finish", async () => {
+  it("re-checks the cap at finish, inside the transaction, after row-locking the user", async () => {
     pk.count.mockResolvedValue(10)
     await expect(finishPasskeyRegistration("ch1", {}, "Phone")).resolves.toEqual({ error: "You can register up to 10 passkeys" })
     expect(pk.create).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({ where: { id: 7 }, data: { failedLoginAttempts: { increment: 0 } } })
+    // Lock before count: concurrent finishes serialise on the User row, so the
+    // second one sees the first one's passkey and cannot exceed the cap.
+    expect((prisma.user.updateMany as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(pk.count.mock.invocationCallOrder[0])
+  })
+
+  it("fails closed when the user row is gone at finish", async () => {
+    ;(prisma.user.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
+    await expect(finishPasskeyRegistration("ch1", {}, "Phone")).rejects.toThrow("user row missing")
+    expect(pk.create).not.toHaveBeenCalled()
+    expect(sendEmail).not.toHaveBeenCalled()
   })
 
   it("rolls back (no success, no email) when the audit write fails", async () => {
