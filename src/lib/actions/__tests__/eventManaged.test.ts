@@ -275,7 +275,7 @@ describe("updateManagedEvent write", () => {
 
   it("uploads a banner inside the transaction", async () => {
     const fd = form(base)
-    fd.set("bannerFile", new File([new Uint8Array([1, 2, 3])], "b.png", { type: "image/png" }))
+    fd.set("bannerFile", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "b.png", { type: "image/png" }))
     await run(fd)
     const arg = (prismaMock.eventImage.upsert as jest.Mock).mock.calls[0][0]
     expect(arg.where).toEqual({ eventId_kind: { eventId: 7, kind: "BANNER" } })
@@ -283,6 +283,14 @@ describe("updateManagedEvent write", () => {
       prismaMock, 5, "EVENT_UPDATED", "Event", 7,
       expect.objectContaining({ fields: expect.arrayContaining(["banner"]) }),
     )
+  })
+
+  it("rejects a banner whose bytes are not a raster image despite image/png type", async () => {
+    const fd = form(base)
+    fd.set("bannerFile", new File([new Uint8Array(Buffer.from("<svg onload=x>"))], "b.png", { type: "image/png" }))
+    const out = await run(fd)
+    expect(out).not.toBe("NEXT_REDIRECT /my-events/7/edit?saved=1")
+    expect(prismaMock.eventImage.upsert).not.toHaveBeenCalled()
   })
 
   it("removes a banner via banner.remove", async () => {
