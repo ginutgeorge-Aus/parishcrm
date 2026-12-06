@@ -7,7 +7,7 @@
 
 import { revalidatePath } from "next/cache"
 import type { Session } from "next-auth"
-import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { actorId } from "@/lib/actor"
 import { logAuditGuardedTx } from "@/lib/auditGuard"
 import { sydneyTodayYMD } from "@/lib/dates"
@@ -37,12 +37,13 @@ type RollGuard = { error: string } | { actor: number; ymd: string }
 async function rollGuard(classId: number, ymd: string): Promise<RollGuard> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!session?.user || !canMarkSomeSundaySchool(session.user.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canMarkSomeSundaySchool)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("sundaySchool")
   if (off) return off
   if (!isValidPgId(classId)) return { error: "Invalid class" }
-  const actor = actorId(session)
+  const actor = gate.actor
   if (!(await canMarkRoll(actor, classId, session.user.role))) return { error: "Unauthorized" }
   const cls = await prisma.sundaySchoolClass.findFirst({ where: { id: classId, archivedAt: null }, select: { year: true } })
   if (!cls) return { error: CLASS_GONE }
@@ -166,8 +167,9 @@ type EditorGuard = { error: string } | { session: Session | null }
 async function markerGuard(classId: number, userId: number): Promise<EditorGuard> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canManageSundaySchool(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canManageSundaySchool)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("sundaySchool")
   if (off) return off
   if (!isValidPgId(classId) || !isValidPgId(userId)) return { error: "Invalid input" }
