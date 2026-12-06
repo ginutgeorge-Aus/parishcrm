@@ -1,6 +1,6 @@
 "use server"
 
-import { requireRole } from "@/lib/requireRole"
+import { requireRole, type RoleGranted } from "@/lib/requireRole"
 import { logger } from "@/lib/logger"
 import { revalidatePath } from "next/cache"
 import { headers } from "next/headers"
@@ -503,6 +503,48 @@ export async function updateUser(
   redirect("/users")
 }
 
+type ManagedTarget = { id: number; role: UserRole; archivedAt: Date | null }
+
+/**
+ * Shared preamble for the lockout/2FA/passkey admin actions, run after the
+ * caller's own `requireRole(canManageUsers)` gate (kept inline so the role
+ * matrix test still discovers it): id validation, self-action refusal, live
+ * target load and assign-role check.
+ * @param gate the passed role gate
+ * @param id the target user
+ * @param selfError the error returned when the actor targets themselves
+ * @returns the target and audit ip, or an error result
+ */
+async function loadManagedTarget(gate: RoleGranted, id: number, selfError: string): Promise<
+  { error: string } | { target: ManagedTarget; ip: string | undefined }
+> {
+  const { session } = gate
+  if (!isValidPgId(id)) return { error: "User not found" }
+  if (gate.actor === id) return { error: selfError }
+
+  const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true, archivedAt: true } })
+  if (!target || target.archivedAt) return { error: "User not found" }
+  if (!canAssignRole(session?.user?.role, target.role)) return { error: "Unauthorized" }
+
+  return { target, ip: await requestAuditIp() }
+}
+
+/**
+ * Runs a target-user write, mapping known write errors to an `ActionResult`.
+ * @param write the write to run
+ * @returns the `ActionResult`
+ */
+async function commitTargetWrite(write: () => Promise<unknown>): Promise<ActionResult> {
+  try {
+    await write()
+  } catch (e) {
+    const message = targetWriteErrorMessage(e)
+    if (message) return { error: message }
+    throw e
+  }
+  revalidatePath("/users")
+}
+
 /**
  * Clears a user's password and OTP lockouts (admin unlock), audited in the same transaction.
  * @param id the user to unlock
@@ -514,16 +556,11 @@ export async function unlockUser(id: number): Promise<ActionResult> {
   const gate = await requireRole(canManageUsers)
   if ("error" in gate) return gate
   const { session } = gate
-  if (!isValidPgId(id)) return { error: "User not found" }
-  if (gate.actor === id) return { error: "Cannot unlock your own account" }
-
-  const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true, archivedAt: true } })
-  if (!target || target.archivedAt) return { error: "User not found" }
-  if (!canAssignRole(session?.user?.role, target.role)) return { error: "Unauthorized" }
-
-  const ip = await requestAuditIp()
-  try {
-    await prisma.$transaction(async (tx) => {
+  const ctx = await loadManagedTarget(gate, id, "Cannot unlock your own account")
+  if ("error" in ctx) return ctx
+  const { target, ip } = ctx
+  return commitTargetWrite(() =>
+    prisma.$transaction(async (tx) => {
       const updated = await tx.user.update({
         where: { id, ...assignableTargetWhere(session?.user?.role) },
         // Clear both password and OTP lockout state — leaving the OTP lockout in
@@ -532,13 +569,8 @@ export async function unlockUser(id: number): Promise<ActionResult> {
         select: { role: true },
       })
       await auditUserTx(tx, gate.actor, "USER_UNLOCKED", id, { targetUserId: id, targetRole: updated?.role ?? target.role }, ip)
-    })
-  } catch (e) {
-    const message = targetWriteErrorMessage(e)
-    if (message) return { error: message }
-    throw e
-  }
-  revalidatePath("/users")
+    }),
+  )
 }
 
 /**
@@ -553,20 +585,15 @@ export async function resetUserTotp(id: number): Promise<ActionResult> {
   const gate = await requireRole(canManageUsers)
   if ("error" in gate) return gate
   const { session } = gate
-  if (!isValidPgId(id)) return { error: "User not found" }
-  if (gate.actor === id) return { error: "Use My Account to manage your own authenticator" }
-
-  const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true, archivedAt: true } })
-  if (!target || target.archivedAt) return { error: "User not found" }
-  if (!canAssignRole(session?.user?.role, target.role)) return { error: "Unauthorized" }
-
-  const ip = await requestAuditIp()
-  try {
-    // Lost-phone recovery: drop the authenticator, every backup code, and every
-    // trusted device (a device trusted by whoever holds the phone must not keep
-    // skipping the second factor), plus every live session (the lost device may
-    // already be signed in). Next login falls back to email OTP.
-    await prisma.$transaction(async (tx) => {
+  const ctx = await loadManagedTarget(gate, id, "Use My Account to manage your own authenticator")
+  if ("error" in ctx) return ctx
+  const { target, ip } = ctx
+  // Lost-phone recovery: drop the authenticator, every backup code, and every
+  // trusted device (a device trusted by whoever holds the phone must not keep
+  // skipping the second factor), plus every live session (the lost device may
+  // already be signed in). Next login falls back to email OTP.
+  return commitTargetWrite(() =>
+    prisma.$transaction(async (tx) => {
       const updated = await tx.user.update({
         where: { id, ...assignableTargetWhere(session?.user?.role) },
         data: { ...TOTP_CLEARED, sessionsValidFrom: new Date() },
@@ -577,13 +604,8 @@ export async function resetUserTotp(id: number): Promise<ActionResult> {
       // A lost phone usually holds a passkey too.
       await tx.passkey.deleteMany({ where: { userId: id } })
       await auditUserTx(tx, gate.actor, "TOTP_RESET", id, { targetUserId: id, targetRole: updated?.role ?? target.role }, ip)
-    })
-  } catch (e) {
-    const message = targetWriteErrorMessage(e)
-    if (message) return { error: message }
-    throw e
-  }
-  revalidatePath("/users")
+    }),
+  )
 }
 
 /**
@@ -598,18 +620,13 @@ export async function revokeUserPasskeys(id: number): Promise<ActionResult> {
   const gate = await requireRole(canManageUsers)
   if ("error" in gate) return gate
   const { session } = gate
-  if (!isValidPgId(id)) return { error: "User not found" }
-  if (gate.actor === id) return { error: "Use My Account to manage your own passkeys" }
-
-  const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true, archivedAt: true } })
-  if (!target || target.archivedAt) return { error: "User not found" }
-  if (!canAssignRole(session?.user?.role, target.role)) return { error: "Unauthorized" }
-
-  const ip = await requestAuditIp()
-  try {
-    // Lost/stolen device: drop every passkey and kill live sessions (the device
-    // may already be signed in). Password + OTP/TOTP still work.
-    await prisma.$transaction(async (tx) => {
+  const ctx = await loadManagedTarget(gate, id, "Use My Account to manage your own passkeys")
+  if ("error" in ctx) return ctx
+  const { target, ip } = ctx
+  // Lost/stolen device: drop every passkey and kill live sessions (the device
+  // may already be signed in). Password + OTP/TOTP still work.
+  return commitTargetWrite(() =>
+    prisma.$transaction(async (tx) => {
       const updated = await tx.user.update({
         where: { id, ...assignableTargetWhere(session?.user?.role) },
         data: { sessionsValidFrom: new Date() },
@@ -619,13 +636,8 @@ export async function revokeUserPasskeys(id: number): Promise<ActionResult> {
       // Trusted devices skip OTP after the password; the lost device may hold one.
       await tx.trustedDevice.deleteMany({ where: { userId: id } })
       await auditUserTx(tx, gate.actor, "PASSKEYS_REVOKED", id, { targetUserId: id, targetRole: updated?.role ?? target.role }, ip)
-    })
-  } catch (e) {
-    const message = targetWriteErrorMessage(e)
-    if (message) return { error: message }
-    throw e
-  }
-  revalidatePath("/users")
+    }),
+  )
 }
 
 /**
