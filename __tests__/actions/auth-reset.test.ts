@@ -2,7 +2,7 @@
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { sendPasswordResetEmail, sendEmail } from "@/lib/email"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({
@@ -15,7 +15,7 @@ jest.mock("@/lib/prisma", () => ({
   },
 }))
 jest.mock("@/lib/email", () => ({ sendPasswordResetEmail: jest.fn(), sendEmail: jest.fn() }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn() }))
 jest.mock("@/lib/emailTemplateStore", () => ({ getChurchName: jest.fn().mockResolvedValue("Test Church") }))
 jest.mock("next/headers", () => ({ headers: jest.fn() }))
 jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn() }))
@@ -40,6 +40,14 @@ beforeEach(() => {
 })
 
 import { requestPasswordReset, resetPassword } from "@/lib/actions/auth"
+
+// Distinct from the root client: a call that used `prisma` instead of the tx client would fail the assertions.
+const txClient = { ...prisma }
+const expectAuditTx = (...rest: unknown[]) => {
+  const call = (logAuditTx as jest.Mock).mock.calls.find((c) => c[0] === txClient) // identity, not structural equality
+  expect(call).toBeDefined()
+  expect(call!.slice(1)).toEqual(rest)
+}
 
 describe("requestPasswordReset", () => {
   beforeEach(() => {
@@ -144,7 +152,7 @@ describe("requestPasswordReset", () => {
 
 describe("resetPassword", () => {
   beforeEach(() => {
-    ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: typeof prisma) => unknown) => fn(prisma))
+    ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: typeof prisma) => unknown) => fn(txClient))
   })
 
   beforeEach(() => jest.clearAllMocks())
@@ -188,13 +196,23 @@ describe("resetPassword", () => {
     }))
   })
 
+  it("throws (reset rolled back, owner not emailed) when the audit write fails", async () => {
+    mockHeaders.mockResolvedValue(new Headers({ "x-forwarded-for": "9.9.9.9" }))
+    mockFindUnique.mockResolvedValue({ id: 1, email: "owner@example.com", passwordResetExpires: new Date(Date.now() + 60000) })
+    mockUpdateMany.mockResolvedValue({ count: 1 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("audit down"))
+    await expect(resetPassword(VALID_TOKEN, "StrongPass1!")).rejects.toThrow("audit down")
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
   // AUD-1-07: completed reset is audited with the client IP and the owner is told.
   it("logs PASSWORD_RESET_COMPLETED with the client IP and emails the owner", async () => {
     mockHeaders.mockResolvedValue(new Headers({ "x-forwarded-for": "9.9.9.9" }))
     mockFindUnique.mockResolvedValue({ id: 1, email: "owner@example.com", passwordResetExpires: new Date(Date.now() + 60000) })
     mockUpdateMany.mockResolvedValue({ count: 1 })
     expect(await resetPassword(VALID_TOKEN, "StrongPass1!")).toEqual({ success: true })
-    expect(logAudit).toHaveBeenCalledWith(1, "PASSWORD_RESET_COMPLETED", "User", 1, undefined, "9.9.9.9")
+    expectAuditTx(1, "PASSWORD_RESET_COMPLETED", "User", 1, undefined, "9.9.9.9")
+    expect((logAuditTx as jest.Mock).mock.calls.at(-1)?.[0]).toBe(txClient) // identity, not structural equality
     expect(sendEmail).toHaveBeenCalledWith("owner@example.com", expect.stringContaining("password"), expect.any(String), expect.any(String))
   })
 

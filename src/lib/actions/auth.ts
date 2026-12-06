@@ -6,7 +6,7 @@ import { headers } from "next/headers"
 import { prisma } from "@/lib/prisma"
 import { passwordPolicyError } from "@/lib/passwordPolicy"
 import { sendPasswordResetEmail, sendEmail } from "@/lib/email"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
 import { getChurchName } from "@/lib/emailTemplateStore"
 import { escapeHtml } from "@/lib/escapeHtml"
 import { logger } from "@/lib/logger"
@@ -234,6 +234,7 @@ export async function resetPassword(
   // link can't both land — the first clears the token, the second matches 0 rows
   //. A count of 0 means the link was already used or expired between the
   // read above and here.
+  const clientIp = resolveClientIp(await headers()).ip
   const ok = await prisma.$transaction(async (tx) => {
     const consumed = await tx.user.updateMany({
       where: { id: user.id, passwordResetToken: tokenHash, passwordResetExpires: { gte: new Date() } },
@@ -259,12 +260,13 @@ export async function resetPassword(
     // Same transaction: a failed delete rolls the reset back instead of leaving them.
     await tx.trustedDevice.deleteMany({ where: { userId: user.id } })
     await tx.passkey.deleteMany({ where: { userId: user.id } })
+    // Same transaction: a failed audit write rolls the reset back (AUD-1-07).
+    await logAuditTx(tx, user.id, "PASSWORD_RESET_COMPLETED", "User", user.id, undefined, clientIp)
     return true
   })
   if (!ok) return { error: "Invalid or expired reset link." }
 
-  // Audit + notify the owner (AUD-1-07). logAudit swallows its own DB errors.
-  await logAudit(user.id, "PASSWORD_RESET_COMPLETED", "User", user.id, undefined, resolveClientIp(await headers()).ip)
+  // Notify the owner (AUD-1-07).
   await notifyPasswordReset(user.id, user.email)
 
   return { success: true }
