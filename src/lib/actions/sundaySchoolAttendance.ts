@@ -7,7 +7,7 @@
 
 import { revalidatePath } from "next/cache"
 import type { Session } from "next-auth"
-import { requireRole, requireRoleOnly } from "@/lib/requireRole"
+import { requireRole } from "@/lib/requireRole"
 import { actorId } from "@/lib/actor"
 import { logAuditGuardedTx } from "@/lib/auditGuard"
 import { sydneyTodayYMD } from "@/lib/dates"
@@ -167,7 +167,7 @@ type EditorGuard = { error: string } | { session: Session | null }
 async function markerGuard(classId: number, userId: number): Promise<EditorGuard> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const gate = await requireRoleOnly(canManageSundaySchool)
+  const gate = await requireRole(canManageSundaySchool)
   if ("error" in gate) return gate
   const { session } = gate
   const off = await featureGuard("sundaySchool")

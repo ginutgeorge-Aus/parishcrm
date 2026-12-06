@@ -7,7 +7,7 @@
 
 import { revalidatePath } from "next/cache"
 import type { Session } from "next-auth"
-import { requireRoleOnly } from "@/lib/requireRole"
+import { requireRole } from "@/lib/requireRole"
 import { actorId } from "@/lib/actor"
 import { logAuditGuardedTx } from "@/lib/auditGuard"
 import { assertNotDemo } from "@/lib/demoMode"
@@ -57,7 +57,7 @@ type Preamble = { error: string } | { session: Session & { user: NonNullable<Ses
 async function examPreamble(): Promise<Preamble> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const gate = await requireRoleOnly(canMarkSomeSundaySchool)
+  const gate = await requireRole(canMarkSomeSundaySchool)
   if ("error" in gate) return gate
   const { session } = gate
   const off = await featureGuard("sundaySchool")
