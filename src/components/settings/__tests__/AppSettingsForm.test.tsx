@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen, fireEvent } from "@testing-library/react"
+import { render, screen, fireEvent, waitFor } from "@testing-library/react"
 import { AppSettingsForm } from "../AppSettingsForm"
 import { upsertSetting } from "@/lib/actions/settings"
 
@@ -36,5 +36,36 @@ describe("AppSettingsForm aria-describedby", () => {
     expect(alert.id).toBe("owner-email-error")
     expect(input.getAttribute("aria-describedby")).toBe("owner-email-desc owner-email-error")
     expect(input).toHaveAccessibleDescription(/Enter a valid email/)
+  })
+})
+
+describe("AppSettingsForm card-fee confirm checkbox", () => {
+  const feeProps = { ...props, showCardFee: true }
+  const box = () => screen.getByLabelText("Allow above Stripe's cost (1.7%)") as HTMLInputElement
+
+  it("labels the cost from CARD_FEE_COST", () => {
+    render(<AppSettingsForm {...feeProps} />)
+    expect(box()).toBeInTheDocument()
+    expect(screen.getByLabelText("Allow above Stripe's cost ($0.30)")).toBeInTheDocument()
+  })
+
+  it("stays ticked after a rejected save and posts confirmAboveCost", async () => {
+    ;(upsertSetting as jest.Mock).mockResolvedValueOnce({ error: "Max 10%" })
+    render(<AppSettingsForm {...feeProps} />)
+    fireEvent.click(box())
+    fireEvent.submit(box().closest("form")!)
+    await screen.findByText("Max 10%")
+    const fd = (upsertSetting as jest.Mock).mock.calls.at(-1)[1] as FormData
+    expect(fd.get("confirmAboveCost")).toBe("true")
+    await waitFor(() => expect(box().checked).toBe(true))
+  })
+
+  it("is unticked again after a successful save", async () => {
+    ;(upsertSetting as jest.Mock).mockResolvedValueOnce({ success: "Saved" })
+    render(<AppSettingsForm {...feeProps} />)
+    fireEvent.click(box())
+    fireEvent.submit(box().closest("form")!)
+    await screen.findByText("Saved")
+    await waitFor(() => expect(box().checked).toBe(false))
   })
 })

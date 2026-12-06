@@ -10,7 +10,7 @@ import { syncEventToWebsite } from "@/lib/websiteSync"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/eventManager", () => ({ canManageEvent: jest.fn() }))
-jest.mock("@/lib/websiteSync", () => ({ syncEventToWebsite: jest.fn(async () => {}) }))
+jest.mock("@/lib/websiteSync", () => ({ syncEventToWebsite: jest.fn(async () => ({ ok: true })) }))
 jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn(async () => {}) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("next/navigation", () => ({
@@ -311,5 +311,10 @@ describe("updateManagedEvent write", () => {
       expect.objectContaining({ role: "EVENT_ORGANISER", fields: expect.arrayContaining(["title", "category", "date"]) }),
     )
     expect(syncEventToWebsite).toHaveBeenCalledWith(7)
+  })
+
+  it("flags a failed website sync in the redirect", async () => {
+    ;(syncEventToWebsite as jest.Mock).mockResolvedValueOnce({ ok: false })
+    expect(await run(form(base))).toBe("NEXT_REDIRECT /my-events/7/edit?saved=1&sync=failed")
   })
 })

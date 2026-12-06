@@ -2,6 +2,7 @@ import { redirect } from "next/navigation"
 import { auth } from "@/auth"
 import { canEdit } from "@/lib/roleGuard"
 import { prisma } from "@/lib/prisma"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { WelcomeLetterClient } from "@/components/welcome-letter/WelcomeLetterClient"
 
 export default async function WelcomeLetterPage() {
@@ -17,12 +18,10 @@ export default async function WelcomeLetterPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 p-4">
-      <div>
-        <h1 className="text-2xl font-semibold">Welcome Letter</h1>
-        <p className="text-sm text-muted-foreground">
-          Generate and email a new-member welcome letter. Pick a family, review the draft, then send.
-        </p>
-      </div>
+      <PageHeader
+        title="Welcome Letter"
+        description="Generate and email a new-member welcome letter. Pick a family, review the draft, then send."
+      />
       <WelcomeLetterClient families={families} />
     </div>
   )

@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { auth } from "@/auth"
 import { redirect, notFound } from "next/navigation"
 import { actorId } from "@/lib/actor"
@@ -7,13 +8,14 @@ import { canManageEvent } from "@/lib/eventManager"
 import { updateManagedEvent } from "@/lib/actions/eventManaged"
 import { ManagedEventForm } from "@/components/events/ManagedEventForm"
 import { EventSavedBanner } from "@/components/events/EventSavedBanner"
+import { WebsiteSyncWarning } from "@/components/events/WebsiteSyncWarning"
 import { toSydneyDatetimeLocal } from "@/lib/dates"
 import { parseRouteId } from "@/lib/validation"
 import type { Organizer } from "@/lib/eventOrganizers"
 
 type Props = {
   params: Promise<{ id: string }>
-  searchParams?: Promise<{ saved?: string }>
+  searchParams?: Promise<{ saved?: string; sync?: string }>
 }
 
 /**
@@ -26,7 +28,7 @@ type Props = {
  */
 export default async function EditManagedEventPage(props: Readonly<Props>) {
   const { id } = await props.params
-  const { saved } = (await props.searchParams) ?? {}
+  const { saved, sync } = (await props.searchParams) ?? {}
   const session = await auth()
   if (!session?.user) redirect("/login")
 
@@ -55,11 +57,12 @@ export default async function EditManagedEventPage(props: Readonly<Props>) {
       <Link href="/my-events" className="mb-1 inline-block text-xs text-muted-foreground hover:text-foreground">
         ← My Events
       </Link>
-      <h1 className="mb-1 text-2xl font-bold text-foreground">{event.title}</h1>
-      <p className="mb-6 text-sm text-muted-foreground">
-        Edit the public details. Pricing, publishing and registration settings are managed by an editor.
-      </p>
-      {saved && <EventSavedBanner />}
+      <PageHeader
+        className="mb-6"
+        title={event.title}
+        description="Edit the public details. Pricing, publishing and registration settings are managed by an editor."
+      />
+      {sync === "failed" ? <WebsiteSyncWarning saved={!!saved} /> : saved && <EventSavedBanner />}
       <ManagedEventForm
         action={action}
         kind={event.kind === "recurring" ? "recurring" : "one_off"}

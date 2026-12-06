@@ -94,14 +94,13 @@ describe("HeadcountForm", () => {
   })
 
   it("resets the form and drops the banner after deleting the loaded row", async () => {
-    const confirm = jest.spyOn(window, "confirm").mockReturnValue(true)
     render(<HeadcountForm serviceTypes={types} rows={rows} today="2026-11-08" />)
     expect(screen.getByLabelText("Adults")).toHaveValue("80")
     await userEvent.click(screen.getAllByRole("button", { name: /^Delete Sunday Service/ })[0])
+    await userEvent.click(await screen.findByRole("button", { name: "Delete" }))
     await waitFor(() => expect(del).toHaveBeenCalledWith(6))
     await waitFor(() => expect(screen.getByLabelText("Adults")).toHaveValue("0"))
     expect(screen.queryByText(/editing an existing headcount/i)).not.toBeInTheDocument()
-    confirm.mockRestore()
   })
 
   it("shows a notes confidentiality hint", () => {
@@ -141,19 +140,18 @@ describe("HeadcountForm", () => {
   })
 
   it("delete asks to confirm, then calls deleteHeadcount", async () => {
-    const confirm = jest.spyOn(window, "confirm").mockReturnValue(true)
     render(<HeadcountForm serviceTypes={types} rows={rows} today="2026-11-12" />)
     await userEvent.click(screen.getAllByRole("button", { name: /^Delete Evening/ })[0])
-    expect(confirm).toHaveBeenCalled()
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument()
+    expect(del).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }))
     await waitFor(() => expect(del).toHaveBeenCalledWith(7))
-    confirm.mockRestore()
   })
 
   it("delete does nothing when not confirmed", async () => {
-    const confirm = jest.spyOn(window, "confirm").mockReturnValue(false)
     render(<HeadcountForm serviceTypes={types} rows={rows} today="2026-11-12" />)
     await userEvent.click(screen.getAllByRole("button", { name: /^Delete Evening/ })[0])
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel" }))
     expect(del).not.toHaveBeenCalled()
-    confirm.mockRestore()
   })
 })

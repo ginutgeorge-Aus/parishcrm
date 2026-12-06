@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { auth } from "@/auth"
 import { redirect, notFound } from "next/navigation"
 import { prisma } from "@/lib/prisma"
@@ -94,25 +95,27 @@ export default async function OrganiserRegistrationsPage(props: Readonly<Props>)
 
   return (
     <div>
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
+      <PageHeader
+        className="mb-6"
+        align="start"
+        eyebrow={
           <Link href="/my-events" className="mb-1 inline-block text-xs text-muted-foreground hover:text-foreground">
             ← My Events
           </Link>
-          <h1 className="text-2xl font-bold text-foreground">{event.title}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {event.date ? formatSydneyDate(event.date) : event.recursLabel || "Recurring"}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="outline" size="sm">
-            <Link href={`/my-events/${eventId}/check-in`}>Check-in</Link>
-          </Button>
-          <ExportButtons eventId={eventId} slug={event.slug} />
-          {/* Reminder emails link to the public /e/<slug> pay page, so staff-only events skip them. */}
-          {event.slug && <SendPaymentRemindersClient eventId={event.id} eventTitle={event.title} rows={reminderRows} />}
-        </div>
-      </div>
+        }
+        title={event.title}
+        description={event.date ? formatSydneyDate(event.date) : event.recursLabel || "Recurring"}
+        actions={
+          <>
+            <Button asChild variant="outline" size="sm">
+              <Link href={`/my-events/${eventId}/check-in`}>Check-in</Link>
+            </Button>
+            <ExportButtons eventId={eventId} slug={event.slug} />
+            {/* Reminder emails link to the public /e/<slug> pay page, so staff-only events skip them. */}
+            {event.slug && <SendPaymentRemindersClient eventId={event.id} eventTitle={event.title} rows={reminderRows} />}
+          </>
+        }
+      />
 
       <RegistrationStats
         total={totalRegistrations}

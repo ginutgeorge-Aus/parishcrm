@@ -235,6 +235,8 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Run summary, so it stays on best-effort logAudit: each family commits in its own transaction above (a
+  // partial import is by design), so there is no single mutation transaction to join.
   await logAudit(
     actorId(session),
     "IMPORT_CSV",

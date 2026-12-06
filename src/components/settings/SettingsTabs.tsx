@@ -4,6 +4,7 @@ import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { cn } from "@/lib/utils"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { useConfirm } from "@/components/shared/useConfirm"
 import { activeHref } from "@/components/layout/activeHref"
 import type { SettingsTabGroup } from "@/lib/settingsTabs"
 import { DISCARD_PROMPT, useUnsavedChanges } from "./unsavedChanges"
@@ -25,14 +26,16 @@ export function SettingsTabs({ groups }: Readonly<{ groups: readonly SettingsTab
    * Mobile Select change: confirms leaving if a form is dirty, then pushes.
    * @param href target tab
    */
-  const confirmLeave = (href: string) => {
+  const { confirm, dialog } = useConfirm()
+  const confirmLeave = async (href: string) => {
     if (href === active) return
-    if (hasUnsaved() && !window.confirm(DISCARD_PROMPT)) return
+    if (hasUnsaved() && !(await confirm({ title: DISCARD_PROMPT, confirmLabel: "Discard" }))) return
     router.push(href)
   }
 
   return (
     <>
+      {dialog}
       <div className="md:hidden">
         <Select value={active ?? undefined} onValueChange={confirmLeave}>
           <SelectTrigger aria-label="Settings section" className="w-full">

@@ -1,4 +1,5 @@
 import { WHATS_NEW } from "@/lib/whatsNew"
+import { PageHeader } from "@/components/shared/PageHeader"
 
 export const metadata = { title: "What's New" }
 
@@ -7,7 +8,7 @@ export const metadata = { title: "What's New" }
 export default async function WhatsNewPage() {
   return (
     <div className="max-w-3xl">
-      <h1 className="text-2xl font-semibold text-foreground mb-6">What&apos;s New</h1>
+      <PageHeader className="mb-6" title="What's New" />
 
       {WHATS_NEW.length === 0 ? (
         <p className="text-sm text-muted-foreground">No release notes yet.</p>
