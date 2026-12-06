@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import { isValidSignatureDataUrl } from "@/lib/signatureImage"
 import { sniffImageMime } from "@/lib/imageContentType"
 
@@ -23,6 +24,9 @@ describe("sniffImageMime", () => {
   it("rejects svg, gif, junk and empty", () => {
     expect(sniffImageMime(new Uint8Array(Buffer.from("<svg xmlns=")))).toBeNull()
     expect(sniffImageMime(new Uint8Array(Buffer.from("GIF89a")))).toBeNull()
+    expect(sniffImageMime(new Uint8Array([0x89, 0x50, 0x4e, 0x00]))).toBeNull()
+    expect(sniffImageMime(new Uint8Array([0xff, 0xd8, 0x00]))).toBeNull()
+    expect(sniffImageMime(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]))).toBeNull()
     expect(sniffImageMime(new Uint8Array([1, 2, 3]))).toBeNull()
     expect(sniffImageMime(new Uint8Array())).toBeNull()
   })
