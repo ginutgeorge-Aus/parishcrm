@@ -43,6 +43,11 @@ import { requestPasswordReset, resetPassword } from "@/lib/actions/auth"
 
 // Distinct from the root client: a call that used `prisma` instead of the tx client would fail the assertions.
 const txClient = { ...prisma }
+const expectAuditTx = (...rest: unknown[]) => {
+  const call = (logAuditTx as jest.Mock).mock.calls.find((c) => c[0] === txClient) // identity, not structural equality
+  expect(call).toBeDefined()
+  expect(call!.slice(1)).toEqual(rest)
+}
 
 describe("requestPasswordReset", () => {
   beforeEach(() => {
@@ -206,7 +211,8 @@ describe("resetPassword", () => {
     mockFindUnique.mockResolvedValue({ id: 1, email: "owner@example.com", passwordResetExpires: new Date(Date.now() + 60000) })
     mockUpdateMany.mockResolvedValue({ count: 1 })
     expect(await resetPassword(VALID_TOKEN, "StrongPass1!")).toEqual({ success: true })
-    expect(logAuditTx).toHaveBeenCalledWith(txClient, 1, "PASSWORD_RESET_COMPLETED", "User", 1, undefined, "9.9.9.9")
+    expectAuditTx(1, "PASSWORD_RESET_COMPLETED", "User", 1, undefined, "9.9.9.9")
+    expect((logAuditTx as jest.Mock).mock.calls.at(-1)?.[0]).toBe(txClient) // identity, not structural equality
     expect(sendEmail).toHaveBeenCalledWith("owner@example.com", expect.stringContaining("password"), expect.any(String), expect.any(String))
   })
 

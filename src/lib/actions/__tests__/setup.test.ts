@@ -78,6 +78,7 @@ describe("createFirstAdmin", () => {
       data: { name: "Demo Admin", email: "admin@example.com", passwordHash: "hashed", role: "ADMIN" },
       select: { id: true },
     })
+    expect((logAuditTx as jest.Mock).mock.calls[0][0]).toBe(tx)
     expect(logAuditTx).toHaveBeenCalledWith(tx, 1, "SETUP_FIRST_ADMIN", "User", 1, undefined, "203.0.113.9")
   })
   it("flags first-run feature onboarding in the same transaction as the admin insert", async () => {
@@ -140,6 +141,7 @@ describe("createFirstAdmin", () => {
     ;(headers as jest.Mock).mockResolvedValueOnce(new Map([["x-forwarded-for", "garbage<script>"]]))
     await createFirstAdmin(fd(valid))
     expect(dbRateLimit).toHaveBeenCalledWith("setup:unknown", 10, 15 * 60_000)
+    expect((logAuditTx as jest.Mock).mock.calls[0][0]).toBe(tx)
     expect(logAuditTx).toHaveBeenCalledWith(tx, 1, "SETUP_FIRST_ADMIN", "User", 1, undefined, undefined)
   })
   it.each([["P2034", "serialization conflict"], ["P2002", "same-email unique violation"]])(

@@ -44,6 +44,11 @@ import {
 
 // Distinct from the root client: a call that used `prisma` instead of the tx client would fail the assertions.
 const txClient = { ...prisma }
+const expectAuditTx = (...rest: unknown[]) => {
+  const call = (logAuditTx as jest.Mock).mock.calls.find((c) => c[0] === txClient) // identity, not structural equality
+  expect(call).toBeDefined()
+  expect(call!.slice(1)).toEqual(rest)
+}
 
 const RP = { rpID: "crm.example.org", origin: "https://crm.example.org" }
 const session = { user: { id: "7", role: "VIEWER" } }
@@ -201,7 +206,8 @@ describe("finishPasskeyRegistration", () => {
     const data = pk.create.mock.calls[0][0].data
     expect(data).toMatchObject({ userId: 7, credentialId: "cred-1", counter: BigInt(0), transports: ["internal"], name: "Phone", backedUp: true })
     expect(Buffer.isBuffer(data.publicKey)).toBe(true)
-    expect(logAuditTx).toHaveBeenCalledWith(txClient, 7, "PASSKEY_REGISTERED", "User", 7, { passkeyId: "pk-new" })
+    expectAuditTx(7, "PASSKEY_REGISTERED", "User", 7, { passkeyId: "pk-new" })
+    expect((logAuditTx as jest.Mock).mock.calls.at(-1)?.[0]).toBe(txClient) // identity, not structural equality
     expect(sendEmail).toHaveBeenCalledWith("admin@example.com", expect.stringContaining("Passkey added"), expect.any(String), expect.any(String))
   })
 
@@ -235,7 +241,8 @@ describe("removePasskey", () => {
     await expect(removePasskey("pk1")).resolves.toEqual({ success: true })
     expect(pk.deleteMany).toHaveBeenCalledWith({ where: { id: "pk1", userId: 7 } })
     expect(pk.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "pk1", userId: 7 } }))
-    expect(logAuditTx).toHaveBeenCalledWith(txClient, 7, "PASSKEY_REMOVED", "User", 7, { passkeyId: "pk1" })
+    expectAuditTx(7, "PASSKEY_REMOVED", "User", 7, { passkeyId: "pk1" })
+    expect((logAuditTx as jest.Mock).mock.calls.at(-1)?.[0]).toBe(txClient) // identity, not structural equality
     expect(sendEmail).toHaveBeenCalledWith("admin@example.com", expect.stringContaining("Passkey removed"), expect.any(String), expect.any(String))
   })
 

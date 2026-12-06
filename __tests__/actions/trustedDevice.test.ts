@@ -25,6 +25,11 @@ import { trustDevice, revokeTrustedDevice, listTrustedDevices } from "@/lib/acti
 
 // Distinct from the root client: a call that used `prisma` instead of the tx client would fail the assertions.
 const txClient = { ...prisma }
+const expectAuditTx = (...rest: unknown[]) => {
+  const call = (logAuditTx as jest.Mock).mock.calls.find((c) => c[0] === txClient) // identity, not structural equality
+  expect(call).toBeDefined()
+  expect(call!.slice(1)).toEqual(rest)
+}
 
 beforeEach(() => {
   ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: typeof prisma) => unknown) => fn(txClient))
@@ -59,7 +64,8 @@ describe("trustDevice", () => {
     expect(opts).toMatchObject({ httpOnly: true, sameSite: "lax", path: "/" })
 
     // granting a 14-day OTP-bypass is a security-boundary action → audit.
-    expect(logAuditTx).toHaveBeenCalledWith(txClient, 7, "TRUSTED_DEVICE_GRANTED", "TrustedDevice", undefined, { deviceId: "d1" })
+    expectAuditTx(7, "TRUSTED_DEVICE_GRANTED", "TrustedDevice", undefined, { deviceId: "d1" })
+    expect((logAuditTx as jest.Mock).mock.calls.at(-1)?.[0]).toBe(txClient) // identity, not structural equality
   })
 })
 
@@ -98,7 +104,8 @@ describe("revokeTrustedDevice", () => {
     const r = await revokeTrustedDevice("d1")
     expect(r).toEqual({ success: true })
     expect(prisma.trustedDevice.deleteMany).toHaveBeenCalledWith({ where: { id: "d1", userId: 7 } })
-    expect(logAuditTx).toHaveBeenCalledWith(txClient, 7, "TRUSTED_DEVICE_REVOKED", "TrustedDevice", undefined, { deviceId: "d1" })
+    expectAuditTx(7, "TRUSTED_DEVICE_REVOKED", "TrustedDevice", undefined, { deviceId: "d1" })
+    expect((logAuditTx as jest.Mock).mock.calls.at(-1)?.[0]).toBe(txClient) // identity, not structural equality
   })
 
   it("rejects when unauthenticated", async () => {
