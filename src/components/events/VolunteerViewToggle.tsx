@@ -125,7 +125,7 @@ export function VolunteerViewToggle({ eventId, slug, initialEnabled, expired = f
           </div>
         </div>
       )}
-      {link && (
+      {link && !expired && (
         <p className="mt-2 text-xs text-muted-foreground">
           Copy this link now. It is shown only once; if you lose it, regenerate to get a new one.
         </p>

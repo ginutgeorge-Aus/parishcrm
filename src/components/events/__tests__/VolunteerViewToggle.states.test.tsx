@@ -42,6 +42,7 @@ describe("VolunteerViewToggle states", () => {
     expect(screen.queryByDisplayValue(/tok999/)).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Copy" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Regenerate" })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Copy this link now/)).not.toBeInTheDocument()
   })
 
   it("turning on reveals the link once with Copy", async () => {
