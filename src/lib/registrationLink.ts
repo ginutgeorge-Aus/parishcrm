@@ -1,12 +1,13 @@
 import { randomBytes } from "node:crypto"
 import type { Prisma } from "@/lib/generated/prisma/client"
 import { SendOutcome } from "@/lib/generated/prisma/enums"
+import { PUBLIC_TOKEN_RES } from "@/lib/publicToken"
 
 /** How long a registration receipt / pay-now link stays valid after registration (or after the last staff reminder). */
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000
 
 /** Registration public tokens are minted as "REG-" + 32 hex chars (128 bits; legacy 12-char tokens still resolve); the upper bound leaves room for a longer token. */
-export const REGISTRATION_TOKEN_RE = /^REG-[0-9A-F]{12,64}$/
+export const REGISTRATION_TOKEN_RE = PUBLIC_TOKEN_RES.registration
 
 /**
  * Mint a registration public token: "REG-" + 32 uppercase hex chars (128-bit CSPRNG), matching REGISTRATION_TOKEN_RE.

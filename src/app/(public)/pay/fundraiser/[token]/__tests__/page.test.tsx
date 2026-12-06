@@ -59,6 +59,7 @@ it("unknown token → 404", async () => {
 it("malformed token → 404 without a DB lookup", async () => {
   await expect(renderPage("bad token/..")).rejects.toThrow("NEXT_NOT_FOUND")
   expect(mFind).not.toHaveBeenCalled()
+  expect(isFeatureOn).not.toHaveBeenCalled()
 })
 
 it("events feature off → 404", async () => {

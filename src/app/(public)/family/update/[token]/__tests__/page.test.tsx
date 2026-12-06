@@ -34,14 +34,26 @@ function render(el: React.ReactElement) {
   return renderToStaticMarkup(el)
 }
 
+/** Valid-shape invite token (43 base64url chars). */
+const TOK = "I".repeat(43)
 const params = (token: string) => Promise.resolve({ token })
 
 beforeEach(() => jest.clearAllMocks())
 
 describe("FamilyUpdatePage — invalid/expired invite", () => {
+  it("shows Link expired for a malformed token without querying the database", async () => {
+    for (const bad of ["abc", "", "I".repeat(42), "I".repeat(44), "../x"]) {
+      const html = render(await FamilyUpdatePage({ params: params(bad) }))
+      expect(html).toContain("Link expired")
+    }
+    expect(mockFindUnique).not.toHaveBeenCalled()
+    expect(mockFormComponent).not.toHaveBeenCalled()
+  })
+
+
   it("shows Link expired when no invite matches the token", async () => {
     mockFindUnique.mockResolvedValue(null)
-    const html = render(await FamilyUpdatePage({ params: params("abc") }))
+    const html = render(await FamilyUpdatePage({ params: params(TOK) }))
     expect(html).toContain("Link expired")
     expect(mockFormComponent).not.toHaveBeenCalled()
   })
@@ -52,7 +64,7 @@ describe("FamilyUpdatePage — invalid/expired invite", () => {
       expiresAt: new Date(Date.now() + 86_400_000),
       family: { people: [] },
     })
-    const html = render(await FamilyUpdatePage({ params: params("abc") }))
+    const html = render(await FamilyUpdatePage({ params: params(TOK) }))
     expect(html).toContain("Link expired")
     expect(mockFormComponent).not.toHaveBeenCalled()
   })
@@ -63,7 +75,7 @@ describe("FamilyUpdatePage — invalid/expired invite", () => {
       expiresAt: new Date(Date.now() - 1000),
       family: { people: [] },
     })
-    const html = render(await FamilyUpdatePage({ params: params("abc") }))
+    const html = render(await FamilyUpdatePage({ params: params(TOK) }))
     expect(html).toContain("Link expired")
     expect(mockFormComponent).not.toHaveBeenCalled()
   })
@@ -74,7 +86,7 @@ describe("FamilyUpdatePage — invalid/expired invite", () => {
       expiresAt: new Date(Date.now() + 86_400_000),
       family: { archivedAt: new Date(), name: "Archived Family", people: [] },
     })
-    const html = render(await FamilyUpdatePage({ params: params("abc") }))
+    const html = render(await FamilyUpdatePage({ params: params(TOK) }))
     expect(html).toContain("Link expired")
     expect(html).not.toContain("Archived Family")
     expect(mockFormComponent).not.toHaveBeenCalled()
@@ -88,7 +100,7 @@ describe("FamilyUpdatePage — already submitted", () => {
       expiresAt: new Date(Date.now() + 86_400_000),
       family: { people: [] },
     })
-    const html = render(await FamilyUpdatePage({ params: params("abc") }))
+    const html = render(await FamilyUpdatePage({ params: params(TOK) }))
     expect(html).toContain("Thank you")
     expect(mockFormComponent).not.toHaveBeenCalled()
   })
@@ -126,11 +138,11 @@ describe("FamilyUpdatePage — valid SENT invite", () => {
       },
     })
 
-    const html = render(await FamilyUpdatePage({ params: params("tok123") }))
+    const html = render(await FamilyUpdatePage({ params: params(TOK) }))
 
     expect(html).toContain("Miller Family")
     expect(mockFindUnique).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { tokenHash: "hash:tok123" } })
+      expect.objectContaining({ where: { tokenHash: `hash:${TOK}` } })
     )
     expect(mockFormComponent).toHaveBeenCalledTimes(1)
     const props = mockFormComponent.mock.calls[0][0] as {
@@ -138,7 +150,7 @@ describe("FamilyUpdatePage — valid SENT invite", () => {
       formToken: string
       initial: { family: Record<string, string>; members: Array<Record<string, unknown>> }
     }
-    expect(props.token).toBe("tok123")
+    expect(props.token).toBe(TOK)
     expect(props.formToken).toBe("form-token")
     expect(props.initial.family).toEqual({
       address: "1 Example St",

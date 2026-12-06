@@ -1,3 +1,4 @@
+import { isPublicToken } from "@/lib/publicToken"
 import { notFound } from "next/navigation"
 import { headers } from "next/headers"
 import type { Metadata } from "next"
@@ -18,8 +19,6 @@ export const metadata: Metadata = { robots: { index: false, follow: false } }
 
 type Props = { params: Promise<{ token: string }>; searchParams: Promise<{ paid?: string | string[] }> }
 
-// Entry tokens are base64url (mintEntryToken). Anything else is a 404 with no DB lookup.
-const TOKEN_RE = /^[A-Za-z0-9_-]{1,64}$/
 // Throttle token lookups per IP so the page is not a brute-force oracle.
 const LOOKUP_LIMIT = 20
 const LOOKUP_WINDOW_MS = 60_000
@@ -41,8 +40,8 @@ const money = (cents: number) => fmtAUD(centsToNumber(cents))
 export default async function FundraiserPayPage(props: Readonly<Props>) {
   const { token } = await props.params
   const searchParams = await props.searchParams
+  if (!isPublicToken("fundraiser", token)) notFound()
   if (!(await isFeatureOn("events"))) notFound()
-  if (!TOKEN_RE.test(token)) notFound()
 
   const { email: churchEmail } = await getChurchSettings()
   if (!rateLimit(`fundraiser-page:${rateKeyFromHeaders(await headers())}`, LOOKUP_LIMIT, LOOKUP_WINDOW_MS)) {

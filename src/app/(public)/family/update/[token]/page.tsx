@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma"
 import { safeDecrypt } from "@/lib/crypto"
 import { hashInviteToken } from "@/lib/familyUpdateToken"
+import { isPublicToken } from "@/lib/publicToken"
 import { issueFormToken } from "@/lib/formToken"
 import { FamilyUpdateForm } from "@/components/family-update/FamilyUpdateForm"
 import { getChurchSettings } from "@/lib/churchSettings"
@@ -25,7 +26,8 @@ function Notice({ title, body }: Readonly<{ title: string; body: string }>) {
 
 export default async function FamilyUpdatePage(props: Readonly<Props>) {
   const { token } = await props.params
-  const invite = await prisma.familyUpdateInvite.findUnique({
+  // Malformed token: same "Link expired" notice as an unknown one, with no DB lookup.
+  const invite = !isPublicToken("familyInvite", token) ? null : await prisma.familyUpdateInvite.findUnique({
     where: { tokenHash: hashInviteToken(token) },
     include: {
       family: {
