@@ -3,7 +3,7 @@
 jest.mock("next/headers", () => ({
   headers: jest.fn(async () => new Map([["x-forwarded-for", "203.0.113.9"]])),
 }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(undefined) }))
+jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/logger", () => ({ logger: { warn: jest.fn() } }))
 jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn().mockResolvedValue(true) }))
 jest.mock("bcryptjs", () => ({ hash: jest.fn(async () => "hashed") }))
@@ -27,7 +27,7 @@ import { createFirstAdmin } from "../setup"
 import { isSetupOpen } from "@/lib/setupState"
 import { prisma } from "@/lib/prisma"
 import { dbRateLimit } from "@/lib/dbRateLimit"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
 import { hash } from "bcryptjs"
 import { logger } from "@/lib/logger"
 
@@ -78,7 +78,7 @@ describe("createFirstAdmin", () => {
       data: { name: "Demo Admin", email: "admin@example.com", passwordHash: "hashed", role: "ADMIN" },
       select: { id: true },
     })
-    expect(logAudit).toHaveBeenCalledWith(1, "SETUP_FIRST_ADMIN", "User", 1, undefined, "203.0.113.9")
+    expect(logAuditTx).toHaveBeenCalledWith(tx, 1, "SETUP_FIRST_ADMIN", "User", 1, undefined, "203.0.113.9")
   })
   it("flags first-run feature onboarding in the same transaction as the admin insert", async () => {
     await createFirstAdmin(fd(valid))
@@ -140,7 +140,7 @@ describe("createFirstAdmin", () => {
     ;(headers as jest.Mock).mockResolvedValueOnce(new Map([["x-forwarded-for", "garbage<script>"]]))
     await createFirstAdmin(fd(valid))
     expect(dbRateLimit).toHaveBeenCalledWith("setup:unknown", 10, 15 * 60_000)
-    expect(logAudit).toHaveBeenCalledWith(1, "SETUP_FIRST_ADMIN", "User", 1, undefined, undefined)
+    expect(logAuditTx).toHaveBeenCalledWith(tx, 1, "SETUP_FIRST_ADMIN", "User", 1, undefined, undefined)
   })
   it.each([["P2034", "serialization conflict"], ["P2002", "same-email unique violation"]])(
     "rejects a concurrent setup that loses the race (%s, %s)",
@@ -148,7 +148,7 @@ describe("createFirstAdmin", () => {
       ;(prisma.$transaction as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("race"), { code }))
       const res = await createFirstAdmin(fd(valid))
       expect(res).toEqual({ error: "Setup is not available." })
-      expect(logAudit).not.toHaveBeenCalled()
+      expect(logAuditTx).not.toHaveBeenCalled()
     }
   )
   it("rejects a race surfaced as an unwrapped adapter unique violation", async () => {
@@ -156,6 +156,10 @@ describe("createFirstAdmin", () => {
       Object.assign(new Error("race"), { cause: { kind: "UniqueConstraintViolation" } })
     )
     expect(await createFirstAdmin(fd(valid))).toEqual({ error: "Setup is not available." })
+  })
+  it("rethrows an audit write failure from inside the transaction (admin insert rolls back)", async () => {
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("audit down"))
+    await expect(createFirstAdmin(fd(valid))).rejects.toThrow("audit down")
   })
   it("rethrows unexpected DB errors", async () => {
     ;(prisma.$transaction as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("boom"), { code: "P1001" }))

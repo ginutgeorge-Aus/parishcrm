@@ -3,12 +3,13 @@ jest.mock("server-only", () => ({}))
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({
   prisma: {
+    $transaction: jest.fn(),
     user: { findUnique: jest.fn() },
     passkey: { findMany: jest.fn(), findFirst: jest.fn(), count: jest.fn(), create: jest.fn(), deleteMany: jest.fn() },
   },
 }))
 jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn().mockResolvedValue(true) }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(undefined) }))
+jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("next/headers", () => ({ headers: jest.fn(async () => new Headers({ "x-forwarded-for": "203.0.113.9" })) }))
 jest.mock("bcryptjs", () => ({ compare: jest.fn(async (v: string) => v === "demo-password-1") }))
@@ -30,7 +31,7 @@ jest.mock("@/lib/webauthn", () => ({
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { dbRateLimit } from "@/lib/dbRateLimit"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
 import { sendEmail } from "@/lib/email"
 import { compare } from "bcryptjs"
 import {
@@ -56,6 +57,7 @@ const verifiedReg = {
 const OLD_DEMO = process.env.DEMO_MODE
 beforeEach(() => {
   jest.clearAllMocks()
+  ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: typeof prisma) => unknown) => fn(prisma))
   delete process.env.DEMO_MODE
   ;(auth as jest.Mock).mockResolvedValue(session)
   ;(getRelyingParty as jest.Mock).mockReturnValue(RP)
@@ -196,7 +198,7 @@ describe("finishPasskeyRegistration", () => {
     const data = pk.create.mock.calls[0][0].data
     expect(data).toMatchObject({ userId: 7, credentialId: "cred-1", counter: BigInt(0), transports: ["internal"], name: "Phone", backedUp: true })
     expect(Buffer.isBuffer(data.publicKey)).toBe(true)
-    expect(logAudit).toHaveBeenCalledWith(7, "PASSKEY_REGISTERED", "User", 7, { passkeyId: "pk-new" })
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 7, "PASSKEY_REGISTERED", "User", 7, { passkeyId: "pk-new" })
     expect(sendEmail).toHaveBeenCalledWith("admin@example.com", expect.stringContaining("Passkey added"), expect.any(String), expect.any(String))
   })
 
@@ -204,6 +206,12 @@ describe("finishPasskeyRegistration", () => {
     pk.count.mockResolvedValue(10)
     await expect(finishPasskeyRegistration("ch1", {}, "Phone")).resolves.toEqual({ error: "You can register up to 10 passkeys" })
     expect(pk.create).not.toHaveBeenCalled()
+  })
+
+  it("rolls back (no success, no email) when the audit write fails", async () => {
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("audit down"))
+    await expect(finishPasskeyRegistration("ch1", {}, "Phone")).rejects.toThrow("audit down")
+    expect(sendEmail).not.toHaveBeenCalled()
   })
 
   it("maps a duplicate credential", async () => {
@@ -219,8 +227,16 @@ describe("removePasskey", () => {
     await expect(removePasskey("pk1")).resolves.toEqual({ success: true })
     expect(pk.deleteMany).toHaveBeenCalledWith({ where: { id: "pk1", userId: 7 } })
     expect(pk.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "pk1", userId: 7 } }))
-    expect(logAudit).toHaveBeenCalledWith(7, "PASSKEY_REMOVED", "User", 7, { passkeyId: "pk1" })
+    expect(logAuditTx).toHaveBeenCalledWith(prisma, 7, "PASSKEY_REMOVED", "User", 7, { passkeyId: "pk1" })
     expect(sendEmail).toHaveBeenCalledWith("admin@example.com", expect.stringContaining("Passkey removed"), expect.any(String), expect.any(String))
+  })
+
+  it("rolls back the delete (throws, no email) when the audit write fails", async () => {
+    pk.findFirst.mockResolvedValue({ name: "Phone", user: { email: "admin@example.com" } })
+    pk.deleteMany.mockResolvedValue({ count: 1 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("audit down"))
+    await expect(removePasskey("pk1")).rejects.toThrow("audit down")
+    expect(sendEmail).not.toHaveBeenCalled()
   })
 
   it("reports not found for another user's passkey without deleting", async () => {
@@ -233,7 +249,7 @@ describe("removePasskey", () => {
     pk.findFirst.mockResolvedValue({ name: "Phone", user: { email: "admin@example.com" } })
     pk.deleteMany.mockResolvedValue({ count: 0 })
     await expect(removePasskey("someone-elses")).resolves.toEqual({ error: "Passkey not found" })
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 
   it("bounds the id", async () => {

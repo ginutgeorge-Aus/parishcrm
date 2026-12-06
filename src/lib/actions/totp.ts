@@ -6,7 +6,7 @@ import QRCode from "qrcode"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { encrypt, decrypt } from "@/lib/crypto"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
 import { dbRateLimit } from "@/lib/dbRateLimit"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { actorId } from "@/lib/actor"
@@ -153,11 +153,12 @@ export async function confirmTotpEnrolment(
     })
     if (count !== 1) return false
     await replaceBackupCodes(userId, tx, hashes)
+    // Same transaction: a failed audit write rolls the enrolment back.
+    await logAuditTx(tx, userId, "TOTP_ENABLED", "User", userId)
     return true
   })
   if (!enabled) return { error: "Setup expired — start again" }
 
-  await logAudit(userId, "TOTP_ENABLED", "User", userId)
   await notifyTotpChange(userId, user.email, true)
   revalidatePath("/account")
   return { success: true, backupCodes }
@@ -207,10 +208,10 @@ export async function regenerateBackupCodes(
     })
     if (count !== 1) return false
     await replaceBackupCodes(userId, tx, hashes)
+    await logAuditTx(tx, userId, "BACKUP_CODES_REGENERATED", "User", userId)
     return true
   })
   if (!replaced) return { error: "Authenticator is not enabled" }
-  await logAudit(userId, "BACKUP_CODES_REGENERATED", "User", userId)
   revalidatePath("/account")
   return { success: true, backupCodes }
 }
@@ -234,10 +235,10 @@ export async function disableTotp(code: string): Promise<{ error: string } | { s
     })
     if (count !== 1) return false
     await tx.backupCode.deleteMany({ where: { userId } })
+    await logAuditTx(tx, userId, "TOTP_DISABLED", "User", userId, { via: result.via })
     return true
   })
   if (!disabled) return { error: "Authenticator is not enabled" }
-  await logAudit(userId, "TOTP_DISABLED", "User", userId, { via: result.via })
   await notifyTotpChange(userId, user.email, false)
   revalidatePath("/account")
   return { success: true }
