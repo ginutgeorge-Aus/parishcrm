@@ -21,6 +21,14 @@ export type TestCheckpoint = {
 
 export const TEST_CHECKPOINTS: TestCheckpoint[] = [
   {
+    id: "v1.20.1-image-security-update",
+    version: "v1.20.1",
+    area: "Platform",
+    title: "App starts and signs in after the image security update",
+    steps:
+      "Open the app after deploy → sign in with 2FA → open the dashboard → confirm pages load and /api/health reports ok.",
+  },
+  {
     id: "v1.20.0-events-reactivate-registration",
     version: "v1.20.0",
     area: "Events",
