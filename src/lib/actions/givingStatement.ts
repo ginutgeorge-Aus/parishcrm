@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache"
 import { auth } from "@/auth"
+import { requireRoleOnly } from "@/lib/requireRole"
 import { prisma } from "@/lib/prisma"
 import { actorId } from "@/lib/actor"
 import { logger } from "@/lib/logger"
@@ -216,8 +217,8 @@ function loadErrorMessage(e: unknown): string {
 }
 
 export async function listGivingStatements(year: number): Promise<StatementListRow[] | { error: string }> {
-  const session = await auth()
-  if (!canViewAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canViewAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("receipts")
   if (off) return off
   const fy = parseStatementYear(year)
@@ -479,8 +480,8 @@ function skipReason(action: string, metadata: unknown): { reason?: string } {
  * @param year FY start year
  */
 export async function listStatementSendLog(year: number): Promise<StatementLogRow[] | { error: string }> {
-  const session = await auth()
-  if (!canViewAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canViewAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("receipts")
   if (off) return off
   const fy = parseStatementYear(year)

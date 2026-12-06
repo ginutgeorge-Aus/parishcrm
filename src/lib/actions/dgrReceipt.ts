@@ -2,6 +2,7 @@
 
 import { z } from "zod"
 import { auth } from "@/auth"
+import { requireRoleOnly } from "@/lib/requireRole"
 import { prisma } from "@/lib/prisma"
 import { actorId } from "@/lib/actor"
 import type { DgrReceiptStatus } from "@/lib/generated/prisma/enums"
@@ -612,8 +613,8 @@ export type DgrReceiptListRow = {
 export async function listDgrReceipts(
   fyEndYear?: number
 ): Promise<DgrReceiptListRow[] | { error: string }> {
-  const session = await auth()
-  if (!canViewAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canViewAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("dgrReceipts")
   if (off) return off
 
