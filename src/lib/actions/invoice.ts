@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { auth } from "@/auth"
+import { requireRoleOnly } from "@/lib/requireRole"
 import { actorId } from "@/lib/actor"
 import { logAuditGuardedTx, auditTxErrorResult, AuditWriteError, auditWriteFailedResult } from "@/lib/auditGuard"
 import { encryptOrNull, decryptOrNull } from "@/lib/nullableCrypto"
@@ -18,7 +19,6 @@ import { toCents } from "@/lib/formatting"
 import { endOfDayUTC } from "@/lib/dates"
 import type { ActionResult } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
-import { requireRoleOnly } from "@/lib/requireRole"
 
 const INVOICES_PATH = "/accounting/invoices"
 const CHANGED = { error: "This invoice has changed. Reload and try again." }
@@ -105,9 +105,8 @@ function toDraftData(d: InvoiceDraftInput, gstEnabled: boolean) {
 
 /** Create a DRAFT invoice (ADMIN | PASTOR). No number is allocated until it is sent. */
 export async function createInvoice(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
-  const gate = await requireRoleOnly(canAccessAccounting)
-  if ("error" in gate) return gate
-  const { session } = gate
+  const session = await auth()
+  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("invoices")
   if (off) return off
   const parsed = parseInvoiceDraft(formData)
@@ -132,9 +131,8 @@ export async function createInvoice(_prev: ActionResult, formData: FormData): Pr
 
 /** Update a DRAFT invoice; sent/paid/void invoices are frozen. */
 export async function updateInvoice(id: number, _prev: ActionResult, formData: FormData): Promise<ActionResult> {
-  const gate = await requireRoleOnly(canAccessAccounting)
-  if ("error" in gate) return gate
-  const { session } = gate
+  const session = await auth()
+  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("invoices")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invoice not found" }
@@ -168,9 +166,8 @@ export async function updateInvoice(id: number, _prev: ActionResult, formData: F
 
 /** Delete a DRAFT invoice. Numbered drafts (failed send) cannot be deleted — keeps the sequence gap-free. */
 export async function deleteDraftInvoice(id: number): Promise<{ error: string } | { success: string }> {
-  const gate = await requireRoleOnly(canAccessAccounting)
-  if ("error" in gate) return gate
-  const { session } = gate
+  const session = await auth()
+  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("invoices")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invoice not found" }

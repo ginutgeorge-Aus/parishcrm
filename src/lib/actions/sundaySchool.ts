@@ -8,6 +8,7 @@ import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import type { Session } from "next-auth"
 import type { z } from "zod"
+import { requireRole } from "@/lib/requireRole"
 import { actorId } from "@/lib/actor"
 import { auditTxErrorResult, logAuditGuardedTx, runAuditedValue } from "@/lib/auditGuard"
 import { assertNotDemo } from "@/lib/demoMode"
@@ -20,7 +21,6 @@ import { enrolCandidateWhere } from "@/lib/sundaySchoolAccess"
 import { holdYear, isYearLockedTx, lockLiveClass, lockStateError, withAuditedLiveClass, YEAR_LOCKED } from "@/lib/sundaySchoolYearLock"
 import type { ActionResult, ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
-import { requireRoleOnly } from "@/lib/requireRole"
 
 const MAX_BATCH = 200
 const PERSON_GONE = "Person not found"
@@ -39,7 +39,7 @@ type ClassGuard = { error: string } | { session: Session | null; cls: { id: numb
 async function editor(): Promise<Guard> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const gate = await requireRoleOnly(canManageSundaySchool)
+  const gate = await requireRole(canManageSundaySchool)
   if ("error" in gate) return gate
   const { session } = gate
   const off = await featureGuard("sundaySchool")
@@ -452,9 +452,8 @@ export async function rolloverYear(fromYear: number): Promise<ActionResultWithSu
 export async function lockSundaySchoolYear(year: number): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const gate = await requireRoleOnly(isAdmin)
+  const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("sundaySchool")
   if (off) return off
   if (!Number.isInteger(year) || year < MIN_YEAR || year > MAX_YEAR) return { error: "Invalid school year" }
@@ -469,7 +468,7 @@ export async function lockSundaySchoolYear(year: number): Promise<ActionResultWi
     if ((await tx.sundaySchoolClass.count({ where: { year, archivedAt: null } })) === 0) return null
     // skipDuplicates = ON CONFLICT DO NOTHING; count 0 = it was already locked.
     const { count: written } = await tx.sundaySchoolYearLock.createMany({ data: [{ year }], skipDuplicates: true })
-    if (written > 0) await logAuditGuardedTx(tx, actorId(session), "SS_YEAR_LOCKED", ENTITY, undefined, { year })
+    if (written > 0) await logAuditGuardedTx(tx, gate.actor, "SS_YEAR_LOCKED", ENTITY, undefined, { year })
     return written
     // LOCK TABLE may wait out an in-flight enrol batch, like rolloverYear.
   }, { timeout: 60_000 }), `${year} was changed by someone else — try again`)
@@ -488,16 +487,15 @@ export async function lockSundaySchoolYear(year: number): Promise<ActionResultWi
 export async function unlockSundaySchoolYear(year: number): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const gate = await requireRoleOnly(isAdmin)
+  const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("sundaySchool")
   if (off) return off
   if (!Number.isInteger(year) || year < MIN_YEAR || year > MAX_YEAR) return { error: "Invalid school year" }
 
   const out = await runAuditedValue("unlockSundaySchoolYear", () => prisma.$transaction(async (tx) => {
     const { count } = await tx.sundaySchoolYearLock.deleteMany({ where: { year } })
-    if (count > 0) await logAuditGuardedTx(tx, actorId(session), "SS_YEAR_UNLOCKED", ENTITY, undefined, { year })
+    if (count > 0) await logAuditGuardedTx(tx, gate.actor, "SS_YEAR_UNLOCKED", ENTITY, undefined, { year })
     return count
   }), `${year} was changed by someone else — try again`)
   if ("error" in out) return { error: out.error }

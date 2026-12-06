@@ -1,5 +1,6 @@
 "use server"
 
+import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
@@ -22,7 +23,6 @@ import { SIGNED_MONEY_DECIMAL_RE, MIN_YEAR, MAX_YEAR, isP2034 } from "@/lib/vali
 
 import type { ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
-import { requireRoleOnly } from "@/lib/requireRole"
 
 const MAX_TX_ATTEMPTS = 3
 
@@ -66,9 +66,8 @@ export async function saveStatementBalance(
   statementDate: string,
   closingBalance: string
 ): Promise<ActionResultWithSuccess> {
-  const gate = await requireRoleOnly(canAccessAccounting)
-  if ("error" in gate) return gate
-  const { session } = gate
+  const session = await auth()
+  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("reconciliation")
   if (off) return off
 

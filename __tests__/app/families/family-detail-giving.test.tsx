@@ -19,7 +19,7 @@ jest.mock("@/lib/crypto", () => ({
   decrypt: jest.fn((v: string) => v.replace(/^enc:/, "")),
   safeDecrypt: jest.fn((v: string) => v.replace(/^enc:/, "")),
 }))
-jest.mock("@/lib/familyActivity", () => ({
+jest.mock("@/lib/actions/familyActivity", () => ({
   getFamilyLastUpdate: jest.fn().mockResolvedValue(null),
 }))
 jest.mock("next/navigation", () => ({

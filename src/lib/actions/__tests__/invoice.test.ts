@@ -257,6 +257,18 @@ describe("getRecipientContact", () => {
 describe("listInvoices", () => {
   const base = { id: 11, invoiceNo: null, recipientName: "Example Scouts", issueDate: new Date("2026-10-11"), dueDate: new Date("2026-10-25"), paidAt: null,
     lines: [{ description: "Hall hire", qty: 2, unitPriceCents: 15000, gst: true }] }
+  it("denies a signed-out caller and an AUDITOR-below role without querying", async () => {
+    mockAuth.mockResolvedValue(null)
+    expect(await listInvoices()).toEqual({ error: "Unauthorized" })
+    as("VIEWER")
+    expect(await listInvoices()).toEqual({ error: "Unauthorized" })
+    expect(prisma.invoice.findMany).not.toHaveBeenCalled()
+  })
+  it("still lists for an AUDITOR whose session id is malformed (read-only gate resolves no actor id)", async () => {
+    mockAuth.mockResolvedValue({ user: { id: "not-a-number", role: "AUDITOR" } })
+    ;(prisma.invoice.findMany as jest.Mock).mockResolvedValue([])
+    expect(await listInvoices()).toEqual(expect.objectContaining({ rows: [] }))
+  })
   it("recomputes draft totals with the current GST setting but keeps sent totals", async () => {
     ;(prisma.invoice.findMany as jest.Mock).mockResolvedValue([
       { ...base, status: "DRAFT", total: { toString: () => "300.00" }, gstTotal: { toString: () => "0.00" } },

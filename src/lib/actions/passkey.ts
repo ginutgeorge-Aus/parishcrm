@@ -13,7 +13,7 @@ import {
 } from "@simplewebauthn/server"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
-import { logAudit } from "@/lib/audit"
+import { logAuditGuardedTx } from "@/lib/auditGuard"
 import { dbRateLimit } from "@/lib/dbRateLimit"
 import { actorId } from "@/lib/actor"
 import { sendEmail } from "@/lib/email"
@@ -151,30 +151,41 @@ export async function finishPasskeyRegistration(
   }
   if (!verification.verified || !verification.registrationInfo) return NOT_VERIFIED
 
-  // Re-check: two registrations started in parallel could both pass the start-time cap.
-  if ((await prisma.passkey.count({ where: { userId } })) >= MAX_PASSKEYS_PER_USER) return AT_CAP
-
   const { credential, credentialBackedUp } = verification.registrationInfo
-  let created: { id: string }
   try {
-    created = await prisma.passkey.create({
-      data: {
-        userId,
-        credentialId: credential.id,
-        publicKey: Buffer.from(credential.publicKey),
-        counter: BigInt(credential.counter),
-        transports: credential.transports ?? [],
-        name: cleanName,
-        backedUp: credentialBackedUp,
-      },
-      select: { id: true },
+    const atCap = await prisma.$transaction(async (tx) => {
+      // Re-check the cap under a User row lock: two registrations finishing in
+      // parallel serialise here, so the second one counts the first one's row
+      // and cannot push the user past MAX_PASSKEYS_PER_USER. The no-op
+      // increment is a real UPDATE (row lock held to commit), not a value change.
+      const { count: locked } = await tx.user.updateMany({
+        where: { id: userId },
+        data: { failedLoginAttempts: { increment: 0 } },
+      })
+      if (locked !== 1) throw new Error("passkey registration: user row missing")
+      if ((await tx.passkey.count({ where: { userId } })) >= MAX_PASSKEYS_PER_USER) return true
+      const created = await tx.passkey.create({
+        data: {
+          userId,
+          credentialId: credential.id,
+          publicKey: Buffer.from(credential.publicKey),
+          counter: BigInt(credential.counter),
+          transports: credential.transports ?? [],
+          name: cleanName,
+          backedUp: credentialBackedUp,
+        },
+        select: { id: true },
+      })
+      // Same transaction: a failed audit write rolls the registration back.
+      await logAuditGuardedTx(tx, userId, "PASSKEY_REGISTERED", "User", userId, { passkeyId: created.id })
+      return false
     })
+    if (atCap) return AT_CAP
   } catch (e) {
     if ((e as { code?: unknown })?.code === "P2002") return { error: "This passkey is already registered" }
     throw e
   }
 
-  await logAudit(userId, "PASSKEY_REGISTERED", "User", userId, { passkeyId: created.id })
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } })
   await notifyPasskeyChange(userId, user?.email, true, cleanName)
   revalidatePath("/account")
@@ -192,10 +203,14 @@ export async function removePasskey(id: string): Promise<{ error: string } | { s
   const row = await prisma.passkey.findFirst({ where: { id, userId }, select: { name: true, user: { select: { email: true } } } })
   if (!row) return { error: "Passkey not found" }
   // count re-checks ownership/existence at delete time (a concurrent remove wins once).
-  const { count } = await prisma.passkey.deleteMany({ where: { id, userId } })
-  if (count === 0) return { error: "Passkey not found" }
+  const removed = await prisma.$transaction(async (tx) => {
+    const { count } = await tx.passkey.deleteMany({ where: { id, userId } })
+    if (count === 0) return false
+    await logAuditGuardedTx(tx, userId, "PASSKEY_REMOVED", "User", userId, { passkeyId: id })
+    return true
+  })
+  if (!removed) return { error: "Passkey not found" }
 
-  await logAudit(userId, "PASSKEY_REMOVED", "User", userId, { passkeyId: id })
   await notifyPasskeyChange(userId, row.user.email, false, row.name)
   revalidatePath("/account")
   return { success: true }

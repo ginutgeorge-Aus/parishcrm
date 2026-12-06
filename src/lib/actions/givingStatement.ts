@@ -1,6 +1,8 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
+import { auth } from "@/auth"
+import { requireRoleOnly } from "@/lib/requireRole"
 import { prisma } from "@/lib/prisma"
 import { actorId } from "@/lib/actor"
 import { logger } from "@/lib/logger"
@@ -21,7 +23,6 @@ import {
   STATEMENT_SKIPPED,
 } from "@/lib/givingStatement"
 import { loadStatements, loadStatementSummaries, loadStatementFamilies, type StatementFamily } from "@/lib/givingStatementData"
-import { requireRoleOnly } from "@/lib/requireRole"
 
 const LIST_PATH = "/accounting/giving-statements"
 const MAX_BATCH = 200
@@ -366,9 +367,8 @@ export async function sendGivingStatements(
   familyIds: number[],
   skipAlreadySent = true
 ): Promise<StatementSendResult> {
-  const gate = await requireRoleOnly(canAccessAccounting)
-  if ("error" in gate) return gate
-  const { session } = gate
+  const session = await auth()
+  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("receipts")
   if (off) return off
   const fy = parseStatementYear(year)

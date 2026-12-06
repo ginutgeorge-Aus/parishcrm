@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { auth } from "@/auth"
 import { redirect } from "next/navigation"
 import { prisma } from "@/lib/prisma"
@@ -27,7 +28,7 @@ export default async function MyEventsPage() {
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold text-foreground">My Events</h1>
+      <PageHeader className="mb-6" title="My Events" />
       {events.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           No events assigned to you yet. An administrator will add you to the events you organise.

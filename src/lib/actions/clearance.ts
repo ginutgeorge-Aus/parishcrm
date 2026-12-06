@@ -1,6 +1,6 @@
 "use server"
 
-import { actorId } from "@/lib/actor"
+import { requireRole } from "@/lib/requireRole"
 import { revalidatePath } from "next/cache"
 import { prisma } from "@/lib/prisma"
 import { canManageClearances } from "@/lib/roleGuard"
@@ -16,7 +16,6 @@ import { BULK_VERIFY_MAX } from "@/lib/clearanceComplianceView"
 import { wwccPortalFields } from "@/lib/clearanceCompliance"
 import type { ActionResult, ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
-import { requireRoleOnly } from "@/lib/requireRole"
 
 // WWCC / Safe Ministry clearances on a person. Storage mirrors
 // TransactionAttachment (transactionAttachment.ts): the file is base64-encoded,
@@ -88,9 +87,8 @@ export async function upsertClearance(
 ): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const gate = await requireRoleOnly(canManageClearances)
+  const gate = await requireRole(canManageClearances)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("clearances")
   if (off) return off
   if (!isValidPgId(personId) || !CLEARANCE_TYPES.has(type)) return { error: "Not found" }
@@ -142,7 +140,7 @@ export async function upsertClearance(
         documentSize: upload.bytes.length,
       }
     : {}
-  const actor = actorId(session)
+  const actor = gate.actor
   // Optimistic concurrency (event.ts pattern): the edit form round-trips the
   // row's updatedAt and the Add form sends none. A seen value with no row means
   // it was removed since the page loaded; a row with no seen value means it was
@@ -238,9 +236,8 @@ export async function verifyClearance(
 ): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const gate = await requireRoleOnly(canManageClearances)
+  const gate = await requireRole(canManageClearances)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("clearances")
   if (off) return off
 
@@ -261,7 +258,7 @@ export async function verifyClearance(
     if (!dobDmy) return { error: "Add the date of birth before verifying." }
   }
 
-  const actor = actorId(session)
+  const actor = gate.actor
   const verified = await prisma.$transaction(async (tx) => {
     const result = await tx.personClearance.updateMany({
       // Expiry re-applied in the write so a page loaded before Sydney midnight cannot verify a lapsed record.
@@ -293,9 +290,8 @@ export async function verifyClearance(
 export async function unverifyClearance(clearanceId: string, seenUpdatedAt: string): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const gate = await requireRoleOnly(canManageClearances)
+  const gate = await requireRole(canManageClearances)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("clearances")
   if (off) return off
 
@@ -311,7 +307,7 @@ export async function unverifyClearance(clearanceId: string, seenUpdatedAt: stri
       data: { verifiedAt: null, verifiedById: null, verificationNote: null },
     })
     if (result.count === 0) return false
-    await logAuditTx(tx, actorId(session), "CLEARANCE_UNVERIFIED", "Person", row.personId, {
+    await logAuditTx(tx, gate.actor, "CLEARANCE_UNVERIFIED", "Person", row.personId, {
       type: row.type,
       clearanceId: row.id,
     })
@@ -332,9 +328,8 @@ export async function unverifyClearance(clearanceId: string, seenUpdatedAt: stri
 export async function deleteClearance(clearanceId: string, seenUpdatedAt: string): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const gate = await requireRoleOnly(canManageClearances)
+  const gate = await requireRole(canManageClearances)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("clearances")
   if (off) return off
 
@@ -347,7 +342,7 @@ export async function deleteClearance(clearanceId: string, seenUpdatedAt: string
   const removed = await prisma.$transaction(async (tx) => {
     const result = await tx.personClearance.deleteMany({ where: { id: row.id, updatedAt: seenAt, ...LIVE_PERSON } })
     if (result.count === 0) return false
-    await logAuditTx(tx, actorId(session), "CLEARANCE_REMOVED", "Person", row.personId, {
+    await logAuditTx(tx, gate.actor, "CLEARANCE_REMOVED", "Person", row.personId, {
       type: row.type,
       clearanceId: row.id,
     })
@@ -381,9 +376,8 @@ export async function verifyClearancesBulk(
 ): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const gate = await requireRoleOnly(canManageClearances)
+  const gate = await requireRole(canManageClearances)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("clearances")
   if (off) return off
 
@@ -427,7 +421,7 @@ export async function verifyClearancesBulk(
   }
   const notExpired = { OR: [{ expiresAt: null }, { expiresAt: { gte: today } }] }
 
-  const actor = actorId(session)
+  const actor = gate.actor
   let count: number
   try {
     const personIds = [...new Set(found.map((c) => c.personId))]

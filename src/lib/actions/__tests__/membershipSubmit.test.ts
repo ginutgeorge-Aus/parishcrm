@@ -33,7 +33,7 @@ const validPayload = {
   subscription: { monthlyAmount: 80 },
   declaration: { place: "Springfield", date: "2026-07-09" },
 }
-const sig = "data:image/png;base64,AAAA"
+const sig = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="
 
 beforeEach(() => jest.clearAllMocks())
 
@@ -50,6 +50,13 @@ it("rejects invalid payload", async () => {
 it("rejects missing signature", async () => {
   const r = await submitMembershipApplication({ payload: validPayload, signature: "" })
   expect(r).toEqual({ error: "Signature is required" })
+})
+it("rejects non-PNG/JPEG or magic-mismatched signatures", async () => {
+  for (const bad of ["data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=", "data:image/png;base64,AAAAAAAAAAAAAAAA", "data:image/gif;base64,R0lGODlhAQABAA=="]) {
+    const r = await submitMembershipApplication({ payload: validPayload, signature: bad })
+    expect(r && "error" in r).toBe(true)
+  }
+  expect(prisma.membershipApplication.create).not.toHaveBeenCalled()
 })
 it("rejects oversized signature", async () => {
   const r = await submitMembershipApplication({ payload: validPayload, signature: "data:image/png;base64," + "A".repeat(400_000) })

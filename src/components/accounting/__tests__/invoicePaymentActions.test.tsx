@@ -13,13 +13,10 @@ jest.mock("@/lib/dates", () => ({ sydneyTodayYMD: () => "2026-10-20" }))
 const banks = [{ id: 2, name: "Main" }, { id: 3, name: "Savings" }]
 const candidate = { id: 50, date: "2026-10-18", amount: "330.00", reference: "INV-0007", paymentAccountName: "Main", accountName: "Donations" }
 
-let confirmSpy: jest.SpyInstance
 beforeEach(() => {
   jest.clearAllMocks()
-  confirmSpy = jest.spyOn(window, "confirm").mockReturnValue(true)
   ;(markInvoicePaid as jest.Mock).mockResolvedValue({ success: "INV-0007 marked paid" })
 })
-afterEach(() => confirmSpy.mockRestore())
 
 const openDialog = () => fireEvent.click(screen.getByRole("button", { name: "Mark paid" }))
 
@@ -124,6 +121,7 @@ describe("InvoicePaymentActions — unmark", () => {
     ;(unmarkInvoicePaid as jest.Mock).mockResolvedValue({ success: "Payment unlinked — INV-0007 is unpaid again" })
     render(<InvoicePaymentActions id={11} status="PAID" bankAccounts={banks} hasEmail />)
     fireEvent.click(screen.getByRole("button", { name: "Unmark paid" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Unmark paid" }))
     expect(await screen.findByText("Payment unlinked — INV-0007 is unpaid again")).toBeTruthy()
     expect(unmarkInvoicePaid).toHaveBeenCalledWith(11)
   })
@@ -131,12 +129,14 @@ describe("InvoicePaymentActions — unmark", () => {
     ;(unmarkInvoicePaid as jest.Mock).mockResolvedValue({ error: "Period locked" })
     render(<InvoicePaymentActions id={11} status="PAID" bankAccounts={banks} hasEmail />)
     fireEvent.click(screen.getByRole("button", { name: "Unmark paid" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Unmark paid" }))
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Period locked")
   })
-  it("does nothing when not confirmed", () => {
-    confirmSpy.mockReturnValue(false)
+  it("does nothing when not confirmed", async () => {
     render(<InvoicePaymentActions id={11} status="PAID" bankAccounts={banks} hasEmail />)
     fireEvent.click(screen.getByRole("button", { name: "Unmark paid" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }))
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
     expect(unmarkInvoicePaid).not.toHaveBeenCalled()
   })
 })

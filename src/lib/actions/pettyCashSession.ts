@@ -20,7 +20,6 @@ import { encrypt } from "@/lib/crypto"
 import { logger } from "@/lib/logger"
 import { serializableWrite } from "@/lib/serializableWrite"
 import type { Prisma } from "@/lib/generated/prisma/client"
-import { requireRoleOnly } from "@/lib/requireRole"
 
 // --- Session ---
 
@@ -51,9 +50,8 @@ export async function createSession(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const gate = await requireRoleOnly(canAccessAccounting)
-  if ("error" in gate) return gate
-  const { session } = gate
+  const session = await auth()
+  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("pettyCash")
   if (off) return off
   const parsed = CreateSessionSchema.safeParse(Object.fromEntries(formData))
@@ -112,9 +110,8 @@ export async function updateSessionCustodian(
   _prev: ActionResultWithSuccess,
   formData: FormData
 ): Promise<ActionResultWithSuccess> {
-  const gate = await requireRoleOnly(canAccessAccounting)
-  if ("error" in gate) return gate
-  const { session } = gate
+  const session = await auth()
+  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -423,9 +420,8 @@ export async function closeSession(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const gate = await requireRoleOnly(canAccessAccounting)
-  if ("error" in gate) return gate
-  const { session } = gate
+  const session = await auth()
+  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }

@@ -13,7 +13,6 @@ import { SIGNED_MONEY_DECIMAL_RE, MIN_YEAR, MAX_YEAR, isValidPgId } from "@/lib/
 
 import type { ActionResultWithSuccess } from "./types"
 import { assertFeature, featureGuard } from "@/lib/featureFlags"
-import { requireRoleOnly } from "@/lib/requireRole"
 
 const MAX_BUDGET_AMOUNT = 99999999.99
 
@@ -66,9 +65,8 @@ export async function upsertBudgets(
   _prev: ActionResultWithSuccess,
   formData: FormData
 ): Promise<ActionResultWithSuccess> {
-  const gate = await requireRoleOnly(isAdmin)
-  if ("error" in gate) return gate
-  const { session } = gate
+  const session = await auth()
+  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("budget")
   if (off) return off
 
@@ -149,8 +147,8 @@ export async function saveBudgetVarianceNote(
   accountId: number,
   note: string,
 ): Promise<ActionResultWithSuccess> {
-  const gate = await requireRoleOnly(canAccessAccounting)
-  if ("error" in gate) return gate
+  const session = await auth()
+  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("budget")
   if (off) return off
 

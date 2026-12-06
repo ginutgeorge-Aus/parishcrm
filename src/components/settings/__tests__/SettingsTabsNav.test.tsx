@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen, within } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { SettingsTabs } from "../SettingsTabs"
 import type { SettingsTabGroup } from "@/lib/settingsTabs"
 import { UnsavedChangesProvider, useUnsavedGuard } from "../unsavedChanges"
@@ -80,16 +80,17 @@ describe("dirty guard", () => {
     expect(event.defaultPrevented).toBe(true)
   })
 
-  it("blocks a mobile select change when the user cancels, allows it on OK", () => {
-    confirm.mockReturnValue(false)
+  it("blocks a mobile select change when the user cancels, allows it on confirm", async () => {
     render(<UnsavedChangesProvider><SettingsTabs groups={groups} /><Dirty /></UnsavedChangesProvider>)
     const select = screen.getByLabelText("Settings section")
     fireEvent.change(select, { target: { value: "/settings/branding" } })
-    expect(confirm).toHaveBeenCalledWith("Discard unsaved changes?")
+    expect(await screen.findByText("Discard unsaved changes?")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
     expect(push).not.toHaveBeenCalled()
-    confirm.mockReturnValue(true)
     fireEvent.change(select, { target: { value: "/settings/audit-log" } })
-    expect(push).toHaveBeenCalledWith("/settings/audit-log")
+    fireEvent.click(await screen.findByRole("button", { name: "Discard" }))
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/settings/audit-log"))
   })
 
   it.each([{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }])(

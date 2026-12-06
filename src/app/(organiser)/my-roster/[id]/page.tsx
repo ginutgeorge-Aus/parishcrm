@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { notFound } from "next/navigation"
 import { prisma } from "@/lib/prisma"
 import { requireOrganiserUserId, ledRoleWhere } from "@/lib/organiserSession"
@@ -42,10 +43,10 @@ export default async function MyRosterServicePage(props: Readonly<Props>) {
   return (
     <div className="max-w-3xl space-y-4">
       <p className="text-sm"><Link href="/my-roster" className="text-muted-foreground underline hover:text-foreground">← My Roster</Link></p>
-      <div>
-        <h1 className="text-2xl font-semibold text-foreground">{service.title}</h1>
-        <ServiceWhen startsAt={service.startsAt} endsAt={service.endsAt} location={service.location} />
-      </div>
+      <PageHeader
+        title={service.title}
+        meta={<ServiceWhen startsAt={service.startsAt} endsAt={service.endsAt} location={service.location} />}
+      />
       <div className="grid gap-3 md:grid-cols-2">
         {service.slots.map((sl) => (
           <SlotCard key={sl.id} slot={sl} canRemoveDeclined={false} />

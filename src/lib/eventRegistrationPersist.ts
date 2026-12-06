@@ -133,7 +133,7 @@ async function runRegistrationTxn(
     data: {
       eventId: event.id,
       // Opaque, unguessable ref — defeats REG-1..N enumeration of the
-      // public success page. 6 bytes = 48 bits, @unique-enforced.
+      // public success page. 16 bytes = 128 bits, @unique-enforced.
       publicToken: mintRegistrationToken(),
       firstName,
       lastName,

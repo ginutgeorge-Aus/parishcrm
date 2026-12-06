@@ -1,4 +1,4 @@
-import { getFamilyLastUpdate } from "@/lib/familyActivity"
+import { getFamilyLastUpdate } from "@/lib/actions/familyActivity"
 import { prisma } from "@/lib/prisma"
 
 jest.mock("@/lib/prisma", () => ({

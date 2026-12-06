@@ -1,6 +1,6 @@
 "use server"
 
-import { actorId } from "@/lib/actor"
+import { requireRole, requireRoleOnly } from "@/lib/requireRole"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { z } from "zod"
@@ -20,7 +20,6 @@ import { AuditWriteError, auditWriteFailedResult, auditTxErrorResult, logAuditGu
 import { expireOpenFundraiserCheckouts } from "@/lib/fundraiserCheckout"
 import { isFeatureOn } from "@/lib/featureFlags"
 import { lockMergeSubmissions } from "@/lib/familySubmissionLock"
-import { requireRoleOnly } from "@/lib/requireRole"
 
 // Upper bound on monthly subscription dues — sanity cap, not a business rule.
 const MAX_MONTHLY_DUES_DOLLARS = 100_000
@@ -75,9 +74,8 @@ export async function createFamily(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const gate = await requireRoleOnly(canEdit)
+  const gate = await requireRole(canEdit)
   if ("error" in gate) return gate
-  const { session } = gate
 
   const parsed = FamilySchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { error: parsed.error.issues[0].message }
@@ -95,7 +93,7 @@ export async function createFamily(
     // Audit row commits with the create (AuditWriteError rolls it back).
     newId = await prisma.$transaction(async (tx) => {
       const family = await tx.family.create({ data: createData })
-      await logAuditGuardedTx(tx, actorId(session), "FAMILY_CREATED", "Family", family.id, { monthlyDues: createData.monthlyDues })
+      await logAuditGuardedTx(tx, gate.actor, "FAMILY_CREATED", "Family", family.id, { monthlyDues: createData.monthlyDues })
       return family.id
     })
   } catch (e: unknown) {
@@ -119,9 +117,8 @@ export async function updateFamily(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const gate = await requireRoleOnly(canEdit)
+  const gate = await requireRole(canEdit)
   if ("error" in gate) return gate
-  const { session } = gate
 
   const existing = await prisma.family.findUnique({ where: { id }, select: { id: true, archivedAt: true } })
   if (!existing) return { error: "Not found" }
@@ -155,7 +152,7 @@ export async function updateFamily(
         where: seenAt ? { id, updatedAt: seenAt } : { id },
         data: updateData,
       })
-      if (res.count > 0) await logAuditGuardedTx(tx, actorId(session), "FAMILY_UPDATED", "Family", id, { monthlyDues: updateData.monthlyDues })
+      if (res.count > 0) await logAuditGuardedTx(tx, gate.actor, "FAMILY_UPDATED", "Family", id, { monthlyDues: updateData.monthlyDues })
       return res
     })
   } catch (e: unknown) {
@@ -195,14 +192,13 @@ const WRITE_CONFLICT_ERROR = "Another change to this family was saved at the sam
  * @param id Family.id
  */
 export async function deleteFamily(id: number): Promise<ActionResult> {
-  const gate = await requireRoleOnly(isAdmin)
+  const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
-  const { session } = gate
 
   const target = await prisma.family.findUnique({ where: { id }, select: { id: true } })
   if (!target) return { error: "Not found" }
 
-  const actor = actorId(session)
+  const actor = gate.actor
   let blocked: { error: string } | null
   try {
     blocked = await prisma.$transaction(async (tx): Promise<{ error: string } | null> => {
@@ -328,9 +324,8 @@ export async function deleteFamily(id: number): Promise<ActionResult> {
 }
 
 export async function archiveFamily(id: number): Promise<ActionResult> {
-  const gate = await requireRoleOnly(isAdmin)
+  const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
-  const { session } = gate
 
   const family = await prisma.family.findUnique({ where: { id }, select: { id: true } })
   if (!family) return { error: "Not found" }
@@ -346,7 +341,7 @@ export async function archiveFamily(id: number): Promise<ActionResult> {
     // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
     await tx.$queryRaw`SELECT id FROM "Person" WHERE "familyId" = ${id} ORDER BY id FOR UPDATE`
     await tx.person.updateMany({ where: { familyId: id }, data: { archivedAt: now } })
-    await logAuditTx(tx, actorId(session), "FAMILY_ARCHIVED", "Family", id)
+    await logAuditTx(tx, gate.actor, "FAMILY_ARCHIVED", "Family", id)
   })
   revalidatePath("/families")
   // parity with updateFamily, which revalidates both the list and the
@@ -357,9 +352,8 @@ export async function archiveFamily(id: number): Promise<ActionResult> {
 }
 
 export async function unarchiveFamily(id: number): Promise<ActionResult> {
-  const gate = await requireRoleOnly(isAdmin)
+  const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
-  const { session } = gate
 
   const family = await prisma.family.findUnique({ where: { id }, select: { id: true } })
   if (!family) return { error: "Not found" }
@@ -368,7 +362,7 @@ export async function unarchiveFamily(id: number): Promise<ActionResult> {
   await prisma.$transaction(async (tx) => {
     await tx.family.update({ where: { id }, data: { archivedAt: null } })
     await tx.person.updateMany({ where: { familyId: id }, data: { archivedAt: null } })
-    await logAuditTx(tx, actorId(session), "FAMILY_UNARCHIVED", "Family", id)
+    await logAuditTx(tx, gate.actor, "FAMILY_UNARCHIVED", "Family", id)
   })
   revalidatePath("/families")
   revalidatePath("/families/archived")
@@ -490,7 +484,7 @@ export async function mergeFamilies(
   sourceId: number,
   targetId: number
 ): Promise<{ success?: true; error?: string; conflicts?: string[]; fundraiser?: FundraiserReassignCounts }> {
-  const gate = await requireRoleOnly(isAdmin)
+  const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
   const { session } = gate
   if (sourceId === targetId) return { error: "Source and target must be different families." }
@@ -499,7 +493,7 @@ export async function mergeFamilies(
   if ("error" in preview) return { error: preview.error }
   if (preview.conflicts.length > 0) return { conflicts: preview.conflicts }
 
-  const actor = actorId(session)
+  const actor = gate.actor
   let fundraiser: FundraiserReassignResult = { moved: 0, folded: 0, unlinked: 0, foldedEntryIds: [] }
   let sourceName = preview.source.name
   try {

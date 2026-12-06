@@ -4,6 +4,7 @@ import { useRef, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import { useConfirm } from "@/components/shared/useConfirm"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { markInvoicePaid, unmarkInvoicePaid, listPaymentCandidates, type PaymentCandidate } from "@/lib/actions/invoicePayment"
@@ -138,9 +139,10 @@ export function InvoicePaymentActions({ id, status, bankAccounts, hasEmail }: Re
   const router = useRouter()
   const [pending, start] = useTransition()
   const [msg, setMsg] = useState<Msg>(null)
+  const { confirm, dialog } = useConfirm()
 
-  function unmark() {
-    if (!window.confirm("Unmark this invoice as paid? A payment the invoice created is kept and cancelled by a negative entry dated today. Locked periods block this.")) return
+  async function unmark() {
+    if (!(await confirm({ title: "Unmark this invoice as paid?", description: "A payment the invoice created is kept and cancelled by a negative entry dated today. Locked periods block this.", confirmLabel: "Unmark paid" }))) return
     setMsg(null)
     start(async () => {
       const r = await unmarkInvoicePaid(id)
@@ -154,6 +156,7 @@ export function InvoicePaymentActions({ id, status, bankAccounts, hasEmail }: Re
       {status === "SENT"
         ? <MarkPaidDialog id={id} bankAccounts={bankAccounts} hasEmail={hasEmail} onDone={setMsg} />
         : <Button type="button" variant="outline" disabled={pending} onClick={unmark}>Unmark paid</Button>}
+      {dialog}
       {msg && <p role={msg.ok ? "status" : "alert"} className={msg.ok ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>{msg.text}</p>}
     </div>
   )

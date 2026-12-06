@@ -24,7 +24,6 @@ import { accountMatches } from "@/lib/accountMatches"
 import { XFER_CODE } from "@/lib/xferAccount"
 import type { ActionResult } from "./types"
 import { assertFeature, featureGuard } from "@/lib/featureFlags"
-import { requireRoleOnly } from "@/lib/requireRole"
 
 const BUSY = { error: "Couldn't save the transaction. Try again." }
 /** Delete-specific: a conflict while deleting is not a failed "save". */
@@ -94,9 +93,8 @@ export async function createTransaction(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const gate = await requireRoleOnly(canAccessAccounting)
-  if ("error" in gate) return gate
-  const { session } = gate
+  const session = await auth()
+  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("accounting")
   if (off) return off
 
@@ -244,9 +242,8 @@ export async function updateTransaction(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const gate = await requireRoleOnly(canAccessAccounting)
-  if ("error" in gate) return gate
-  const { session } = gate
+  const session = await auth()
+  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("accounting")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -406,9 +403,8 @@ export async function updateTransaction(
  * the session-transfer link it claimed (AUD-3-12).
  */
 export async function deleteTransaction(id: number): Promise<ActionResult> {
-  const gate = await requireRoleOnly(isAdmin)
-  if ("error" in gate) return gate
-  const { session } = gate
+  const session = await auth()
+  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
   const off = await featureGuard("accounting")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }

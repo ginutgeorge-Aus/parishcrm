@@ -1,10 +1,9 @@
 "use server"
 
-import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
-import { actorId } from "@/lib/actor"
 import { logAuditTx } from "@/lib/audit"
 import { canEditOrOrganise } from "@/lib/roleGuard"
 import { canManageEvent } from "@/lib/eventManager"
@@ -33,20 +32,21 @@ import type { ActionResult } from "./types"
  * @param id - Event id (bound from the route).
  * @param _prev - Previous action state (unused).
  * @param formData - Submitted details form.
- * @returns `{ error }` on failure; on success redirects to the edit page.
+ * @returns `{ error }` on failure; on success redirects to the edit page (`&sync=failed` when the website push failed).
  */
 export async function updateManagedEvent(id: number, _prev: ActionResult, formData: FormData): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!session?.user || !canEditOrOrganise(session.user.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEditOrOrganise)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("events")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid event" }
 
   // Coarse role gate above (before the feature check); this is the per-event
   // IDOR gate. First: an unassigned event is indistinguishable from a missing one.
-  const userId = actorId(session)
+  const userId = gate.actor
   if (!(await canManageEvent(userId, id, session.user.role))) return { error: "Unauthorized" }
 
   const existing = await prisma.event.findUnique({
@@ -120,7 +120,7 @@ export async function updateManagedEvent(id: number, _prev: ActionResult, formDa
       if (res.count === 0) throw new StaleEventError()
       await applyImageOp(tx, id, EventImageKind.BANNER, banner)
       await applyImageOp(tx, id, EventImageKind.POSTER, poster)
-      await logAuditTx(tx, actorId(session), "EVENT_UPDATED", "Event", id, {
+      await logAuditTx(tx, gate.actor, "EVENT_UPDATED", "Event", id, {
         slug: existing.slug,
         role: session.user.role,
         fields,
@@ -133,9 +133,9 @@ export async function updateManagedEvent(id: number, _prev: ActionResult, formDa
     throw e
   }
 
-  await syncEventToWebsite(id)
+  const sync = await syncEventToWebsite(id)
   revalidatePath(`/my-events/${id}/edit`)
   revalidatePath("/my-events")
   revalidatePath("/events")
-  redirect(`/my-events/${id}/edit?saved=1`)
+  redirect(`/my-events/${id}/edit?saved=1${sync.ok ? "" : "&sync=failed"}`)
 }

@@ -1,7 +1,7 @@
 "use server"
 
+import { requireRole } from "@/lib/requireRole"
 import { logger } from "@/lib/logger"
-import { actorId } from "@/lib/actor"
 import { canEdit } from "@/lib/roleGuard"
 import { prisma } from "@/lib/prisma"
 import { decrypt } from "@/lib/crypto"
@@ -16,13 +16,11 @@ import { claimCelebrationSend, BIRTHDAY_ACTION } from "@/lib/celebrationClaim"
 import { deliverCelebration } from "@/lib/celebrationDeliver"
 import type { ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
-import { requireRoleOnly } from "@/lib/requireRole"
 
 /** Send one birthday email. Editors only. */
 export async function sendBirthdayEmail(personId: number): Promise<ActionResultWithSuccess> {
-  const gate = await requireRoleOnly(canEdit)
+  const gate = await requireRole(canEdit)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("celebrations")
   if (off) return off
 
@@ -56,7 +54,7 @@ export async function sendBirthdayEmail(personId: number): Promise<ActionResultW
 
   const delivered = await deliverCelebration(email, subject, html, text, personId, BIRTHDAY_ACTION, sendDate)
   if (!delivered) return { error: "Email delivery failed" }
-  await logAudit(actorId(session), "BIRTHDAY_EMAIL_SENT", "Person", personId)
+  await logAudit(gate.actor, "BIRTHDAY_EMAIL_SENT", "Person", personId)
   return { success: `Birthday email sent to ${person.firstName}` }
 }
 
@@ -127,9 +125,8 @@ async function sendBulkBirthdayEmail(
 export async function sendBirthdayEmailsBulk(
   windowDays: number,
 ): Promise<{ sent: number; skipped: number; failed: number } | { error: string }> {
-  const gate = await requireRoleOnly(canEdit)
+  const gate = await requireRole(canEdit)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("celebrations")
   if (off) return off
   if (!BIRTHDAY_WINDOWS.includes(windowDays as (typeof BIRTHDAY_WINDOWS)[number])) {
@@ -165,7 +162,7 @@ export async function sendBirthdayEmailsBulk(
     else failed++
   }
 
-  const userId = actorId(session)
+  const userId = gate.actor
   await logAudit(userId, "BIRTHDAY_EMAIL_BATCH_SENT", "Person", undefined, { window: windowDays, sent, skipped, failed })
   return { sent, skipped, failed }
 }

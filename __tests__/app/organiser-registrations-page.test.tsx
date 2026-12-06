@@ -33,16 +33,13 @@ jest.mock("@/components/events/SendPaymentRemindersClient", () => ({ SendPayment
 // props instead.
 function findElement(node: unknown, type: unknown): { props: Record<string, unknown> } | null {
   if (!node || typeof node !== "object") return null
-  const el = node as { type?: unknown; props?: { children?: unknown } }
+  const el = node as { type?: unknown; props?: { children?: unknown; actions?: unknown } }
   if (el.type === type) return el as { props: Record<string, unknown> }
-  const children = el.props?.children
-  if (Array.isArray(children)) {
-    for (const child of children) {
-      const found = findElement(child, type)
-      if (found) return found
-    }
-  } else if (children) {
-    return findElement(children, type)
+  // PageHeader takes its buttons through the `actions` prop, not as children.
+  const children = [el.props?.children, el.props?.actions].flat()
+  for (const child of children) {
+    const found = findElement(child, type)
+    if (found) return found
   }
   return null
 }
