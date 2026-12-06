@@ -15,7 +15,7 @@ jest.mock("@/lib/crypto", () => ({
 }))
 jest.mock("@/lib/totpVerify", () => ({ verifySecondFactor: jest.fn() }))
 jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn().mockResolvedValue(true) }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(undefined) }))
+jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/churchSettings", () => ({ getChurchSettings: jest.fn().mockResolvedValue({ name: "Demo Church" }) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("bcryptjs", () => ({
@@ -31,12 +31,15 @@ import { decrypt } from "@/lib/crypto"
 import { prisma } from "@/lib/prisma"
 import { verifySecondFactor } from "@/lib/totpVerify"
 import { dbRateLimit } from "@/lib/dbRateLimit"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
 import { sendEmail } from "@/lib/email"
 import { logger } from "@/lib/logger"
 import {
   getTotpStatus, startTotpEnrolment, confirmTotpEnrolment, cancelTotpEnrolment, regenerateBackupCodes, disableTotp,
 } from "@/lib/actions/totp"
+
+// Distinct from the root client: a call that used `prisma` instead of the tx client would fail the assertions.
+const txClient = { ...prisma }
 
 const SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 const liveCode = () => new TOTP({ secret: Secret.fromBase32(SECRET), algorithm: "SHA1", digits: 6, period: 30 }).generate()
@@ -45,7 +48,7 @@ const session = { user: { id: "7", role: "VIEWER" } }
 beforeEach(() => {
   jest.clearAllMocks()
   ;(auth as jest.Mock).mockResolvedValue(session)
-  ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: typeof prisma) => unknown) => fn(prisma))
+  ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: typeof prisma) => unknown) => fn(txClient))
 })
 
 describe("auth guard", () => {
@@ -103,7 +106,7 @@ describe("confirmTotpEnrolment", () => {
     expect(prisma.backupCode.deleteMany).toHaveBeenCalledWith({ where: { userId: 7 } })
     const created = (prisma.backupCode.createMany as jest.Mock).mock.calls[0][0].data
     expect(created[0].codeHash).toBe(`bcrypt:${codes[0].replace("-", "")}`)
-    expect(logAudit).toHaveBeenCalledWith(7, "TOTP_ENABLED", "User", 7)
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 7, "TOTP_ENABLED", "User", 7)
     expect(sendEmail).toHaveBeenCalledWith(
       "admin@example.com", expect.stringContaining("turned on"), expect.any(String), expect.stringContaining("turned on"),
     )
@@ -186,7 +189,7 @@ describe("regenerateBackupCodes", () => {
       data: { totpEnabledAt: enrolled.totpEnabledAt },
     })
     expect(prisma.backupCode.deleteMany).toHaveBeenCalledWith({ where: { userId: 7 } })
-    expect(logAudit).toHaveBeenCalledWith(7, "BACKUP_CODES_REGENERATED", "User", 7)
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 7, "BACKUP_CODES_REGENERATED", "User", 7)
   })
 
   it("writes nothing when TOTP was disabled or re-enrolled mid-request", async () => {
@@ -232,10 +235,19 @@ describe("disableTotp", () => {
       data: { totpSecret: null, totpPendingSecret: null, totpEnabledAt: null, totpLastStep: null },
     })
     expect(prisma.backupCode.deleteMany).toHaveBeenCalledWith({ where: { userId: 7 } })
-    expect(logAudit).toHaveBeenCalledWith(7, "TOTP_DISABLED", "User", 7, { via })
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 7, "TOTP_DISABLED", "User", 7, { via })
     expect(sendEmail).toHaveBeenCalledWith(
       "admin@example.com", expect.stringContaining("turned off"), expect.any(String), expect.stringContaining("turned off"),
     )
+  })
+
+  it("throws (tx rolls back, no email) when the audit write fails", async () => {
+    ;(prisma.user.findUnique as jest.Mock).mockResolvedValue(enrolled)
+    ;(verifySecondFactor as jest.Mock).mockResolvedValue({ ok: true, via: "totp", remaining: 3 })
+    ;(prisma.user.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("audit down"))
+    await expect(disableTotp("123456")).rejects.toThrow("audit down")
+    expect(sendEmail).not.toHaveBeenCalled()
   })
 
   it("does not wipe an enrolment that changed mid-request", async () => {
@@ -244,7 +256,7 @@ describe("disableTotp", () => {
     ;(prisma.user.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
     await expect(disableTotp("123456")).resolves.toEqual({ error: "Authenticator is not enabled" })
     expect(prisma.backupCode.deleteMany).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
     expect(sendEmail).not.toHaveBeenCalled()
   })
 

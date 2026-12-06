@@ -1,7 +1,7 @@
 /** @jest-environment node */
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({
-  prisma: { trustedDevice: { create: jest.fn().mockResolvedValue({ id: "d1" }), updateMany: jest.fn(), deleteMany: jest.fn(), findMany: jest.fn() } },
+  prisma: { $transaction: jest.fn(), trustedDevice: { create: jest.fn().mockResolvedValue({ id: "d1" }), updateMany: jest.fn(), deleteMany: jest.fn(), findMany: jest.fn() } },
 }))
 const cookieSet = jest.fn()
 const cookieGet = jest.fn()
@@ -16,12 +16,19 @@ jest.mock("@/lib/trustedDevice", () => ({
   generateDeviceToken: jest.fn(() => "RAWTOKEN"),
   hashDeviceToken: jest.fn((t: string) => `hash:${t}`),
 }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn() }))
 
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
 import { trustDevice, revokeTrustedDevice, listTrustedDevices } from "@/lib/actions/trustedDevice"
+
+// Distinct from the root client: a call that used `prisma` instead of the tx client would fail the assertions.
+const txClient = { ...prisma }
+
+beforeEach(() => {
+  ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: typeof prisma) => unknown) => fn(txClient))
+})
 
 describe("trustDevice", () => {
   beforeEach(() => jest.clearAllMocks())
@@ -52,7 +59,33 @@ describe("trustDevice", () => {
     expect(opts).toMatchObject({ httpOnly: true, sameSite: "lax", path: "/" })
 
     // granting a 14-day OTP-bypass is a security-boundary action → audit.
-    expect(logAudit).toHaveBeenCalledWith(7, "TRUSTED_DEVICE_GRANTED", "TrustedDevice", undefined, { deviceId: "d1" })
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 7, "TRUSTED_DEVICE_GRANTED", "TrustedDevice", undefined, { deviceId: "d1" })
+  })
+})
+
+describe("audit atomicity", () => {
+  beforeEach(() => jest.clearAllMocks())
+
+  it("trustDevice sets no cookie when the audit write fails (grant rolled back)", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "7", role: "VIEWER" }, deviceTrustGrant: "d1" })
+    ;(prisma.trustedDevice.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("audit down"))
+    await expect(trustDevice()).rejects.toThrow("audit down")
+    expect(cookieSet).not.toHaveBeenCalled()
+  })
+
+  it("revokeTrustedDevice propagates an audit failure so the delete rolls back", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "7", role: "VIEWER" } })
+    ;(prisma.trustedDevice.deleteMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("audit down"))
+    await expect(revokeTrustedDevice("d1")).rejects.toThrow("audit down")
+  })
+
+  it("revokeTrustedDevice writes no audit row when nothing was deleted", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "7", role: "VIEWER" } })
+    ;(prisma.trustedDevice.deleteMany as jest.Mock).mockResolvedValue({ count: 0 })
+    await expect(revokeTrustedDevice("nope")).resolves.toEqual({ success: true })
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })
 
@@ -65,7 +98,7 @@ describe("revokeTrustedDevice", () => {
     const r = await revokeTrustedDevice("d1")
     expect(r).toEqual({ success: true })
     expect(prisma.trustedDevice.deleteMany).toHaveBeenCalledWith({ where: { id: "d1", userId: 7 } })
-    expect(logAudit).toHaveBeenCalledWith(7, "TRUSTED_DEVICE_REVOKED", "TrustedDevice", undefined, { deviceId: "d1" })
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 7, "TRUSTED_DEVICE_REVOKED", "TrustedDevice", undefined, { deviceId: "d1" })
   })
 
   it("rejects when unauthenticated", async () => {
@@ -102,7 +135,7 @@ describe("device trust requires a single-use OTP grant", () => {
     })
     expect(await trustDevice()).toEqual({ error: "Unauthorized" })
     expect(cookieSet).not.toHaveBeenCalled()
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 
   it("allows only one concurrent exchange and rejects later replay", async () => {
@@ -117,7 +150,7 @@ describe("device trust requires a single-use OTP grant", () => {
     expect(results).toEqual(expect.arrayContaining([{ success: true }, { error: "Unauthorized" }]))
     expect(await trustDevice()).toEqual({ error: "Unauthorized" })
     expect(cookieSet).toHaveBeenCalledTimes(1)
-    expect(logAudit).toHaveBeenCalledTimes(1)
+    expect(logAuditTx).toHaveBeenCalledTimes(1)
   })
 
   it("does not list pending grants as trusted devices", async () => {

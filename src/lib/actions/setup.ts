@@ -5,7 +5,8 @@ import { headers } from "next/headers"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
 import { Prisma } from "@/lib/generated/prisma/client"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
+import { AuditWriteError } from "@/lib/auditGuard"
 import { logger } from "@/lib/logger"
 import { dbRateLimit } from "@/lib/dbRateLimit"
 import { safeEqual } from "@/lib/safeEqual"
@@ -109,11 +110,17 @@ export async function createFirstAdmin(formData: FormData): Promise<SetupResult>
           create: { key: FEATURES_ONBOARDING_KEY, value: "pending" },
           update: { value: "pending" },
         })
+        try {
+          await logAuditTx(tx, created.id, "SETUP_FIRST_ADMIN", "User", created.id, undefined, ip)
+        } catch (e) {
+          // An audit failure (even a P2002) must not read as "setup closed": it rolls back and surfaces as an error.
+          if (isP2034(e)) throw e
+          throw new AuditWriteError(e)
+        }
         return created
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
     )
-    await logAudit(user.id, "SETUP_FIRST_ADMIN", "User", user.id, undefined, ip)
     return { success: true }
   } catch (e) {
     if (e instanceof SetupClosedError || isP2034(e) || isP2002(e)) return { error: UNAVAILABLE }
