@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { isAdmin } from "@/lib/roleGuard"
 import { getEnabledFeatures } from "@/lib/featureFlags"
 import { getSettingsSession } from "@/lib/settingsAccess"
@@ -19,7 +20,7 @@ export default async function SettingsLayout({ children }: Readonly<{ children: 
   return (
     <UnsavedChangesProvider>
       <div className="space-y-4">
-        <h1 className="text-2xl font-semibold text-foreground">Settings</h1>
+        <PageHeader title="Settings" />
         <DemoNotice />
         <div className="flex flex-col gap-4 md:flex-row md:gap-8">
           <SettingsTabs groups={groups} />

@@ -1,4 +1,5 @@
 import { auth } from "@/auth"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { redirect, notFound } from "next/navigation"
 import Link from "next/link"
 import { prisma } from "@/lib/prisma"
@@ -39,7 +40,7 @@ export default async function FundraiserPage(props: Readonly<Props>) {
   return (
     <div className="p-6">
       <Link href="/events" className="mb-1 inline-block text-xs text-muted-foreground hover:text-foreground">← Events</Link>
-      <h1 className="text-2xl font-bold text-foreground">{event.title}: Fundraiser</h1>
+      <PageHeader title={`${event.title}: Fundraiser`} />
 
       {!view ? (
         canManage ? (

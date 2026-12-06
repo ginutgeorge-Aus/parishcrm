@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { prisma } from "@/lib/prisma"
 import { requireOrganiserUserId, ledRoleWhere } from "@/lib/organiserSession"
 import { sydneyToday } from "@/lib/dates"
@@ -35,7 +36,7 @@ export default async function MyRosterPage() {
 
   return (
     <div className="max-w-3xl">
-      <h1 className="mb-6 text-2xl font-bold text-foreground">My Roster</h1>
+      <PageHeader className="mb-6" title="My Roster" />
       {services.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           No upcoming services need people for the roles you lead.

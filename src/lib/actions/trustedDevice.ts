@@ -4,7 +4,7 @@ import { cookies, headers } from "next/headers"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { isValidPgId } from "@/lib/validation"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
 import {
   DEVICE_TRUST_GRANT_PREFIX,
   TRUSTED_DEVICE_COOKIE,
@@ -34,26 +34,31 @@ export async function trustDevice(): Promise<{ success: true } | { error: string
 
   // The conditional update is the single-use boundary: concurrent/replayed
   // calls cannot exchange an expired, consumed, or another user's grant.
-  const { count } = await prisma.trustedDevice.updateMany({
-    where: {
-      id: grantId,
-      userId: id,
-      tokenHash: { startsWith: DEVICE_TRUST_GRANT_PREFIX },
-      expiresAt: { gt: new Date() },
-    },
-    data: {
-      tokenHash: hashDeviceToken(token),
-      label: ua,
-      expiresAt: new Date(Date.now() + TRUSTED_DEVICE_TTL_MS),
-    },
+  const granted = await prisma.$transaction(async (tx) => {
+    const { count } = await tx.trustedDevice.updateMany({
+      where: {
+        id: grantId,
+        userId: id,
+        tokenHash: { startsWith: DEVICE_TRUST_GRANT_PREFIX },
+        expiresAt: { gt: new Date() },
+      },
+      data: {
+        tokenHash: hashDeviceToken(token),
+        label: ua,
+        expiresAt: new Date(Date.now() + TRUSTED_DEVICE_TTL_MS),
+      },
+    })
+    if (count !== 1) return false
+    // Trusting a device grants a 14-day OTP-bypass — a security-boundary action
+    // that must leave a forensic trail like every other auth control. Same
+    // transaction: a failed audit write rolls the grant back, so the cookie below
+    // is never set for an unlogged trust.
+    // resourceId is int-typed; the device id is a cuid, so carry it in metadata.
+    await logAuditTx(tx, id, "TRUSTED_DEVICE_GRANTED", "TrustedDevice", undefined, { deviceId: grantId })
+    return true
   })
 
-  if (count !== 1) return { error: "Unauthorized" }
-
-  // Trusting a device grants a 14-day OTP-bypass — a security-boundary action
-  // that must leave a forensic trail like every other auth control.
-  // resourceId is int-typed; the device id is a cuid, so carry it in metadata.
-  await logAudit(id, "TRUSTED_DEVICE_GRANTED", "TrustedDevice", undefined, { deviceId: grantId })
+  if (!granted) return { error: "Unauthorized" }
 
   ;(await cookies()).set(TRUSTED_DEVICE_COOKIE, token, {
     httpOnly: true,
@@ -76,8 +81,12 @@ export async function revokeTrustedDevice(id: string): Promise<{ success: true }
   // inputs). cuid ids are short; reject anything implausibly long. The userId
   // scope below is the real ownership guard — another user's id deletes nothing.
   if (typeof id !== "string" || id.length === 0 || id.length > 64) return { error: "Invalid device" }
-  await prisma.trustedDevice.deleteMany({ where: { id, userId } })
-  await logAudit(userId, "TRUSTED_DEVICE_REVOKED", "TrustedDevice", undefined, { deviceId: id })
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.trustedDevice.deleteMany({ where: { id, userId } })
+    // Nothing deleted (unknown id, someone else's, or already revoked): no revocation happened, so no audit row.
+    if (count === 0) return
+    await logAuditTx(tx, userId, "TRUSTED_DEVICE_REVOKED", "TrustedDevice", undefined, { deviceId: id })
+  })
   return { success: true }
 }
 

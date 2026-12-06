@@ -7,6 +7,7 @@ import { readVenueUsageSettings } from "@/lib/venueUsageSettings"
 import { isValidMonth, monthRange, nextSundayYMD, previousMonth, utcDateToYmd } from "@/lib/venueUsage"
 import { readCalendarToken } from "@/lib/venueCalendarToken"
 import { MAX_ROWS_PER_MONTH } from "@/lib/venueInvoice"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { VenueUsageClient } from "@/components/venue-usage/VenueUsageClient"
 
 /** Venue bookings: bookings for a month plus the monthly invoice-request panel. */
@@ -37,13 +38,15 @@ export default async function VenueUsagePage(
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 p-4">
-      <div>
-        <h1 className="text-2xl font-semibold">Venue bookings</h1>
-        <p className="text-sm text-muted-foreground">
-          Plan and confirm dates at {settings.venueName || "the venue"}, ask the venue to book them, then request the
-          monthly invoice. Only confirmed bookings are counted in the invoice request.
-        </p>
-      </div>
+      <PageHeader
+        title="Venue bookings"
+        description={
+          <>
+            Plan and confirm dates at {settings.venueName || "the venue"}, ask the venue to book them, then request the
+            monthly invoice. Only confirmed bookings are counted in the invoice request.
+          </>
+        }
+      />
       <VenueUsageClient
         month={month}
         today={today}

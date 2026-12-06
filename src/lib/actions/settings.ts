@@ -1,7 +1,7 @@
 "use server"
 
 import { auth } from "@/auth"
-import { actorId } from "@/lib/actor"
+import { requireRole } from "@/lib/requireRole"
 import { testSendRecipient } from "@/lib/actorEmail"
 import { isAdmin, canEdit, canViewAccounting } from "@/lib/roleGuard"
 import { prisma } from "@/lib/prisma"
@@ -219,8 +219,8 @@ function validateSettingValue(key: string, value: string): { error: string } | {
 export async function upsertSetting(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
 
   const key = ((formData.get("key") as string) ?? "").trim()
   const rawValue = ((formData.get("value") as string) ?? "").trim()
@@ -252,7 +252,7 @@ export async function upsertSetting(_prev: ActionResultWithSuccess, formData: Fo
     if (on?.value === "true") return { error: "Venue usage is enabled: keep a contact email or disable it first" }
   }
 
-  const userId = actorId(session)
+  const userId = gate.actor
   // Log the key only — raw values can hold PII (emails) or 5000-char HTML. The audit row commits with the upsert.
   const saveFailed = await runAuditedWrite("upsertSetting", () => prisma.$transaction(async (tx) => {
     await tx.appSetting.upsert({
@@ -301,8 +301,8 @@ const ChurchInfoSchema = z.object({
 export async function updateChurchInfo(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
 
   const parsed = ChurchInfoSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { error: parsed.error.issues[0].message }
@@ -322,7 +322,7 @@ export async function updateChurchInfo(_prev: ActionResultWithSuccess, formData:
     if (!ALLOWED_KEYS.has(key)) return { error: "Invalid setting key" }
   }
 
-  const saveFailed = await saveSettingsAudited(actorId(session), entries)
+  const saveFailed = await saveSettingsAudited(gate.actor, entries)
   if (saveFailed) return saveFailed
 
   // updateTag (not SWR revalidateTag) so receipts/emails read the new details on
@@ -361,8 +361,8 @@ const BirthdayTemplateSchema = z.object({
 export async function updateBirthdayTemplate(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("celebrations")
   if (off) return off
 
@@ -377,7 +377,7 @@ export async function updateBirthdayTemplate(_prev: ActionResultWithSuccess, for
     if (!ALLOWED_KEYS.has(key)) return { error: "Invalid setting key" }
   }
 
-  const saveFailed = await saveSettingsAudited(actorId(session), entries)
+  const saveFailed = await saveSettingsAudited(gate.actor, entries)
   if (saveFailed) return saveFailed
 
   revalidatePath("/settings/email")
@@ -392,8 +392,9 @@ export async function updateBirthdayTemplate(_prev: ActionResultWithSuccess, for
 export async function sendTestBirthdayEmail(draft: BirthdayTemplate): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("celebrations")
   if (off) return off
 
@@ -414,7 +415,7 @@ export async function sendTestBirthdayEmail(draft: BirthdayTemplate): Promise<Ac
     return { error: "Failed to send test email — check email configuration" }
   }
 
-  await logAudit(actorId(session), "BIRTHDAY_EMAIL_TEST_SENT", "AppSetting", undefined)
+  await logAudit(gate.actor, "BIRTHDAY_EMAIL_TEST_SENT", "AppSetting", undefined)
   return { success: `Test birthday email sent to ${to}` }
 }
 
@@ -447,8 +448,8 @@ const AnniversaryTemplateSchema = z.object({
 export async function updateAnniversaryTemplate(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("celebrations")
   if (off) return off
 
@@ -463,7 +464,7 @@ export async function updateAnniversaryTemplate(_prev: ActionResultWithSuccess, 
     if (!ALLOWED_KEYS.has(key)) return { error: "Invalid setting key" }
   }
 
-  const saveFailed = await saveSettingsAudited(actorId(session), entries)
+  const saveFailed = await saveSettingsAudited(gate.actor, entries)
   if (saveFailed) return saveFailed
 
   revalidatePath("/settings/email")
@@ -477,8 +478,9 @@ export async function updateAnniversaryTemplate(_prev: ActionResultWithSuccess, 
 export async function sendTestAnniversaryEmail(draft: AnniversaryTemplate): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("celebrations")
   if (off) return off
 
@@ -499,7 +501,7 @@ export async function sendTestAnniversaryEmail(draft: AnniversaryTemplate): Prom
     return { error: "Failed to send test email — check email configuration" }
   }
 
-  await logAudit(actorId(session), "ANNIVERSARY_EMAIL_TEST_SENT", "AppSetting", undefined)
+  await logAudit(gate.actor, "ANNIVERSARY_EMAIL_TEST_SENT", "AppSetting", undefined)
   return { success: `Test anniversary email sent to ${to}` }
 }
 
@@ -537,8 +539,8 @@ export type AutoEmailResult = ({ error: string; flags?: AutoEmailFlags } | { suc
 export async function updateAutoEmailFlags(_prev: ActionResultWithSuccess, formData: FormData): Promise<AutoEmailResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("celebrations")
   if (off) return off
 
@@ -557,7 +559,7 @@ export async function updateAutoEmailFlags(_prev: ActionResultWithSuccess, formD
   // allSettled, not all: wait for every write so the resync read below sees the final state.
   // One transaction per key: each key's SETTING_UPDATED audit row commits with its own upsert, so a
   // failed sibling write neither loses nor duplicates the audit row of one that committed.
-  const userId = actorId(session)
+  const userId = gate.actor
   const results = await Promise.allSettled(entries.map((e) => writeSettingsTx(userId, [e])))
   const saved = entries.filter((_, i) => results[i].status === "fulfilled")
   if (saved.length > 0) {
@@ -594,8 +596,8 @@ const PettyCashCustodianSchema = z.object({
 export async function updatePettyCashCustodian(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("pettyCash")
   if (off) return off
 
@@ -616,7 +618,7 @@ export async function updatePettyCashCustodian(_prev: ActionResultWithSuccess, f
       create: { key: "pettyCashDefaultCustodianId", value: value === "" ? "" : String(value) },
       update: { value: value === "" ? "" : String(value) },
     })
-    await logAuditGuardedTx(tx, actorId(session), "SETTING_UPDATED", "AppSetting", undefined, { key: "pettyCashDefaultCustodianId" })
+    await logAuditGuardedTx(tx, gate.actor, "SETTING_UPDATED", "AppSetting", undefined, { key: "pettyCashDefaultCustodianId" })
   }))
   if (saveFailed) return saveFailed
 
@@ -666,8 +668,8 @@ export async function updateLetterSettings(
 ): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("welcomeLetter")
   if (off) return off
 
@@ -679,7 +681,7 @@ export async function updateLetterSettings(
     if (!ALLOWED_KEYS.has(key)) return { error: "Invalid setting key" }
   }
 
-  const saveFailed = await saveSettingsAudited(actorId(session), entries)
+  const saveFailed = await saveSettingsAudited(gate.actor, entries)
   if (saveFailed) return saveFailed
 
   // Immediate expiry — the next welcome-letter draft must use the copy just saved.
@@ -712,8 +714,8 @@ export async function updateMembershipSettings(
 ): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("memberships")
   if (off) return off
 
@@ -731,7 +733,7 @@ export async function updateMembershipSettings(
     { key: "membershipHomeAddressLabel", value: parsed.data.membershipHomeAddressLabel },
     { key: "membershipArrivalDateLabel", value: parsed.data.membershipArrivalDateLabel },
   ]
-  const saveFailed = await saveSettingsAudited(actorId(session), entries)
+  const saveFailed = await saveSettingsAudited(gate.actor, entries)
   if (saveFailed) return saveFailed
   // updateTag (not SWR revalidateTag) — the submit action enforces minDues, so a
   // raised floor must apply to the very next application, not after a refresh.

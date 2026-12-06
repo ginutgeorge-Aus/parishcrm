@@ -52,7 +52,7 @@ from whether a Stripe payment reference is present).
   *initiating* a Stripe refund itself, not staff never cancelling a booking). Cancelling a card-paid
   registration shows a warning: a card payment reference exists and nothing is refunded automatically, so check the payment in Stripe before deciding whether to refund.
 - **Reactivate** — restores a `CANCELLED` registration. It re-checks capacity for each
-  capacity-limited ticket type and is refused when the event is full. The registration returns to
+  capacity-limited ticket type and is refused when the event is full, when remaining seats are already offered to the waitlist, or when the same email already has an active registration for the event. The registration returns to
   `PENDING` (re-confirm with Mark Paid; a leftover card payment may have been refunded). No email
   is sent and nothing is charged or refunded. Registrations whose details were purged cannot be reactivated.
 

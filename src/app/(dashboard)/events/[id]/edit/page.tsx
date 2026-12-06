@@ -4,6 +4,7 @@ import Link from "next/link"
 import { canEdit, isAdmin } from "@/lib/roleGuard"
 import { prisma } from "@/lib/prisma"
 import { updateEvent, deleteEvent } from "@/lib/actions/event"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { EventForm } from "@/components/events/EventForm"
 import { EventSavedBanner } from "@/components/events/EventSavedBanner"
 import { WebsiteSyncWarning } from "@/components/events/WebsiteSyncWarning"
@@ -69,11 +70,13 @@ export default async function EditEventPage(props: Readonly<Props>) {
       <Link href="/events" className="text-xs text-muted-foreground hover:text-muted-foreground mb-1 inline-block">
         ← Events
       </Link>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">{event.title}</h1>
-          {event.slug ? (
-            <p className="text-muted-foreground text-sm mt-1">
+      <PageHeader
+        className="mb-6"
+        align="start"
+        title={event.title}
+        description={
+          event.slug ? (
+            <>
               Public link:{" "}
               <a
                 href={`/e/${event.slug}`}
@@ -83,19 +86,21 @@ export default async function EditEventPage(props: Readonly<Props>) {
               >
                 /e/{event.slug}
               </a>
-            </p>
+            </>
           ) : (
-            <p className="text-muted-foreground text-sm mt-1">Staff-only event (no public page). Set a slug to publish.</p>
-          )}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {(event.slug || event.isPublished) && <PublishToggle eventId={event.id} isPublished={event.isPublished} />}
-          <CloseRegistrationToggle eventId={event.id} registrationClosed={event.registrationClosed} />
-          {isAdmin(session.user.role) && (
-            <DeleteEventButton action={deleteAction} size="lg" />
-          )}
-        </div>
-      </div>
+            "Staff-only event (no public page). Set a slug to publish."
+          )
+        }
+        actions={
+          <>
+            {(event.slug || event.isPublished) && <PublishToggle eventId={event.id} isPublished={event.isPublished} />}
+            <CloseRegistrationToggle eventId={event.id} registrationClosed={event.registrationClosed} />
+            {isAdmin(session.user.role) && (
+              <DeleteEventButton action={deleteAction} size="lg" />
+            )}
+          </>
+        }
+      />
 
       {sync === "failed" ? <WebsiteSyncWarning saved={!!saved} /> : saved && <EventSavedBanner />}
 
