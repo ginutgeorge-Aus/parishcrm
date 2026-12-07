@@ -110,7 +110,7 @@ it("renders for an ADMIN", async () => {
   ;(prisma.paymentReminderSend.groupBy as jest.Mock).mockResolvedValue([])
   const ui = await Page({ params: Promise.resolve({ id: "1" }) })
   expect(findComponent(ui, "RegistrationsTable")?.props).toMatchObject({ eventId: 1, canEdit: true })
-  expect(findComponent(ui, "RegistrationStats")?.props).toBeDefined()
+  expect(findComponent(ui, "RegistrationStats")?.props).toMatchObject({ total: 0, ticketsSold: [] })
 })
 
 it("notFound when event missing", async () => {
