@@ -200,7 +200,7 @@ export function InvoiceRequestPanel({ defaultMonth, dataVersion = 0, onApproved 
               onConfirm={send}
             />
           )}
-          {result && <FormFeedback state={result} />}
+          {result && <FormFeedback state={result} hideSuccess />}
         </div>
       )}
     </section>

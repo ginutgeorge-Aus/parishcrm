@@ -102,7 +102,7 @@ export function SessionCustodianEditor({
           Cancel
         </Button>
       </div>
-      <FormFeedback state={state} />
+      <FormFeedback state={state} hideSuccess />
     </form>
   )
 }

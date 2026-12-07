@@ -1,9 +1,10 @@
 "use client"
 
 import { Toaster } from "sonner"
-// Bundled stylesheet: sonner's runtime <style> injection carries no nonce, so
-// the production CSP (`style-src 'self' 'nonce-…'`) drops it. This `<link>`
-// is covered by `'self'`.
+// Bundled stylesheet: sonner still tries to inject a <style> at load, but that
+// tag carries no nonce, so the production CSP (`style-src 'self' 'nonce-…'`)
+// blocks it (one console violation per page load). This file-based sheet is
+// covered by `'self'` and does the real styling.
 import "sonner/dist/styles.css"
 
 /**

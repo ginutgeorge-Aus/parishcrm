@@ -152,7 +152,7 @@ export function BookingRequestPanel({ dataVersion = 0, onSent }: Readonly<{ data
               disabledReason="Tick at least one date to send"
             />
           )}
-          {result && <FormFeedback state={result} />}
+          {result && <FormFeedback state={result} hideSuccess />}
         </div>
       )}
     </section>

@@ -99,7 +99,7 @@ export function PersonRosterCard({
             </div>
             <Button type="submit" className="min-h-11 sm:min-h-0" disabled={pending}>{pending ? "Saving…" : "Add"}</Button>
           </form>
-          <FormFeedback state={state} />
+          <FormFeedback state={state} hideSuccess />
         </section>
 
         <section aria-labelledby="feed-h" className="space-y-2">

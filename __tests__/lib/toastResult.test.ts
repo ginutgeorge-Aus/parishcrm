@@ -18,9 +18,9 @@ describe("toastResult", () => {
     expect(toast.success).toHaveBeenCalledWith("Saved!")
   })
 
-  it("toasts a warning instead of success when warning is set", () => {
+  it("leaves a warning to the inline feedback (no toast) but reports success", () => {
     expect(toastResult({ success: "Saved", warning: "Roster clash" })).toBe(true)
-    expect(toast.warning).toHaveBeenCalledWith("Roster clash")
+    expect(toast.warning).not.toHaveBeenCalled()
     expect(toast.success).not.toHaveBeenCalled()
   })
 
