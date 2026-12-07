@@ -8,6 +8,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { cn } from "@/lib/utils"
 import { updateSessionCustodian } from "@/lib/actions/pettyCashSession"
 import { FormFeedback } from "@/components/ui/FormFeedback"
+import { toastResult } from "@/lib/toastResult"
 
 type Person = { id: number; firstName: string; lastName: string }
 
@@ -30,7 +31,7 @@ export function SessionCustodianEditor({
   const [state, formAction, isPending] = useActionState(
     async (prev: Awaited<ReturnType<typeof updateSessionCustodian>>, formData: FormData) => {
       const result = await updateSessionCustodian(sessionId, prev, formData)
-      if (result && "success" in result) setEditing(false)
+      if (toastResult(result, "Custodian updated")) setEditing(false)
       return result
     },
     undefined

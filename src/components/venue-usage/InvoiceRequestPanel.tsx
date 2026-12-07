@@ -12,6 +12,7 @@ import { getVenueRequestPreview, sendVenueUsageRequest, type VenueRequestPreview
 import { approveVenueMonth, withdrawVenueApproval } from "@/lib/actions/venueBookings"
 import { formatSydneyDate, formatSydneyDateTime } from "@/lib/dates"
 import { formatHours, formatMonthLabel } from "@/lib/venueUsage"
+import { toastResult } from "@/lib/toastResult"
 
 /**
  * Narrow an action result to what `DeleteConfirmButton` understands (errors only).
@@ -78,7 +79,7 @@ export function InvoiceRequestPanel({ defaultMonth, dataVersion = 0, onApproved 
     const r = await approveVenueMonth(preview.month)
     setResult(r)
     setReloadKey((k) => k + 1)
-    if (r && "success" in r) onApproved?.()
+    if (toastResult(r, "Month approved")) onApproved?.()
     return errorOnly(r)
   }
 
