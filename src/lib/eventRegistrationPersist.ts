@@ -12,7 +12,7 @@ import { buildIcs, googleCalendarUrl } from "@/lib/ics"
 import type { Organizer } from "@/lib/eventOrganizers"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { isP2002, isP2034 } from "@/lib/validation"
-import { FORM_TOKEN_MAX_AGE_MS } from "@/lib/formToken"
+import { spendFormNonce, purgeExpiredFormNonces } from "@/lib/formNonce"
 import type { PaymentStatus } from "@/lib/generated/prisma/enums"
 import type { EventWithTickets, PricedRegistration } from "@/lib/eventRegistrationPricing"
 
@@ -94,7 +94,12 @@ async function runRegistrationTxn(
     orderBy: { createdAt: "desc" },
     select: { publicToken: true },
   })
-  if (existing) return { publicToken: existing.publicToken, duplicate: true }
+  if (existing) {
+    // Spend the nonce on this path too, so the same form token cannot be
+    // replayed with a different email after a deduped first submit (#3312).
+    if (priced.formNonce) await spendFormNonce(tx, priced.formNonce)
+    return { publicToken: existing.publicToken, duplicate: true }
+  }
 
   // AUD-2-03 seat hoarding: unpaid registrations count against capacity, so
   // cap how many one email may hold per event. Paid (Stripe) rows never hit this.
@@ -138,16 +143,7 @@ async function runRegistrationTxn(
   // capacity check, and inside this txn. A sold-out/limit rejection rolls the
   // spend back so the user can retry the same form; a successful create keeps it,
   // so a replayed token can never create a second registration.
-  if (priced.formNonce) {
-    try {
-      await tx.formNonce.create({
-        data: { nonce: priced.formNonce, expiresAt: new Date(Date.now() + FORM_TOKEN_MAX_AGE_MS) },
-      })
-    } catch (e) {
-      if (isP2002(e)) throw new NonceReusedError()
-      throw e
-    }
-  }
+  if (priced.formNonce && !(await spendFormNonce(tx, priced.formNonce))) throw new NonceReusedError()
   const reg = await tx.registration.create({
     data: {
       eventId: event.id,
@@ -403,7 +399,7 @@ export async function persistRegistration(
   const { publicToken, duplicate: isDuplicate } = attempt
   // Opportunistic purge of spent-nonce rows past their token lifetime; outside the txn, never blocks.
   if (priced.formNonce && !isDuplicate) {
-    prisma.formNonce.deleteMany({ where: { expiresAt: { lt: new Date() } } }).catch(() => undefined)
+    purgeExpiredFormNonces()
   }
 
   // Accidental resubmit within the window: the original already committed

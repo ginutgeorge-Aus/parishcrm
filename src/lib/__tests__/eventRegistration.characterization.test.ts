@@ -70,7 +70,7 @@ let tx: {
   registration: { findFirst: jest.Mock; create: jest.Mock; count: jest.Mock }
   registrationItem: { aggregate: jest.Mock; create: jest.Mock }
   ticketType: { findUnique: jest.Mock }
-  formNonce: { create: jest.Mock }
+  formNonce: { createMany: jest.Mock }
 }
 
 function makeEvent(overrides: Record<string, unknown> = {}) {
@@ -125,7 +125,7 @@ beforeEach(() => {
     // case) don't spuriously sold-out; tests exercising a finite capacity
     // override this per-test.
     ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
-    formNonce: { create: jest.fn().mockResolvedValue({}) },
+    formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
   }
   $transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => cb(tx))
   verifyFormTokenMock.mockReturnValue("ok")
@@ -143,20 +143,30 @@ describe("createEventRegistration — single-use form nonce (#3312)", () => {
     nonceMock.mockReturnValue("nonce-1")
     const result = await createEventRegistration("fete", makeBody(), "1.2.3.4")
     expect(result.ok).toBe(true)
-    expect(tx.formNonce.create).toHaveBeenCalledWith({ data: expect.objectContaining({ nonce: "nonce-1" }) })
+    expect(tx.formNonce.createMany).toHaveBeenCalledWith(expect.objectContaining({ data: [expect.objectContaining({ nonce: "nonce-1" })] }))
     expect(tx.registration.create).toHaveBeenCalledTimes(1)
   })
 
   it("replayed nonce (already spent) is rejected and no registration is written", async () => {
     findUnique.mockResolvedValue(makeEvent())
     nonceMock.mockReturnValue("nonce-1")
-    tx.formNonce.create.mockRejectedValue({ code: "P2002" })
+    tx.formNonce.createMany.mockResolvedValue({ count: 0 })
     const result = await createEventRegistration("fete", makeBody({ email: "other@example.com" }), "1.2.3.4")
     expect(result).toEqual({
       ok: false,
       status: 400,
       error: "Your session expired. Please refresh the page and try again.",
     })
+    expect(tx.registration.create).not.toHaveBeenCalled()
+  })
+
+  it("a deduped submit still spends the nonce, so the token cannot be replayed with another email", async () => {
+    findUnique.mockResolvedValue(makeEvent())
+    nonceMock.mockReturnValue("nonce-1")
+    tx.registration.findFirst.mockResolvedValue({ publicToken: "REG-OLD" })
+    const result = await createEventRegistration("fete", makeBody(), "1.2.3.4")
+    expect(result).toEqual({ ok: true, ref: "REG-OLD", duplicate: true })
+    expect(tx.formNonce.createMany).toHaveBeenCalledTimes(1)
     expect(tx.registration.create).not.toHaveBeenCalled()
   })
 
@@ -167,7 +177,7 @@ describe("createEventRegistration — single-use form nonce (#3312)", () => {
     tx.registrationItem.aggregate.mockResolvedValue({ _sum: { quantity: 1 } })
     const result = await createEventRegistration("fete", makeBody(), "1.2.3.4")
     expect(result.ok).toBe(false)
-    expect(tx.formNonce.create).not.toHaveBeenCalled()
+    expect(tx.formNonce.createMany).not.toHaveBeenCalled()
   })
 })
 

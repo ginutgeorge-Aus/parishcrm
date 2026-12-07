@@ -22,6 +22,10 @@ jest.mock("@/lib/eventRegistrationPricing", () => ({
   fetchEventWithTickets: jest.fn(),
   validateAndPriceRegistration: jest.fn(),
 }))
+jest.mock("@/lib/prisma", () => ({ prisma: {} }))
+jest.mock("@/lib/formNonce", () => ({
+  spendFormNonce: jest.fn(),
+}))
 jest.mock("@/lib/stripeCheckout", () => ({
   createEventCheckoutSession: jest.fn(),
 }))
@@ -32,6 +36,7 @@ import { stripeConfigured } from "@/lib/stripe"
 import { rateLimit } from "@/lib/rateLimit"
 import { fetchEventWithTickets, validateAndPriceRegistration } from "@/lib/eventRegistrationPricing"
 import { createEventCheckoutSession } from "@/lib/stripeCheckout"
+import { spendFormNonce } from "@/lib/formNonce"
 
 const headersMock = headers as jest.Mock
 const stripeConfiguredMock = stripeConfigured as jest.Mock
@@ -121,4 +126,33 @@ test("price the configured currency can't charge (fractional zero-decimal) → h
   const result = await startEventCheckout("fete", rawBody)
 
   expect(result).toEqual({ ok: false, status: 400, error: expect.stringContaining("JPY") })
+})
+
+describe("single-use form nonce (#3312)", () => {
+  const spendMock = spendFormNonce as jest.Mock
+  const pricedWithNonce = {
+    totalAmount: 20, items: [], firstName: "Jane", lastName: "Doe", email: "jane@example.com", emailHash: "hash", capacityChecks: [], formNonce: "n1",
+  }
+
+  beforeEach(() => {
+    process.env.AUTH_URL = "https://app.example.com"
+    headersMock.mockResolvedValue(makeHeaders({ "x-forwarded-for": "1.2.3.4" }))
+    validateMock.mockResolvedValue({ ok: true, priced: pricedWithNonce })
+  })
+
+  test("first use spends the nonce and stages the payload WITHOUT it (webhook must not re-spend)", async () => {
+    spendMock.mockResolvedValue(true)
+    const result = await startEventCheckout("fete", rawBody)
+    expect(result.ok).toBe(true)
+    expect(spendMock).toHaveBeenCalledWith(expect.anything(), "n1")
+    const staged = createCheckoutMock.mock.calls[0][1]
+    expect(staged).not.toHaveProperty("formNonce")
+  })
+
+  test("replayed token opens no second checkout session", async () => {
+    spendMock.mockResolvedValue(false)
+    const result = await startEventCheckout("fete", rawBody)
+    expect(result).toEqual({ ok: false, status: 400, error: expect.stringMatching(/refresh/i) })
+    expect(createCheckoutMock).not.toHaveBeenCalled()
+  })
 })

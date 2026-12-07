@@ -7,6 +7,7 @@ import { CurrencyPrecisionError } from "@/lib/stripeAmount"
 import { rateLimit } from "@/lib/rateLimit"
 import { isRegistrationClosed } from "@/lib/eventClose"
 import { prisma } from "@/lib/prisma"
+import { spendFormNonce } from "@/lib/formNonce"
 import { toCents } from "@/lib/formatting"
 import { featureGuard } from "@/lib/featureFlags"
 import { rateKeyFromHeaders, resolveClientIp } from "@/lib/clientIp"
@@ -83,7 +84,15 @@ export async function startEventCheckout(
   if (!origin) {
     return { ok: false, status: 500, error: "Payment configuration error" }
   }
-  return withCurrencyGuard(() => createEventCheckoutSession(event, v.priced, origin))
+  // Single-use form nonce (#3312): spend it here, at session creation, so one
+  // rendered form cannot open many payable sessions. It is stripped from the
+  // staged payload so the paid-webhook persist does not try to spend it again
+  // (a second paid session would otherwise lose its registration).
+  const { formNonce, ...priced } = v.priced
+  if (formNonce && !(await spendFormNonce(prisma, formNonce))) {
+    return { ok: false, status: 400, error: "Your session expired. Please refresh the page and try again." }
+  }
+  return withCurrencyGuard(() => createEventCheckoutSession(event, priced, origin))
 }
 
 /**

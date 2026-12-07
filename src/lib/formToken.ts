@@ -40,7 +40,7 @@ export const FORM_TOKEN_MAX_AGE_MS = MAX_AGE_MS
 
 /**
  * Issue a token carrying a random single-use nonce (`ts.nonce.sig`). The server
- * must consume the nonce (see `consumeFormNonce`) on submit, so one rendered
+ * must spend the nonce (see `spendFormNonce` in formNonce.ts) on submit, so one rendered
  * form can create at most one registration (#3312 item 2).
  * @param scope binds the token to one form, e.g. `event:<slug>`
  */
