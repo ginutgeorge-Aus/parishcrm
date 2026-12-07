@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { getFamilyLastUpdate } from "@/lib/actions/familyActivity"
+import { getFamilyLastUpdate } from "@/lib/familyActivity"
 import { prisma } from "@/lib/prisma"
 
 // Locks in getFamilyLastUpdate's fallback chain: no audit row → Family.updatedAt

@@ -1,6 +1,5 @@
 "use server"
 
-import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
@@ -12,6 +11,7 @@ import { assertUnlocked, assertUnlockedTx } from "@/lib/accountingLock"
 import { isReversalPairRow } from "@/lib/reversalPair"
 import type { ActionResult, ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 /**
  * Maps a failed reconcile write transaction to an action result: a rolled-back audit
@@ -34,8 +34,9 @@ export async function toggleReconciled(
   id: number,
   expectedPaymentAccountId: number
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("reconciliation")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -104,8 +105,9 @@ export async function reconcileMany(
   ids: number[],
   expectedPaymentAccountId: number
 ): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("reconciliation")
   if (off) return off
 

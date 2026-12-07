@@ -25,7 +25,7 @@ import { InviteFamilyButton } from "@/components/family-update/InviteFamilyButto
 import { getEnabledFeatures } from "@/lib/featureFlags"
 import { safeDecrypt } from "@/lib/crypto"
 import { fmtAUD, safeDobDate, sumCents, centsToNumber } from "@/lib/formatting"
-import { getFamilyLastUpdate } from "@/lib/actions/familyActivity"
+import { getFamilyLastUpdate } from "@/lib/familyActivity"
 import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
 import { parseRouteId } from "@/lib/validation"
 import { EmptyState } from "@/components/shared/EmptyState"
