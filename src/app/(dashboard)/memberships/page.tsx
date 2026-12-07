@@ -5,6 +5,8 @@ import { prisma } from "@/lib/prisma"
 import { canEdit } from "@/lib/roleGuard"
 import { countPendingMemberships } from "@/lib/pendingUpdates"
 import { MEMBERSHIP_STATUS_LABELS } from "@/lib/membershipLabels"
+import { listPendingGroupAddRequests } from "@/lib/groupAddRequests"
+import { GroupAddRequestRow } from "@/components/groups/GroupAddRequestRow"
 import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
 
 const STATUSES = ["PENDING", "APPROVED", "REJECTED"] as const
@@ -22,7 +24,7 @@ export default async function MembershipsInbox({
   const { status } = await searchParams
   const active: Status = STATUSES.includes(status as Status) ? (status as Status) : "PENDING"
 
-  const [apps, totalPending] = await Promise.all([
+  const [apps, totalPending, groupRequests] = await Promise.all([
     prisma.membershipApplication.findMany({
       where: { status: active },
       select: { id: true, applicantName: true, createdAt: true, status: true },
@@ -31,6 +33,8 @@ export default async function MembershipsInbox({
     }),
     // React-cached: shared with the sidebar badge and the dashboard.
     countPendingMemberships(),
+    // Group leaders' add requests, shown on the pending tab only.
+    active === "PENDING" ? listPendingGroupAddRequests() : Promise.resolve([]),
   ])
 
   return (
@@ -66,6 +70,23 @@ export default async function MembershipsInbox({
             </li>
           ))}
         </ul>
+      )}
+      {groupRequests.length > 0 && (
+        <section className="mt-8" aria-label="Group add requests">
+          <h3 className="mb-2 text-lg font-semibold">Group add requests</h3>
+          <ul className="divide-y rounded-md border">
+            {groupRequests.map((r) => (
+              <GroupAddRequestRow
+                key={r.id}
+                requestId={r.id}
+                personName={r.personName}
+                familyName={r.familyName}
+                groupName={r.groupName}
+                requestedByName={r.requestedByName}
+              />
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   )

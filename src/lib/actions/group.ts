@@ -3,7 +3,8 @@
 // Groups & ministries (#303) writes. View = canViewGroups (pages). Group
 // create/edit/archive/restore and leader-login assignment = canManageGroups.
 // Membership changes = canManageGroupMembers: group managers on any group,
-// EVENT_ORGANISER only on groups linked to their login (GroupLeaderAccess).
+// EVENT_ORGANISER only on groups linked to their login (GroupLeaderAccess);
+// a leader may remove or edit directly but ADDING goes through groupAddRequest.ts.
 // Every mutation writes its audit row with logAuditTx inside the same
 // transaction, so a change never commits without its history.
 
@@ -196,10 +197,15 @@ export async function searchGroupCandidates(groupId: number, query: string): Pro
   return { people: people.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}`, familyName: p.family.name })) }
 }
 
-/** Add a live person to a live group as a MEMBER. Already a member = success. */
+/**
+ * Add a live person to a live group as a MEMBER. Already a member = success.
+ * Group managers only: a leader files a request instead (requestGroupMember,
+ * approved by staff), so a linked organiser is refused here.
+ */
 export async function addGroupMember(groupId: number, personId: number): Promise<ActionResult> {
   const g = await memberEditor(groupId)
   if ("error" in g) return { error: g.error }
+  if (!canManageGroups(g.session.user?.role)) return { error: UNAUTHORIZED }
   if (!isValidPgId(personId)) return { error: "Invalid person" }
 
   const result = await prisma.$transaction(async (tx) => {

@@ -6,9 +6,12 @@ import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
 import { parseRouteId } from "@/lib/validation"
 import { canManageGroupMembers } from "@/lib/groupAccess"
+import { canManageGroups } from "@/lib/roleGuard"
+import { listMyGroupAddRequests } from "@/lib/groupAddRequests"
 import { GROUP_CATEGORY_LABELS } from "@/lib/groups"
 import { loadMemberRows } from "@/lib/groupMembers"
 import { Button } from "@/components/ui/button"
+import { REQUEST_STATUS_LABELS } from "@/lib/groupAddRequestLabels"
 import { MembersPanel } from "@/components/groups/MembersPanel"
 
 /**
@@ -29,6 +32,9 @@ export default async function MyGroupPage(props: Readonly<{ params: Promise<{ id
   })
   if (!group) notFound()
   const members = await loadMemberRows(id)
+  // Leaders (not staff) add by request; show their own requests, status only.
+  const requestMode = !canManageGroups(session.user.role)
+  const myRequests = requestMode ? await listMyGroupAddRequests(actorId(session), id) : []
 
   return (
     <div className="max-w-3xl space-y-4">
@@ -49,8 +55,23 @@ export default async function MyGroupPage(props: Readonly<{ params: Promise<{ id
         }
       />
       <div className="rounded-lg border bg-card p-4">
-        <MembersPanel groupId={group.id} members={members} />
+        <MembersPanel groupId={group.id} members={members} requestMode={requestMode} />
       </div>
+      {myRequests.length > 0 && (
+        <section className="rounded-lg border bg-card p-4" aria-label="My add requests">
+          <h2 className="mb-2 text-sm font-semibold text-foreground">My add requests</h2>
+          <ul className="divide-y divide-border">
+            {myRequests.map((r) => (
+              <li key={r.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+                <span className="min-w-0 truncate">
+                  {r.personName} <span className="text-muted-foreground">({r.familyName})</span>
+                </span>
+                <span className="text-muted-foreground">{REQUEST_STATUS_LABELS[r.status]}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   )
 }

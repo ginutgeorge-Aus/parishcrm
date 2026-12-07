@@ -8,6 +8,7 @@ jest.mock("next/navigation", () => ({
   useRouter: () => ({ push, refresh, back }),
   unstable_rethrow: jest.fn(),
 }))
+jest.mock("@/lib/actions/groupAddRequest", () => ({ requestGroupMember: jest.fn(), approveGroupAddRequest: jest.fn(), rejectGroupAddRequest: jest.fn() }))
 jest.mock("@/lib/actions/group", () => ({
   archiveGroup: jest.fn(),
   restoreGroup: jest.fn(),

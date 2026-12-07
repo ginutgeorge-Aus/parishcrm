@@ -385,6 +385,8 @@ const CORE_ACTIONS = new Set([
   "group.ts",
   // Group email (#657): core, no feature flag; role + group-link gated (groupMessage.test.ts).
   "groupMessage.ts",
+  // Group leader add-requests: core, no feature flag; leader-link + staff role gated (groupAddRequest.test.ts).
+  "groupAddRequest.ts",
   // Service headcount attendance (#308): core, no feature flag; role gated (attendance.test.ts).
   "attendance.ts",
   // Pastoral care (#305): core, no feature flag; role gated (ADMIN | PASTOR, assignee

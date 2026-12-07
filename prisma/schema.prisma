@@ -94,6 +94,7 @@ model Person {
   sundaySchoolAttendance  SundaySchoolAttendance[]
   sundaySchoolExamResults SundaySchoolExamResult[]
   groupMemberships        GroupMember[]
+  groupAddRequests        GroupAddRequest[]
   groupMessageRecipients  GroupMessageRecipient[]
   invoices                Invoice[]
   followUpTasks           FollowUpTask[]
@@ -163,6 +164,8 @@ model User {
   auditLogs                    AuditLog[]
   sundaySchoolRollMarkers      SundaySchoolRollMarker[]
   groupLeaderAccess            GroupLeaderAccess[]
+  groupAddRequestsMade         GroupAddRequest[]        @relation("GroupAddRequestedBy")
+  groupAddRequestsDecided      GroupAddRequest[]        @relation("GroupAddDecidedBy")
   sundaySchoolAttendanceMarked SundaySchoolAttendance[] @relation("SsAttendanceMarkedBy")
   sundaySchoolExamMarked       SundaySchoolExamResult[] @relation("SsExamMarkedBy")
   invitesCreated               FamilyUpdateInvite[]     @relation("InviteCreatedBy")
@@ -1736,6 +1739,7 @@ model Group {
   updatedAt    DateTime            @updatedAt
   members      GroupMember[]
   leaderAccess GroupLeaderAccess[]
+  addRequests  GroupAddRequest[]
   messages     GroupMessage[]
   rosterRoles  RosterRole[]
 
@@ -1769,6 +1773,35 @@ model GroupLeaderAccess {
 
   @@unique([groupId, userId])
   @@index([userId])
+}
+
+enum GroupAddRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// A group leader's request to add a person to their group; staff approve or reject it. At most one
+/// PENDING row per (group, person) via the raw-SQL partial unique index "GroupAddRequest_pending_key".
+model GroupAddRequest {
+  id            Int                       @id @default(autoincrement())
+  groupId       Int
+  personId      Int
+  requestedById Int
+  status        GroupAddRequestStatus     @default(PENDING)
+  createdAt     DateTime                  @default(now())
+  decidedAt     DateTime?
+  decidedById   Int?
+  group         Group                     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  person        Person                    @relation(fields: [personId], references: [id], onDelete: Cascade)
+  requestedBy   User                      @relation("GroupAddRequestedBy", fields: [requestedById], references: [id], onDelete: Cascade)
+  decidedBy     User?                     @relation("GroupAddDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([requestedById, groupId])
+  @@index([groupId])
+  @@index([personId])
+  @@index([decidedById])
 }
 
 /// One email a leader sent to a group (#303). Plain-text body; recipients are rows in GroupMessageRecipient.

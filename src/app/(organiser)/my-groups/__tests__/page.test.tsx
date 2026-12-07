@@ -9,6 +9,7 @@ jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     group: { findFirst: jest.fn() },
+    groupAddRequest: { findMany: jest.fn().mockResolvedValue([]) },
     groupMember: { findMany: jest.fn() },
     groupLeaderAccess: { findUnique: jest.fn(), findMany: jest.fn() },
   },
@@ -93,5 +94,19 @@ describe("/my-groups", () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "5", role } })
     await expect(MyGroupsPage()).rejects.toThrow("NEXT_REDIRECT /")
     expect(p.groupLeaderAccess.findMany).not.toHaveBeenCalled()
+  })
+})
+
+describe("/my-groups/[id] add requests", () => {
+  it("shows a leader their own requests as status only, scoped to their login and group", async () => {
+    p.groupLeaderAccess.findUnique.mockResolvedValue({ id: 1 })
+    const gar = (prisma as unknown as { groupAddRequest: { findMany: jest.Mock } }).groupAddRequest
+    gar.findMany.mockResolvedValue([{ id: 1, status: "REJECTED", createdAt: new Date(), person: { firstName: "Ann", lastName: "Lee", family: { name: "Lee" } } }])
+    const html = renderToStaticMarkup(await MyGroupPage(params("4")))
+    expect(html).toContain("Ann Lee")
+    expect(html).toContain("Rejected")
+    expect(gar.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { requestedById: 5, groupId: 4 } }))
+    const select = JSON.stringify(gar.findMany.mock.calls[0][0].select)
+    expect(select).not.toMatch(/decid|reason|email|mobile/i)
   })
 })

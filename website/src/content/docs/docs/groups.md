@@ -56,7 +56,11 @@ group's members themselves, create an **Event organiser** login for them under U
 it on the group's page under **Leader logins**.
 
 A linked login sees **Groups** in the organiser portal (`/my-groups`) and can search people by
-name, add and remove members, change roles and titles and email the group — for the groups linked to them only.
+name, remove members, change roles and titles and email the group — for the groups linked to them only.
+A leader cannot add a person directly: searching shows name and family only (active members, no contact
+details), and **Request add** sends the request to staff. Staff approve or reject it under **Group add
+requests** on the Membership applications page (`/memberships`, Pending tab, needs the membership forms
+feature on). The leader sees each of their requests as Pending, Approved or Rejected, with no reason.
 They see names, families, roles and titles, never contact details, and cannot print or export
 the list. Opening any other group's page shows "not found". Unlinking the login, archiving the
 group or changing the login's role away from Event organiser removes the access.
@@ -75,12 +79,13 @@ declined a service can only be cleared by staff.
 |---|---|---|---|---|
 | See groups and members | Yes | Yes | Linked groups only (`/my-groups`) | No |
 | Create, edit, archive, restore groups | Yes | No | No | No |
-| Add / remove members, set role and title | Yes | No | Linked groups only | No |
+| Add members, set role and title | Yes | No | Add: request, staff approve. Role and title: linked groups only | No |
+| Remove members | Yes | No | Linked groups only | No |
 | Link leader logins | Yes | No | No | No |
 | Email a group, see sent messages | Yes | No | Linked groups only | No |
 | Print / export CSV | Yes | Yes | No | No |
 
-Every change (group created, edited, archived, restored; member added, updated, removed; leader
+Every change (group created, edited, archived, restored; member added, updated, removed; add requested, approved, rejected; leader
 login linked or unlinked) writes an audit-log row in the same database transaction as the change.
 
 ## Roster confirm and decline links

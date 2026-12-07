@@ -13,6 +13,7 @@ jest.mock("next/navigation", () => ({
 jest.mock("@/lib/membershipSettings", () => ({ getMembershipSettings: jest.fn().mockResolvedValue({ parishFields: false, minDues: null }) }))
 jest.mock("@/lib/prisma", () => ({
   prisma: {
+    groupAddRequest: { findMany: jest.fn().mockResolvedValue([]) },
     membershipApplication: { findMany: jest.fn(), count: jest.fn() },
   },
 }))
@@ -41,4 +42,20 @@ it("lists pending applications for an ADMIN", async () => {
   expect(prisma.membershipApplication.findMany).toHaveBeenCalledWith(
     expect.objectContaining({ where: { status: "PENDING" } }),
   )
+})
+
+it("shows pending group add requests on the pending tab only", async () => {
+  ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "OFFICE_ADMIN" } })
+  ;(prisma.membershipApplication.findMany as jest.Mock).mockResolvedValue([])
+  ;(prisma.membershipApplication.count as jest.Mock).mockResolvedValue(0)
+  const gar = (prisma as unknown as { groupAddRequest: { findMany: jest.Mock } }).groupAddRequest
+  gar.findMany.mockResolvedValue([{
+    id: 5, createdAt: new Date("2026-12-01"), group: { id: 4, name: "Choir" },
+    person: { firstName: "Ann", lastName: "Lee", family: { name: "Lee" } }, requestedBy: { name: "Leader One" },
+  }])
+  await MembershipsInbox({ searchParams: sp() })
+  expect(gar.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: "PENDING" }) }))
+  gar.findMany.mockClear()
+  await MembershipsInbox({ searchParams: sp({ status: "APPROVED" }) })
+  expect(gar.findMany).not.toHaveBeenCalled()
 })

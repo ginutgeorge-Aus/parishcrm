@@ -10,6 +10,7 @@ import { FormFeedback } from "@/components/ui/FormFeedback"
 import {
   addGroupMember, removeGroupMember, searchGroupCandidates, updateGroupMember, type GroupCandidate,
 } from "@/lib/actions/group"
+import { requestGroupMember } from "@/lib/actions/groupAddRequest"
 import { GROUP_ROLES, GROUP_ROLE_LABELS, MAX_MEMBER_TITLE, MIN_PERSON_SEARCH, type MemberRow } from "@/lib/groups"
 
 type Props = Readonly<{
@@ -18,6 +19,8 @@ type Props = Readonly<{
   readOnly?: boolean
   /** Link member names to /people/[id] (staff only; organisers can't open people pages). */
   linkPeople?: boolean
+  /** Leaders cannot add directly: "Add" becomes "Request add" and staff approve it. */
+  requestMode?: boolean
 }>
 
 /**
@@ -25,12 +28,12 @@ type Props = Readonly<{
  * Rows stack on phones (one card per member) and line up as a grid from `sm`.
  * Shared by the staff group page and the organiser's My groups page.
  */
-export function MembersPanel({ groupId, members, readOnly = false, linkPeople = false }: Props) {
+export function MembersPanel({ groupId, members, readOnly = false, linkPeople = false, requestMode = false }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
 
   /** Run a membership action, surfacing any error; `onOk` runs on success. */
-  function run(fn: () => Promise<{ error: string } | undefined>, onOk?: () => void) {
+  function run(fn: () => Promise<{ error: string } | { success: string } | undefined>, onOk?: () => void) {
     setError(null)
     startTransition(async () => {
       try {
@@ -45,7 +48,7 @@ export function MembersPanel({ groupId, members, readOnly = false, linkPeople = 
 
   return (
     <div className="space-y-4">
-      {!readOnly && <AddMember groupId={groupId} disabled={pending} run={run} />}
+      {!readOnly && <AddMember groupId={groupId} disabled={pending} run={run} requestMode={requestMode} />}
       <FormFeedback state={{ error }} />
       {members.length === 0 ? (
         <p className="text-sm text-muted-foreground">No members yet.</p>
@@ -60,13 +63,14 @@ export function MembersPanel({ groupId, members, readOnly = false, linkPeople = 
   )
 }
 
-type Run = (fn: () => Promise<{ error: string } | undefined>, onOk?: () => void) => void
+type Run = (fn: () => Promise<{ error: string } | { success: string } | undefined>, onOk?: () => void) => void
 
 /** Person search box + results; each result has an Add button. */
-function AddMember({ groupId, disabled, run }: Readonly<{ groupId: number; disabled: boolean; run: Run }>) {
+function AddMember({ groupId, disabled, run, requestMode }: Readonly<{ groupId: number; disabled: boolean; run: Run; requestMode: boolean }>) {
   const [query, setQuery] = useState("")
   const [results, setResults] = useState<GroupCandidate[] | null>(null)
   const [searchError, setSearchError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [searching, startSearch] = useTransition()
 
   /** Look up people matching the query (names only). */
@@ -100,6 +104,7 @@ function AddMember({ groupId, disabled, run }: Readonly<{ groupId: number; disab
         </Button>
       </form>
       <FormFeedback state={{ error: searchError }} />
+      {notice && <p role="status" className="text-sm text-success">{notice}</p>}
       {results !== null && (
         results.length === 0 ? (
           <p className="text-sm text-muted-foreground">No matching people who aren&apos;t already members.</p>
@@ -114,9 +119,15 @@ function AddMember({ groupId, disabled, run }: Readonly<{ groupId: number; disab
                   size="sm"
                   className="min-h-11 sm:min-h-0"
                   disabled={disabled}
-                  onClick={() => run(() => addGroupMember(groupId, p.id), () => setResults((r) => r?.filter((x) => x.id !== p.id) ?? null))}
+                  onClick={() => run(
+                    () => requestMode ? requestGroupMember(groupId, p.id) : addGroupMember(groupId, p.id),
+                    () => {
+                      if (requestMode) setNotice("Request sent. Staff will review it.")
+                      setResults((r) => r?.filter((x) => x.id !== p.id) ?? null)
+                    },
+                  )}
                 >
-                  Add
+                  {requestMode ? "Request add" : "Add"}
                 </Button>
               </li>
             ))}

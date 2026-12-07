@@ -194,11 +194,12 @@ describe("membership actions", () => {
     expect(audit).not.toHaveBeenCalled()
   })
 
-  it("lets a linked organiser add, update and remove members", async () => {
+  it("refuses a linked organiser a direct add (must request), but lets them update and remove", async () => {
     as(UserRole.EVENT_ORGANISER)
     p.groupLeaderAccess.findUnique.mockResolvedValue({ id: 1 })
-    await expect(addGroupMember(4, 3)).resolves.toBeUndefined()
-    expectAuditInTx("GROUP_MEMBER_ADDED", { personId: 3 })
+    await expect(addGroupMember(4, 3)).resolves.toEqual({ error: "Unauthorized" })
+    expect(p.groupMember.createMany).not.toHaveBeenCalled()
+    expect(audit).not.toHaveBeenCalled()
     await expect(updateGroupMember(4, 3, "LEADER", " Secretary ")).resolves.toBeUndefined()
     expect(p.groupMember.updateMany).toHaveBeenCalledWith({ where: { groupId: 4, personId: 3 }, data: { role: "LEADER", title: "Secretary" } })
     expectAuditInTx("GROUP_MEMBER_UPDATED", { personId: 3, role: "LEADER" })
