@@ -21,6 +21,15 @@ export async function spendFormNonce(client: NonceClient, nonce: string): Promis
   return count > 0
 }
 
+/**
+ * Un-spend a nonce so the same form can be resubmitted (#3312). Only for a CONFIRMED failure
+ * before any payable resource exists; never after an uncertain downstream result.
+ * Best-effort: failure is logged, never thrown.
+ */
+export async function releaseFormNonce(nonce: string): Promise<void> {
+  await prisma.formNonce.deleteMany({ where: { nonce } }).catch((e: unknown) => console.error("formNonce release failed", e))
+}
+
 /** Best-effort purge of spent-nonce rows past their token lifetime. Failure is logged, never thrown. */
 export function purgeExpiredFormNonces(): void {
   prisma.formNonce

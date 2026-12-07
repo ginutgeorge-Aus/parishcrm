@@ -809,6 +809,26 @@ describe("POST /api/events/[slug]/register — bot protection", () => {
     expect(regCreate).toHaveBeenCalledTimes(1)
   })
 
+  it("rejects a same-email replay of a spent token on the dedupe path (#3312)", async () => {
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent)
+    const create = jest.fn()
+    ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
+      fn({
+        formNonce: { createMany: jest.fn().mockResolvedValue({ count: 0 }) }, // already spent
+        ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
+        registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue({ publicToken: "REG-ORIGINAL01" }), create },
+        registrationItem: { create: jest.fn(), aggregate: jest.fn() },
+      })
+    )
+    const res = await POST(makeRequest({ ...base, formToken: validToken() }), params)
+    expect(res.status).toBe(400)
+    const body = await res.json()
+    expect(body.error).toMatch(/refresh/i)
+    expect(body.duplicate).toBeUndefined()
+    expect(create).not.toHaveBeenCalled()
+    expect(sendRegistrationConfirmationEmail).not.toHaveBeenCalled()
+  })
+
   it("rejects a stale token older than the 2h max age", async () => {
     const res = await POST(makeRequest({ ...base, formToken: issueNoncedFormToken(Date.now() - 3 * 60 * 60 * 1000, "event:harvest") }), params)
     expect(res.status).toBe(400)

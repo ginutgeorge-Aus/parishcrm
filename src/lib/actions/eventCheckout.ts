@@ -7,7 +7,7 @@ import { CurrencyPrecisionError } from "@/lib/stripeAmount"
 import { rateLimit } from "@/lib/rateLimit"
 import { isRegistrationClosed } from "@/lib/eventClose"
 import { prisma } from "@/lib/prisma"
-import { spendFormNonce } from "@/lib/formNonce"
+import { spendFormNonce, releaseFormNonce } from "@/lib/formNonce"
 import { toCents } from "@/lib/formatting"
 import { featureGuard } from "@/lib/featureFlags"
 import { rateKeyFromHeaders, resolveClientIp } from "@/lib/clientIp"
@@ -92,7 +92,23 @@ export async function startEventCheckout(
   if (formNonce && !(await spendFormNonce(prisma, formNonce))) {
     return { ok: false, status: 400, error: "Your session expired. Please refresh the page and try again." }
   }
-  return withCurrencyGuard(() => createEventCheckoutSession(event, priced, origin))
+  try {
+    const res = await withCurrencyGuard(() => createEventCheckoutSession(event, priced, origin))
+    // Not-available / currency rejection: no Stripe session was created, so the retry must work.
+    if (!res.ok && formNonce) await releaseFormNonce(formNonce)
+    return res
+  } catch (e) {
+    // Only a Stripe rejection (nothing created) frees the nonce. A network/unknown error may have
+    // created a session, so keep it spent: releasing could allow a second payable session.
+    if (formNonce && isStripeRejection(e)) await releaseFormNonce(formNonce)
+    throw e
+  }
+}
+
+// Stripe API errors that mean the request was refused outright, so no session exists.
+function isStripeRejection(e: unknown): boolean {
+  const type = (e as { type?: unknown } | null)?.type
+  return type === "StripeInvalidRequestError" || type === "StripeAuthenticationError" || type === "StripePermissionError"
 }
 
 /**
