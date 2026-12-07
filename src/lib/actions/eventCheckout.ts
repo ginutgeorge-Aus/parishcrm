@@ -7,7 +7,7 @@ import { CurrencyPrecisionError } from "@/lib/stripeAmount"
 import { rateLimit } from "@/lib/rateLimit"
 import { isRegistrationClosed } from "@/lib/eventClose"
 import { prisma } from "@/lib/prisma"
-import { spendFormNonce, releaseFormNonce } from "@/lib/formNonce"
+import { spendFormNonce, releaseFormNonce, purgeExpiredFormNonces } from "@/lib/formNonce"
 import { toCents } from "@/lib/formatting"
 import { featureGuard } from "@/lib/featureFlags"
 import { rateKeyFromHeaders, resolveClientIp } from "@/lib/clientIp"
@@ -92,6 +92,8 @@ export async function startEventCheckout(
   if (formNonce && !(await spendFormNonce(prisma, formNonce))) {
     return { ok: false, status: 400, error: "Your session expired. Please refresh the page and try again." }
   }
+  // The webhook persist never sees the nonce, so purge expired rows here (best-effort, not awaited).
+  if (formNonce) purgeExpiredFormNonces()
   try {
     const res = await withCurrencyGuard(() => createEventCheckoutSession(event, priced, origin))
     // Not-available / currency rejection: no Stripe session was created, so the retry must work.

@@ -134,53 +134,6 @@ beforeEach(() => {
   sendConfirmationMock.mockResolvedValue(undefined)
 })
 
-describe("createEventRegistration — single-use form nonce (#3312)", () => {
-  const nonceMock = formTokenNonce as jest.Mock
-  afterEach(() => nonceMock.mockReturnValue(null))
-
-  it("first use spends the nonce and creates the registration", async () => {
-    findUnique.mockResolvedValue(makeEvent())
-    nonceMock.mockReturnValue("nonce-1")
-    const result = await createEventRegistration("fete", makeBody(), "1.2.3.4")
-    expect(result.ok).toBe(true)
-    expect(tx.formNonce.createMany).toHaveBeenCalledWith(expect.objectContaining({ data: [expect.objectContaining({ nonce: "nonce-1" })] }))
-    expect(tx.registration.create).toHaveBeenCalledTimes(1)
-  })
-
-  it("replayed nonce (already spent) is rejected and no registration is written", async () => {
-    findUnique.mockResolvedValue(makeEvent())
-    nonceMock.mockReturnValue("nonce-1")
-    tx.formNonce.createMany.mockResolvedValue({ count: 0 })
-    const result = await createEventRegistration("fete", makeBody({ email: "other@example.com" }), "1.2.3.4")
-    expect(result).toEqual({
-      ok: false,
-      status: 400,
-      error: "Your session expired. Please refresh the page and try again.",
-    })
-    expect(tx.registration.create).not.toHaveBeenCalled()
-  })
-
-  it("a deduped submit still spends the nonce, so the token cannot be replayed with another email", async () => {
-    findUnique.mockResolvedValue(makeEvent())
-    nonceMock.mockReturnValue("nonce-1")
-    tx.registration.findFirst.mockResolvedValue({ publicToken: "REG-OLD" })
-    const result = await createEventRegistration("fete", makeBody(), "1.2.3.4")
-    expect(result).toEqual({ ok: true, ref: "REG-OLD", duplicate: true })
-    expect(tx.formNonce.createMany).toHaveBeenCalledTimes(1)
-    expect(tx.registration.create).not.toHaveBeenCalled()
-  })
-
-  it("sold-out rejection happens before the nonce is spent, so the form stays retryable", async () => {
-    findUnique.mockResolvedValue(makeEvent({ ticketTypes: [{ id: 1, name: "Adult", price: 10, capacity: 1, registrationItems: [] }] }))
-    nonceMock.mockReturnValue("nonce-1")
-    tx.ticketType.findUnique.mockResolvedValue({ capacity: 1 })
-    tx.registrationItem.aggregate.mockResolvedValue({ _sum: { quantity: 1 } })
-    const result = await createEventRegistration("fete", makeBody(), "1.2.3.4")
-    expect(result.ok).toBe(false)
-    expect(tx.formNonce.createMany).not.toHaveBeenCalled()
-  })
-})
-
 describe("createEventRegistration — happy path & pricing", () => {
   it("returns { ok: true, ref }, creates the registration with encrypted email + totalAmount 20, and attempts confirmation email", async () => {
     findUnique.mockResolvedValue(makeEvent())

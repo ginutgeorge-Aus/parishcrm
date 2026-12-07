@@ -18,6 +18,7 @@ describe("spendFormNonce", () => {
       },
     }
     expect(await spendFormNonce(client, "a")).toBe(true)
+    expect(client.formNonce.createMany).toHaveBeenCalledWith(expect.objectContaining({ skipDuplicates: true }))
     expect(await spendFormNonce(client, "a")).toBe(false)
     expect(await spendFormNonce(client, "b")).toBe(true)
   })

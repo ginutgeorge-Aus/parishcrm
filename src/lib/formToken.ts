@@ -12,8 +12,10 @@ import "server-only"
  * it raises the cost of scripted spam without a CAPTCHA or external service.
  *
  * Signed (not just a raw timestamp) so a bot can't fabricate an old timestamp
- * to skip the delay. Stateless (HMAC over the timestamp) so it works across
- * replica restarts and needs no shared store.
+ * to skip the delay. The signature check itself is stateless (HMAC), so it works
+ * across replica restarts. Nonce'd tokens (`issueNoncedFormToken`) add single use:
+ * the nonce is recorded in the FormNonce table (see formNonce.ts), so spending it
+ * needs the database, not just the HMAC.
  */
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 
@@ -40,7 +42,8 @@ export const FORM_TOKEN_MAX_AGE_MS = MAX_AGE_MS
 
 /**
  * Issue a token carrying a random single-use nonce (`ts.nonce.sig`). The server
- * must spend the nonce (see `spendFormNonce` in formNonce.ts) on submit, so one rendered
+ * must spend the nonce on submit (`spendFormNonce` in formNonce.ts, which inserts into FormNonce
+ * inside the registration transaction in src/lib/eventRegistrationPersist.ts), so one rendered
  * form can create at most one registration (#3312 item 2).
  * @param scope binds the token to one form, e.g. `event:<slug>`
  */

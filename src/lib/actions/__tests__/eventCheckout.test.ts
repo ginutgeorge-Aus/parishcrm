@@ -26,6 +26,7 @@ jest.mock("@/lib/prisma", () => ({ prisma: {} }))
 jest.mock("@/lib/formNonce", () => ({
   spendFormNonce: jest.fn(),
   releaseFormNonce: jest.fn(),
+  purgeExpiredFormNonces: jest.fn(),
 }))
 jest.mock("@/lib/stripeCheckout", () => ({
   createEventCheckoutSession: jest.fn(),
