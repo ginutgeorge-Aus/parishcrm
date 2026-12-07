@@ -2,6 +2,7 @@
 import Page from "@/app/(dashboard)/events/[id]/check-in/page"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
+import { findComponent } from "@/test-utils/reactTree"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("next/navigation", () => ({
@@ -33,7 +34,13 @@ it("renders for an editor", async () => {
     }],
   })
   const ui = await Page({ params: Promise.resolve({ id: "1" }) })
-  expect(ui).toBeTruthy()
+  expect(findComponent(ui, "CheckInList")?.props).toMatchObject({
+    eventId: 1,
+    attendees: [
+      { attendeeId: 7, name: "Ann Lee", ticketName: "Adult", registrantName: "Ann Lee", ref: "REG-A", checkedIn: false },
+    ],
+  })
+  expect(findComponent(ui, "PageHeader")?.props).toMatchObject({ title: "Check-in · Camp" })
 })
 
 it("notFound when event missing", async () => {

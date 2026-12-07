@@ -27,6 +27,7 @@ import { notFound } from "next/navigation"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import NewPersonPage from "@/app/(dashboard)/families/[id]/people/new/page"
+import { findComponent } from "@/test-utils/reactTree"
 
 const mockAuth = auth as jest.Mock
 const mockFamilyFindUnique = prisma.family.findUnique as jest.Mock
@@ -49,6 +50,7 @@ it("404s for an archived family instead of rendering the add-member form", async
 it("renders normally for a non-archived family", async () => {
   mockFamilyFindUnique.mockResolvedValue({ id: 5, name: "Smith", archivedAt: null })
 
-  await expect(NewPersonPage(makeProps())).resolves.toBeTruthy()
+  const ui = await NewPersonPage(makeProps())
+  expect(findComponent(ui, "PersonForm")?.props).toMatchObject({ cancelHref: "/families/5" })
   expect(mockNotFound).not.toHaveBeenCalled()
 })
