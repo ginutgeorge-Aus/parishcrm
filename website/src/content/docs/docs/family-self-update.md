@@ -31,7 +31,7 @@ Only one unreviewed submission is allowed per family at a time — sending a new
 - `FamilyUpdateInvite`: `familyId`, `tokenHash` (unique — the raw token is never stored), `email` (destination, encrypted), `status` (`SENT` / `SUBMITTED` / `REVOKED`), `expiresAt` (14-day TTL from send), `createdById`.
 - `FamilyUpdateSubmission`: `familyId`, `inviteId`, `payload` (the submitted form data, JSON, encrypted as a string blob), `status` (`PENDING` / `APPROVED` / `REJECTED`), `reviewedById`, `reviewedAt`, `reviewNote`.
 
-### Sending an invite (`src/lib/familyActivity.ts` / `familyUpdate.ts::sendFamilyUpdateInvite`)
+### Sending an invite (`src/lib/familyActivity.ts` / `src/lib/actions/familyUpdate.ts::sendFamilyUpdateInvite`)
 `canEdit`-gated. Generates a random token, stores only its hash, and builds the public link from the app's configured base URL — validated before anything else changes, so a misconfigured server URL can't leave a family with a dead invite and no way to know it failed. Any previously outstanding `SENT` invite for the family is revoked first, so only one live link can exist at a time. Audited as `FAMILY_INVITE_SENT`.
 
 ### The public page (`src/app/(public)/family/update/[token]/page.tsx`)
