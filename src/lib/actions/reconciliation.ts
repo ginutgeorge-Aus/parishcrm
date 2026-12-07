@@ -22,7 +22,7 @@ import { SIGNED_MONEY_DECIMAL_RE, MIN_YEAR, MAX_YEAR, isP2034 } from "@/lib/vali
 
 import type { ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
-import { requireRoleOnly } from "@/lib/requireRole"
+import { requireRole } from "@/lib/requireRole"
 
 const MAX_TX_ATTEMPTS = 3
 
@@ -66,7 +66,7 @@ export async function saveStatementBalance(
   statementDate: string,
   closingBalance: string
 ): Promise<ActionResultWithSuccess> {
-  const gate = await requireRoleOnly(canAccessAccounting)
+  const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
   const { session } = gate
   const off = await featureGuard("reconciliation")
@@ -87,7 +87,7 @@ export async function saveStatementBalance(
   // Pass the validated string straight to the Decimal column — parseFloat
   // would round-trip through binary float.
   const amount = parsed.data.closingBalance
-  const userId = actorId(session)
+  const userId = gate.actor
 
   // Upsert the statement AND decide-and-write the reconcile in one interactive
   // Serializable transaction: under READ COMMITTED a concurrent

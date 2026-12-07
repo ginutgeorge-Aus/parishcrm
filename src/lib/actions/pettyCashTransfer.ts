@@ -28,7 +28,7 @@ import { dateOnlyFormField } from "@/lib/formFieldSchemas"
 import { serializableWrite } from "@/lib/serializableWrite"
 import { AuditWriteError, auditWriteFailedResult, logAuditGuardedTx } from "@/lib/auditGuard"
 import { utcDayRange, utcYmd } from "@/lib/dates"
-import { requireRoleOnly } from "@/lib/requireRole"
+import { requireRole } from "@/lib/requireRole"
 
 /** Rejection for a manual transfer that would double-count an imported cash-out already adopted by another transfer (#492). */
 const DUPLICATE_ADOPTED_LEG_ERROR =
@@ -351,7 +351,7 @@ export async function createTransfer(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const gate = await requireRoleOnly(canAccessAccounting)
+  const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
   const { session } = gate
   const off = await featureGuard("pettyCash")
@@ -483,7 +483,7 @@ export async function createTransfer(
           // A legacy null funding source is set to the cash account so the ledger cash balance agrees (#487).
           data: { pettyCashTransferId: transfer.id, ...(adoptLegLegacy && cashAccount ? { paymentAccountId: cashAccount.id } : {}) },
         })
-        await logAuditTx(tx, actorId(session), "TRANSACTION_UPDATED", "Transaction", adoptLegId, {
+        await logAuditTx(tx, gate.actor, "TRANSACTION_UPDATED", "Transaction", adoptLegId, {
           source: "petty-cash", pettyCashTransferId: transfer.id, action: "adopted-as-transfer-mirror",
           importedTransactionId: parsed.data.importedTransactionId,
         })
@@ -507,7 +507,7 @@ export async function createTransfer(
           },
         })
       }
-      await logAuditTx(tx, actorId(session), "PETTY_CASH_TRANSFER_CREATED", "PettyCashTransfer", transfer.id, {
+      await logAuditTx(tx, gate.actor, "PETTY_CASH_TRANSFER_CREATED", "PettyCashTransfer", transfer.id, {
         amount: parsed.data.amount, sessionId,
         ...(windowOverridden ? { windowGuardOverridden: true } : {}),
         ...(overdrawConfirmed ? { negativeFloatConfirmed: true } : {}),
@@ -575,7 +575,7 @@ export async function updateTransfer(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const gate = await requireRoleOnly(canAccessAccounting)
+  const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
   const { session } = gate
   const off = await featureGuard("pettyCash")
@@ -591,7 +591,7 @@ export async function updateTransfer(
   const windowOverride = parsed.data.overrideWindowGuard && isAdmin(session?.user?.role)
   // Resolved before the Serializable transaction (self-heal create), as in createTransfer.
   const [xferAccountId, cashAccount] = await Promise.all([getXferAccountId(prisma), getCashAccount()])
-  const userId = actorId(session)
+  const userId = gate.actor
 
   let result: { error: string; negativeBalanceWarning?: boolean } | { sessionId: number }
   try {

@@ -17,7 +17,7 @@ import { getChurchSettingsForReceipt } from "@/lib/churchSettings"
 import { isValidEmail } from "@/lib/validation"
 import { featureGuard } from "@/lib/featureFlags"
 import { NOT_XFER, XFER_CODE } from "@/lib/xferAccount"
-import { requireRoleOnly } from "@/lib/requireRole"
+import { requireRole, requireRoleOnly } from "@/lib/requireRole"
 
 // Double-click debounce window: a repeat send of the same receipt to the
 // same recipient inside this window is treated as a no-op so a donor never gets
@@ -176,7 +176,7 @@ export async function sendSingleReceipt(
   transactionId: number,
   toEmail: string
 ): Promise<SingleReceiptResult> {
-  const gate = await requireRoleOnly(canAccessAccounting)
+  const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
   const { session } = gate
   const off = await featureGuard("receipts")
@@ -199,7 +199,7 @@ export async function sendSingleReceipt(
   const notReceiptable = checkReceiptable(tx)
   if (notReceiptable) return { error: notReceiptable }
 
-  const sentById = actorId(session)
+  const sentById = gate.actor
 
   const blockReason = checkReceiptRecipient(tx, toEmail)
   if (blockReason) return { error: blockReason }
@@ -257,14 +257,14 @@ export async function sendSingleReceipt(
 export async function sendBatchReceipts(
   rows: { transactionId: number; toEmail: string }[]
 ): Promise<BatchReceiptResult> {
-  const gate = await requireRoleOnly(canAccessAccounting)
+  const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
   const { session } = gate
   const off = await featureGuard("receipts")
   if (off) return off
   if (rows.length > MAX_RECEIPT_BATCH_SIZE) return { error: `Max ${MAX_RECEIPT_BATCH_SIZE} per batch` }
 
-  const sentById = actorId(session)
+  const sentById = gate.actor
   const churchRes = await getChurchSettingsForReceipt()
   if ("error" in churchRes) return { error: churchRes.error }
   const church = churchRes.church

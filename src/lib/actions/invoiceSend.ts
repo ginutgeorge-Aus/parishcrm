@@ -15,7 +15,7 @@ import { buildIssuerSnapshot, churchReadyError, loadInvoicePdf, type IssuerSnaps
 import { buildInvoiceEmail } from "@/lib/invoiceEmail"
 import { sendEmail } from "@/lib/email"
 import { featureGuard } from "@/lib/featureFlags"
-import { requireRoleOnly } from "@/lib/requireRole"
+import { requireRole } from "@/lib/requireRole"
 
 const PATH = "/accounting/invoices"
 const CHANGED = { error: "This invoice has changed. Reload and try again." }
@@ -104,13 +104,13 @@ async function emailInvoice(id: number, settings?: InvoiceSettings): Promise<voi
 
 /** Shared DRAFT → SENT flow (ADMIN/PASTOR; auth, then the Invoices check); `email` decides whether the PDF is emailed. The PDF is rendered after the commit and freezing it is attempted (best effort, it can fail without failing the send). With `email` false a render failure is logged and never fails the send; with `email` true it surfaces as an email failure (the invoice stays SENT). */
 async function sendInvoiceGuarded(id: number, email: boolean): Promise<Result> {
-  const gate = await requireRoleOnly(canAccessAccounting)
+  const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
   const { session } = gate
   const off = await featureGuard("invoices")
   if (off) return off
   if (!isValidPgId(id)) return CHANGED
-  const uid = actorId(session)
+  const uid = gate.actor
   const row = await prisma.invoice.findUnique({ where: { id }, select: { status: true, recipientEmail: true } })
   if (!row || row.status !== InvoiceStatus.DRAFT) return CHANGED
   if (email && !row.recipientEmail) return { error: "Add a recipient email first, or use Mark as sent" }
@@ -169,7 +169,7 @@ export async function markInvoiceSent(id: number): Promise<Result> {
 
 /** Re-email an already SENT invoice (same number, same frozen content); audit-only event via logAudit. */
 export async function resendInvoice(id: number): Promise<Result> {
-  const gate = await requireRoleOnly(canAccessAccounting)
+  const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
   const { session } = gate
   const off = await featureGuard("invoices")
@@ -186,6 +186,6 @@ export async function resendInvoice(id: number): Promise<Result> {
     return { error: "Email failed. Please try again." }
   }
   // Audit-only: a re-send emails the frozen PDF and mutates nothing.
-  await logAudit(actorId(session), "INVOICE_RESENT", "Invoice", id, { invoiceNo: row.invoiceNo })
+  await logAudit(gate.actor, "INVOICE_RESENT", "Invoice", id, { invoiceNo: row.invoiceNo })
   return { success: `Invoice ${row.invoiceNo} re-sent` }
 }
