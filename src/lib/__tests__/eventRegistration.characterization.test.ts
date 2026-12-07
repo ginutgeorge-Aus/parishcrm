@@ -7,6 +7,7 @@
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     event: { findUnique: jest.fn() },
+    formNonce: { deleteMany: jest.fn(() => Promise.resolve({ count: 0 })) },
     $transaction: jest.fn(),
   },
 }))
@@ -18,6 +19,8 @@ jest.mock("@/lib/crypto", () => ({
 }))
 jest.mock("@/lib/formToken", () => ({
   verifyFormToken: jest.fn(() => "ok"),
+  formTokenNonce: jest.fn(() => null),
+  FORM_TOKEN_MAX_AGE_MS: 7_200_000,
 }))
 jest.mock("@/lib/turnstile", () => ({
   verifyTurnstile: jest.fn(() => Promise.resolve(true)),
@@ -48,7 +51,7 @@ jest.mock("@/lib/generated/prisma/client", () => ({
 import { createEventRegistration } from "@/lib/eventRegistration"
 import { prisma } from "@/lib/prisma"
 import { Prisma } from "@/lib/generated/prisma/client"
-import { verifyFormToken } from "@/lib/formToken"
+import { verifyFormToken, formTokenNonce } from "@/lib/formToken"
 import { verifyTurnstile } from "@/lib/turnstile"
 import { rateLimit } from "@/lib/rateLimit"
 import { sendRegistrationConfirmationEmail } from "@/lib/email"
@@ -67,6 +70,7 @@ let tx: {
   registration: { findFirst: jest.Mock; create: jest.Mock; count: jest.Mock }
   registrationItem: { aggregate: jest.Mock; create: jest.Mock }
   ticketType: { findUnique: jest.Mock }
+  formNonce: { create: jest.Mock }
 }
 
 function makeEvent(overrides: Record<string, unknown> = {}) {
@@ -121,12 +125,50 @@ beforeEach(() => {
     // case) don't spuriously sold-out; tests exercising a finite capacity
     // override this per-test.
     ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
+    formNonce: { create: jest.fn().mockResolvedValue({}) },
   }
   $transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => cb(tx))
   verifyFormTokenMock.mockReturnValue("ok")
   verifyTurnstileMock.mockResolvedValue(true)
   rateLimitMock.mockReturnValue(true)
   sendConfirmationMock.mockResolvedValue(undefined)
+})
+
+describe("createEventRegistration — single-use form nonce (#3312)", () => {
+  const nonceMock = formTokenNonce as jest.Mock
+  afterEach(() => nonceMock.mockReturnValue(null))
+
+  it("first use spends the nonce and creates the registration", async () => {
+    findUnique.mockResolvedValue(makeEvent())
+    nonceMock.mockReturnValue("nonce-1")
+    const result = await createEventRegistration("fete", makeBody(), "1.2.3.4")
+    expect(result.ok).toBe(true)
+    expect(tx.formNonce.create).toHaveBeenCalledWith({ data: expect.objectContaining({ nonce: "nonce-1" }) })
+    expect(tx.registration.create).toHaveBeenCalledTimes(1)
+  })
+
+  it("replayed nonce (already spent) is rejected and no registration is written", async () => {
+    findUnique.mockResolvedValue(makeEvent())
+    nonceMock.mockReturnValue("nonce-1")
+    tx.formNonce.create.mockRejectedValue({ code: "P2002" })
+    const result = await createEventRegistration("fete", makeBody({ email: "other@example.com" }), "1.2.3.4")
+    expect(result).toEqual({
+      ok: false,
+      status: 400,
+      error: "Your session expired. Please refresh the page and try again.",
+    })
+    expect(tx.registration.create).not.toHaveBeenCalled()
+  })
+
+  it("sold-out rejection happens before the nonce is spent, so the form stays retryable", async () => {
+    findUnique.mockResolvedValue(makeEvent({ ticketTypes: [{ id: 1, name: "Adult", price: 10, capacity: 1, registrationItems: [] }] }))
+    nonceMock.mockReturnValue("nonce-1")
+    tx.ticketType.findUnique.mockResolvedValue({ capacity: 1 })
+    tx.registrationItem.aggregate.mockResolvedValue({ _sum: { quantity: 1 } })
+    const result = await createEventRegistration("fete", makeBody(), "1.2.3.4")
+    expect(result.ok).toBe(false)
+    expect(tx.formNonce.create).not.toHaveBeenCalled()
+  })
 })
 
 describe("createEventRegistration — happy path & pricing", () => {

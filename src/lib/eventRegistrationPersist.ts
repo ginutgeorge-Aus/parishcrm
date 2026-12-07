@@ -12,6 +12,7 @@ import { buildIcs, googleCalendarUrl } from "@/lib/ics"
 import type { Organizer } from "@/lib/eventOrganizers"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { isP2002, isP2034 } from "@/lib/validation"
+import { FORM_TOKEN_MAX_AGE_MS } from "@/lib/formToken"
 import type { PaymentStatus } from "@/lib/generated/prisma/enums"
 import type { EventWithTickets, PricedRegistration } from "@/lib/eventRegistrationPricing"
 
@@ -37,6 +38,10 @@ class TicketUnavailableError extends Error {}
 // Thrown inside the registration transaction when one email already holds
 // MAX_PENDING_PER_EMAIL unpaid registrations for the event (seat hoarding).
 class TooManyPendingError extends Error {}
+
+// Thrown inside the registration transaction when the form's single-use nonce
+// was already spent (replayed token, #3312). Rolls the txn back: nothing written.
+class NonceReusedError extends Error {}
 
 const MAX_TX_ATTEMPTS = 3
 
@@ -129,6 +134,20 @@ async function runRegistrationTxn(
     const sold = agg._sum.quantity ?? 0
     if (sold + c.quantity > cur.capacity) throw new SoldOutError(c.name)
   }
+  // Single-use form nonce (#3312): spend it only now, after dedupe and every
+  // capacity check, and inside this txn. A sold-out/limit rejection rolls the
+  // spend back so the user can retry the same form; a successful create keeps it,
+  // so a replayed token can never create a second registration.
+  if (priced.formNonce) {
+    try {
+      await tx.formNonce.create({
+        data: { nonce: priced.formNonce, expiresAt: new Date(Date.now() + FORM_TOKEN_MAX_AGE_MS) },
+      })
+    } catch (e) {
+      if (isP2002(e)) throw new NonceReusedError()
+      throw e
+    }
+  }
   const reg = await tx.registration.create({
     data: {
       eventId: event.id,
@@ -184,6 +203,9 @@ function classifyPersistTxnError(e: unknown): { ok: false; status: number; error
   }
   if (e instanceof TooManyPendingError) {
     return { ok: false, status: 400, error: "Too many open registrations for this email. Please contact the office." }
+  }
+  if (e instanceof NonceReusedError) {
+    return { ok: false, status: 400, error: "Your session expired. Please refresh the page and try again." }
   }
   if (e instanceof TicketUnavailableError) {
     return { ok: false, status: 400, error: `${e.message} is no longer available` }
@@ -379,6 +401,10 @@ export async function persistRegistration(
   const attempt = await persistRegistrationRow(event, priced, payment)
   if (!attempt.ok) return attempt
   const { publicToken, duplicate: isDuplicate } = attempt
+  // Opportunistic purge of spent-nonce rows past their token lifetime; outside the txn, never blocks.
+  if (priced.formNonce && !isDuplicate) {
+    prisma.formNonce.deleteMany({ where: { expiresAt: { lt: new Date() } } }).catch(() => undefined)
+  }
 
   // Accidental resubmit within the window: the original already committed
   // and its confirmation email already sent — return the original ref, no new row
