@@ -5,6 +5,8 @@ import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
 import { canEdit, canEditOrOrganise, isTeacher } from "@/lib/roleGuard"
+import { EmptyState } from "@/components/shared/EmptyState"
+import { GraduationCap } from "lucide-react"
 
 /** The Sunday School classes this login is assigned to take the roll for. */
 export default async function MyClassesPage() {
@@ -24,9 +26,7 @@ export default async function MyClassesPage() {
     <div>
       <PageHeader className="mb-6" title="My Classes" />
       {classes.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          No classes assigned to you yet. An administrator will add you to the classes you teach.
-        </p>
+        <EmptyState icon={GraduationCap} headingLevel={2} title="No classes yet" description="An administrator will add you to the classes you teach." />
       ) : (
         <ul className="space-y-3">
           {classes.map((c) => (

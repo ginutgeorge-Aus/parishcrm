@@ -21,6 +21,8 @@ import {
 import { formatSydneyDateTime, sydneyToday, endOfDayUTC } from "@/lib/dates"
 import { currentFYYear, fyDateRange } from "@/lib/fiscalYear"
 import { fmtAUD } from "@/lib/formatting"
+import { EmptyState } from "@/components/shared/EmptyState"
+import { Mail } from "lucide-react"
 
 const PAGE_SIZE = 50
 
@@ -163,7 +165,7 @@ export default async function ReceiptAuditPage(props: Readonly<Props>) {
       </p>
 
       {sends.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No receipt sends found for this period.</p>
+        <EmptyState icon={Mail} headingLevel={2} title="No receipt sends found" description="No receipts were sent in the selected period and status." />
       ) : (
         <>
         {/* Mobile: card per send (avoids sideways scroll on PII-dense table) */}

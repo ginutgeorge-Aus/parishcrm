@@ -122,8 +122,8 @@ describe("/sunday-school", () => {
     as("OFFICE_ADMIN")
     ;(prisma.sundaySchoolClass.findMany as jest.Mock).mockResolvedValue([])
     const html = await render("2026")
-    expect(html).toContain("No classes for 2026 yet.")
-    expect(html).toContain("Create the first class")
+    expect(html).toContain("No classes for 2026 yet")
+    expect(html).toContain("New class")
   })
 })
 

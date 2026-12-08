@@ -6,6 +6,8 @@ import { prisma } from "@/lib/prisma"
 import { canEdit, canEditOrOrganise } from "@/lib/roleGuard"
 import { formatSydneyDate } from "@/lib/dates"
 import { eventsOffFallback } from "./eventsOffFallback"
+import { EmptyState } from "@/components/shared/EmptyState"
+import { CalendarDays } from "lucide-react"
 
 export default async function MyEventsPage() {
   const session = await auth()
@@ -30,9 +32,7 @@ export default async function MyEventsPage() {
     <div>
       <PageHeader className="mb-6" title="My Events" />
       {events.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          No events assigned to you yet. An administrator will add you to the events you organise.
-        </p>
+        <EmptyState icon={CalendarDays} headingLevel={2} title="No events yet" description="An administrator will add you to the events you organise." />
       ) : (
         <ul className="space-y-3">
           {events.map((e) => (

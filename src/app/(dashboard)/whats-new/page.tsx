@@ -1,5 +1,7 @@
 import { WHATS_NEW } from "@/lib/whatsNew"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { EmptyState } from "@/components/shared/EmptyState"
+import { Sparkles } from "lucide-react"
 
 export const metadata = { title: "What's New" }
 
@@ -11,7 +13,7 @@ export default async function WhatsNewPage() {
       <PageHeader className="mb-6" title="What's New" />
 
       {WHATS_NEW.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No release notes yet.</p>
+        <EmptyState icon={Sparkles} headingLevel={2} title="No release notes yet" description="New features and fixes will be listed here after each release." />
       ) : (
         <ol className="space-y-6">
           {WHATS_NEW.map((e) => (

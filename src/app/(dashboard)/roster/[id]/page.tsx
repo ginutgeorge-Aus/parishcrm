@@ -7,6 +7,8 @@ import { formatSydneyDate, formatSydneyTime } from "@/lib/dates"
 import { parseRouteId } from "@/lib/validation"
 import { AddSlotForm } from "@/components/roster/AddSlotForm"
 import { SlotCard } from "@/components/roster/SlotCard"
+import { EmptyState } from "@/components/shared/EmptyState"
+import { ClipboardList } from "lucide-react"
 
 type Props = { params: Promise<{ id: string }> }
 
@@ -59,7 +61,7 @@ export default async function RosterServicePage(props: Readonly<Props>) {
       </div>
 
       {service.slots.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No roles added to this service yet.</p>
+        <EmptyState icon={ClipboardList} headingLevel={2} title="No roles yet" description="Roles for this service will be listed here once added." />
       ) : (
         <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
           {service.slots.map((sl) => (

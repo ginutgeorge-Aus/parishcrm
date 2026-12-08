@@ -6,6 +6,8 @@ import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
 import { canEdit, canEditOrOrganise } from "@/lib/roleGuard"
 import { GROUP_CATEGORY_LABELS } from "@/lib/groups"
+import { EmptyState } from "@/components/shared/EmptyState"
+import { Users } from "lucide-react"
 
 /** The live groups this login is linked to (GroupLeaderAccess) and may manage members of. */
 export default async function MyGroupsPage() {
@@ -32,9 +34,7 @@ export default async function MyGroupsPage() {
     <div className="max-w-3xl">
       <PageHeader className="mb-6" title="My Groups" />
       {groups.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          No groups linked to you yet. An administrator will add you to the groups you lead.
-        </p>
+        <EmptyState icon={Users} headingLevel={2} title="No groups yet" description="An administrator will add you to the groups you lead." />
       ) : (
         <ul className="space-y-3">
           {groups.map((g) => (
