@@ -5,6 +5,7 @@ import { DeleteConfirmButton } from "@/components/shared/DeleteConfirmButton"
 import { FormFeedback } from "@/components/ui/FormFeedback"
 import { getBookingRequestPreview, sendBookingRequest, type BookingRequestPreview } from "@/lib/actions/venueBookings"
 import { formatTime12, formatUsageDate, ymdToUtcDate } from "@/lib/venueUsage"
+import { toastResult } from "@/lib/toastResult"
 
 /**
  * Narrow an action result to what `DeleteConfirmButton` understands (errors only).
@@ -67,7 +68,7 @@ export function BookingRequestPanel({ dataVersion = 0, onSent }: Readonly<{ data
     setResult(r)
     setWanted(undefined)
     setReloadKey((k) => k + 1)
-    if (r && "success" in r) onSent?.()
+    if (toastResult(r, "Request sent")) onSent?.()
     return errorOnly(r)
   }
 
@@ -151,7 +152,7 @@ export function BookingRequestPanel({ dataVersion = 0, onSent }: Readonly<{ data
               disabledReason="Tick at least one date to send"
             />
           )}
-          {result && <FormFeedback state={result} />}
+          {result && <FormFeedback state={result} hideSuccess />}
         </div>
       )}
     </section>
