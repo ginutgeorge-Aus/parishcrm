@@ -34,7 +34,7 @@ export default async function MyGroupsPage() {
     <div className="max-w-3xl">
       <PageHeader className="mb-6" title="My Groups" />
       {groups.length === 0 ? (
-        <EmptyState icon={Users} headingLevel={2} title="No groups yet" description="An administrator will add you to the groups you lead." />
+        <EmptyState icon={Users} headingLevel={2} title="No groups linked to you" description="An administrator will add you to the groups you lead." />
       ) : (
         <ul className="space-y-3">
           {groups.map((g) => (

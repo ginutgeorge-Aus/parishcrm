@@ -101,8 +101,15 @@ describe("/groups", () => {
     expect(html).toContain("Show archived groups")
   })
 
+  it("filtered empty state offers Clear filters and keeps one header New group", async () => {
+    const html = renderToStaticMarkup(await GroupsPage(sp({ category: "COMMITTEE" })))
+    expect(html).toContain("No groups match these filters")
+    expect(html).toContain("Clear filters")
+    expect(html.match(/New group/g)).toHaveLength(1)
+  })
+
   it("empty state offers create to managers only; archived view has no New", async () => {
-    expect(renderToStaticMarkup(await GroupsPage(sp()))).toContain("New group")
+    expect(renderToStaticMarkup(await GroupsPage(sp())).match(/New group/g)).toHaveLength(1)
     as("VIEWER")
     const viewer = renderToStaticMarkup(await GroupsPage(sp()))
     expect(viewer).toContain("No groups yet")

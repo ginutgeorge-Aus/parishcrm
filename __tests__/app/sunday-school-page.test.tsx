@@ -123,7 +123,16 @@ describe("/sunday-school", () => {
     ;(prisma.sundaySchoolClass.findMany as jest.Mock).mockResolvedValue([])
     const html = await render("2026")
     expect(html).toContain("No classes for 2026 yet")
-    expect(html).toContain("New class")
+    expect(html.match(/New class/g)).toHaveLength(1)
+    expect(html).toContain("/sunday-school/new?year=2026")
+  })
+
+  it("empty state has no create action for a VIEWER", async () => {
+    as("VIEWER")
+    ;(prisma.sundaySchoolClass.findMany as jest.Mock).mockResolvedValue([])
+    const html = await render("2026")
+    expect(html).toContain("No classes for 2026 yet")
+    expect(html).not.toContain("New class")
   })
 })
 

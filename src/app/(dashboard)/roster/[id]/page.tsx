@@ -61,7 +61,7 @@ export default async function RosterServicePage(props: Readonly<Props>) {
       </div>
 
       {service.slots.length === 0 ? (
-        <EmptyState icon={ClipboardList} headingLevel={2} title="No roles yet" description="Roles for this service will be listed here once added." />
+        <EmptyState icon={ClipboardList} headingLevel={3} title="No roles yet" description="Roles for this service will be listed here once added." />
       ) : (
         <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
           {service.slots.map((sl) => (

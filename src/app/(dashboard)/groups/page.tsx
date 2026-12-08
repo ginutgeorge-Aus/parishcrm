@@ -69,7 +69,7 @@ export default async function GroupsPage(props: Readonly<Props>) {
             icon={Users}
             headingLevel={2}
             title="No groups match these filters"
-            description="No groups in this category."
+            description={archived ? "No archived groups in this category." : "No groups in this category."}
             actions={[{ label: "Clear filters", href: href(null, archived), variant: "outline" }]}
           />
         ) : (

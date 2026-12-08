@@ -92,13 +92,11 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
         </div>
       )}
 
-      {editor && (
+      {editor && classes.length > 0 && (
         <div className="flex flex-wrap items-start gap-3">
-          {classes.length > 0 && (
-            <Button asChild>
-              <Link href={`/sunday-school/new?year=${year}`}>New class</Link>
-            </Button>
-          )}
+          <Button asChild>
+            <Link href={`/sunday-school/new?year=${year}`}>New class</Link>
+          </Button>
           {canRollover && <RolloverButton fromYear={year} classCount={classes.length} />}
           {/* Admin re-lock of an open past year (editor is already false when locked). */}
           {isAdmin(session.user.role) && classes.length > 0 && year < currentSchoolYear() && (

@@ -32,7 +32,7 @@ export default async function MyEventsPage() {
     <div>
       <PageHeader className="mb-6" title="My Events" />
       {events.length === 0 ? (
-        <EmptyState icon={CalendarDays} headingLevel={2} title="No events yet" description="An administrator will add you to the events you organise." />
+        <EmptyState icon={CalendarDays} headingLevel={2} title="No events assigned to you" description="An administrator will add you to the events you organise." />
       ) : (
         <ul className="space-y-3">
           {events.map((e) => (

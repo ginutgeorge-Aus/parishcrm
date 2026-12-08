@@ -26,7 +26,7 @@ export default async function MyClassesPage() {
     <div>
       <PageHeader className="mb-6" title="My Classes" />
       {classes.length === 0 ? (
-        <EmptyState icon={GraduationCap} headingLevel={2} title="No classes yet" description="An administrator will add you to the classes you teach." />
+        <EmptyState icon={GraduationCap} headingLevel={2} title="No classes assigned to you" description="An administrator will add you to the classes you teach." />
       ) : (
         <ul className="space-y-3">
           {classes.map((c) => (

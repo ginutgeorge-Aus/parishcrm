@@ -81,7 +81,7 @@ export default async function DgrReceiptsPage(props: Readonly<Props>) {
       </form>
 
       {rows.length === 0 ? (
-        <EmptyState icon={Receipt} headingLevel={2} title="No receipts found" description="No DGR receipts match the selected financial year." />
+        <EmptyState icon={Receipt} headingLevel={3} title="No receipts found" description="No DGR receipts match the selected financial year." />
       ) : (
         <>
           <div className="hidden md:block bg-card border border-border rounded-lg overflow-x-auto">
