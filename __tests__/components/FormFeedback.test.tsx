@@ -74,6 +74,8 @@ describe("FormFeedback", () => {
     expect(screen.queryByRole("status")).toBeNull()
     rerender(<FormFeedback state={{ success: "Saved", warning: "Clash" }} hideSuccess />)
     expect(screen.getByRole("alert")).toHaveTextContent("Clash")
+    // No toast fires for success+warning, so the success line must stay inline.
+    expect(screen.getByRole("status")).toHaveTextContent("Saved")
     rerender(<FormFeedback state={{ error: "Bad" }} hideSuccess />)
     expect(screen.getByRole("alert")).toHaveTextContent("Bad")
   })

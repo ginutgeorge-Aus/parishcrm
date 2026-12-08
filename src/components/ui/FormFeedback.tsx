@@ -24,12 +24,14 @@ export function FormFeedback({
   // present, since this renders null otherwise.
   id?: string
   // Suppress the inline success line when the caller confirms via a toast
-  // (`toastResult`); errors and warnings still render inline.
+  // (`toastResult`); errors and warnings still render inline, and a success that
+  // carries a warning stays inline too (no toast fires for it).
   hideSuccess?: boolean
 }) {
   const error = state?.error
-  const success = hideSuccess ? null : state?.success
   const warning = state?.warning
+  // A warning suppresses the toast (see `toastResult`), so keep the success line inline then.
+  const success = hideSuccess && !warning ? null : state?.success
   if (!error && !success && !warning) return null
   return (
     <div className={className}>

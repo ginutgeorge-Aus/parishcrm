@@ -70,6 +70,7 @@ export function InvoiceRequestPanel({ defaultMonth, dataVersion = 0, onApproved 
     const r = await sendVenueUsageRequest(preview.month, alreadySent)
     setResult(r)
     setReloadKey((k) => k + 1)
+    toastResult(r, "Request sent")
     return errorOnly(r)
   }
 
@@ -91,6 +92,7 @@ export function InvoiceRequestPanel({ defaultMonth, dataVersion = 0, onApproved 
       const r = await withdrawVenueApproval(preview.month)
       setResult(r)
       setReloadKey((k) => k + 1)
+      toastResult(r, "Approval withdrawn")
     } catch {
       setResult({ error: "Could not withdraw the approval. Please try again." })
     } finally {
