@@ -15,6 +15,7 @@ export function FormFeedback({
   state,
   className,
   id,
+  hideSuccess,
 }: {
   state?: { error?: string | null; success?: string | null; warning?: string | null } | null
   className?: string
@@ -22,10 +23,15 @@ export function FormFeedback({
   // reason (WCAG 3.3.1/4.1.2). Only set aria-describedby when an error is
   // present, since this renders null otherwise.
   id?: string
+  // Suppress the inline success line when the caller confirms via a toast
+  // (`toastResult`); errors and warnings still render inline, and a success that
+  // carries a warning stays inline too (no toast fires for it).
+  hideSuccess?: boolean
 }) {
   const error = state?.error
-  const success = state?.success
   const warning = state?.warning
+  // A warning suppresses the toast (see `toastResult`), so keep the success line inline then.
+  const success = hideSuccess && !warning ? null : state?.success
   if (!error && !success && !warning) return null
   return (
     <div className={className}>

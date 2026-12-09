@@ -12,6 +12,7 @@ import { getVenueRequestPreview, sendVenueUsageRequest, type VenueRequestPreview
 import { approveVenueMonth, withdrawVenueApproval } from "@/lib/actions/venueBookings"
 import { formatSydneyDate, formatSydneyDateTime } from "@/lib/dates"
 import { formatHours, formatMonthLabel } from "@/lib/venueUsage"
+import { toastResult } from "@/lib/toastResult"
 
 /**
  * Narrow an action result to what `DeleteConfirmButton` understands (errors only).
@@ -69,6 +70,7 @@ export function InvoiceRequestPanel({ defaultMonth, dataVersion = 0, onApproved 
     const r = await sendVenueUsageRequest(preview.month, alreadySent)
     setResult(r)
     setReloadKey((k) => k + 1)
+    toastResult(r, "Request sent")
     return errorOnly(r)
   }
 
@@ -78,7 +80,7 @@ export function InvoiceRequestPanel({ defaultMonth, dataVersion = 0, onApproved 
     const r = await approveVenueMonth(preview.month)
     setResult(r)
     setReloadKey((k) => k + 1)
-    if (r && "success" in r) onApproved?.()
+    if (toastResult(r, "Month approved")) onApproved?.()
     return errorOnly(r)
   }
 
@@ -90,6 +92,7 @@ export function InvoiceRequestPanel({ defaultMonth, dataVersion = 0, onApproved 
       const r = await withdrawVenueApproval(preview.month)
       setResult(r)
       setReloadKey((k) => k + 1)
+      toastResult(r, "Approval withdrawn")
     } catch {
       setResult({ error: "Could not withdraw the approval. Please try again." })
     } finally {
@@ -199,7 +202,7 @@ export function InvoiceRequestPanel({ defaultMonth, dataVersion = 0, onApproved 
               onConfirm={send}
             />
           )}
-          {result && <FormFeedback state={result} />}
+          {result && <FormFeedback state={result} hideSuccess />}
         </div>
       )}
     </section>

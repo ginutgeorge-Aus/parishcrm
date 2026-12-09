@@ -68,4 +68,15 @@ describe("FormFeedback", () => {
     render(<FormFeedback state={{ error: "Invalid email or password" }} id="login-error" />)
     expect(screen.getByRole("alert")).toHaveAttribute("id", "login-error")
   })
+
+  it("hideSuccess drops the success line but keeps errors and warnings", () => {
+    const { rerender } = render(<FormFeedback state={{ success: "Saved" }} hideSuccess />)
+    expect(screen.queryByRole("status")).toBeNull()
+    rerender(<FormFeedback state={{ success: "Saved", warning: "Clash" }} hideSuccess />)
+    expect(screen.getByRole("alert")).toHaveTextContent("Clash")
+    // No toast fires for success+warning, so the success line must stay inline.
+    expect(screen.getByRole("status")).toHaveTextContent("Saved")
+    rerender(<FormFeedback state={{ error: "Bad" }} hideSuccess />)
+    expect(screen.getByRole("alert")).toHaveTextContent("Bad")
+  })
 })

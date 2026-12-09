@@ -2,12 +2,14 @@
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { BookingRequestPanel } from "@/components/venue-usage/BookingRequestPanel"
+import { toast } from "sonner"
 import { getBookingRequestPreview, sendBookingRequest } from "@/lib/actions/venueBookings"
 
 jest.mock("@/lib/actions/venueBookings", () => ({
   getBookingRequestPreview: jest.fn(),
   sendBookingRequest: jest.fn(),
 }))
+jest.mock("sonner", () => ({ toast: { success: jest.fn(), warning: jest.fn(), error: jest.fn() } }))
 jest.mock("next/navigation", () => ({ unstable_rethrow: jest.fn() }))
 
 const preview = {
@@ -53,7 +55,7 @@ it("sends the ticked ids after confirmation and shows the result", async () => {
   await user.click(await screen.findByRole("button", { name: /send request/i }))
   await user.click(await screen.findByRole("button", { name: /^send$/i }))
   await waitFor(() => expect(sendBookingRequest).toHaveBeenCalledWith([1, 2]))
-  expect(await screen.findByText("Booking request sent for 2 dates")).toBeInTheDocument()
+  await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Booking request sent for 2 dates"))
 })
 it("disables sending and explains why when blocked", async () => {
   ;(getBookingRequestPreview as jest.Mock).mockResolvedValue({ ...preview, selectedIds: [], blockedReason: "Tick at least one date" })
