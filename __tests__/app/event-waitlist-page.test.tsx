@@ -48,7 +48,10 @@ it("renders for an ADMIN", async () => {
   ;(auth as jest.Mock).mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
   ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent)
   const ui = await Page({ params: Promise.resolve({ id: "1" }) })
-  expect(ui).toBeTruthy()
+  const html = renderToStaticMarkup(ui)
+  expect(html).toContain("Jane Doe")
+  expect(html).toContain("jane@example.com")
+  expect(html).not.toContain("enc:")
 })
 
 it("decrypts email in rendered output", async () => {

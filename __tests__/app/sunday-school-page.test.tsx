@@ -139,7 +139,8 @@ describe("/sunday-school/new and /[id]/edit", () => {
     await expect(NewClassPage({ searchParams: Promise.resolve({}) })).rejects.toThrow("REDIRECT /sunday-school")
     await expect(EditClassPage({ params: Promise.resolve({ id: "1" }) })).rejects.toThrow("REDIRECT /sunday-school")
     as("HEADMASTER")
-    await expect(NewClassPage({ searchParams: Promise.resolve({}) })).resolves.toBeTruthy()
+    const html = renderToStaticMarkup(await NewClassPage({ searchParams: Promise.resolve({}) }))
+    expect(html).toContain("New class")
   })
 
   it("404s on a bad id or an archived class", async () => {

@@ -26,7 +26,7 @@ const GOOD = "G".repeat(32)
 const NEW = "N".repeat(32)
 
 /** Props passed to the (stubbed) view by the rendered page element. */
-const propsOf = (el: unknown) => (el as { props: { month: string; entries: { date: string }[] } }).props
+const propsOf = (el: unknown) => (el as { props: { month: string; venueName: string; entries: { date: string }[] } }).props
 
 /** Render the page with a token and optional month. */
 const run = async (token: string, month?: string) =>
@@ -70,7 +70,7 @@ it("404s when the feature is off or no token is set (indistinguishable)", async 
 it("a reset token invalidates the old link", async () => {
   ;(readCalendarToken as jest.Mock).mockResolvedValue(hashToken(NEW))
   await expect(run(GOOD)).rejects.toThrow("NEXT_NOT_FOUND")
-  await expect(run(NEW)).resolves.toBeTruthy()
+  expect(propsOf(await run(NEW))).toMatchObject({ month: "2026-10", venueName: "Example Hall" })
 })
 it("queries only public fields and never notes", async () => {
   await run(GOOD, "2026-11")
