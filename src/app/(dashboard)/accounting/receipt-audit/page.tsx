@@ -115,6 +115,13 @@ export default async function ReceiptAuditPage(props: Readonly<Props>) {
   const fromStr = fromDate.toISOString().slice(0, 10)
   const toStr = toDate.toISOString().slice(0, 10)
   const statusStr = searchParams.status ?? "ALL"
+  // "Clear filters" resets to the default view (this FY to today, all statuses).
+  // On that view it would repeat the same empty query, so only offer it when a
+  // filter differs from the default.
+  const isDefaultView =
+    fromStr === defaultFrom.toISOString().slice(0, 10) &&
+    toStr === endOfDayUTC(sydneyToday()).toISOString().slice(0, 10) &&
+    !statusFilter
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
   // The query already ran with a safe bounded `skip`; re-clamp `page` so the
   // UI doesn't advertise or navigate beyond the available page count.
@@ -170,7 +177,11 @@ export default async function ReceiptAuditPage(props: Readonly<Props>) {
           headingLevel={3}
           title="No receipt sends found"
           description="No receipts were sent in the selected period and status."
-          actions={[{ label: "Clear filters", href: "/accounting/receipt-audit", variant: "outline" }]}
+          actions={
+            isDefaultView
+              ? []
+              : [{ label: "Clear filters", href: "/accounting/receipt-audit", variant: "outline" }]
+          }
         />
       ) : (
         <>

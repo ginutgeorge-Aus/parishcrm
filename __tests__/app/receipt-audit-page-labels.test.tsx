@@ -60,4 +60,17 @@ test("shows an empty state when no receipt sends match", async () => {
   render(await ReceiptAuditPage({ searchParams: Promise.resolve({}) }))
   expect(screen.getByText("No receipt sends found")).toBeInTheDocument()
   expect(screen.queryByRole("columnheader", { name: "Sent at" })).not.toBeInTheDocument()
+  // Default view: Clear filters would repeat the same empty query, so it is hidden.
+  expect(screen.queryByRole("link", { name: "Clear filters" })).not.toBeInTheDocument()
+})
+
+test("empty state offers Clear filters back to the default view when a filter is active", async () => {
+  seed("ADMIN")
+  ;(prisma.receiptSend.findMany as jest.Mock).mockResolvedValue([])
+  ;(prisma.receiptSend.count as jest.Mock).mockResolvedValue(0)
+  render(await ReceiptAuditPage({ searchParams: Promise.resolve({ status: "FAILED" }) }))
+  expect(screen.getByRole("link", { name: "Clear filters" })).toHaveAttribute(
+    "href",
+    "/accounting/receipt-audit"
+  )
 })
