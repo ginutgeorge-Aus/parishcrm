@@ -109,7 +109,12 @@ export async function startEventCheckout(
   }
 }
 
-// Stripe API errors that mean the request was refused outright, so no session exists.
+/**
+ * Whether a Stripe error means the request was refused outright, so no session exists
+ * and the form nonce can be released.
+ * @param e the caught error
+ * @returns true for invalid-request, authentication and permission errors
+ */
 function isStripeRejection(e: unknown): boolean {
   const type = (e as { type?: unknown } | null)?.type
   return type === "StripeInvalidRequestError" || type === "StripeAuthenticationError" || type === "StripePermissionError"

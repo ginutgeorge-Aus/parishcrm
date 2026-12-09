@@ -24,6 +24,13 @@ const MIN_FILL_MS = 3_000
 // Forms left open longer than this must be refreshed (token re-issued).
 const MAX_AGE_MS = 2 * 60 * 60 * 1000
 
+/**
+ * HMAC-sign a form token payload with AUTH_SECRET.
+ * @param ts issue timestamp (ms, as a string)
+ * @param scope form binding, e.g. `event:<slug>`; "" for unscoped tokens
+ * @param nonce single-use nonce; "" for legacy tokens
+ * @returns base64url signature
+ */
 function sign(ts: string, scope: string, nonce = ""): string {
   // NEXTAUTH_SECRET fallback: a half-renamed prod env must never silently
   // fall back to an empty key — an empty HMAC key lets anyone forge a token.
@@ -31,7 +38,8 @@ function sign(ts: string, scope: string, nonce = ""): string {
   if (!secret) throw new Error("AUTH_SECRET is required to sign form tokens")
   // The scope (e.g. "event:<slug>") is part of the signed payload, so a token
   // minted for one form cannot be replayed on another event or form (#3312).
-  // Unscoped tokens sign `ts` alone, so forms open across a deploy stay valid.
+  // Unscoped tokens sign `ts` alone. Registration requires a nonce'd token, so a registration
+  // form rendered before the nonce release must be refreshed once.
   // A nonce'd token signs `ts|nonce|scope`; the nonce can't be swapped or stripped.
   const payload = nonce ? `${ts}|${nonce}|${scope}` : scope ? `${ts}|${scope}` : ts
   return createHmac("sha256", secret).update(payload).digest("base64url")

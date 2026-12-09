@@ -39,8 +39,10 @@ class TicketUnavailableError extends Error {}
 // MAX_PENDING_PER_EMAIL unpaid registrations for the event (seat hoarding).
 class TooManyPendingError extends Error {}
 
-// Thrown inside the registration transaction when the form's single-use nonce
-// was already spent (replayed token, #3312). Rolls the txn back: nothing written.
+/**
+ * Thrown inside the registration transaction when the form's single-use nonce
+ * was already spent (replayed token, #3312). Rolls the txn back: nothing written.
+ */
 class NonceReusedError extends Error {}
 
 const MAX_TX_ATTEMPTS = 3
