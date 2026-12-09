@@ -13,6 +13,7 @@ jest.mock("@/lib/prisma", () => ({
   prisma: {
     group: { findMany: jest.fn(), findUnique: jest.fn() },
     groupLeaderAccess: { findMany: jest.fn() },
+    groupMemberRequest: { findMany: jest.fn() },
   },
 }))
 jest.mock("@/lib/groupMembers", () => ({ loadMemberRows: jest.fn() }))
@@ -48,6 +49,7 @@ import { listAssignableOrganisers } from "@/lib/actions/eventAccess"
 const p = prisma as unknown as {
   group: { findMany: jest.Mock; findUnique: jest.Mock }
   groupLeaderAccess: { findMany: jest.Mock }
+  groupMemberRequest: { findMany: jest.Mock }
 }
 const as = (role?: string) => (auth as jest.Mock).mockResolvedValue(role ? { user: { id: "1", role } } : null)
 const sp = (o: { category?: string; archived?: string } = {}) => ({ searchParams: Promise.resolve(o) })
@@ -63,6 +65,7 @@ beforeEach(() => {
     { user: { id: 7, name: "Liz", email: "l@example.com", role: "EVENT_ORGANISER" } },
     { user: { id: 8, name: "Old", email: "o@example.com", role: "VIEWER" } },
   ])
+  p.groupMemberRequest.findMany.mockResolvedValue([])
   ;(loadMemberRows as jest.Mock).mockResolvedValue([{ personId: 3, name: "Jo Doe" }])
   ;(listAssignableOrganisers as jest.Mock).mockResolvedValue([])
 })

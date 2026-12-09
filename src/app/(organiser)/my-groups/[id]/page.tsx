@@ -49,7 +49,7 @@ export default async function MyGroupPage(props: Readonly<{ params: Promise<{ id
         }
       />
       <div className="rounded-lg border bg-card p-4">
-        <MembersPanel groupId={group.id} members={members} />
+        <MembersPanel groupId={group.id} members={members} leader />
       </div>
     </div>
   )

@@ -10,7 +10,8 @@ import { FormFeedback } from "@/components/ui/FormFeedback"
 import {
   addGroupMember, removeGroupMember, searchGroupCandidates, updateGroupMember, type GroupCandidate,
 } from "@/lib/actions/group"
-import { GROUP_ROLES, GROUP_ROLE_LABELS, MAX_MEMBER_TITLE, MIN_PERSON_SEARCH, type MemberRow } from "@/lib/groups"
+import type { ActionResultWithSuccess } from "@/lib/actions/types"
+import { GROUP_ROLES, GROUP_ROLE_LABELS, MAX_MEMBER_TITLE, MIN_ORGANISER_PERSON_SEARCH, MIN_PERSON_SEARCH, type MemberRow } from "@/lib/groups"
 
 type Props = Readonly<{
   groupId: number
@@ -18,6 +19,8 @@ type Props = Readonly<{
   readOnly?: boolean
   /** Link member names to /people/[id] (staff only; organisers can't open people pages). */
   linkPeople?: boolean
+  /** Group leader (organiser): adds are requests, search needs a longer query. */
+  leader?: boolean
 }>
 
 /**
@@ -25,18 +28,23 @@ type Props = Readonly<{
  * Rows stack on phones (one card per member) and line up as a grid from `sm`.
  * Shared by the staff group page and the organiser's My groups page.
  */
-export function MembersPanel({ groupId, members, readOnly = false, linkPeople = false }: Props) {
+export function MembersPanel({ groupId, members, readOnly = false, linkPeople = false, leader = false }: Props) {
   const [error, setError] = useState<string | null>(null)
+  const [success, setSuccess] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
 
   /** Run a membership action, surfacing any error; `onOk` runs on success. */
-  function run(fn: () => Promise<{ error: string } | undefined>, onOk?: () => void) {
+  function run(fn: () => Promise<ActionResultWithSuccess>, onOk?: () => void) {
     setError(null)
+    setSuccess(null)
     startTransition(async () => {
       try {
         const res = await fn()
         if (res && "error" in res) setError(res.error)
-        else onOk?.()
+        else {
+          if (res && "success" in res) setSuccess(res.success)
+          onOk?.()
+        }
       } catch {
         setError("Something went wrong. Please try again.")
       }
@@ -45,8 +53,8 @@ export function MembersPanel({ groupId, members, readOnly = false, linkPeople = 
 
   return (
     <div className="space-y-4">
-      {!readOnly && <AddMember groupId={groupId} disabled={pending} run={run} />}
-      <FormFeedback state={{ error }} />
+      {!readOnly && <AddMember groupId={groupId} disabled={pending} run={run} leader={leader} />}
+      <FormFeedback state={{ error, success }} />
       {members.length === 0 ? (
         <p className="text-sm text-muted-foreground">No members yet.</p>
       ) : (
@@ -60,10 +68,11 @@ export function MembersPanel({ groupId, members, readOnly = false, linkPeople = 
   )
 }
 
-type Run = (fn: () => Promise<{ error: string } | undefined>, onOk?: () => void) => void
+type Run = (fn: () => Promise<ActionResultWithSuccess>, onOk?: () => void) => void
 
 /** Person search box + results; each result has an Add button. */
-function AddMember({ groupId, disabled, run }: Readonly<{ groupId: number; disabled: boolean; run: Run }>) {
+function AddMember({ groupId, disabled, run, leader }: Readonly<{ groupId: number; disabled: boolean; run: Run; leader: boolean }>) {
+  const minQuery = leader ? MIN_ORGANISER_PERSON_SEARCH : MIN_PERSON_SEARCH
   const [query, setQuery] = useState("")
   const [results, setResults] = useState<GroupCandidate[] | null>(null)
   const [searchError, setSearchError] = useState<string | null>(null)
@@ -95,7 +104,7 @@ function AddMember({ groupId, disabled, run }: Readonly<{ groupId: number; disab
           maxLength={100}
           className="min-h-11 sm:min-h-0 sm:w-72"
         />
-        <Button type="submit" variant="outline" className="min-h-11 sm:min-h-0" disabled={searching || query.trim().length < MIN_PERSON_SEARCH}>
+        <Button type="submit" variant="outline" className="min-h-11 sm:min-h-0" disabled={searching || query.trim().length < minQuery}>
           {searching ? "Searching…" : "Search"}
         </Button>
       </form>
@@ -108,7 +117,7 @@ function AddMember({ groupId, disabled, run }: Readonly<{ groupId: number; disab
             {results.map((p) => (
               <li key={p.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
                 <span className="min-w-0 truncate">
-                  {p.name} <span className="text-muted-foreground">({p.familyName})</span>
+                  {p.name}{p.familyName && <span className="text-muted-foreground"> ({p.familyName})</span>}
                 </span>
                 <Button
                   size="sm"
@@ -116,7 +125,7 @@ function AddMember({ groupId, disabled, run }: Readonly<{ groupId: number; disab
                   disabled={disabled}
                   onClick={() => run(() => addGroupMember(groupId, p.id), () => setResults((r) => r?.filter((x) => x.id !== p.id) ?? null))}
                 >
-                  Add
+                  {leader ? "Request add" : "Add"}
                 </Button>
               </li>
             ))}

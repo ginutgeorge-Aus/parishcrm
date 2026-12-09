@@ -9,8 +9,10 @@
 
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
-import type { z } from "zod"
+import { z } from "zod"
 import { requireRole, type RoleGranted } from "@/lib/requireRole"
+import { guardedAction, pgIdArg } from "@/lib/guardedAction"
+import { actorId } from "@/lib/actor"
 import { logAuditTx } from "@/lib/audit"
 import { assertNotDemo } from "@/lib/demoMode"
 import { prisma } from "@/lib/prisma"
@@ -19,13 +21,16 @@ import { UserRole } from "@/lib/generated/prisma/enums"
 import { canEditOrOrganise, canManageGroups } from "@/lib/roleGuard"
 import { canManageGroupMembers } from "@/lib/groupAccess"
 import { isP2002, isValidPgId } from "@/lib/validation"
-import { GroupFormSchema, MemberFieldsSchema, MIN_PERSON_SEARCH, PERSON_SEARCH_LIMIT } from "@/lib/groups"
-import type { ActionResult } from "./types"
+import { GroupFormSchema, MemberFieldsSchema, MIN_PERSON_SEARCH, MIN_ORGANISER_PERSON_SEARCH, PERSON_SEARCH_LIMIT } from "@/lib/groups"
+import type { ActionResult, ActionResultWithSuccess } from "./types"
 
 const ENTITY = "Group"
 const UNAUTHORIZED = "Unauthorized"
 const GROUP_GONE = "Group not found"
 const PERSON_GONE = "Person not found"
+const ALREADY_MEMBER = "already-member"
+const ALREADY_REQUESTED = "already-requested"
+const REQUEST_GONE = "Request not found or already decided"
 const DUPLICATE_NAME = "A group with this name already exists (it may be archived)"
 
 type Guard = { error: string } | RoleGranted
@@ -173,7 +178,9 @@ export async function searchGroupCandidates(groupId: number, query: string): Pro
   const g = await memberEditor(groupId)
   if ("error" in g) return { error: g.error }
   const q = typeof query === "string" ? query.trim().slice(0, 100) : ""
-  if (q.length < MIN_PERSON_SEARCH) return { people: [] }
+  // A leader's add is only a request, so their search is narrower: longer query, no family name.
+  const staff = canManageGroups(g.session.user?.role)
+  if (q.length < (staff ? MIN_PERSON_SEARCH : MIN_ORGANISER_PERSON_SEARCH)) return { people: [] }
   // A retained organiser link must not search for an archived group.
   const live = await prisma.group.findFirst({ where: { id: groupId, archivedAt: null }, select: { id: true } })
   if (!live) return { error: GROUP_GONE }
@@ -182,6 +189,7 @@ export async function searchGroupCandidates(groupId: number, query: string): Pro
     where: {
       archivedAt: null,
       groupMemberships: { none: { groupId } },
+      ...(staff ? {} : { groupMemberRequests: { none: { groupId } } }),
       AND: terms.map((t) => ({
         OR: [
           { firstName: { contains: t, mode: "insensitive" as const } },
@@ -193,30 +201,112 @@ export async function searchGroupCandidates(groupId: number, query: string): Pro
     orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
     take: PERSON_SEARCH_LIMIT,
   })
-  return { people: people.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}`, familyName: p.family.name })) }
+  return { people: people.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}`, familyName: staff ? p.family.name : "" })) }
 }
 
-/** Add a live person to a live group as a MEMBER. Already a member = success. */
-export async function addGroupMember(groupId: number, personId: number): Promise<ActionResult> {
+/**
+ * Lock the live group and the live person (FOR SHARE on both), so a concurrent
+ * archive (an UPDATE on either row) waits for this transaction. Returns an
+ * error message or null. When either is gone, any pending request for the pair
+ * is deleted: it could never be approved and would otherwise stay stuck.
+ */
+async function lockGroupAndPerson(tx: Prisma.TransactionClient, groupId: number, personId: number): Promise<string | null> {
+  if (!(await lockLiveGroup(tx, groupId))) {
+    await tx.groupMemberRequest.deleteMany({ where: { groupId, personId } })
+    return GROUP_GONE
+  }
+  // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
+  const person = await tx.$queryRaw<{ id: number }[]>`
+    SELECT id FROM "Person" WHERE id = ${personId} AND "archivedAt" IS NULL FOR SHARE`
+  if (person.length === 0) {
+    await tx.groupMemberRequest.deleteMany({ where: { groupId, personId } })
+    return PERSON_GONE
+  }
+  return null
+}
+
+/**
+ * Add a live person to a live group as a MEMBER (insert in the caller's tx,
+ * FOR SHARE on group and person). Returns an error message or null. Already a
+ * member = null with no audit row. Any pending request for the pair is cleared.
+ */
+async function insertMemberTx(
+  tx: Prisma.TransactionClient, actor: RoleGranted["actor"], groupId: number, personId: number,
+): Promise<string | null> {
+  const gone = await lockGroupAndPerson(tx, groupId, personId)
+  if (gone) return gone
+  // skipDuplicates (ON CONFLICT DO NOTHING) avoids a P2002 aborting the tx.
+  const { count } = await tx.groupMember.createMany({ data: [{ groupId, personId }], skipDuplicates: true })
+  if (count > 0) await logAuditTx(tx, actor, "GROUP_MEMBER_ADDED", ENTITY, groupId, { personId })
+  await tx.groupMemberRequest.deleteMany({ where: { groupId, personId } })
+  return null
+}
+
+/**
+ * Add a live person to a live group as a MEMBER. Group managers add directly.
+ * A linked organiser only files a request (staff approve it), so a leader
+ * cannot pull any parishioner into a group they can email (#3312).
+ * Already a member = success.
+ */
+export async function addGroupMember(groupId: number, personId: number): Promise<ActionResultWithSuccess> {
   const g = await memberEditor(groupId)
   if ("error" in g) return { error: g.error }
   if (!isValidPgId(personId)) return { error: "Invalid person" }
 
+  if (canManageGroups(g.session.user?.role)) {
+    const result = await prisma.$transaction((tx) => insertMemberTx(tx, g.actor, groupId, personId))
+    if (result) return { error: result }
+    revalidateGroup(groupId, personId)
+    return
+  }
+
   const result = await prisma.$transaction(async (tx) => {
-    if (!(await lockLiveGroup(tx, groupId))) return GROUP_GONE
-    // FOR SHARE on the person too: an archive (UPDATE on Person) waits for this
-    // insert, or the insert is refused if the archive committed first.
-    // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
-    const person = await tx.$queryRaw<{ id: number }[]>`
-      SELECT id FROM "Person" WHERE id = ${personId} AND "archivedAt" IS NULL FOR SHARE`
-    if (person.length === 0) return PERSON_GONE
-    // skipDuplicates (ON CONFLICT DO NOTHING) avoids a P2002 aborting the tx.
-    const { count } = await tx.groupMember.createMany({ data: [{ groupId, personId }], skipDuplicates: true })
-    if (count > 0) await logAuditTx(tx, g.actor, "GROUP_MEMBER_ADDED", ENTITY, groupId, { personId })
+    const gone = await lockGroupAndPerson(tx, groupId, personId)
+    if (gone) return gone
+    if (await tx.groupMember.findUnique({ where: { groupId_personId: { groupId, personId } }, select: { id: true } })) return ALREADY_MEMBER
+    const { count } = await tx.groupMemberRequest.createMany({
+      data: [{ groupId, personId, requestedById: g.actor }], skipDuplicates: true,
+    })
+    if (count === 0) return ALREADY_REQUESTED
+    await logAuditTx(tx, g.actor, "GROUP_MEMBER_REQUESTED", ENTITY, groupId, { personId })
     return null
   })
+  if (result === ALREADY_MEMBER) return { success: "Already a member of this group." }
+  if (result === ALREADY_REQUESTED) return { success: "Already requested. Staff will review it." }
   if (result) return { error: result }
-  revalidateGroup(groupId, personId)
+  revalidateGroup(groupId)
+  return { success: "Request sent. Staff will review it before the person is added." }
+}
+
+/** Decide a pending request inside one tx: the request must still exist (else already decided). */
+async function decideRequest(actor: number, requestId: number, approve: boolean): Promise<ActionResult> {
+  const out = await prisma.$transaction(async (tx) => {
+    const req = await tx.groupMemberRequest.findUnique({ where: { id: requestId }, select: { groupId: true, personId: true } })
+    if (!req) return { err: REQUEST_GONE, req: null }
+    if (approve) {
+      const err = await insertMemberTx(tx, actor, req.groupId, req.personId)
+      if (err) return { err, req: null }
+    } else {
+      const { count } = await tx.groupMemberRequest.deleteMany({ where: { id: requestId } })
+      if (count === 0) return { err: REQUEST_GONE, req: null }
+    }
+    await logAuditTx(tx, actor, approve ? "GROUP_MEMBER_REQUEST_APPROVED" : "GROUP_MEMBER_REQUEST_REJECTED", ENTITY, req.groupId, { personId: req.personId })
+    return { err: null, req }
+  })
+  if (out.err || !out.req) return { error: out.err ?? REQUEST_GONE }
+  revalidateGroup(out.req.groupId, out.req.personId)
+}
+
+/** Approve a leader's add request: the person becomes a MEMBER. canManageGroups-gated. */
+export async function approveGroupMemberRequest(requestId: number): Promise<ActionResult> {
+  return guardedAction({ guard: canManageGroups, blockInDemo: true, args: z.tuple([pgIdArg]) }, [requestId],
+    async ({ session }, [id]) => decideRequest(actorId(session), id, true))
+}
+
+/** Reject a leader's add request. canManageGroups-gated. */
+export async function rejectGroupMemberRequest(requestId: number): Promise<ActionResult> {
+  return guardedAction({ guard: canManageGroups, blockInDemo: true, args: z.tuple([pgIdArg]) }, [requestId],
+    async ({ session }, [id]) => decideRequest(actorId(session), id, false))
 }
 
 /** Change a member's role (LEADER | MEMBER) and free-text title. */

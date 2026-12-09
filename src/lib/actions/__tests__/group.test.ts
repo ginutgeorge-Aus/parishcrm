@@ -5,8 +5,9 @@ jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => {
   const m = {
     group: { create: jest.fn(), updateMany: jest.fn(), findFirst: jest.fn() },
-    groupMember: { createMany: jest.fn(), updateMany: jest.fn(), deleteMany: jest.fn() },
+    groupMember: { createMany: jest.fn(), updateMany: jest.fn(), deleteMany: jest.fn(), findUnique: jest.fn() },
     groupLeaderAccess: { findUnique: jest.fn(), createMany: jest.fn(), deleteMany: jest.fn() },
+    groupMemberRequest: { findUnique: jest.fn(), createMany: jest.fn(), deleteMany: jest.fn() },
     person: { findMany: jest.fn() },
     user: { findFirst: jest.fn() },
     $transaction: jest.fn(),
@@ -25,14 +26,15 @@ import { prisma } from "@/lib/prisma"
 import { logAuditTx } from "@/lib/audit"
 import { assertNotDemo } from "@/lib/demoMode"
 import {
-  addGroupLeaderAccess, addGroupMember, archiveGroup, createGroup, removeGroupLeaderAccess,
+  addGroupLeaderAccess, addGroupMember, approveGroupMemberRequest, archiveGroup, rejectGroupMemberRequest, createGroup, removeGroupLeaderAccess,
   removeGroupMember, restoreGroup, searchGroupCandidates, updateGroup, updateGroupMember,
 } from "@/lib/actions/group"
 
 const as = (role: UserRole | undefined) => (auth as jest.Mock).mockResolvedValue(role ? { user: { id: "9", role } } : null)
 const p = prisma as unknown as {
   group: { create: jest.Mock; updateMany: jest.Mock; findFirst: jest.Mock }
-  groupMember: { createMany: jest.Mock; updateMany: jest.Mock; deleteMany: jest.Mock }
+  groupMember: { createMany: jest.Mock; updateMany: jest.Mock; deleteMany: jest.Mock; findUnique: jest.Mock }
+  groupMemberRequest: { findUnique: jest.Mock; createMany: jest.Mock; deleteMany: jest.Mock }
   groupLeaderAccess: { findUnique: jest.Mock; createMany: jest.Mock; deleteMany: jest.Mock }
   person: { findMany: jest.Mock }
   user: { findFirst: jest.Mock }
@@ -67,6 +69,9 @@ beforeEach(() => {
   p.groupMember.createMany.mockResolvedValue({ count: 1 })
   p.groupMember.updateMany.mockResolvedValue({ count: 1 })
   p.groupMember.deleteMany.mockResolvedValue({ count: 1 })
+  p.groupMemberRequest.createMany.mockResolvedValue({ count: 1 })
+  p.groupMemberRequest.deleteMany.mockResolvedValue({ count: 1 })
+  p.groupMember.findUnique.mockResolvedValue(null)
   p.groupLeaderAccess.createMany.mockResolvedValue({ count: 1 })
   p.groupLeaderAccess.deleteMany.mockResolvedValue({ count: 1 })
   p.groupLeaderAccess.findUnique.mockResolvedValue(null)
@@ -166,6 +171,62 @@ describe("group manager actions", () => {
   })
 })
 
+describe("member request decisions", () => {
+  beforeEach(() => p.groupMemberRequest.findUnique.mockResolvedValue({ groupId: 4, personId: 3 }))
+
+  it.each([UserRole.VIEWER, UserRole.AUDITOR, UserRole.EVENT_ORGANISER, undefined])("deny %s", async (role) => {
+    as(role)
+    p.groupLeaderAccess.findUnique.mockResolvedValue({ id: 1 })
+    await expect(approveGroupMemberRequest(5)).resolves.toEqual({ error: "Unauthorized" })
+    await expect(rejectGroupMemberRequest(5)).resolves.toEqual({ error: "Unauthorized" })
+    expect(p.$transaction).not.toHaveBeenCalled()
+  })
+
+  it("approve adds the member, clears the request, audits both", async () => {
+    await expect(approveGroupMemberRequest(5)).resolves.toBeUndefined()
+    expect(p.groupMember.createMany).toHaveBeenCalledWith({ data: [{ groupId: 4, personId: 3 }], skipDuplicates: true })
+    expect(p.groupMemberRequest.deleteMany).toHaveBeenCalledWith({ where: { groupId: 4, personId: 3 } })
+    expectAuditInTx("GROUP_MEMBER_ADDED", { personId: 3 })
+    expectAuditInTx("GROUP_MEMBER_REQUEST_APPROVED", { personId: 3 })
+  })
+
+  it("reject deletes the request and adds nobody", async () => {
+    await expect(rejectGroupMemberRequest(5)).resolves.toBeUndefined()
+    expect(p.groupMemberRequest.deleteMany).toHaveBeenCalledWith({ where: { id: 5 } })
+    expect(p.groupMember.createMany).not.toHaveBeenCalled()
+    expectAuditInTx("GROUP_MEMBER_REQUEST_REJECTED", { personId: 3 })
+  })
+
+  it("an already-decided request and an archived group are refused", async () => {
+    p.groupMemberRequest.findUnique.mockResolvedValueOnce(null)
+    await expect(approveGroupMemberRequest(5)).resolves.toEqual({ error: "Request not found or already decided" })
+    locks(false)
+    await expect(approveGroupMemberRequest(5)).resolves.toEqual({ error: "Group not found" })
+    expect(audit).not.toHaveBeenCalled()
+  })
+
+  it("reject of a request someone else just decided: refused, no audit", async () => {
+    p.groupMemberRequest.deleteMany.mockResolvedValueOnce({ count: 0 })
+    await expect(rejectGroupMemberRequest(5)).resolves.toEqual({ error: "Request not found or already decided" })
+    expect(audit).not.toHaveBeenCalled()
+  })
+
+  it("approve for an archived person or group deletes the stuck request and audits nothing", async () => {
+    locks(true, false)
+    await expect(approveGroupMemberRequest(5)).resolves.toEqual({ error: "Person not found" })
+    expect(p.groupMemberRequest.deleteMany).toHaveBeenCalledWith({ where: { groupId: 4, personId: 3 } })
+    p.groupMemberRequest.deleteMany.mockClear()
+    locks(false)
+    await expect(approveGroupMemberRequest(5)).resolves.toEqual({ error: "Group not found" })
+    expect(p.groupMemberRequest.deleteMany).toHaveBeenCalledWith({ where: { groupId: 4, personId: 3 } })
+    expect(audit).not.toHaveBeenCalled()
+  })
+
+  it("rejects a bad id", async () => {
+    await expect(approveGroupMemberRequest(-1)).resolves.toEqual({ error: "Invalid ID" })
+  })
+})
+
 describe("membership actions", () => {
   const memberCalls = {
     addGroupMember: () => addGroupMember(4, 3),
@@ -194,11 +255,13 @@ describe("membership actions", () => {
     expect(audit).not.toHaveBeenCalled()
   })
 
-  it("lets a linked organiser add, update and remove members", async () => {
+  it("lets a linked organiser update and remove members, but only REQUEST an add", async () => {
     as(UserRole.EVENT_ORGANISER)
     p.groupLeaderAccess.findUnique.mockResolvedValue({ id: 1 })
-    await expect(addGroupMember(4, 3)).resolves.toBeUndefined()
-    expectAuditInTx("GROUP_MEMBER_ADDED", { personId: 3 })
+    await expect(addGroupMember(4, 3)).resolves.toEqual({ success: expect.stringContaining("Request sent") })
+    expect(p.groupMember.createMany).not.toHaveBeenCalled()
+    expect(p.groupMemberRequest.createMany).toHaveBeenCalledWith({ data: [{ groupId: 4, personId: 3, requestedById: 9 }], skipDuplicates: true })
+    expectAuditInTx("GROUP_MEMBER_REQUESTED", { personId: 3 })
     await expect(updateGroupMember(4, 3, "LEADER", " Secretary ")).resolves.toBeUndefined()
     expect(p.groupMember.updateMany).toHaveBeenCalledWith({ where: { groupId: 4, personId: 3 }, data: { role: "LEADER", title: "Secretary" } })
     expectAuditInTx("GROUP_MEMBER_UPDATED", { personId: 3, role: "LEADER" })
@@ -212,6 +275,42 @@ describe("membership actions", () => {
     await expect(addGroupMember(4, 3)).resolves.toBeUndefined()
     expect(p.groupMember.createMany).toHaveBeenCalledWith({ data: [{ groupId: 4, personId: 3 }], skipDuplicates: true })
     expect(audit).not.toHaveBeenCalled()
+  })
+
+  it("organiser add: a duplicate request or an existing member writes nothing and no audit", async () => {
+    as(UserRole.EVENT_ORGANISER)
+    p.groupLeaderAccess.findUnique.mockResolvedValue({ id: 1 })
+    p.groupMemberRequest.createMany.mockResolvedValueOnce({ count: 0 })
+    await expect(addGroupMember(4, 3)).resolves.toEqual({ success: expect.stringContaining("Already requested") })
+    expect(audit).not.toHaveBeenCalled()
+    p.groupMember.findUnique.mockResolvedValueOnce({ id: 1 })
+    await expect(addGroupMember(4, 3)).resolves.toEqual({ success: expect.stringContaining("Already a member") })
+    expect(p.groupMemberRequest.createMany).toHaveBeenCalledTimes(1)
+  })
+
+  it("organiser add refuses an archived group or person", async () => {
+    as(UserRole.EVENT_ORGANISER)
+    p.groupLeaderAccess.findUnique.mockResolvedValue({ id: 1 })
+    locks(false)
+    await expect(addGroupMember(4, 3)).resolves.toEqual({ error: "Group not found" })
+    locks(true, false)
+    await expect(addGroupMember(4, 3)).resolves.toEqual({ error: "Person not found" })
+    expect(p.groupMemberRequest.createMany).not.toHaveBeenCalled()
+  })
+
+  it("manager add also clears any pending request for the pair", async () => {
+    await expect(addGroupMember(4, 3)).resolves.toBeUndefined()
+    expect(p.groupMemberRequest.deleteMany).toHaveBeenCalledWith({ where: { groupId: 4, personId: 3 } })
+  })
+
+  it("organiser search needs 3+ chars, hides family name, skips people with a pending request", async () => {
+    as(UserRole.EVENT_ORGANISER)
+    p.groupLeaderAccess.findUnique.mockResolvedValue({ id: 1 })
+    await expect(searchGroupCandidates(4, "jo")).resolves.toEqual({ people: [] })
+    expect(p.person.findMany).not.toHaveBeenCalled()
+    p.person.findMany.mockResolvedValueOnce([{ id: 3, firstName: "Joe", lastName: "Doe", family: { name: "Doe" } }])
+    await expect(searchGroupCandidates(4, "joe")).resolves.toEqual({ people: [{ id: 3, name: "Joe Doe", familyName: "" }] })
+    expect(p.person.findMany.mock.calls[0][0].where.groupMemberRequests).toEqual({ none: { groupId: 4 } })
   })
 
   it("refuses an archived group or an archived person, inside the tx", async () => {
