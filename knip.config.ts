@@ -5,8 +5,8 @@ const config: KnipConfig = {
   // imports only count when a workflow YAML happens to reference it (knip's
   // GitHub Actions plugin) — the OSS snapshot drops private workflows, so
   // exports used only by scripts (e.g. MAINTENANCE_KEY) would read as unused.
-  // e2e/seedEvent.ts is spawned by e2e/registration.spec.ts through tsx, not imported.
-  entry: ["scripts/**/*.{ts,mjs}", "e2e/seedEvent.ts"],
+  // e2e/seedEvent.ts and cleanup.ts are spawned by the e2e specs / teardown through tsx, not imported.
+  entry: ["scripts/**/*.{ts,mjs}", "e2e/seedEvent.ts", "e2e/cleanup.ts"],
   // Next.js plugin auto-discovers pages, API routes, and middleware
   ignoreDependencies: [
     // Used as serverExternalPackages — loaded at runtime, not imported directly
