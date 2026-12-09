@@ -30,6 +30,7 @@ const config: Config = {
     "<rootDir>/.next/",
     "<rootDir>/.claude/",
     "<rootDir>/website/",
+    "<rootDir>/e2e/", // Playwright specs, run by `npx playwright test`
     "<rootDir>/.worktrees/", // local git worktrees carry their own React copy
   ],
   modulePathIgnorePatterns: ["<rootDir>/.worktrees/", "<rootDir>/.claude/worktrees/"],
