@@ -4,15 +4,6 @@ import { chromium, type FullConfig } from "@playwright/test"
 // has been seen to fail while the auth route compiles. Warm the sign-in path
 // once so the specs themselves run against compiled routes. Result is ignored.
 export default async function globalSetup(config: FullConfig) {
-  // The suite signs in with the published demo password and DISABLE_OTP. Refuse
-  // to run against anything but a local or CI-service database.
-  const host = new URL(process.env.DATABASE_URL ?? "postgresql://missing@invalid/db").hostname
-  if (!["localhost", "127.0.0.1", "::1", "[::1]", "postgres"].includes(host)) {
-    throw new Error(
-      `Refusing to run e2e: DATABASE_URL host "${host}" is not localhost, 127.0.0.1 or the "postgres" CI service. ` +
-        "The suite creates rows and signs in with demo credentials; use a throwaway database.",
-    )
-  }
   const baseURL = config.projects[0].use.baseURL
   const browser = await chromium.launch()
   try {

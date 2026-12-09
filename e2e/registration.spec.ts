@@ -23,6 +23,7 @@ test.describe("public event registration", () => {
     const remaining = MIN_FILL_MS + 500 - (Date.now() - loadedAt)
     if (remaining > 0) await page.waitForTimeout(remaining)
     await page.getByRole("button", { name: "Reserve My Tickets" }).click()
-    await expect(page).toHaveURL(new RegExp(`/e/${slug}/success`))
+    // First submit compiles the register route and success page under `next dev`.
+    await expect(page).toHaveURL(new RegExp(`/e/${slug}/success`), { timeout: 45_000 })
   })
 })

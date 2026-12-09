@@ -4,6 +4,17 @@ import { defineConfig, devices } from "@playwright/test"
 // registration. Run against `next dev` because DISABLE_OTP, the test-only second-factor
 // bypass, is refused under NODE_ENV=production (src/auth.ts, src/lib/envCheck.ts).
 // Needs a migrated + seeded Postgres (DATABASE_URL, ALLOW_DEMO_SEED=true).
+// The suite signs in with the published demo password and DISABLE_OTP, and creates
+// rows. Refuse anything but a local or CI-service database. Checked here (config
+// load) so it fires before the dev server starts.
+const dbHost = new URL(process.env.DATABASE_URL ?? "postgresql://missing@invalid/db").hostname
+if (!["localhost", "127.0.0.1", "[::1]", "postgres"].includes(dbHost)) {
+  throw new Error(
+    `Refusing to run e2e: DATABASE_URL host "${dbHost}" is not localhost, 127.0.0.1 or the "postgres" CI service. ` +
+      "Use a throwaway database.",
+  )
+}
+
 const PORT = 3100
 const BASE_URL = `http://localhost:${PORT}`
 
