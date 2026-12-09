@@ -1,7 +1,6 @@
 "use server"
 
-import { auth } from "@/auth"
-import { actorId } from "@/lib/actor"
+import { requireRole } from "@/lib/requireRole"
 import { redirect } from "next/navigation"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
@@ -24,7 +23,6 @@ import { makeReplayDone, makeOrReplay, resolveCreateWriteError, AuditWriteError,
 import type { ActionResult } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
 import { optionalPgIdFormField, pgIdFormField } from "@/lib/formFieldSchemas"
-import { requireRole } from "@/lib/requireRole"
 
 // --- Receipts ---
 
@@ -303,13 +301,13 @@ export async function updateReceipt(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
   // canAccessAccounting (ADMIN|PASTOR), matching createReceipt. Any editor may correct any
   // entry in an OPEN session — petty-cash sessions are collaborative and both
   // roles are fully-trusted staff; there is deliberately no per-entry ownership
   // (every edit is audited and closed sessions are locked). Delete stays
   // ADMIN-only. By-design, not an IDOR (//AUDIT-033).
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -396,7 +394,7 @@ export async function updateReceipt(
       },
     })
     if (receipt.transaction && mirror.count === 0) throw new SessionClosedError(RECONCILED_EDIT_ERROR)
-    await logPettyCashEntryAuditTx(tx, actorId(session), "Receipt", "UPDATED", id, parsed.data, receipt.sessionId)
+    await logPettyCashEntryAuditTx(tx, gate.actor, "Receipt", "UPDATED", id, parsed.data, receipt.sessionId)
     return null
     }, PETTY_CASH_BUSY, PETTY_CASH_GONE)
     if (result) return result
@@ -426,8 +424,8 @@ function reduceReceiptWarning(amount: string, afterCents: number): string {
  * @param confirmNegative true once the user has accepted the negative-float warning
  */
 export async function deleteReceipt(id: number, confirmNegative = false): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -446,7 +444,7 @@ export async function deleteReceipt(id: number, confirmNegative = false): Promis
   // ATO retention: same fixed 7-year floor as deleteTransaction —
   // independent of the admin-configurable period lock above.
   if (receipt.date >= retentionFloor()) return { error: retentionError(receipt.date) }
-  const userId = actorId(session)
+  const userId = gate.actor
   // Re-assert OPEN + not-reconciled INSIDE the delete transaction: the
   // checks above run outside any tx, so a concurrent closeSession / reconcile
   // landing in the gap would otherwise let the delete drift a closed session's

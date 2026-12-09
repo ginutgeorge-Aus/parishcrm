@@ -1,10 +1,9 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
-import { auth } from "@/auth"
-import { requireRoleOnly } from "@/lib/requireRole"
+import type { actorId } from "@/lib/actor"
+import { requireRole, requireRoleOnly } from "@/lib/requireRole"
 import { prisma } from "@/lib/prisma"
-import { actorId } from "@/lib/actor"
 import { logger } from "@/lib/logger"
 import { logAudit } from "@/lib/audit"
 import { canAccessAccounting, canViewAccounting } from "@/lib/roleGuard"
@@ -367,8 +366,8 @@ export async function sendGivingStatements(
   familyIds: number[],
   skipAlreadySent = true
 ): Promise<StatementSendResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("receipts")
   if (off) return off
   const fy = parseStatementYear(year)
@@ -377,7 +376,7 @@ export async function sendGivingStatements(
   if (ids.length === 0) return { error: "Select at least one family." }
   if (ids.length > MAX_BATCH) return { error: `Max ${MAX_BATCH} per batch` }
   if (!ids.every((i) => isValidPgId(i))) return { error: "Invalid family." }
-  const uid = actorId(session)
+  const uid = gate.actor
   // Started before the setup queries so they count toward the time budget.
   const startedAt = Date.now()
 

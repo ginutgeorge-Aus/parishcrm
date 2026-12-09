@@ -1,7 +1,6 @@
 "use server"
 
-import { auth } from "@/auth"
-import { actorId } from "@/lib/actor"
+import { requireRole } from "@/lib/requireRole"
 import { redirect } from "next/navigation"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
@@ -24,7 +23,6 @@ import { makeReplayDone, makeOrReplay, resolveCreateWriteError, AuditWriteError,
 import type { ActionResult } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
 import { optionalPgIdFormField, pgIdFormField } from "@/lib/formFieldSchemas"
-import { requireRole } from "@/lib/requireRole"
 
 // --- Expenses ---
 
@@ -270,13 +268,13 @@ export async function updateExpense(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
   // canAccessAccounting (ADMIN|PASTOR), matching createExpense. Any editor may correct any
   // entry in an OPEN session — petty-cash sessions are collaborative and both
   // roles are fully-trusted staff; there is deliberately no per-entry ownership
   // (every edit is audited and closed sessions are locked). Delete stays
   // ADMIN-only. By-design, not an IDOR (//AUDIT-033).
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -368,7 +366,7 @@ export async function updateExpense(
       },
     })
     if (expense.transaction && mirror.count === 0) throw new SessionClosedError(RECONCILED_EDIT_ERROR)
-    await logPettyCashEntryAuditTx(tx, actorId(session), "Expense", "UPDATED", id, parsed.data, expense.sessionId)
+    await logPettyCashEntryAuditTx(tx, gate.actor, "Expense", "UPDATED", id, parsed.data, expense.sessionId)
     return null
     }, PETTY_CASH_BUSY, PETTY_CASH_GONE)
     if (result) return result
@@ -383,8 +381,8 @@ export async function updateExpense(
 
 /** Delete a petty cash expense. ADMIN only. */
 export async function deleteExpense(id: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -403,7 +401,7 @@ export async function deleteExpense(id: number): Promise<ActionResult> {
   // ATO retention: same fixed 7-year floor as deleteTransaction —
   // independent of the admin-configurable period lock above.
   if (expense.date >= retentionFloor()) return { error: retentionError(expense.date) }
-  const userId = actorId(session)
+  const userId = gate.actor
   // Re-assert OPEN + not-reconciled inside the delete transaction — see
   // deleteReceipt; closes the concurrent close/reconcile race left open by.
   try {
