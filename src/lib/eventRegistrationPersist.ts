@@ -97,8 +97,9 @@ async function runRegistrationTxn(
   if (existing) {
     // Spend the nonce on this path too, so the same form token cannot be
     // replayed with a different email after a deduped first submit (#3312).
-    // A false result is a replayed token: reject it, do not return the existing ref.
-    if (priced.formNonce && !(await spendFormNonce(tx, priced.formNonce))) throw new NonceReusedError()
+    // An already-spent nonce is fine here: this path writes no row, so a same-email
+    // retry (lost response, back-then-resubmit) is a duplicate, as DEDUPE_WINDOW_MS promises.
+    if (priced.formNonce) await spendFormNonce(tx, priced.formNonce)
     return { publicToken: existing.publicToken, duplicate: true }
   }
 

@@ -23,6 +23,14 @@ describe("spendFormNonce", () => {
     expect(await spendFormNonce(client, "b")).toBe(true)
   })
 
+  it("keeps a spent row past the token lifetime plus a margin, so the purge cannot reopen an in-flight replay", async () => {
+    const createMany = jest.fn().mockResolvedValue({ count: 1 })
+    const before = Date.now()
+    await spendFormNonce({ formNonce: { createMany } }, "c")
+    const expiresAt: Date = createMany.mock.calls[0][0].data[0].expiresAt
+    expect(expiresAt.getTime() - before).toBeGreaterThan(2 * 60 * 60 * 1000 + 30 * 60 * 1000)
+  })
+
   it("purge logs a failure instead of throwing", async () => {
     const err = jest.spyOn(console, "error").mockImplementation(() => undefined)
     ;(prisma.formNonce.deleteMany as jest.Mock).mockRejectedValue(new Error("db down"))

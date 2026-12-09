@@ -93,8 +93,8 @@ export async function startEventCheckout(
     return { ok: false, status: 400, error: "Your session expired. Please refresh the page and try again." }
   }
   // The paid webhook persist never sees the nonce, so paid-only deployments need this purge. Safe
-  // against replay: a row's expiresAt is spend time + token max age, so it outlives every token
-  // that carries its nonce (best-effort, not awaited).
+  // against replay: a row's expiresAt is spend time + token max age + a 1h margin, so it outlives
+  // every token carrying its nonce, including a request already past validation (best-effort, not awaited).
   if (formNonce) purgeExpiredFormNonces()
   try {
     const res = await withCurrencyGuard(() => createEventCheckoutSession(event, priced, origin))

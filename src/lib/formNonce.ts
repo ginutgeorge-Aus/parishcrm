@@ -3,6 +3,10 @@ import "server-only"
 import { FORM_TOKEN_MAX_AGE_MS } from "@/lib/formToken"
 import { prisma } from "@/lib/prisma"
 
+// Spent rows outlive the token lifetime by this margin, so the purge can never delete a row
+// while a request that already passed token-age validation is still on its way to the spend.
+const NONCE_RETENTION_MARGIN_MS = 60 * 60 * 1000
+
 // Anything with `formNonce.createMany`: the prisma client or a transaction client.
 type NonceClient = { formNonce: { createMany: (args: { data: { nonce: string; expiresAt: Date }[]; skipDuplicates: true }) => Promise<{ count: number }> } }
 
@@ -15,7 +19,7 @@ type NonceClient = { formNonce: { createMany: (args: { data: { nonce: string; ex
  */
 export async function spendFormNonce(client: NonceClient, nonce: string): Promise<boolean> {
   const { count } = await client.formNonce.createMany({
-    data: [{ nonce, expiresAt: new Date(Date.now() + FORM_TOKEN_MAX_AGE_MS) }],
+    data: [{ nonce, expiresAt: new Date(Date.now() + FORM_TOKEN_MAX_AGE_MS + NONCE_RETENTION_MARGIN_MS) }],
     skipDuplicates: true,
   })
   return count > 0

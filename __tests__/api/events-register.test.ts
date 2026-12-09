@@ -809,7 +809,7 @@ describe("POST /api/events/[slug]/register — bot protection", () => {
     expect(regCreate).toHaveBeenCalledTimes(1)
   })
 
-  it("rejects a same-email replay of a spent token on the dedupe path (#3312)", async () => {
+  it("a same-email retry of a spent token on the dedupe path is treated as a duplicate, not rejected (#3312)", async () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent)
     const create = jest.fn()
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
@@ -821,10 +821,10 @@ describe("POST /api/events/[slug]/register — bot protection", () => {
       })
     )
     const res = await POST(makeRequest({ ...base, formToken: validToken() }), params)
-    expect(res.status).toBe(400)
+    expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body.error).toMatch(/refresh/i)
-    expect(body.duplicate).toBeUndefined()
+    expect(body.ref).toBeUndefined()
+    expect(body.duplicate).toBe(true)
     expect(create).not.toHaveBeenCalled()
     expect(sendRegistrationConfirmationEmail).not.toHaveBeenCalled()
   })
