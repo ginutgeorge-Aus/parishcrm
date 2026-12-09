@@ -1,9 +1,8 @@
 // src/lib/actions/petty-cash-import.ts
 "use server"
 
-import { requireRoleOnly } from "@/lib/requireRole"
+import { requireRole, requireRoleOnly } from "@/lib/requireRole"
 import { assertNotDemo, isDemoMode, DEMO_IMPORT_MAX_BYTES } from "@/lib/demoMode"
-import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
 import { isAdmin } from "@/lib/roleGuard"
 import { isP2034, isValidPgId } from "@/lib/validation"
@@ -324,7 +323,7 @@ async function insertImportExpenses(
 export async function commitImport(formData: FormData): Promise<CommitResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const gate = await requireRoleOnly(isAdmin)
+  const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
   const off = await featureGuard("pettyCash")
   if (off) return off
@@ -403,9 +402,8 @@ export async function commitImport(formData: FormData): Promise<CommitResult> {
   // 5s Prisma interactive-tx default on large imports and would abort after real
   // work. Size the window to the row cap.
   try {
-    // Resolved before the tx (fail fast, no wasted inserts) but inside the try so a bad
-    // session id yields the safe import error instead of an unhandled throw.
-    const userId = actorId(gate.session)
+    // Actor validated by requireRole before the tx (a malformed session id is denied up front).
+    const userId = gate.actor
     await prisma.$transaction(async (tx) => {
       // First statement (AUD-3-08): takes the shared accounting advisory lock before the session upserts/row locks,
       // so lock order matches the other writers. Re-checks the lock on the earliest row date (the lock is inclusive).

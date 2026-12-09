@@ -1,8 +1,6 @@
 "use server"
 
-import { auth } from "@/auth"
 import { requireRole } from "@/lib/requireRole"
-import { actorId } from "@/lib/actor"
 import { redirect } from "next/navigation"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
@@ -271,13 +269,13 @@ export async function updateExpense(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
   // canAccessAccounting (ADMIN|PASTOR), matching createExpense. Any editor may correct any
   // entry in an OPEN session — petty-cash sessions are collaborative and both
   // roles are fully-trusted staff; there is deliberately no per-entry ownership
   // (every edit is audited and closed sessions are locked). Delete stays
   // ADMIN-only. By-design, not an IDOR (//AUDIT-033).
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -369,7 +367,7 @@ export async function updateExpense(
       },
     })
     if (expense.transaction && mirror.count === 0) throw new SessionClosedError(RECONCILED_EDIT_ERROR)
-    await logPettyCashEntryAuditTx(tx, actorId(session), "Expense", "UPDATED", id, parsed.data, expense.sessionId)
+    await logPettyCashEntryAuditTx(tx, gate.actor, "Expense", "UPDATED", id, parsed.data, expense.sessionId)
     return null
     }, PETTY_CASH_BUSY, PETTY_CASH_GONE)
     if (result) return result
