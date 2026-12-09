@@ -52,3 +52,12 @@ test("AUDITOR never sees the address a receipt was sent to", async () => {
   expect(screen.queryByText("donor@example.com")).not.toBeInTheDocument()
   expect(screen.getAllByText("Hidden").length).toBeGreaterThan(0)
 })
+
+test("shows an empty state when no receipt sends match", async () => {
+  seed("ADMIN")
+  ;(prisma.receiptSend.findMany as jest.Mock).mockResolvedValue([])
+  ;(prisma.receiptSend.count as jest.Mock).mockResolvedValue(0)
+  render(await ReceiptAuditPage({ searchParams: Promise.resolve({}) }))
+  expect(screen.getByText("No receipt sends found")).toBeInTheDocument()
+  expect(screen.queryByRole("columnheader", { name: "Sent at" })).not.toBeInTheDocument()
+})
