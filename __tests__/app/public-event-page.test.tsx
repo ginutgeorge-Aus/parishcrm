@@ -20,6 +20,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import PublicEventPage from "@/app/(public)/e/[slug]/page"
 import { prisma } from "@/lib/prisma"
 import { EventHero } from "@/components/public-event/EventHero"
+import { findComponent } from "@/test-utils/reactTree"
 
 const mockEventFindUnique = prisma.event.findUnique as jest.Mock
 const mockEventHero = EventHero as jest.Mock
@@ -59,7 +60,8 @@ it("renders a published event", async () => {
     images: [],
     updatedAt: new Date("2026-01-01"),
   })
-  await expect(render("gala")).resolves.toBeTruthy()
+  const ui = await render("gala")
+  expect(findComponent(ui, EventHero)?.props).toMatchObject({ title: "Gala" })
 })
 
 it("passes the pasted imageUrl as bannerSrc to EventHero when no image is uploaded", async () => {

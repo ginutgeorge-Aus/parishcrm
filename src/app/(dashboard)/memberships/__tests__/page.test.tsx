@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { renderToStaticMarkup } from "react-dom/server"
 import MembershipsInbox from "../page"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
@@ -36,7 +37,9 @@ it("lists pending applications for an ADMIN", async () => {
   ;(prisma.membershipApplication.count as jest.Mock).mockResolvedValue(1)
 
   const el = await MembershipsInbox({ searchParams: sp() })
-  expect(el).toBeTruthy()
+  const html = renderToStaticMarkup(el)
+  expect(html).toContain("Membership applications")
+  expect(html).toContain("John Miller")
   expect(redirect).not.toHaveBeenCalled()
   expect(prisma.membershipApplication.findMany).toHaveBeenCalledWith(
     expect.objectContaining({ where: { status: "PENDING" } }),
