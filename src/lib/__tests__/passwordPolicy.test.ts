@@ -1,3 +1,4 @@
+/** @jest-environment node */
 // AUD-1-10: set-path password policy (10-128 chars, mixed classes, common-password denylist).
 import {
   PASSWORD_MAX_LENGTH,
