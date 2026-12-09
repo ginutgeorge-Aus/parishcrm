@@ -60,7 +60,8 @@ export function dbTarget(url: string | undefined): string {
  * Enforce the dry-run-by-default guard: if `--apply` was passed without `--yes`,
  * print the refusal message, disconnect Prisma, and exit(1). No-op otherwise.
  *
- * Also honours an optional `--host <expected>` flag (AUD-7-12).
+ * Also honours an optional `--host <expected>` flag (AUD-7-12); the encryption scripts
+ * make it mandatory via {@link requireHost}.
  *
  * The default message matches the wording the encrypt/set-default backfill
  * scripts used; `backfill-petty-cash-sundays` passes its own (slightly shorter)
@@ -88,6 +89,27 @@ export async function requireConfirmation(
       await disconnect()
       process.exit(1)
     }
+  }
+}
+
+/**
+ * AUD-7-12: mandatory `--host <expected>` pin for the encryption / hashing scripts.
+ * Exits 1 (after disconnecting) if `--host` is missing, has no value, or differs
+ * from the DATABASE_URL host (host:port). Applies to dry runs too: they decrypt rows.
+ */
+export async function requireHost(disconnect: () => Promise<unknown>): Promise<void> {
+  const idx = process.argv.indexOf("--host")
+  const expected = idx === -1 ? undefined : process.argv[idx + 1]
+  const actual = dbHost(process.env.DATABASE_URL)
+  if (!expected || expected.startsWith("--")) {
+    console.error(`Refusing to run: --host <host:port> is required. Re-run with --host ${actual} if that is the intended target (database ${dbTarget(process.env.DATABASE_URL)}).`)
+    await disconnect()
+    process.exit(1)
+  }
+  if (expected !== actual) {
+    console.error(`Refusing to run: --host ${expected} does not match target host ${actual} (database ${dbTarget(process.env.DATABASE_URL)}).`)
+    await disconnect()
+    process.exit(1)
   }
 }
 

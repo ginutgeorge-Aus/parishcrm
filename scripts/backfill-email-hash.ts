@@ -7,7 +7,7 @@ if (!process.env.DATABASE_URL) {
 import { PrismaClient, Prisma } from "../src/lib/generated/prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { decrypt, hmacEmail } from "../src/lib/cryptoCore"
-import { dbHost, parseScriptArgs, requireConfirmation } from "./lib/script-helpers"
+import { dbHost, parseScriptArgs, requireConfirmation, requireHost } from "./lib/script-helpers"
 
 // One-time backfill for: Person.emailHash and Registration.emailHash are
 // deterministic blind indexes of the (decrypted) email, used by the person-export
@@ -65,6 +65,7 @@ async function backfill(
 async function main() {
   console.log(`Backfilling email blind index — ${APPLY ? "APPLY" : "DRY RUN"}`)
   console.log(`Target DB host: ${dbHost(process.env.DATABASE_URL)}`)
+  await requireHost(() => prisma.$disconnect())
   await requireConfirmation(APPLY, CONFIRMED, () => prisma.$disconnect())
 
   await backfill(

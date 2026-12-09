@@ -7,7 +7,7 @@ if (!process.env.DATABASE_URL) {
 import { PrismaClient, Prisma } from "../src/lib/generated/prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { encrypt, decrypt, hmacMobile } from "../src/lib/cryptoCore"
-import { dbHost, parseScriptArgs, requireConfirmation } from "./lib/script-helpers"
+import { dbHost, parseScriptArgs, requireConfirmation, requireHost } from "./lib/script-helpers"
 
 // One-time backfill for: MembershipApplication.mobile was stored plaintext
 // and is now encrypted at rest, with a mobileHash blind index (mirrors's
@@ -104,6 +104,7 @@ async function backfillMembershipApplicationMobile(): Promise<void> {
 async function main() {
   console.log(`Backfilling mobile blind index — ${APPLY ? "APPLY" : "DRY RUN"}`)
   console.log(`Target DB host: ${dbHost(process.env.DATABASE_URL)}`)
+  await requireHost(() => prisma.$disconnect())
   await requireConfirmation(APPLY, CONFIRMED, () => prisma.$disconnect())
 
   await backfillPersonMobileHash()

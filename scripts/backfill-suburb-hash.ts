@@ -7,7 +7,7 @@ if (!process.env.DATABASE_URL) {
 import { PrismaClient } from "../src/lib/generated/prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { decrypt, hmacSuburb } from "../src/lib/cryptoCore"
-import { dbHost, parseScriptArgs, requireConfirmation } from "./lib/script-helpers"
+import { dbHost, parseScriptArgs, requireConfirmation, requireHost } from "./lib/script-helpers"
 
 // One-time backfill for OSS-39: Family.suburbHash is the HMAC blind index of
 // the (decrypted, normalised) suburb, used by the families-list suburb filter
@@ -112,6 +112,7 @@ async function main() {
   try {
     console.log(`Backfilling suburb blind index — ${apply ? "APPLY" : "DRY RUN"}`)
     console.log(`Target DB host: ${dbHost(process.env.DATABASE_URL)}`)
+    await requireHost(() => prisma.$disconnect())
     await requireConfirmation(apply, confirmed, () => prisma.$disconnect())
     const { changed, scanned } = await backfillSuburbHash(prisma as unknown as SuburbBackfillDb, apply, batchSize)
     console.log(`Family.suburbHash: ${changed} row(s) ${apply ? "set" : "would be set"} (of ${scanned} with a suburb, no hash)`)

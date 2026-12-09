@@ -1,6 +1,6 @@
 /** @jest-environment node */
 // AUD-7-12: wrong-database guard prints host/dbname and honours an optional --host expectation.
-import { backfillWhere, dbHost, dbTarget, requireConfirmation } from "../../scripts/lib/script-helpers"
+import { backfillWhere, dbHost, dbTarget, requireConfirmation, requireHost } from "../../scripts/lib/script-helpers"
 
 describe("script-helpers wrong-database guard", () => {
   const prevArgv = process.argv
@@ -41,6 +41,50 @@ describe("script-helpers wrong-database guard", () => {
     await requireConfirmation(true, true, async () => {})
     process.argv = ["node", "x", "--apply", "--yes"]
     await requireConfirmation(true, true, async () => {})
+    expect(exit).not.toHaveBeenCalled()
+  })
+})
+
+describe("requireHost (mandatory --host)", () => {
+  const prevArgv = process.argv
+  const prevUrl = process.env.DATABASE_URL
+  let exit: jest.SpyInstance
+  let err: jest.SpyInstance
+  beforeEach(() => {
+    process.env.DATABASE_URL = "postgresql://u:p@db.example.com:5432/parish"
+    err = jest.spyOn(console, "error").mockImplementation(() => {})
+    exit = jest.spyOn(process, "exit").mockImplementation((() => { throw new Error("exit") }) as never)
+  })
+  afterEach(() => {
+    process.argv = prevArgv
+    process.env.DATABASE_URL = prevUrl
+    jest.restoreAllMocks()
+  })
+
+  it.each([
+    ["missing, dry run", ["node", "x"]],
+    ["missing, apply", ["node", "x", "--apply", "--yes"]],
+    ["flag with no value", ["node", "x", "--host"]],
+    ["flag followed by another flag", ["node", "x", "--host", "--apply"]],
+  ])("exits 1 when --host is %s", async (_n, argv) => {
+    process.argv = argv
+    const disconnect = jest.fn(async () => {})
+    await expect(requireHost(disconnect)).rejects.toThrow("exit")
+    expect(exit).toHaveBeenCalledWith(1)
+    expect(disconnect).toHaveBeenCalled()
+    expect(String(err.mock.calls[0][0])).toContain("--host")
+  })
+
+  it("exits 1 when --host does not match, even on a dry run", async () => {
+    process.argv = ["node", "x", "--host", "other.example.com:5432"]
+    await expect(requireHost(async () => {})).rejects.toThrow("exit")
+    expect(exit).toHaveBeenCalledWith(1)
+    expect(String(err.mock.calls[0][0])).toContain("does not match")
+  })
+
+  it("passes when --host equals the DATABASE_URL host:port", async () => {
+    process.argv = ["node", "x", "--host", "db.example.com:5432"]
+    await requireHost(async () => {})
     expect(exit).not.toHaveBeenCalled()
   })
 })

@@ -4,11 +4,9 @@ import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
 const dir = join(__dirname, "../../scripts")
-// JSON-column payload scripts cannot use a scalar equality guard in Prisma `where`.
-const JSON_COLUMN = new Set(["encrypt-family-update-payload.ts", "encrypt-registration-customanswers.ts"])
 
 describe("encrypt-* backfill scripts use guarded writes", () => {
-  const files = readdirSync(dir).filter((f) => /^encrypt-.*\.ts$/.test(f) && !JSON_COLUMN.has(f))
+  const files = readdirSync(dir).filter((f) => /^encrypt-.*\.ts$/.test(f))
   it.each(files)("%s has no unguarded .update({ where: { id } })", (f) => {
     const src = readFileSync(join(dir, f), "utf8")
     expect(src).not.toMatch(/\.update\(/)
@@ -21,5 +19,9 @@ describe("encrypt-* backfill scripts use guarded writes", () => {
   })
   it("the transaction notes backfill guards on the notes value it read", () => {
     expect(readFileSync(join(dir, "encrypt-transaction-notes.ts"), "utf8")).toMatch(/where:\s*\{\s*id:\s*row\.id,\s*notes:\s*row\.notes\s*\}/)
+  })
+  const hashing = ["rehash-mobile.ts", "backfill-email-hash.ts", "backfill-mobile-hash.ts", "backfill-suburb-hash.ts", "hash-bankref-account.ts"]
+  it.each([...files, ...hashing])("%s requires --host (AUD-7-12)", (f) => {
+    expect(readFileSync(join(dir, f), "utf8")).toMatch(/await requireHost\(/)
   })
 })
