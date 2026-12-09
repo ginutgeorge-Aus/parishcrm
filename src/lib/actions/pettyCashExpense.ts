@@ -24,6 +24,7 @@ import { makeReplayDone, makeOrReplay, resolveCreateWriteError, AuditWriteError,
 import type { ActionResult } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
 import { optionalPgIdFormField, pgIdFormField } from "@/lib/formFieldSchemas"
+import { requireRole } from "@/lib/requireRole"
 
 // --- Expenses ---
 
@@ -155,8 +156,8 @@ export async function createExpense(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   const parsed = ExpenseSchema.safeParse(Object.fromEntries(formData))
@@ -251,7 +252,7 @@ export async function createExpense(
         receiptRef: parsed.data.receiptRef, sessionTitle: existing.title, fundId: parsed.data.fundId,
         cashAccountId: cashAccount?.id ?? null, submissionToken: token,
       })
-      await logPettyCashEntryAuditTx(tx, actorId(session), "Expense", "CREATED", id, parsed.data, sessionId)
+      await logPettyCashEntryAuditTx(tx, gate.actor, "Expense", "CREATED", id, parsed.data, sessionId)
       return { id }
     }, PETTY_CASH_BUSY, PETTY_CASH_GONE)
     if ("replay" in result) return replayDone()

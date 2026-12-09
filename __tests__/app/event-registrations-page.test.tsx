@@ -3,6 +3,7 @@ jest.mock("@/lib/featureFlags")
 import Page from "@/app/(dashboard)/events/[id]/registrations/page"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
+import { findComponent } from "@/test-utils/reactTree"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("next/navigation", () => ({
@@ -108,7 +109,8 @@ it("renders for an ADMIN", async () => {
   ;(prisma.registration.groupBy as jest.Mock).mockResolvedValue([])
   ;(prisma.paymentReminderSend.groupBy as jest.Mock).mockResolvedValue([])
   const ui = await Page({ params: Promise.resolve({ id: "1" }) })
-  expect(ui).toBeTruthy()
+  expect(findComponent(ui, "RegistrationsTable")?.props).toMatchObject({ eventId: 1, canEdit: true })
+  expect(findComponent(ui, "RegistrationStats")?.props).toMatchObject({ total: 0, ticketsSold: [] })
 })
 
 it("notFound when event missing", async () => {

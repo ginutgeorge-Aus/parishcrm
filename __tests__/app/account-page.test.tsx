@@ -8,6 +8,7 @@ jest.mock("@/components/account/TotpSettings", () => ({ TotpSettings: () => null
 jest.mock("@/components/account/PasskeySettings", () => ({ PasskeySettings: () => null }))
 jest.mock("@/components/account/TrustedDeviceList", () => ({ TrustedDeviceList: () => null }))
 
+import { renderToStaticMarkup } from "react-dom/server"
 import { auth } from "@/auth"
 import AccountPage from "@/app/(dashboard)/account/page"
 
@@ -19,5 +20,7 @@ it("redirects an unauthenticated visitor to /login", async () => {
 it("renders for an authenticated user", async () => {
   ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "VIEWER" } })
   const el = await AccountPage()
-  expect(el).toBeTruthy()
+  const html = renderToStaticMarkup(el)
+  expect(html).toContain("My Account")
+  expect(html).toContain("Passkeys")
 })

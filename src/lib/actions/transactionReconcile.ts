@@ -1,7 +1,5 @@
 "use server"
 
-import { auth } from "@/auth"
-import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
@@ -12,6 +10,7 @@ import { assertUnlocked, assertUnlockedTx } from "@/lib/accountingLock"
 import { isReversalPairRow } from "@/lib/reversalPair"
 import type { ActionResult, ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
+import { requireRole } from "@/lib/requireRole"
 
 /**
  * Maps a failed reconcile write transaction to an action result: a rolled-back audit
@@ -34,8 +33,8 @@ export async function toggleReconciled(
   id: number,
   expectedPaymentAccountId: number
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("reconciliation")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -70,7 +69,7 @@ export async function toggleReconciled(
         data: { reconciled: next },
       })
       if (res.count === 0) return { error: TOGGLE_CHANGED_ERROR }
-      await logAuditGuardedTx(tx, actorId(session), "TRANSACTION_RECONCILED", "Transaction", id, {
+      await logAuditGuardedTx(tx, gate.actor, "TRANSACTION_RECONCILED", "Transaction", id, {
         reconciled: next,
         paymentAccountId: existing.paymentAccountId,
       })
@@ -104,8 +103,8 @@ export async function reconcileMany(
   ids: number[],
   expectedPaymentAccountId: number
 ): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("reconciliation")
   if (off) return off
 
@@ -151,7 +150,7 @@ export async function reconcileMany(
         })
         // Skip the audit when a concurrent toggle already flipped every row.
         if (res.count > 0)
-          await logAuditGuardedTx(tx, actorId(session), "TRANSACTION_RECONCILED", "Transaction", undefined, {
+          await logAuditGuardedTx(tx, gate.actor, "TRANSACTION_RECONCILED", "Transaction", undefined, {
             reconciled: true,
             paymentAccountId: expectedPaymentAccountId,
             count: res.count,

@@ -2,6 +2,7 @@
 import Page from "@/app/(dashboard)/users/[id]/edit/page"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
+import { findComponent } from "@/test-utils/reactTree"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("next/navigation", () => ({
@@ -23,7 +24,11 @@ it("renders for ADMIN", async () => {
   ;(auth as jest.Mock).mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
   ;(prisma.user.findUnique as jest.Mock).mockResolvedValue({ id: 2, name: "Jane", role: "OFFICE_ADMIN" })
   const ui = await Page({ params: Promise.resolve({ id: "2" }) })
-  expect(ui).toBeTruthy()
+  expect(findComponent(ui, "UserForm")?.props).toMatchObject({
+    user: expect.objectContaining({ id: 2, name: "Jane" }),
+    currentUserRole: "ADMIN",
+    isSelf: false,
+  })
 })
 
 it("redirects an OFFICE_ADMIN away from a peer OFFICE_ADMIN", async () => {

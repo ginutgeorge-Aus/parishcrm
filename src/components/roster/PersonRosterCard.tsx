@@ -8,6 +8,7 @@ import { FormFeedback } from "@/components/ui/FormFeedback"
 import { addPersonUnavailability, removePersonUnavailability } from "@/lib/actions/personUnavailability"
 import { rotateRosterFeedToken } from "@/lib/actions/rosterFeed"
 import type { ActionResultWithSuccess } from "@/lib/actions/types"
+import { toastResult } from "@/lib/toastResult"
 
 /** One saved unavailable range, as `YYYY-MM-DD` Sydney dates. */
 export type UnavailableRow = { id: number; from: string; to: string }
@@ -25,7 +26,7 @@ export function PersonRosterCard({
       // drops this card's state, including a just-created calendar link.
       try {
         const r = await addPersonUnavailability(personId, prev, fd)
-        if (r && "success" in r) router.refresh()
+        if (toastResult(r, "Unavailability added")) router.refresh()
         return r
       } catch {
         return { error: "Could not save. Please try again." }
@@ -98,7 +99,7 @@ export function PersonRosterCard({
             </div>
             <Button type="submit" className="min-h-11 sm:min-h-0" disabled={pending}>{pending ? "Saving…" : "Add"}</Button>
           </form>
-          <FormFeedback state={state} />
+          <FormFeedback state={state} hideSuccess />
         </section>
 
         <section aria-labelledby="feed-h" className="space-y-2">

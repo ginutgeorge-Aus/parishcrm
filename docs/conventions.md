@@ -7,6 +7,7 @@ Patterns and gotchas for working in this codebase. Read on demand.
 - Server Components by default; `"use client"` only for event handlers/hooks.
 - API routes: `src/app/api/[resource]/route.ts` — validate session before mutating.
 - `src/components/ui/` — shadcn, don't edit directly. `lucide-react` for icons.
+- **Toasts**: `sonner`, one `<AppToaster />` in `Providers`. Call `toastResult(result, "Saved")` (`src/lib/toastResult.ts`) after a Server Action for success/warning confirmation; it never toasts errors (inline `FormError` owns them). Its CSS is imported as a file because the prod CSP nonces `style-src`.
 - Business logic: `src/lib/`. Type extensions: `src/types/next-auth.d.ts`.
 - **Server + client split**: server page wrapper + `*Client.tsx` for role redirect + client interactivity.
 - **Multi-step UI**: orchestrator owns state + renders active step; sub-components props/callbacks only. Shared types in leaf, re-exported. See `BankImportClient.tsx`.

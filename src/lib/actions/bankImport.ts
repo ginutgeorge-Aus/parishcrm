@@ -1,12 +1,12 @@
 // src/lib/actions/bankImport.ts
 "use server"
 
-import { auth } from "@/auth"
 import { assertNotDemo } from "@/lib/demoMode"
 import { prisma } from "@/lib/prisma"
 import { canAccessAccounting } from "@/lib/roleGuard"
 import { featureGuard } from "@/lib/featureFlags"
 import { BANK_ACCOUNT_MAP_KEY, accountSuffix as toAccountSuffix, parseAccountMap } from "@/lib/bankAccountMap"
+import { requireRoleOnly } from "@/lib/requireRole"
 
 /**
  * Remember which ParishCRM bank account a statement belongs to, keyed by its
@@ -21,8 +21,8 @@ export async function rememberBankImportAccount(
 ): Promise<{ error: string } | { success: true }> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("bankImport")
   if (off) return off
 

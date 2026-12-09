@@ -4,6 +4,7 @@ import Page from "@/app/(organiser)/my-events/[id]/registrations/page"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { canManageEvent } from "@/lib/eventManager"
+import { findComponent } from "@/test-utils/reactTree"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("next/navigation", () => ({
@@ -100,7 +101,8 @@ it("renders for an assigned organiser", async () => {
   ;(auth as jest.Mock).mockResolvedValue({ user: { role: "EVENT_ORGANISER", id: "5" } })
   ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent)
   const ui = await Page({ params: Promise.resolve({ id: "1" }) })
-  expect(ui).toBeTruthy()
+  expect(findComponent(ui, "RegistrationsTable")?.props).toMatchObject({ eventId: 1, canEdit: false, total: 0 })
+  expect(findComponent(ui, "RegistrationStats")?.props).toMatchObject({ total: 0 })
 })
 
 it("notFound when event missing", async () => {
