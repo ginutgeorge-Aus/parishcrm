@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test"
+import { assertSafeDatabaseUrl, loadE2eEnv } from "./e2e/env"
 
 // Smoke suite (AUD-7-07 item e): login, create a transaction, one public
 // registration. Run against `next dev` because DISABLE_OTP, the test-only second-factor
@@ -7,14 +8,11 @@ import { defineConfig, devices } from "@playwright/test"
 // The suite signs in with the published demo password and DISABLE_OTP, and creates
 // rows. Refuse anything but a local or CI-service database. Checked here (config
 // load) so it fires before the dev server starts.
-// Skipped when unset (tools such as knip load this file without a DB; the app needs it anyway).
-const dbHost = process.env.DATABASE_URL ? new URL(process.env.DATABASE_URL).hostname : "localhost"
-if (!["localhost", "127.0.0.1", "[::1]", "postgres"].includes(dbHost)) {
-  throw new Error(
-    `Refusing to run e2e: DATABASE_URL host "${dbHost}" is not localhost, 127.0.0.1 or the "postgres" CI service. ` +
-      "Use a throwaway database.",
-  )
-}
+// Env files are loaded first so a DATABASE_URL held only in .env/.env.local is checked too.
+// Unset is allowed here (tools such as knip load this file without a DB); the seed and cleanup
+// scripts, the only writers, refuse an unset or non-local URL themselves.
+loadE2eEnv()
+assertSafeDatabaseUrl(false)
 
 const PORT = 3100
 const BASE_URL = `http://localhost:${PORT}`
