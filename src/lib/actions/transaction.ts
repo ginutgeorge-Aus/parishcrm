@@ -24,6 +24,7 @@ import { accountMatches } from "@/lib/accountMatches"
 import { XFER_CODE } from "@/lib/xferAccount"
 import type { ActionResult } from "./types"
 import { assertFeature, featureGuard } from "@/lib/featureFlags"
+import { requireRole } from "@/lib/requireRole"
 
 const BUSY = { error: "Couldn't save the transaction. Try again." }
 /** Delete-specific: a conflict while deleting is not a failed "save". */
@@ -93,8 +94,9 @@ export async function createTransaction(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("accounting")
   if (off) return off
 
@@ -179,7 +181,7 @@ export async function createTransaction(
       },
     })
     // Audit row commits (or rolls back) with the transaction row.
-    await logAuditTx(tx, actorId(session), "TRANSACTION_CREATED", "Transaction", created.id, {
+    await logAuditTx(tx, gate.actor, "TRANSACTION_CREATED", "Transaction", created.id, {
       amount: parsed.data.amount,
       type: parsed.data.type,
       accountId: parsed.data.accountId,
@@ -242,8 +244,9 @@ export async function updateTransaction(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("accounting")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -374,7 +377,7 @@ export async function updateTransaction(
           data: { linkedDepositBankRef: null },
         })
       }
-      await logAuditTx(tx, actorId(session), "TRANSACTION_UPDATED", "Transaction", id, {
+      await logAuditTx(tx, gate.actor, "TRANSACTION_UPDATED", "Transaction", id, {
         amount: parsed.data.amount,
         type: parsed.data.type,
         accountId: parsed.data.accountId,

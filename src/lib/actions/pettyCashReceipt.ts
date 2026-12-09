@@ -24,6 +24,7 @@ import { makeReplayDone, makeOrReplay, resolveCreateWriteError, AuditWriteError,
 import type { ActionResult } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
 import { optionalPgIdFormField, pgIdFormField } from "@/lib/formFieldSchemas"
+import { requireRole } from "@/lib/requireRole"
 
 // --- Receipts ---
 
@@ -143,8 +144,9 @@ export async function createReceipt(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   const parsed = ReceiptSchema.safeParse(Object.fromEntries(formData))
@@ -224,7 +226,7 @@ export async function createReceipt(
         notes: parsed.data.notes, sessionTitle: existing.title, fundId: parsed.data.fundId,
         cashAccountId: cashAccount?.id ?? null, submissionToken: token,
       })
-      await logPettyCashEntryAuditTx(tx, actorId(session), "Receipt", "CREATED", id, parsed.data, sessionId)
+      await logPettyCashEntryAuditTx(tx, gate.actor, "Receipt", "CREATED", id, parsed.data, sessionId)
       return { id }
     }, PETTY_CASH_BUSY, PETTY_CASH_GONE)
     if ("replay" in result) return replayDone()
