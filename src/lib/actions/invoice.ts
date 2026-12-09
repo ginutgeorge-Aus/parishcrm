@@ -2,9 +2,7 @@
 
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
-import { auth } from "@/auth"
-import { requireRoleOnly } from "@/lib/requireRole"
-import { actorId } from "@/lib/actor"
+import { requireRole, requireRoleOnly } from "@/lib/requireRole"
 import { logAuditGuardedTx, auditTxErrorResult, AuditWriteError, auditWriteFailedResult } from "@/lib/auditGuard"
 import { encryptOrNull, decryptOrNull } from "@/lib/nullableCrypto"
 import { prisma } from "@/lib/prisma"
@@ -105,15 +103,15 @@ function toDraftData(d: InvoiceDraftInput, gstEnabled: boolean) {
 
 /** Create a DRAFT invoice (ADMIN | PASTOR). No number is allocated until it is sent. */
 export async function createInvoice(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("invoices")
   if (off) return off
   const parsed = parseInvoiceDraft(formData)
   if ("error" in parsed) return parsed
   const { gstRegistered } = await getInvoiceSettings()
   const data = toDraftData(parsed.data, gstRegistered)
-  const uid = actorId(session)
+  const uid = gate.actor
   // Validate the account and insert in one Serializable transaction so a concurrent retype/delete of it can't slip between.
   const created = await serializableWrite<{ error: string } | { row: { id: number } }>(async (tx) => {
     const refErr = await validateRefs(parsed.data, null, tx)
@@ -131,8 +129,8 @@ export async function createInvoice(_prev: ActionResult, formData: FormData): Pr
 
 /** Update a DRAFT invoice; sent/paid/void invoices are frozen. */
 export async function updateInvoice(id: number, _prev: ActionResult, formData: FormData): Promise<ActionResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("invoices")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invoice not found" }
@@ -156,7 +154,7 @@ export async function updateInvoice(id: number, _prev: ActionResult, formData: F
       data: { ...data, updatedAt: new Date() },
     })
     if (res.count === 0) return CHANGED
-    await logAuditGuardedTx(tx, actorId(session), "INVOICE_UPDATED", "Invoice", id, { total: data.total })
+    await logAuditGuardedTx(tx, gate.actor, "INVOICE_UPDATED", "Invoice", id, { total: data.total })
     return null
   }, "updateInvoice")
   if (result) return result
@@ -166,12 +164,12 @@ export async function updateInvoice(id: number, _prev: ActionResult, formData: F
 
 /** Delete a DRAFT invoice. Numbered drafts (failed send) cannot be deleted — keeps the sequence gap-free. */
 export async function deleteDraftInvoice(id: number): Promise<{ error: string } | { success: string }> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("invoices")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invoice not found" }
-  const uid = actorId(session)
+  const uid = gate.actor
   let deleted: boolean
   try {
     deleted = await prisma.$transaction(async (tx) => {
@@ -192,9 +190,9 @@ export async function deleteDraftInvoice(id: number): Promise<{ error: string } 
 
 /** Load one invoice for viewers; AUDITOR never receives decrypted contact details or notes. */
 export async function getInvoice(id: number): Promise<InvoiceView | null | { error: string }> {
-  const session = await auth()
-  const role = session?.user?.role
-  if (!canViewAccounting(role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canViewAccounting)
+  if ("error" in gate) return gate
+  const role = gate.session.user?.role
   const off = await featureGuard("invoices")
   if (off) return off
   if (!isValidPgId(id)) return null

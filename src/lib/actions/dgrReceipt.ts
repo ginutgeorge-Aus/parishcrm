@@ -1,10 +1,8 @@
 "use server"
 
 import { z } from "zod"
-import { auth } from "@/auth"
-import { requireRoleOnly } from "@/lib/requireRole"
+import { requireRole, requireRoleOnly } from "@/lib/requireRole"
 import { prisma } from "@/lib/prisma"
-import { actorId } from "@/lib/actor"
 import type { DgrReceiptStatus } from "@/lib/generated/prisma/enums"
 import { logger } from "@/lib/logger"
 import { logAudit } from "@/lib/audit"
@@ -134,11 +132,11 @@ export async function createDgrReceipt(
   _prev: { error: string } | undefined,
   formData: FormData
 ): Promise<{ error: string } | undefined> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("dgrReceipts")
   if (off) return off
-  const uid = actorId(session)
+  const uid = gate.actor
 
   const parsed = parseForm(formData)
   if ("error" in parsed) return parsed
@@ -213,12 +211,12 @@ export async function updateDgrReceipt(
   _prev: { error: string } | undefined,
   formData: FormData
 ): Promise<{ error: string } | undefined> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("dgrReceipts")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
-  const uid = actorId(session)
+  const uid = gate.actor
 
   const existing = await prisma.dgrReceipt.findUnique({ where: { id } })
   if (!existing) return { error: "Receipt not found." }
@@ -310,12 +308,12 @@ export async function updateDgrReceipt(
 
 /** Delete a DGR receipt. ADMIN/PASTOR only. */
 export async function deleteDgrReceipt(id: number): Promise<{ error: string } | { success: string }> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("dgrReceipts")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
-  const uid = actorId(session)
+  const uid = gate.actor
 
   const existing = await prisma.dgrReceipt.findUnique({ where: { id } })
   if (!existing) return { error: "Receipt not found." }
@@ -385,12 +383,12 @@ async function claimLostError(id: number, readStatus: DgrReceiptStatus): Promise
  *   so the receipt can only go to the address that was confirmed.
  */
 export async function sendDgrReceipt(id: number, confirmedEmail?: string | null): Promise<{ error: string } | { success: string }> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("dgrReceipts")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
-  const uid = actorId(session)
+  const uid = gate.actor
 
   const row = await prisma.dgrReceipt.findUnique({ where: { id } })
   if (!row) return { error: "Receipt not found." }
@@ -587,8 +585,8 @@ export async function sendDgrReceipt(id: number, confirmedEmail?: string | null)
  * mutation-adjacent action — accounting editors only.
  */
 export async function getDonorEmail(personId: number): Promise<{ email: string | null } | { error: string }> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(canAccessAccounting)
+  if ("error" in gate) return gate
   const off = await featureGuard("dgrReceipts")
   if (off) return off
   if (!Number.isInteger(personId) || personId <= 0) return { error: "Invalid person." }

@@ -1,6 +1,7 @@
 "use server"
 
 import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { actorId } from "@/lib/actor"
 import { redirect } from "next/navigation"
 import { z } from "zod"
@@ -24,7 +25,6 @@ import { makeReplayDone, makeOrReplay, resolveCreateWriteError, AuditWriteError,
 import type { ActionResult } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
 import { optionalPgIdFormField, pgIdFormField } from "@/lib/formFieldSchemas"
-import { requireRole } from "@/lib/requireRole"
 
 // --- Expenses ---
 
@@ -384,8 +384,8 @@ export async function updateExpense(
 
 /** Delete a petty cash expense. ADMIN only. */
 export async function deleteExpense(id: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -404,7 +404,7 @@ export async function deleteExpense(id: number): Promise<ActionResult> {
   // ATO retention: same fixed 7-year floor as deleteTransaction —
   // independent of the admin-configurable period lock above.
   if (expense.date >= retentionFloor()) return { error: retentionError(expense.date) }
-  const userId = actorId(session)
+  const userId = gate.actor
   // Re-assert OPEN + not-reconciled inside the delete transaction — see
   // deleteReceipt; closes the concurrent close/reconcile race left open by.
   try {

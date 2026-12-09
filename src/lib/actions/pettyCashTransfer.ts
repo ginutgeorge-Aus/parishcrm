@@ -1,7 +1,6 @@
 "use server"
 
-import { auth } from "@/auth"
-import { actorId } from "@/lib/actor"
+import { requireRole } from "@/lib/requireRole"
 import { redirect } from "next/navigation"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
@@ -28,7 +27,6 @@ import { dateOnlyFormField } from "@/lib/formFieldSchemas"
 import { serializableWrite } from "@/lib/serializableWrite"
 import { AuditWriteError, auditWriteFailedResult, logAuditGuardedTx } from "@/lib/auditGuard"
 import { utcDayRange, utcYmd } from "@/lib/dates"
-import { requireRole } from "@/lib/requireRole"
 
 /** Rejection for a manual transfer that would double-count an imported cash-out already adopted by another transfer (#492). */
 const DUPLICATE_ADOPTED_LEG_ERROR =
@@ -688,8 +686,8 @@ export async function updateTransfer(
 
 /** Delete a petty cash transfer. ADMIN only. */
 export async function deleteTransfer(id: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -736,12 +734,12 @@ export async function deleteTransfer(id: number): Promise<ActionResult> {
           where: { id: transfer.transaction!.id },
           data: { pettyCashTransferId: null },
         })
-        await logAuditTx(tx, actorId(session), "TRANSACTION_UPDATED", "Transaction", transfer.transaction!.id, {
+        await logAuditTx(tx, gate.actor, "TRANSACTION_UPDATED", "Transaction", transfer.transaction!.id, {
           source: "petty-cash", pettyCashTransferId: id, action: "unlinked-from-transfer",
         })
       }
       await tx.pettyCashTransfer.delete({ where: { id } })
-      await logAuditTx(tx, actorId(session), "PETTY_CASH_TRANSFER_DELETED", "PettyCashTransfer", id, {
+      await logAuditTx(tx, gate.actor, "PETTY_CASH_TRANSFER_DELETED", "PettyCashTransfer", id, {
         amount: Number(transfer.amount),
         sessionId: transfer.sessionId,
       })
@@ -749,7 +747,7 @@ export async function deleteTransfer(id: number): Promise<ActionResult> {
       // .pettyCashTransferId onDelete: Cascade) — log it explicitly so the
       // Transaction audit trail doesn't show a ghost deletion (matches deleteReceipt).
       if (transfer.transaction && !isAdopted)
-        await logAuditTx(tx, actorId(session), "TRANSACTION_DELETED", "Transaction", transfer.transaction.id, {
+        await logAuditTx(tx, gate.actor, "TRANSACTION_DELETED", "Transaction", transfer.transaction.id, {
           source: "petty-cash", pettyCashTransferId: id,
         })
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })

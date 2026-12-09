@@ -1,7 +1,7 @@
 // src/lib/actions/petty-cash-import.ts
 "use server"
 
-import { auth } from "@/auth"
+import { requireRoleOnly } from "@/lib/requireRole"
 import { assertNotDemo, isDemoMode, DEMO_IMPORT_MAX_BYTES } from "@/lib/demoMode"
 import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
@@ -36,8 +36,8 @@ export type PreviewResult = { error: string } | { preview: ImportPreview }
 
 /** Preview a petty cash spreadsheet import. ADMIN only. */
 export async function previewImport(formData: FormData): Promise<PreviewResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("pettyCash")
   if (off) return off
 
@@ -324,8 +324,8 @@ async function insertImportExpenses(
 export async function commitImport(formData: FormData): Promise<CommitResult> {
   const demo = assertNotDemo()
   if (demo) return demo
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRoleOnly(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("pettyCash")
   if (off) return off
 
@@ -405,7 +405,7 @@ export async function commitImport(formData: FormData): Promise<CommitResult> {
   try {
     // Resolved before the tx (fail fast, no wasted inserts) but inside the try so a bad
     // session id yields the safe import error instead of an unhandled throw.
-    const userId = actorId(session)
+    const userId = actorId(gate.session)
     await prisma.$transaction(async (tx) => {
       // First statement (AUD-3-08): takes the shared accounting advisory lock before the session upserts/row locks,
       // so lock order matches the other writers. Re-checks the lock on the earliest row date (the lock is inclusive).

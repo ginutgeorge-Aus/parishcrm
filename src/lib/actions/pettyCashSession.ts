@@ -1,6 +1,7 @@
 "use server"
 
 import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
@@ -20,7 +21,6 @@ import { encrypt } from "@/lib/crypto"
 import { logger } from "@/lib/logger"
 import { serializableWrite } from "@/lib/serializableWrite"
 import type { Prisma } from "@/lib/generated/prisma/client"
-import { requireRole } from "@/lib/requireRole"
 
 // --- Session ---
 
@@ -541,8 +541,8 @@ export async function closeSession(
 
 /** Delete a petty cash session. ADMIN only. */
 export async function deleteSession(id: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -565,7 +565,7 @@ export async function deleteSession(id: number): Promise<ActionResult> {
   try {
     await prisma.$transaction(async (tx) => {
       await tx.pettyCashSession.delete({ where: { id } })
-      await logAuditGuardedTx(tx, actorId(session), "PETTY_CASH_SESSION_DELETED", "PettyCashSession", id, {
+      await logAuditGuardedTx(tx, gate.actor, "PETTY_CASH_SESSION_DELETED", "PettyCashSession", id, {
         title: existing.title,
       })
     })

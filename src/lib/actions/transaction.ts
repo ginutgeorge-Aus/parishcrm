@@ -2,7 +2,7 @@
 
 import { isReversalPairRow } from "@/lib/reversalPair"
 import { auth } from "@/auth"
-import { actorId } from "@/lib/actor"
+import { requireRole } from "@/lib/requireRole"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { prisma } from "@/lib/prisma"
@@ -24,7 +24,6 @@ import { accountMatches } from "@/lib/accountMatches"
 import { XFER_CODE } from "@/lib/xferAccount"
 import type { ActionResult } from "./types"
 import { assertFeature, featureGuard } from "@/lib/featureFlags"
-import { requireRole } from "@/lib/requireRole"
 
 const BUSY = { error: "Couldn't save the transaction. Try again." }
 /** Delete-specific: a conflict while deleting is not a failed "save". */
@@ -406,8 +405,8 @@ export async function updateTransaction(
  * the session-transfer link it claimed (AUD-3-12).
  */
 export async function deleteTransaction(id: number): Promise<ActionResult> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("accounting")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -471,7 +470,7 @@ export async function deleteTransaction(id: number): Promise<ActionResult> {
       // Audit in the same tx so a failed audit write rolls the delete back.
       // Metadata is from the row read in this tx, not the pre-read, so it can't be stale.
       if (deleted.count > 0 && row)
-        await logAuditGuardedTx(tx, actorId(session), "TRANSACTION_DELETED", "Transaction", id, {
+        await logAuditGuardedTx(tx, gate.actor, "TRANSACTION_DELETED", "Transaction", id, {
           amount: Number(row.amount),
           type: row.type,
           accountId: row.accountId,

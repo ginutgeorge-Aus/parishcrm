@@ -1,10 +1,10 @@
 "use server"
 
 import { auth } from "@/auth"
+import { requireRole, requireRoleOnly } from "@/lib/requireRole"
 import { logger } from "@/lib/logger"
 import { toCents } from "@/lib/formatting"
 import { logAuditGuardedTx, runAuditedWrite } from "@/lib/auditGuard"
-import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
 import { prisma } from "@/lib/prisma"
 import { Prisma } from "@/lib/generated/prisma/client"
@@ -13,7 +13,6 @@ import { SIGNED_MONEY_DECIMAL_RE, MIN_YEAR, MAX_YEAR, isValidPgId } from "@/lib/
 
 import type { ActionResultWithSuccess } from "./types"
 import { assertFeature, featureGuard } from "@/lib/featureFlags"
-import { requireRoleOnly } from "@/lib/requireRole"
 
 const MAX_BUDGET_AMOUNT = 99999999.99
 
@@ -66,8 +65,8 @@ export async function upsertBudgets(
   _prev: ActionResultWithSuccess,
   formData: FormData
 ): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!isAdmin(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(isAdmin)
+  if ("error" in gate) return gate
   const off = await featureGuard("budget")
   if (off) return off
 
@@ -118,7 +117,7 @@ export async function upsertBudgets(
             create: { year, accountId, amount },
           })
         }
-        await logAuditGuardedTx(tx, actorId(session), "BUDGET_UPDATED", "Budget", undefined, { year, changedCount: changes.length, changes })
+        await logAuditGuardedTx(tx, gate.actor, "BUDGET_UPDATED", "Budget", undefined, { year, changedCount: changes.length, changes })
       // Up to 500 sequential upserts: raise Prisma's 5s interactive-transaction default.
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30_000, maxWait: 10_000 }),
       "The budget was changed at the same time by someone else — try again.",
