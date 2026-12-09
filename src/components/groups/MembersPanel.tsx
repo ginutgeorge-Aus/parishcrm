@@ -33,13 +33,13 @@ export function MembersPanel({ groupId, members, readOnly = false, linkPeople = 
   const [pending, startTransition] = useTransition()
 
   /** Run a membership action, surfacing any error; `onOk` runs on success. */
-  function run(fn: () => Promise<{ error: string } | { success: string } | undefined>, onOk?: () => void) {
+  function run(fn: () => Promise<{ error: string } | { success: string } | undefined>, onOk?: (res: ActionOk) => void) {
     setError(null)
     startTransition(async () => {
       try {
         const res = await fn()
         if (res && "error" in res) setError(res.error)
-        else onOk?.()
+        else onOk?.(res)
       } catch {
         setError("Something went wrong. Please try again.")
       }
@@ -63,7 +63,8 @@ export function MembersPanel({ groupId, members, readOnly = false, linkPeople = 
   )
 }
 
-type Run = (fn: () => Promise<{ error: string } | { success: string } | undefined>, onOk?: () => void) => void
+type ActionOk = { success: string } | undefined
+type Run = (fn: () => Promise<{ error: string } | { success: string } | undefined>, onOk?: (res: ActionOk) => void) => void
 
 /** Person search box + results; each result has an Add button. */
 function AddMember({ groupId, disabled, run, requestMode }: Readonly<{ groupId: number; disabled: boolean; run: Run; requestMode: boolean }>) {
@@ -119,13 +120,16 @@ function AddMember({ groupId, disabled, run, requestMode }: Readonly<{ groupId: 
                   size="sm"
                   className="min-h-11 sm:min-h-0"
                   disabled={disabled}
-                  onClick={() => run(
+                  onClick={() => {
+                    setNotice(null)
+                    run(
                     () => requestMode ? requestGroupMember(groupId, p.id) : addGroupMember(groupId, p.id),
-                    () => {
-                      if (requestMode) setNotice("Request sent. Staff will review it.")
+                    (res) => {
+                      if (requestMode && res && "success" in res) setNotice(res.success)
                       setResults((r) => r?.filter((x) => x.id !== p.id) ?? null)
                     },
-                  )}
+                    )
+                  }}
                 >
                   {requestMode ? "Request add" : "Add"}
                 </Button>

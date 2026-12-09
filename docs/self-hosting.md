@@ -131,7 +131,8 @@ raw SQL, so it only exists after `prisma migrate deploy`. A database built with
 login lookups may pick either row. The same goes for the partial unique index
 `SundaySchoolExam_active_unique` (one live exam per class, name and date): a
 `db:push` database has no DB backstop for it, so only the action's own check
-blocks duplicate live exams there.
+blocks duplicate live exams there. Likewise `GroupAddRequest_pending_key` (one PENDING group add
+request per group and person) is raw SQL: on `db:push` only the action's membership check applies.
 
 **Upgrade fails on `User_email_lower_key`?** Migration `20261028000000_user_email_lower_unique`
 aborts with "case-variant duplicate User emails exist (...)" when two user accounts

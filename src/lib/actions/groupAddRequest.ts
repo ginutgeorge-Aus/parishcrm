@@ -24,6 +24,7 @@ const ENTITY = "Group"
 const UNAUTHORIZED = "Unauthorized"
 const GROUP_GONE = "Group not found"
 const PERSON_GONE = "Person not found"
+const OTHER_LEADER_PENDING = "Another leader has already requested this person. Staff will review it."
 const REQUEST_GONE = "Request not found or already decided"
 
 type Decision = { error: string } | { groupId: number; personId: number }
@@ -44,8 +45,10 @@ async function lockLivePerson(tx: Prisma.TransactionClient, personId: number): P
   return rows.length > 0
 }
 
+/** Revalidate every view a request change touches; `/groups` carries member counts. */
 function revalidateRequests(groupId: number) {
   revalidatePath("/memberships")
+  revalidatePath("/groups")
   revalidatePath("/my-groups")
   revalidatePath(`/my-groups/${groupId}`)
   revalidatePath(`/groups/${groupId}`)
@@ -63,7 +66,8 @@ function actorOrNull(session: Session): number | null {
 /**
  * Leader files a request to add a person to a group they lead. Staff add
  * directly (addGroupMember), so a manager gets an error here. Already a
- * member, or a pending request exists = success without a second row.
+ * member, or a pending request exists = success without a second row (a
+ * different message when another leader's request is the pending one).
  */
 export async function requestGroupMember(groupId: number, personId: number): Promise<ActionResultWithSuccess> {
   return guardedAction(
@@ -91,6 +95,12 @@ export async function requestGroupMember(groupId: number, personId: number): Pro
       } catch (e) {
         // Partial unique index: a pending request for this pair already exists.
         if (!isP2002(e)) throw e
+        const existing = await prisma.groupAddRequest.findFirst({
+          where: { groupId: data.groupId, personId: data.personId, status: "PENDING" },
+          select: { requestedById: true },
+        })
+        // Another leader's request is invisible to this leader: say so instead of "sent".
+        if (existing && existing.requestedById !== actor) return { success: OTHER_LEADER_PENDING }
       }
       revalidateRequests(data.groupId)
       return { success: "Request sent for approval" }

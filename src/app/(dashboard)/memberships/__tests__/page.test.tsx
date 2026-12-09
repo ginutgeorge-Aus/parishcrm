@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { renderToStaticMarkup } from "react-dom/server"
 import MembershipsInbox from "../page"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
@@ -53,8 +54,12 @@ it("shows pending group add requests on the pending tab only", async () => {
     id: 5, createdAt: new Date("2026-12-01"), group: { id: 4, name: "Choir" },
     person: { firstName: "Ann", lastName: "Lee", family: { name: "Lee" } }, requestedBy: { name: "Leader One" },
   }])
-  await MembershipsInbox({ searchParams: sp() })
+  const el = await MembershipsInbox({ searchParams: sp() })
   expect(gar.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: "PENDING" }) }))
+  const html = renderToStaticMarkup(el)
+  expect(html).toContain("Ann Lee")
+  expect(html).toContain("Choir")
+  expect(html).toContain("Leader One")
   gar.findMany.mockClear()
   await MembershipsInbox({ searchParams: sp({ status: "APPROVED" }) })
   expect(gar.findMany).not.toHaveBeenCalled()

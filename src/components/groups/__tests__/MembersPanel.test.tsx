@@ -41,6 +41,6 @@ describe("MembersPanel request mode", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Request add" }))
     await waitFor(() => expect(requestGroupMember).toHaveBeenCalledWith(2, 8))
     expect(addGroupMember).not.toHaveBeenCalled()
-    expect(await screen.findByText("Request sent. Staff will review it.")).toBeTruthy()
+    expect(await screen.findByText("Request sent for approval")).toBeTruthy()
   })
 })

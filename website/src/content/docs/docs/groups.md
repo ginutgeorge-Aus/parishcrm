@@ -60,7 +60,7 @@ name, remove members, change roles and titles and email the group — for the gr
 A leader cannot add a person directly: searching shows name and family only (active members, no contact
 details), and **Request add** sends the request to staff. Staff approve or reject it under **Group add
 requests** on the Membership applications page (`/memberships`, Pending tab, needs the membership forms
-feature on). The leader sees each of their requests as Pending, Approved or Rejected, with no reason.
+feature on). The leader sees each of their requests as Pending, Approved or Rejected, with no reason. If another leader already has a pending request for the same person, you are told so instead of "Request sent".
 They see names, families, roles and titles, never contact details, and cannot print or export
 the list. Opening any other group's page shows "not found". Unlinking the login, archiving the
 group or changing the login's role away from Event organiser removes the access.

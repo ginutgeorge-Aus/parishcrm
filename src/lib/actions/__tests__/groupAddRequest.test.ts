@@ -12,8 +12,10 @@ jest.mock("@/lib/prisma", () => {
     $transaction: jest.fn(),
     $queryRaw: jest.fn(),
   }
-  m.$transaction.mockImplementation((fn: (tx: typeof m) => unknown) => fn(m))
-  return { prisma: m }
+  // Distinct tx client so tests can tell in-transaction writes from global-prisma writes.
+  const tx = { __tx: true, groupMember: m.groupMember, groupAddRequest: m.groupAddRequest, $queryRaw: m.$queryRaw }
+  m.$transaction.mockImplementation((fn: (t: typeof tx) => unknown) => fn(tx))
+  return { prisma: m, __tx: tx }
 })
 jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn() }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
@@ -21,6 +23,7 @@ jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
+import * as prismaMod from "@/lib/prisma"
 import { logAuditTx } from "@/lib/audit"
 import { removeGroupMember, searchGroupCandidates } from "@/lib/actions/group"
 import { approveGroupAddRequest, rejectGroupAddRequest, requestGroupMember } from "@/lib/actions/groupAddRequest"
@@ -36,6 +39,7 @@ const p = prisma as unknown as {
   $queryRaw: jest.Mock
 }
 const audit = logAuditTx as jest.Mock
+const tx = (prismaMod as unknown as { __tx: object }).__tx
 
 /** Leader of group A (id 4) only. */
 const leaderOfA = () =>
@@ -60,8 +64,10 @@ describe("requestGroupMember", () => {
     as(UserRole.EVENT_ORGANISER)
     await expect(requestGroupMember(4, 3)).resolves.toEqual({ success: "Request sent for approval" })
     expect(p.groupAddRequest.create).toHaveBeenCalledWith({ data: { groupId: 4, personId: 3, requestedById: 9 }, select: { id: true } })
-    expect(audit).toHaveBeenCalledWith(prisma, 9, "GROUP_ADD_REQUESTED", "Group", 4, { requestId: 70, personId: 3 })
+    expect(audit).toHaveBeenCalledWith(tx, 9, "GROUP_ADD_REQUESTED", "Group", 4, { requestId: 70, personId: 3 })
     expect(p.groupMember.createMany).not.toHaveBeenCalled()
+    expect(audit.mock.calls[0][0]).toBe(tx)
+    expect(audit.mock.calls[0][0]).not.toBe(prisma)
   })
 
   it("leader of A cannot request on group B", async () => {
@@ -98,10 +104,20 @@ describe("requestGroupMember", () => {
     expect(audit).not.toHaveBeenCalled()
   })
 
-  it("duplicate pending request (P2002) is a success", async () => {
+  it("own duplicate pending request (P2002) is a success", async () => {
     as(UserRole.EVENT_ORGANISER)
     p.groupAddRequest.create.mockRejectedValue(Object.assign(new Error("dup"), { code: "P2002" }))
+    p.groupAddRequest.findFirst.mockResolvedValue({ requestedById: 9 })
     await expect(requestGroupMember(4, 3)).resolves.toEqual({ success: "Request sent for approval" })
+  })
+
+  it("another leader's pending request (P2002) gets a distinct message", async () => {
+    as(UserRole.EVENT_ORGANISER)
+    p.groupAddRequest.create.mockRejectedValue(Object.assign(new Error("dup"), { code: "P2002" }))
+    p.groupAddRequest.findFirst.mockResolvedValue({ requestedById: 12 })
+    await expect(requestGroupMember(4, 3)).resolves.toEqual({
+      success: "Another leader has already requested this person. Staff will review it.",
+    })
   })
 
   it("archived group or person is refused", async () => {
@@ -122,7 +138,7 @@ describe("approve / reject", () => {
       data: expect.objectContaining({ status: "APPROVED", decidedById: 9 }),
     })
     expect(p.groupMember.createMany).toHaveBeenCalledWith({ data: [{ groupId: 4, personId: 3 }], skipDuplicates: true })
-    expect(audit).toHaveBeenCalledWith(prisma, 9, "GROUP_ADD_APPROVED", "Group", 4, { requestId: 70, personId: 3 })
+    expect(audit).toHaveBeenCalledWith(tx, 9, "GROUP_ADD_APPROVED", "Group", 4, { requestId: 70, personId: 3 })
   })
 
   it("reject does NOT create a membership, marks REJECTED and audits", async () => {
@@ -133,7 +149,7 @@ describe("approve / reject", () => {
       where: { id: 70, status: "PENDING" },
       data: expect.objectContaining({ status: "REJECTED", decidedById: 9 }),
     })
-    expect(audit).toHaveBeenCalledWith(prisma, 9, "GROUP_ADD_REJECTED", "Group", 4, { requestId: 70, personId: 3 })
+    expect(audit).toHaveBeenCalledWith(tx, 9, "GROUP_ADD_REJECTED", "Group", 4, { requestId: 70, personId: 3 })
   })
 
   it("a leader cannot approve or reject their own request", async () => {
@@ -151,6 +167,7 @@ describe("approve / reject", () => {
     p.groupAddRequest.findFirst.mockResolvedValue({ groupId: 4, personId: 3 })
     p.groupAddRequest.updateMany.mockResolvedValue({ count: 0 })
     await expect(approveGroupAddRequest(70)).resolves.toEqual({ error: "Request not found or already decided" })
+    expect(p.groupMember.createMany).not.toHaveBeenCalled()
     expect(audit).not.toHaveBeenCalled()
   })
 
@@ -166,7 +183,7 @@ describe("leader remove and search", () => {
     as(UserRole.EVENT_ORGANISER)
     await expect(removeGroupMember(4, 3)).resolves.toBeUndefined()
     expect(p.groupMember.deleteMany).toHaveBeenCalledWith({ where: { groupId: 4, personId: 3 } })
-    expect(audit).toHaveBeenCalledWith(prisma, 9, "GROUP_MEMBER_REMOVED", "Group", 4, { personId: 3 })
+    expect(audit).toHaveBeenCalledWith(tx, 9, "GROUP_MEMBER_REMOVED", "Group", 4, { personId: 3 })
     p.groupMember.deleteMany.mockClear()
     audit.mockClear()
     await expect(removeGroupMember(5, 3)).resolves.toEqual({ error: "Unauthorized" })
