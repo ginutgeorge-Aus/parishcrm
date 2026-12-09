@@ -96,7 +96,6 @@ export async function createTransaction(
 ): Promise<ActionResult> {
   const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("accounting")
   if (off) return off
 
@@ -246,7 +245,6 @@ export async function updateTransaction(
 ): Promise<ActionResult> {
   const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("accounting")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }

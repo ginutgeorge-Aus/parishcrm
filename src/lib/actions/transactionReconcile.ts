@@ -1,6 +1,5 @@
 "use server"
 
-import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
@@ -36,7 +35,6 @@ export async function toggleReconciled(
 ): Promise<ActionResult> {
   const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("reconciliation")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -107,7 +105,6 @@ export async function reconcileMany(
 ): Promise<ActionResultWithSuccess> {
   const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("reconciliation")
   if (off) return off
 

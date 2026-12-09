@@ -158,7 +158,6 @@ export async function createExpense(
 ): Promise<ActionResult> {
   const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   const parsed = ExpenseSchema.safeParse(Object.fromEntries(formData))

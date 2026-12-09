@@ -2,7 +2,6 @@
 
 import { SendOutcome } from "@/lib/generated/prisma/enums"
 import { logger } from "@/lib/logger"
-import { actorId } from "@/lib/actor"
 import { revalidatePath } from "next/cache"
 import { prisma } from "@/lib/prisma"
 import { sendReceiptEmail } from "@/lib/email"
@@ -178,7 +177,6 @@ export async function sendSingleReceipt(
 ): Promise<SingleReceiptResult> {
   const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("receipts")
   if (off) return off
 
@@ -259,7 +257,6 @@ export async function sendBatchReceipts(
 ): Promise<BatchReceiptResult> {
   const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("receipts")
   if (off) return off
   if (rows.length > MAX_RECEIPT_BATCH_SIZE) return { error: `Max ${MAX_RECEIPT_BATCH_SIZE} per batch` }
