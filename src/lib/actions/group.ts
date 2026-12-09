@@ -285,12 +285,12 @@ async function decideRequest(actor: number, requestId: number, approve: boolean)
   const out = await prisma.$transaction(async (tx) => {
     const req = await tx.groupMemberRequest.findUnique({ where: { id: requestId }, select: { groupId: true, personId: true } })
     if (!req) return { err: REQUEST_GONE, req: null }
+    // Claim first: only the decision that deletes the row may act, so a concurrent approve/reject loses.
+    const { count: claimed } = await tx.groupMemberRequest.deleteMany({ where: { id: requestId } })
+    if (claimed === 0) return { err: REQUEST_GONE, req: null }
     if (approve) {
       const err = await insertMemberTx(tx, actor, req.groupId, req.personId)
       if (err) return { err, req: null }
-    } else {
-      const { count } = await tx.groupMemberRequest.deleteMany({ where: { id: requestId } })
-      if (count === 0) return { err: REQUEST_GONE, req: null }
     }
     await logAuditTx(tx, actor, approve ? "GROUP_MEMBER_REQUEST_APPROVED" : "GROUP_MEMBER_REQUEST_REJECTED", ENTITY, req.groupId, { personId: req.personId })
     return { err: null, req }

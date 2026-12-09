@@ -211,6 +211,13 @@ describe("member request decisions", () => {
     expect(audit).not.toHaveBeenCalled()
   })
 
+  it("approve of a request someone else just rejected: refused, member not added, no audit", async () => {
+    p.groupMemberRequest.deleteMany.mockResolvedValueOnce({ count: 0 })
+    await expect(approveGroupMemberRequest(5)).resolves.toEqual({ error: "Request not found or already decided" })
+    expect(p.groupMember.createMany).not.toHaveBeenCalled()
+    expect(audit).not.toHaveBeenCalled()
+  })
+
   it("approve for an archived person or group deletes the stuck request and audits nothing", async () => {
     locks(true, false)
     await expect(approveGroupMemberRequest(5)).resolves.toEqual({ error: "Person not found" })
@@ -219,6 +226,7 @@ describe("member request decisions", () => {
     locks(false)
     await expect(approveGroupMemberRequest(5)).resolves.toEqual({ error: "Group not found" })
     expect(p.groupMemberRequest.deleteMany).toHaveBeenCalledWith({ where: { groupId: 4, personId: 3 } })
+    expect(p.groupMember.createMany).not.toHaveBeenCalled()
     expect(audit).not.toHaveBeenCalled()
   })
 
