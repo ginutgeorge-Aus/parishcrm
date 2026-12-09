@@ -26,6 +26,7 @@ import { notFound } from "next/navigation"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import EditFamilyPage from "@/app/(dashboard)/families/[id]/edit/page"
+import { findComponent } from "@/test-utils/reactTree"
 
 const mockAuth = auth as jest.Mock
 const mockFamilyFindUnique = prisma.family.findUnique as jest.Mock
@@ -70,6 +71,7 @@ it("renders normally for a non-archived family", async () => {
     monthlyDues: null,
   })
 
-  await expect(EditFamilyPage(makeProps())).resolves.toBeTruthy()
+  const ui = await EditFamilyPage(makeProps())
+  expect(findComponent(ui, "FamilyForm")?.props).toMatchObject({ family: expect.objectContaining({ id: 5, name: "Smith" }) })
   expect(mockNotFound).not.toHaveBeenCalled()
 })

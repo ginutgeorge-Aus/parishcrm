@@ -24,7 +24,7 @@ Shows the family's contact details, member list, and (for roles that can view ac
 - **Delete** — ADMIN only, and only once the family has no linked transactions and no active members (see below).
 - **Send self-update invite** — emails a secure link the family can use to review/update their own details; see [Family Self-Update](/parishcrm/docs/family-self-update/).
 - **Welcome letter** — build and email a new-member welcome letter (PDF) to selected family members (`src/lib/actions/welcomeLetter.ts`).
-- A "last updated" line shows who last changed the family or any of its members, and whether the change came from an admin edit or an approved self-update submission (`src/lib/actions/familyActivity.ts`).
+- A "last updated" line shows who last changed the family or any of its members, and whether the change came from an admin edit or an approved self-update submission (`src/lib/familyActivity.ts`).
 
 ### Adding/editing a person
 From a family's page, **Add person** opens `/families/[id]/people/new`. The person form captures name (first/middle/last, title, suffix), gender, date of birth, family role (Head / Spouse / Child / Other), classification (Member / Visitor / Inactive / Student), contact details (email, mobile, work/home phone), membership date, baptism date, notes, profession, mother parish, marital status, banking name (for bank-import auto-matching), and email consent. It also has a **Ministry roles** checkbox group (Staff, Volunteer, Sunday school teacher, Youth leader, Children's ministry, Other) for the roles the person serves in. **Pastoral notes** and **emergency contact** fields only appear for roles allowed to see them (see below).

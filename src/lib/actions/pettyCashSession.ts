@@ -20,6 +20,7 @@ import { encrypt } from "@/lib/crypto"
 import { logger } from "@/lib/logger"
 import { serializableWrite } from "@/lib/serializableWrite"
 import type { Prisma } from "@/lib/generated/prisma/client"
+import { requireRole } from "@/lib/requireRole"
 
 // --- Session ---
 
@@ -50,8 +51,9 @@ export async function createSession(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   const parsed = CreateSessionSchema.safeParse(Object.fromEntries(formData))
@@ -78,7 +80,7 @@ export async function createSession(
           openingBalance: parsed.data.openingBalance,
         },
       })
-      await logAuditGuardedTx(tx, actorId(session), "PETTY_CASH_SESSION_CREATED", "PettyCashSession", row.id, {
+      await logAuditGuardedTx(tx, gate.actor, "PETTY_CASH_SESSION_CREATED", "PettyCashSession", row.id, {
         title,
         custodianId: parsed.data.custodianId,
         openingBalance: parsed.data.openingBalance,
@@ -110,8 +112,9 @@ export async function updateSessionCustodian(
   _prev: ActionResultWithSuccess,
   formData: FormData
 ): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -135,7 +138,7 @@ export async function updateSessionCustodian(
         where: { id },
         data: { custodianId: parsed.data.custodianId },
       })
-      await logAuditGuardedTx(tx, actorId(session), "PETTY_CASH_SESSION_CUSTODIAN_UPDATED", "PettyCashSession", id, {
+      await logAuditGuardedTx(tx, gate.actor, "PETTY_CASH_SESSION_CUSTODIAN_UPDATED", "PettyCashSession", id, {
         custodianId: parsed.data.custodianId,
       })
     })
@@ -420,8 +423,9 @@ export async function closeSession(
   _prev: ActionResult,
   formData: FormData
 ): Promise<ActionResult> {
-  const session = await auth()
-  if (!canAccessAccounting(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
+  const { session } = gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -431,7 +435,7 @@ export async function closeSession(
   if (existing.status === "CLOSED") return { error: "Session already closed" }
   const parsed = CloseSessionSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { error: parsed.error.issues[0].message }
-  const userId = actorId(session)
+  const userId = gate.actor
 
   let result: { error: string } | null
   let rolledId: number | null = null
