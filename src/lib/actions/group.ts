@@ -34,6 +34,7 @@ const REQUEST_GONE = "Request not found or already decided"
 const DUPLICATE_NAME = "A group with this name already exists (it may be archived)"
 
 type Guard = { error: string } | RoleGranted
+type MemberGuard = { error: string } | (RoleGranted & { staff: boolean })
 
 /** A person a group editor may add, as shown in the search results. */
 export type GroupCandidate = { id: number; name: string; familyName: string }
@@ -49,8 +50,9 @@ async function manager(): Promise<Guard> {
 /**
  * Demo block, coarse role check (DB-free), valid id, then the per-group check:
  * managers pass for any group, an organiser only for a group linked to them.
+ * `staff` is true for a group manager (adds go straight in, not via a request).
  */
-async function memberEditor(groupId: number): Promise<Guard> {
+async function memberEditor(groupId: number): Promise<MemberGuard> {
   const demo = assertNotDemo()
   if (demo) return demo
   const gate = await requireRole(canEditOrOrganise)
@@ -58,7 +60,7 @@ async function memberEditor(groupId: number): Promise<Guard> {
   const role = gate.session.user?.role
   if (!isValidPgId(groupId)) return { error: "Invalid group" }
   if (!(await canManageGroupMembers(gate.actor, groupId, role))) return { error: UNAUTHORIZED }
-  return gate
+  return { ...gate, staff: canManageGroups(role) }
 }
 
 /**
@@ -179,7 +181,7 @@ export async function searchGroupCandidates(groupId: number, query: string): Pro
   if ("error" in g) return { error: g.error }
   const q = typeof query === "string" ? query.trim().slice(0, 100) : ""
   // A leader's add is only a request, so their search is narrower: longer query, no family name.
-  const staff = canManageGroups(g.session.user?.role)
+  const staff = g.staff
   if (q.length < (staff ? MIN_PERSON_SEARCH : MIN_ORGANISER_PERSON_SEARCH)) return { people: [] }
   // A retained organiser link must not search for an archived group.
   const live = await prisma.group.findFirst({ where: { id: groupId, archivedAt: null }, select: { id: true } })
@@ -253,7 +255,7 @@ export async function addGroupMember(groupId: number, personId: number): Promise
   if ("error" in g) return { error: g.error }
   if (!isValidPgId(personId)) return { error: "Invalid person" }
 
-  if (canManageGroups(g.session.user?.role)) {
+  if (g.staff) {
     const result = await prisma.$transaction((tx) => insertMemberTx(tx, g.actor, groupId, personId))
     if (result) return { error: result }
     revalidateGroup(groupId, personId)
