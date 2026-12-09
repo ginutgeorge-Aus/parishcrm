@@ -146,7 +146,6 @@ export async function createReceipt(
 ): Promise<ActionResult> {
   const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   const parsed = ReceiptSchema.safeParse(Object.fromEntries(formData))

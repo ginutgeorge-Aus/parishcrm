@@ -1,7 +1,6 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
-import { actorId } from "@/lib/actor"
 import { logAudit } from "@/lib/audit"
 import { logAuditGuardedTx, auditTxErrorResult } from "@/lib/auditGuard"
 import { logger } from "@/lib/logger"
@@ -106,7 +105,6 @@ async function emailInvoice(id: number, settings?: InvoiceSettings): Promise<voi
 async function sendInvoiceGuarded(id: number, email: boolean): Promise<Result> {
   const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("invoices")
   if (off) return off
   if (!isValidPgId(id)) return CHANGED
@@ -171,7 +169,6 @@ export async function markInvoiceSent(id: number): Promise<Result> {
 export async function resendInvoice(id: number): Promise<Result> {
   const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("invoices")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Only sent invoices can be re-sent" }

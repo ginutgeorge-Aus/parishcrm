@@ -53,7 +53,6 @@ export async function createSession(
 ): Promise<ActionResult> {
   const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   const parsed = CreateSessionSchema.safeParse(Object.fromEntries(formData))
@@ -114,7 +113,6 @@ export async function updateSessionCustodian(
 ): Promise<ActionResultWithSuccess> {
   const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
@@ -425,7 +423,6 @@ export async function closeSession(
 ): Promise<ActionResult> {
   const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
-  const { session } = gate
   const off = await featureGuard("pettyCash")
   if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
