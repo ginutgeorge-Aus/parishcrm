@@ -22,6 +22,12 @@ jest.mock("@/lib/eventRegistrationPricing", () => ({
   fetchEventWithTickets: jest.fn(),
   validateAndPriceRegistration: jest.fn(),
 }))
+jest.mock("@/lib/prisma", () => ({ prisma: {} }))
+jest.mock("@/lib/formNonce", () => ({
+  spendFormNonce: jest.fn(),
+  releaseFormNonce: jest.fn(),
+  purgeExpiredFormNonces: jest.fn(),
+}))
 jest.mock("@/lib/stripeCheckout", () => ({
   createEventCheckoutSession: jest.fn(),
 }))
@@ -32,6 +38,7 @@ import { stripeConfigured } from "@/lib/stripe"
 import { rateLimit } from "@/lib/rateLimit"
 import { fetchEventWithTickets, validateAndPriceRegistration } from "@/lib/eventRegistrationPricing"
 import { createEventCheckoutSession } from "@/lib/stripeCheckout"
+import { spendFormNonce, releaseFormNonce, purgeExpiredFormNonces } from "@/lib/formNonce"
 
 const headersMock = headers as jest.Mock
 const stripeConfiguredMock = stripeConfigured as jest.Mock
@@ -121,4 +128,80 @@ test("price the configured currency can't charge (fractional zero-decimal) → h
   const result = await startEventCheckout("fete", rawBody)
 
   expect(result).toEqual({ ok: false, status: 400, error: expect.stringContaining("JPY") })
+})
+
+describe("single-use form nonce (#3312)", () => {
+  const spendMock = spendFormNonce as jest.Mock
+  const pricedWithNonce = {
+    totalAmount: 20, items: [], firstName: "Jane", lastName: "Doe", email: "jane@example.com", emailHash: "hash", capacityChecks: [], formNonce: "n1",
+  }
+
+  beforeEach(() => {
+    process.env.AUTH_URL = "https://app.example.com"
+    headersMock.mockResolvedValue(makeHeaders({ "x-forwarded-for": "1.2.3.4" }))
+    validateMock.mockResolvedValue({ ok: true, priced: pricedWithNonce })
+  })
+
+  test("first use spends the nonce and stages the payload WITHOUT it (webhook must not re-spend)", async () => {
+    spendMock.mockResolvedValue(true)
+    const result = await startEventCheckout("fete", rawBody)
+    expect(result.ok).toBe(true)
+    expect(spendMock).toHaveBeenCalledWith(expect.anything(), "n1")
+    const staged = createCheckoutMock.mock.calls[0][1]
+    expect(staged).not.toHaveProperty("formNonce")
+  })
+
+  test("purges expired nonces only after the spend succeeds (paid-only deployments)", async () => {
+    const purgeMock = purgeExpiredFormNonces as jest.Mock
+    purgeMock.mockClear()
+    spendMock.mockResolvedValue(true)
+    await startEventCheckout("fete", rawBody)
+    expect(purgeMock).toHaveBeenCalledTimes(1)
+    expect(spendMock.mock.invocationCallOrder[0]).toBeLessThan(purgeMock.mock.invocationCallOrder[0])
+    purgeMock.mockClear()
+    spendMock.mockResolvedValue(false)
+    await startEventCheckout("fete", rawBody)
+    expect(purgeMock).not.toHaveBeenCalled()
+  })
+
+  test("replayed token opens no second checkout session", async () => {
+    spendMock.mockResolvedValue(false)
+    const result = await startEventCheckout("fete", rawBody)
+    expect(result).toEqual({ ok: false, status: 400, error: expect.stringMatching(/refresh/i) })
+    expect(createCheckoutMock).not.toHaveBeenCalled()
+  })
+
+  describe("nonce release on failure", () => {
+    const releaseMock = releaseFormNonce as jest.Mock
+    beforeEach(() => {
+      spendMock.mockResolvedValue(true)
+      releaseMock.mockClear()
+    })
+
+    test("currency rejection (no session created) releases the nonce so retry works", async () => {
+      const { CurrencyPrecisionError } = jest.requireActual("@/lib/stripeAmount")
+      createCheckoutMock.mockRejectedValueOnce(new CurrencyPrecisionError(100050, "JPY"))
+      const result = await startEventCheckout("fete", rawBody)
+      expect(result.ok).toBe(false)
+      expect(releaseMock).toHaveBeenCalledWith("n1")
+    })
+
+    test("Stripe rejection releases the nonce and rethrows", async () => {
+      createCheckoutMock.mockRejectedValueOnce(Object.assign(new Error("bad"), { type: "StripeInvalidRequestError" }))
+      await expect(startEventCheckout("fete", rawBody)).rejects.toThrow("bad")
+      expect(releaseMock).toHaveBeenCalledWith("n1")
+    })
+
+    test("uncertain failure (connection error) keeps the nonce spent", async () => {
+      createCheckoutMock.mockRejectedValueOnce(Object.assign(new Error("timeout"), { type: "StripeConnectionError" }))
+      await expect(startEventCheckout("fete", rawBody)).rejects.toThrow("timeout")
+      expect(releaseMock).not.toHaveBeenCalled()
+    })
+
+    test("success never releases", async () => {
+      const result = await startEventCheckout("fete", rawBody)
+      expect(result.ok).toBe(true)
+      expect(releaseMock).not.toHaveBeenCalled()
+    })
+  })
 })

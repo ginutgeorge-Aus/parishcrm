@@ -7,6 +7,7 @@ import { CurrencyPrecisionError } from "@/lib/stripeAmount"
 import { rateLimit } from "@/lib/rateLimit"
 import { isRegistrationClosed } from "@/lib/eventClose"
 import { prisma } from "@/lib/prisma"
+import { spendFormNonce, releaseFormNonce, purgeExpiredFormNonces } from "@/lib/formNonce"
 import { toCents } from "@/lib/formatting"
 import { featureGuard } from "@/lib/featureFlags"
 import { rateKeyFromHeaders, resolveClientIp } from "@/lib/clientIp"
@@ -83,7 +84,40 @@ export async function startEventCheckout(
   if (!origin) {
     return { ok: false, status: 500, error: "Payment configuration error" }
   }
-  return withCurrencyGuard(() => createEventCheckoutSession(event, v.priced, origin))
+  // Single-use form nonce (#3312): spend it here, at session creation, so one
+  // rendered form cannot open many payable sessions. It is stripped from the
+  // staged payload so the paid-webhook persist does not try to spend it again
+  // (a second paid session would otherwise lose its registration).
+  const { formNonce, ...priced } = v.priced
+  if (formNonce && !(await spendFormNonce(prisma, formNonce))) {
+    return { ok: false, status: 400, error: "Your session expired. Please refresh the page and try again." }
+  }
+  // The paid webhook persist never sees the nonce, so paid-only deployments need this purge. Safe
+  // against replay: a row's expiresAt is spend time + token max age + a 1h margin, so it outlives
+  // every token carrying its nonce, including a request already past validation (best-effort, not awaited).
+  if (formNonce) purgeExpiredFormNonces()
+  try {
+    const res = await withCurrencyGuard(() => createEventCheckoutSession(event, priced, origin))
+    // Not-available / currency rejection: no Stripe session was created, so the retry must work.
+    if (!res.ok && formNonce) await releaseFormNonce(formNonce)
+    return res
+  } catch (e) {
+    // Only a Stripe rejection (nothing created) frees the nonce. A network/unknown error may have
+    // created a session, so keep it spent: releasing could allow a second payable session.
+    if (formNonce && isStripeRejection(e)) await releaseFormNonce(formNonce)
+    throw e
+  }
+}
+
+/**
+ * Whether a Stripe error means the request was refused outright, so no session exists
+ * and the form nonce can be released.
+ * @param e the caught error
+ * @returns true for invalid-request, authentication and permission errors
+ */
+function isStripeRejection(e: unknown): boolean {
+  const type = (e as { type?: unknown } | null)?.type
+  return type === "StripeInvalidRequestError" || type === "StripeAuthenticationError" || type === "StripePermissionError"
 }
 
 /**

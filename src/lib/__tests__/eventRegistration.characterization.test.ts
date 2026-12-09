@@ -7,6 +7,7 @@
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     event: { findUnique: jest.fn() },
+    formNonce: { deleteMany: jest.fn(() => Promise.resolve({ count: 0 })) },
     $transaction: jest.fn(),
   },
 }))
@@ -18,6 +19,8 @@ jest.mock("@/lib/crypto", () => ({
 }))
 jest.mock("@/lib/formToken", () => ({
   verifyFormToken: jest.fn(() => "ok"),
+  formTokenNonce: jest.fn(() => null),
+  FORM_TOKEN_MAX_AGE_MS: 7_200_000,
 }))
 jest.mock("@/lib/turnstile", () => ({
   verifyTurnstile: jest.fn(() => Promise.resolve(true)),
@@ -48,7 +51,7 @@ jest.mock("@/lib/generated/prisma/client", () => ({
 import { createEventRegistration } from "@/lib/eventRegistration"
 import { prisma } from "@/lib/prisma"
 import { Prisma } from "@/lib/generated/prisma/client"
-import { verifyFormToken } from "@/lib/formToken"
+import { verifyFormToken, formTokenNonce } from "@/lib/formToken"
 import { verifyTurnstile } from "@/lib/turnstile"
 import { rateLimit } from "@/lib/rateLimit"
 import { sendRegistrationConfirmationEmail } from "@/lib/email"
@@ -67,6 +70,7 @@ let tx: {
   registration: { findFirst: jest.Mock; create: jest.Mock; count: jest.Mock }
   registrationItem: { aggregate: jest.Mock; create: jest.Mock }
   ticketType: { findUnique: jest.Mock }
+  formNonce: { createMany: jest.Mock }
 }
 
 function makeEvent(overrides: Record<string, unknown> = {}) {
@@ -121,6 +125,7 @@ beforeEach(() => {
     // case) don't spuriously sold-out; tests exercising a finite capacity
     // override this per-test.
     ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
+    formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
   }
   $transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => cb(tx))
   verifyFormTokenMock.mockReturnValue("ok")

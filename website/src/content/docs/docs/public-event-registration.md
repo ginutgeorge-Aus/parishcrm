@@ -77,7 +77,9 @@ explicit "registration cancelled" state instead of live booking details.
    Initials and capitalised abbreviations like `A.Smith` or `St.John` are fine.
 4. Runs three layered bot defences before anything else: a hidden **honeypot** field that a
    script but not a human fills in, a signed **timing token** issued when the page rendered
-   (rejects submissions faster than 3 seconds or older than 2 hours), and — only when
+   (rejects submissions faster than 3 seconds or older than 2 hours; it carries a single-use
+   nonce, so one rendered form creates at most one registration or card checkout and a replay
+   gets the "refresh the page" error), and — only when
    `TURNSTILE_SECRET_KEY` is configured — a **Cloudflare Turnstile** CAPTCHA check. All three
    failures return the same generic error so a bot can't tell which check it tripped.
 5. Prices the order server-side from the event's current ticket prices, tiered schedule, or

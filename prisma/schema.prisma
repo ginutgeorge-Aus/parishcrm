@@ -244,6 +244,16 @@ model WebAuthnChallenge {
   @@index([expiresAt])
 }
 
+// Consumed single-use public form nonces (#3312). A row's existence means that
+// nonce was spent; the unique PK makes the second use of a rendered registration
+// form lose. Expired rows are purged opportunistically.
+model FormNonce {
+  nonce     String   @id
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
 // In-app feedback (bug / feature / suggestion) mirrored from the GitHub issue it
 // files, so a reporter can see their own submissions and their resolution status
 // without GitHub access. Status is synced lazily on the /reports page load.
