@@ -42,9 +42,10 @@ export const FORM_TOKEN_MAX_AGE_MS = MAX_AGE_MS
 
 /**
  * Issue a token carrying a random single-use nonce (`ts.nonce.sig`). The server
- * must spend the nonce on submit (`spendFormNonce` in formNonce.ts, which inserts into FormNonce
- * inside the registration transaction in src/lib/eventRegistrationPersist.ts), so one rendered
- * form can create at most one registration (#3312 item 2).
+ * must spend the nonce on submit (`spendFormNonce` in formNonce.ts, which inserts into FormNonce):
+ * inside the registration transaction in src/lib/eventRegistrationPersist.ts for free events, and
+ * in `startEventCheckout` (src/lib/actions/eventCheckout.ts) for paid card checkout, so one
+ * rendered form can create at most one registration (#3312 item 2).
  * @param scope binds the token to one form, e.g. `event:<slug>`
  */
 export function issueNoncedFormToken(nowMs: number, scope: string): string {

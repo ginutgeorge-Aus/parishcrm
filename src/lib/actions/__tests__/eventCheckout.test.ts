@@ -26,6 +26,7 @@ jest.mock("@/lib/prisma", () => ({ prisma: {} }))
 jest.mock("@/lib/formNonce", () => ({
   spendFormNonce: jest.fn(),
   releaseFormNonce: jest.fn(),
+  purgeExpiredFormNonces: jest.fn(),
 }))
 jest.mock("@/lib/stripeCheckout", () => ({
   createEventCheckoutSession: jest.fn(),
@@ -37,7 +38,7 @@ import { stripeConfigured } from "@/lib/stripe"
 import { rateLimit } from "@/lib/rateLimit"
 import { fetchEventWithTickets, validateAndPriceRegistration } from "@/lib/eventRegistrationPricing"
 import { createEventCheckoutSession } from "@/lib/stripeCheckout"
-import { spendFormNonce, releaseFormNonce } from "@/lib/formNonce"
+import { spendFormNonce, releaseFormNonce, purgeExpiredFormNonces } from "@/lib/formNonce"
 
 const headersMock = headers as jest.Mock
 const stripeConfiguredMock = stripeConfigured as jest.Mock
@@ -148,6 +149,19 @@ describe("single-use form nonce (#3312)", () => {
     expect(spendMock).toHaveBeenCalledWith(expect.anything(), "n1")
     const staged = createCheckoutMock.mock.calls[0][1]
     expect(staged).not.toHaveProperty("formNonce")
+  })
+
+  test("purges expired nonces only after the spend succeeds (paid-only deployments)", async () => {
+    const purgeMock = purgeExpiredFormNonces as jest.Mock
+    purgeMock.mockClear()
+    spendMock.mockResolvedValue(true)
+    await startEventCheckout("fete", rawBody)
+    expect(purgeMock).toHaveBeenCalledTimes(1)
+    expect(spendMock.mock.invocationCallOrder[0]).toBeLessThan(purgeMock.mock.invocationCallOrder[0])
+    purgeMock.mockClear()
+    spendMock.mockResolvedValue(false)
+    await startEventCheckout("fete", rawBody)
+    expect(purgeMock).not.toHaveBeenCalled()
   })
 
   test("replayed token opens no second checkout session", async () => {
