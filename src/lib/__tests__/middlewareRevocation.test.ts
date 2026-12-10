@@ -106,6 +106,14 @@ describe("middleware session revocation", () => {
     expect(location(res)).toBeNull()
   })
 
+  it("AUD-1-08: a remembered session older than 30 days is signed out even if recently active", async () => {
+    const now = Date.now()
+    const loginAt = now - 31 * 24 * 60 * 60 * 1000
+    findUser.mockResolvedValue({ role: "ADMIN", archivedAt: null, sessionsValidFrom: null })
+    const res = await run(req("/people", { id: "7", role: "ADMIN", remember: true, loginAt, lastActivity: now - 60_000 }))
+    expect(location(res)).toBe("http://localhost/login?next=%2Fpeople")
+  })
+
   it("#1099: a public path skips the user lookup entirely", async () => {
     const now = Date.now()
     const res = await run(req("/login", { id: "7", role: "ADMIN", loginAt: now, lastActivity: now }))
