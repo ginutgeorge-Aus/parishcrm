@@ -111,6 +111,37 @@ describe("requireHost (mandatory --host)", () => {
     await expect(requireHost(async () => {})).rejects.toThrow("exit")
   })
 
+  it.each([
+    ["no hostname", "postgresql:///parish", ":5432"],
+    ["no hostname, bare pin", "postgresql:///parish", "x"],
+  ])("refuses a DATABASE_URL with %s", async (_n, url, host) => {
+    process.env.DATABASE_URL = url
+    process.argv = ["node", "x", "--host", host]
+    await expect(requireHost(async () => {})).rejects.toThrow("exit")
+    expect(String(err.mock.calls[0][0])).toContain("no host")
+  })
+
+  describe("PGPORT fallback for a portless URL", () => {
+    const prevPort = process.env.PGPORT
+    beforeEach(() => {
+      process.env.DATABASE_URL = "postgresql://u:p@db.example.com/parish"
+      process.env.PGPORT = "5433"
+    })
+    afterEach(() => {
+      if (prevPort === undefined) delete process.env.PGPORT
+      else process.env.PGPORT = prevPort
+    })
+    it("rejects a pin naming 5432 when the driver would use PGPORT", async () => {
+      process.argv = ["node", "x", "--host", "db.example.com:5432"]
+      await expect(requireHost(async () => {})).rejects.toThrow("exit")
+    })
+    it("accepts a pin naming the PGPORT port", async () => {
+      process.argv = ["node", "x", "--host", "db.example.com:5433"]
+      await requireHost(async () => {})
+      expect(exit).not.toHaveBeenCalled()
+    })
+  })
+
   it("applyFlags prints the host the guard expects", () => {
     expect(applyFlags()).toBe("--host db.example.com:5432 --apply --yes")
   })

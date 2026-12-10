@@ -7,7 +7,7 @@
 
 Run via `npx tsx scripts/<name>.ts`. Backfills are **idempotent + dry-run by default** — pass the write flag only after a dry run looks right.
 
-**`--host` is mandatory** on every `encrypt-*` script, `rehash-mobile`, `backfill-email-hash`, `backfill-mobile-hash`, `backfill-suburb-hash` and `hash-bankref-account`, dry runs included. Pass the `host:port` of the `DATABASE_URL` you mean to hit (e.g. `--host db.example.com:5432`; the port is part of the value, as the script prints it on its `Target DB host:` line). A port left out of `DATABASE_URL` counts as `5432`. A missing or unparseable `DATABASE_URL`, a missing flag, or a value that does not match makes the script exit non-zero before it reads or writes anything.
+**`--host` is mandatory** on every `encrypt-*` script, `rehash-mobile`, `backfill-email-hash`, `backfill-mobile-hash`, `backfill-suburb-hash` and `hash-bankref-account`, dry runs included. Pass the `host:port` of the `DATABASE_URL` you mean to hit (e.g. `--host db.example.com:5432`; the port is part of the value, as the script prints it on its `Target DB host:` line). A port left out of `DATABASE_URL` counts as `PGPORT` if that is set, else `5432` (the pg driver's rule), so state the port in `DATABASE_URL` and in `--host`. A `DATABASE_URL` with no host (`postgresql:///db`) is refused. A missing or unparseable `DATABASE_URL`, a missing flag, or a value that does not match makes the script exit non-zero before it reads or writes anything.
 
 | Script | Purpose |
 |--------|---------|
@@ -101,7 +101,7 @@ detection the audit uses.
 
 ## Upgrading: raw-token fallbacks removed (breaking)
 
-The crew and venue-calendar link lookups no longer fall back to raw (unhashed) tokens, and `CheckoutSession` gains an `expiredAt` column. Links issued before the hash backfill stop working (404) if the backfill has not run. **Before upgrading**, run it on the old version:
+The crew and venue-calendar link lookups no longer fall back to raw (unhashed) tokens, and `CheckoutSession` gains an `expiredAt` column. Links issued before the hash backfill stop working (404) if the backfill has not run. **Before upgrading**, run it from a checkout that includes the `--host` guard (this release or later), against the old deployment's `DATABASE_URL`:
 
 ```bash
 npx tsx scripts/encrypt-audit-phase1-fields.ts --host <host:port> --apply --yes
