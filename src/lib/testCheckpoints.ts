@@ -21,6 +21,14 @@ export type TestCheckpoint = {
 
 export const TEST_CHECKPOINTS: TestCheckpoint[] = [
   {
+    id: "v1.21.1-image-publishes",
+    version: "v1.21.1",
+    area: "Platform",
+    title: "App starts and signs in from the published image",
+    steps:
+      "Pull the v1.21.1 image and start it → open the app → confirm the login page loads and you can sign in.",
+  },
+  {
     id: "v1.21.0-empty-states",
     version: "v1.21.0",
     area: "UI",
