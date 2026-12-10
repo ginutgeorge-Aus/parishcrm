@@ -131,6 +131,33 @@ describe("/groups/[id]", () => {
     await expect(GroupPage(params("4"))).rejects.toThrow("NEXT_NOT_FOUND")
   })
 
+  it("lists pending add requests with count, names, requester fallback and archived-person label", async () => {
+    p.groupMemberRequest.findMany.mockResolvedValue([
+      { id: 11, person: { firstName: "Ann", lastName: "Lee", archivedAt: null, family: { name: "Lee" } }, requestedBy: { name: "Liz" } },
+      { id: 12, person: { firstName: "Bob", lastName: "Roe", archivedAt: new Date("2026-01-01"), family: { name: "Roe" } }, requestedBy: null },
+    ])
+    const html = renderToStaticMarkup(await GroupPage(params("4")))
+    expect(p.groupMemberRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { groupId: 4 } }))
+    expect(html).toContain("Pending add requests (2)")
+    expect(html).toContain("Ann Lee")
+    expect(html).not.toContain("Ann Lee (archived)")
+    expect(html).toContain("Bob Roe (archived)")
+    expect(html).toContain("Liz")
+    expect(html).toContain("a removed login")
+  })
+
+  it("does not load or show pending requests for an archived group or a read-only viewer", async () => {
+    p.groupMemberRequest.findMany.mockResolvedValue([
+      { id: 11, person: { firstName: "Ann", lastName: "Lee", archivedAt: null, family: { name: "Lee" } }, requestedBy: null },
+    ])
+    p.group.findUnique.mockResolvedValue({ ...group, archivedAt: new Date("2026-01-01") })
+    expect(renderToStaticMarkup(await GroupPage(params("4")))).not.toContain("Pending add requests")
+    p.group.findUnique.mockResolvedValue(group)
+    as("VIEWER")
+    expect(renderToStaticMarkup(await GroupPage(params("4")))).not.toContain("Pending add requests")
+    expect(p.groupMemberRequest.findMany).not.toHaveBeenCalled()
+  })
+
   it("manager sees edit, members editable and leader logins", async () => {
     const html = renderToStaticMarkup(await GroupPage(params("4")))
     expect(html).toContain("Choir")
