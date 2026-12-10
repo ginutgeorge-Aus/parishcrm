@@ -7,7 +7,7 @@ if (!process.env.DATABASE_URL) {
 import { PrismaClient, Prisma } from "../src/lib/generated/prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { decrypt, hmacEmail } from "../src/lib/cryptoCore"
-import { dbHost, parseScriptArgs, requireConfirmation, requireHost } from "./lib/script-helpers"
+import { applyFlags, dbHost, parseScriptArgs, requireConfirmation, requireHost } from "./lib/script-helpers"
 
 // One-time backfill for: Person.emailHash and Registration.emailHash are
 // deterministic blind indexes of the (decrypted) email, used by the person-export
@@ -92,7 +92,7 @@ async function main() {
     (id, hash) => prisma.registration.update({ where: { id }, data: { emailHash: hash } }),
   )
 
-  console.log(APPLY ? "Done." : "Dry run complete. Re-run with --apply --yes to write.")
+  console.log(APPLY ? "Done." : `Dry run complete. Re-run with ${applyFlags()} to write.`)
   await prisma.$disconnect()
 }
 

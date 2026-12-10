@@ -1,6 +1,6 @@
 /** @jest-environment node */
 // AUD-7-12: wrong-database guard prints host/dbname and honours an optional --host expectation.
-import { backfillWhere, dbHost, dbTarget, requireConfirmation, requireHost } from "../../scripts/lib/script-helpers"
+import { applyFlags, backfillWhere, dbHost, dbTarget, requireConfirmation, requireHost } from "../../scripts/lib/script-helpers"
 
 describe("script-helpers wrong-database guard", () => {
   const prevArgv = process.argv
@@ -80,6 +80,39 @@ describe("requireHost (mandatory --host)", () => {
     await expect(requireHost(async () => {})).rejects.toThrow("exit")
     expect(exit).toHaveBeenCalledWith(1)
     expect(String(err.mock.calls[0][0])).toContain("does not match")
+  })
+
+  it.each([
+    ["unset", undefined],
+    ["unparseable", "not a url"],
+  ])("refuses to run when DATABASE_URL is %s, even if --host echoes the placeholder", async (_n, url) => {
+    if (url === undefined) delete process.env.DATABASE_URL
+    else process.env.DATABASE_URL = url
+    process.argv = ["node", "x", "--host", "(unparseable DATABASE_URL)"]
+    await expect(requireHost(async () => {})).rejects.toThrow("exit")
+    expect(exit).toHaveBeenCalledWith(1)
+    expect(String(err.mock.calls[0][0])).toContain("missing or unparseable")
+  })
+
+  it.each([
+    ["host:5432 when the URL omits the port", "postgresql://u:p@db.example.com/parish", "db.example.com:5432"],
+    ["bare host when the URL omits the port", "postgresql://u:p@db.example.com/parish", "db.example.com"],
+    ["bare host when the URL says 5432", "postgresql://u:p@db.example.com:5432/parish", "db.example.com"],
+  ])("accepts %s", async (_n, url, host) => {
+    process.env.DATABASE_URL = url
+    process.argv = ["node", "x", "--host", host]
+    await requireHost(async () => {})
+    expect(exit).not.toHaveBeenCalled()
+  })
+
+  it("still rejects a different port when the URL omits its own", async () => {
+    process.env.DATABASE_URL = "postgresql://u:p@db.example.com/parish"
+    process.argv = ["node", "x", "--host", "db.example.com:6543"]
+    await expect(requireHost(async () => {})).rejects.toThrow("exit")
+  })
+
+  it("applyFlags prints the host the guard expects", () => {
+    expect(applyFlags()).toBe("--host db.example.com:5432 --apply --yes")
   })
 
   it("passes when --host equals the DATABASE_URL host:port", async () => {

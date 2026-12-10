@@ -24,4 +24,14 @@ describe("encrypt-* backfill scripts use guarded writes", () => {
   it.each([...files, ...hashing])("%s requires --host (AUD-7-12)", (f) => {
     expect(readFileSync(join(dir, f), "utf8")).toMatch(/await requireHost\(/)
   })
+  // The guard must run before the entry point touches the database, not merely appear in the file.
+  const DB_CALL = /\.(findMany|findFirst|findUnique|findFirstOrThrow|findUniqueOrThrow|count|aggregate|groupBy|create|createMany|update|updateMany|upsert|delete|deleteMany|\$queryRaw|\$executeRaw|\$queryRawUnsafe|\$executeRawUnsafe|\$transaction)\(/
+  it.each([...files, ...hashing])("%s calls requireHost before any database call in its entry function (AUD-7-12)", (f) => {
+    const src = readFileSync(join(dir, f), "utf8")
+    const at = src.indexOf("await requireHost(")
+    expect(at).toBeGreaterThan(-1)
+    // Entry function = text since the previous top-level closing brace.
+    const entryStart = src.lastIndexOf("\n}\n", at)
+    expect(src.slice(entryStart === -1 ? 0 : entryStart, at)).not.toMatch(DB_CALL)
+  })
 })

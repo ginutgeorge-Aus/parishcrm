@@ -7,7 +7,7 @@
 
 Run via `npx tsx scripts/<name>.ts`. Backfills are **idempotent + dry-run by default** — pass the write flag only after a dry run looks right.
 
-**`--host` is mandatory** on every `encrypt-*` script, `rehash-mobile`, `backfill-email-hash`, `backfill-mobile-hash`, `backfill-suburb-hash` and `hash-bankref-account`, dry runs included. Pass the `host:port` of the `DATABASE_URL` you mean to hit (e.g. `--host db.example.com:5432`; the port is part of the value, as the script prints it on its `Target DB host:` line). A missing flag or a value that does not match makes the script exit non-zero before it reads or writes anything.
+**`--host` is mandatory** on every `encrypt-*` script, `rehash-mobile`, `backfill-email-hash`, `backfill-mobile-hash`, `backfill-suburb-hash` and `hash-bankref-account`, dry runs included. Pass the `host:port` of the `DATABASE_URL` you mean to hit (e.g. `--host db.example.com:5432`; the port is part of the value, as the script prints it on its `Target DB host:` line). A port left out of `DATABASE_URL` counts as `5432`. A missing or unparseable `DATABASE_URL`, a missing flag, or a value that does not match makes the script exit non-zero before it reads or writes anything.
 
 | Script | Purpose |
 |--------|---------|

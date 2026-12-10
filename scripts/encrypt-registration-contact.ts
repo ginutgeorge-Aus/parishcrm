@@ -7,7 +7,7 @@ if (!process.env.DATABASE_URL) {
 import { PrismaClient } from "../src/lib/generated/prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { encrypt, keyIdOf } from "../src/lib/cryptoCore"
-import { dbHost, parseScriptArgs, requireConfirmation, requireHost } from "./lib/script-helpers"
+import { applyFlags, dbHost, parseScriptArgs, requireConfirmation, requireHost } from "./lib/script-helpers"
 
 // One-time backfill for: Registration.email and Registration.phone were
 // written in plaintext (public event sign-ups) before encryption was added on
@@ -78,7 +78,7 @@ async function main() {
     console.log(`registration.email: ${changedEmail} row(s) would be encrypted`)
     console.log(`registration.phone: ${changedPhone} row(s) would be encrypted`)
   }
-  console.log(APPLY ? "Done." : "Dry run complete. Re-run with --apply --yes to write.")
+  console.log(APPLY ? "Done." : `Dry run complete. Re-run with ${applyFlags()} to write.`)
   await prisma.$disconnect()
 }
 

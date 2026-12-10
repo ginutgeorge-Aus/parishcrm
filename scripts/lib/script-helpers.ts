@@ -82,32 +82,62 @@ export async function requireConfirmation(
   // refused unless it equals the DATABASE_URL host (host:port). Omitted = old behaviour.
   const idx = process.argv.indexOf("--host")
   if (apply && idx !== -1) {
-    const expected = process.argv[idx + 1]
-    const actual = dbHost(process.env.DATABASE_URL)
-    if (expected !== actual) {
-      console.error(`Refusing to --apply: --host ${expected ?? "(missing)"} does not match target host ${actual} (database ${dbTarget(process.env.DATABASE_URL)}).`)
+    const problem = hostPinError(process.argv[idx + 1] ?? "")
+    if (problem) {
+      console.error(`Refusing to --apply: ${problem}`)
       await disconnect()
       process.exit(1)
     }
   }
 }
 
+/** Placeholder `dbHost` returns when DATABASE_URL is missing or unparseable. */
+const UNPARSEABLE = "(unparseable DATABASE_URL)"
+
+/** Add PostgreSQL's default port when a host has none, so `db` and `db:5432` compare equal. */
+function withDefaultPort(hostPort: string): string {
+  return /:\d+$/.test(hostPort) ? hostPort : `${hostPort}:5432`
+}
+
+/**
+ * Why a `--host` pin must be refused, or null if it matches the DATABASE_URL target.
+ * A missing or unparseable DATABASE_URL never matches: the pg adapter would fall back
+ * to default connection settings and could reach an unintended database.
+ */
+function hostPinError(expected: string | undefined): string | null {
+  const actual = dbHost(process.env.DATABASE_URL)
+  const target = dbTarget(process.env.DATABASE_URL)
+  if (actual === UNPARSEABLE) {
+    return "DATABASE_URL is missing or unparseable, so no target host can be verified."
+  }
+  if (!expected || expected.startsWith("--")) {
+    return `--host <host:port> is required. Re-run with --host ${actual} if that is the intended target (database ${target}).`
+  }
+  if (withDefaultPort(expected) !== withDefaultPort(actual)) {
+    return `--host ${expected} does not match target host ${actual} (database ${target}).`
+  }
+  return null
+}
+
+/**
+ * The `--host <host:port> --apply --yes` flags an operator re-runs a guarded script with,
+ * filled in from the current DATABASE_URL so the printed hint works as pasted.
+ */
+export function applyFlags(): string {
+  return `--host ${dbHost(process.env.DATABASE_URL)} --apply --yes`
+}
+
 /**
  * AUD-7-12: mandatory `--host <expected>` pin for the encryption / hashing scripts.
- * Exits 1 (after disconnecting) if `--host` is missing, has no value, or differs
- * from the DATABASE_URL host (host:port). Applies to dry runs too: they decrypt rows.
+ * Exits 1 (after disconnecting) if DATABASE_URL is unusable, `--host` is missing or has
+ * no value, or differs from the DATABASE_URL host (host:port; an omitted port means 5432).
+ * Applies to dry runs too: they decrypt rows.
  */
 export async function requireHost(disconnect: () => Promise<unknown>): Promise<void> {
   const idx = process.argv.indexOf("--host")
-  const expected = idx === -1 ? undefined : process.argv[idx + 1]
-  const actual = dbHost(process.env.DATABASE_URL)
-  if (!expected || expected.startsWith("--")) {
-    console.error(`Refusing to run: --host <host:port> is required. Re-run with --host ${actual} if that is the intended target (database ${dbTarget(process.env.DATABASE_URL)}).`)
-    await disconnect()
-    process.exit(1)
-  }
-  if (expected !== actual) {
-    console.error(`Refusing to run: --host ${expected} does not match target host ${actual} (database ${dbTarget(process.env.DATABASE_URL)}).`)
+  const problem = hostPinError(idx === -1 ? undefined : process.argv[idx + 1])
+  if (problem) {
+    console.error(`Refusing to run: ${problem}`)
     await disconnect()
     process.exit(1)
   }

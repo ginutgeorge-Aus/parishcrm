@@ -7,7 +7,7 @@ if (!process.env.DATABASE_URL) {
 import { PrismaClient } from "../src/lib/generated/prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { encrypt, keyIdOf } from "../src/lib/cryptoCore"
-import { dbHost, parseScriptArgs, requireConfirmation, requireHost } from "./lib/script-helpers"
+import { applyFlags, dbHost, parseScriptArgs, requireConfirmation, requireHost } from "./lib/script-helpers"
 
 // One-time backfill for: PettyCashTransfer.depositedByName and .notes were
 // written in plaintext before encryption was added on the write path. Encrypt
@@ -72,7 +72,7 @@ async function main() {
 
   await backfillTransfers()
 
-  console.log(APPLY ? "Done." : "Dry run complete. Re-run with --apply --yes to write.")
+  console.log(APPLY ? "Done." : `Dry run complete. Re-run with ${applyFlags()} to write.`)
   await prisma.$disconnect()
 }
 

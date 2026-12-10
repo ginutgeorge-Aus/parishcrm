@@ -7,7 +7,7 @@ if (!process.env.DATABASE_URL) {
 import { PrismaClient, Prisma } from "../src/lib/generated/prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { decrypt, hmacMobile } from "../src/lib/cryptoCore"
-import { dbHost, parseScriptArgs, requireConfirmation, requireHost } from "./lib/script-helpers"
+import { applyFlags, dbHost, parseScriptArgs, requireConfirmation, requireHost } from "./lib/script-helpers"
 
 // One-time re-hash for: hmacMobile now normalises the AU prefix/spacing
 // before hashing, but existing Person.mobileHash /
@@ -77,7 +77,7 @@ async function main() {
   await rehash("Person", prisma.person as unknown as MobileDelegate)
   await rehash("MembershipApplication", prisma.membershipApplication as unknown as MobileDelegate)
 
-  console.log(APPLY ? "Done." : "Dry run complete. Re-run with --apply --yes to write.")
+  console.log(APPLY ? "Done." : `Dry run complete. Re-run with ${applyFlags()} to write.`)
   await prisma.$disconnect()
 }
 

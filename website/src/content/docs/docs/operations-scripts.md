@@ -38,7 +38,7 @@ The encryption and hashing scripts (`encrypt-*`, `rehash-mobile`, `backfill-emai
 
 ## Upgrading: raw-token links (breaking)
 
-Crew and venue-calendar links are now looked up by their hashed token only. Before upgrading, run `npx tsx scripts/encrypt-audit-phase1-fields.ts --host <host:port> --apply --yes` on the old version so every existing link is hashed. Links that were never hashed return a 404 after the upgrade; if that happens, run the script and they work again.
+Crew and venue-calendar links are now looked up by their hashed token only. Before upgrading, run `npx tsx scripts/encrypt-audit-phase1-fields.ts --host <host:port> --apply --yes` from a checkout that includes the `--host` guard (this release or later) against the old deployment's `DATABASE_URL`, so every existing link is hashed. Links that were never hashed return a 404 after the upgrade; if that happens, run the script and they work again.
 
 ## Health endpoint
 

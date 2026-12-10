@@ -11,7 +11,7 @@ import { isP2002 } from "../src/lib/validation"
 import { XFER_OUT_PREFIX, depositRefOfLeg, xferOutRef } from "../src/lib/xferRefs"
 import { BankRefHashError, createBankRefHasher, type BankRefHasher } from "../src/lib/bankRefHash"
 import { CANDIDATE_PREFIXES, planBankRefRewrite } from "./lib/legacy-bankref"
-import { dbHost, parseScriptArgs, requireConfirmation, requireHost } from "./lib/script-helpers"
+import { applyFlags, dbHost, parseScriptArgs, requireConfirmation, requireHost } from "./lib/script-helpers"
 
 export { planBankRefRewrite }
 
@@ -22,8 +22,8 @@ export { planBankRefRewrite }
 // occurrence; account number read from the ref's first segment), the same
 // format new imports write.
 //
-//   npx tsx scripts/hash-bankref-account.ts                # dry run (default)
-//   npx tsx scripts/hash-bankref-account.ts --apply --yes  # write
+//   npx tsx scripts/hash-bankref-account.ts --host <host:port>                # dry run (default)
+//   npx tsx scripts/hash-bankref-account.ts --host <host:port> --apply --yes  # write
 //
 // Safe to run with the app live and to re-run:
 //   - idempotent: hashed, QIF, petty-cash (PC_*) and manual refs are skipped;
@@ -445,7 +445,7 @@ async function main() {
   await requireHost(() => prisma().$disconnect())
   await requireConfirmation(APPLY, CONFIRMED, () => prisma().$disconnect())
   const { conflicts, collisions } = await hashBankRefs()
-  console.log(APPLY ? "Done. Re-run (dry run) and audit-data-integrity to confirm 0 rows remain." : "Dry run complete. Re-run with --apply --yes to write.")
+  console.log(APPLY ? "Done. Re-run (dry run) and audit-data-integrity to confirm 0 rows remain." : `Dry run complete. Re-run with ${applyFlags()} to write.`)
   await prisma().$disconnect()
   if (conflicts > 0 || collisions > 0) process.exit(1)
 }
