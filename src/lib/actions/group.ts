@@ -240,11 +240,18 @@ async function insertMemberTx(
 ): Promise<string | null> {
   const gone = await lockGroupAndPerson(tx, groupId, personId)
   if (gone) return gone
+  await insertLockedMember(tx, actor, groupId, personId)
+  return null
+}
+
+/** Insert step of {@link insertMemberTx}; the caller already holds the group and person locks. */
+async function insertLockedMember(
+  tx: Prisma.TransactionClient, actor: RoleGranted["actor"], groupId: number, personId: number,
+): Promise<void> {
   // skipDuplicates (ON CONFLICT DO NOTHING) avoids a P2002 aborting the tx.
   const { count } = await tx.groupMember.createMany({ data: [{ groupId, personId }], skipDuplicates: true })
   if (count > 0) await logAuditTx(tx, actor, "GROUP_MEMBER_ADDED", ENTITY, groupId, { personId })
   await tx.groupMemberRequest.deleteMany({ where: { groupId, personId } })
-  return null
 }
 
 /**
@@ -283,19 +290,25 @@ export async function addGroupMember(groupId: number, personId: number): Promise
   return { success: "Request sent. Staff will review it before the person is added." }
 }
 
-/** Decide a pending request inside one tx: the request must still exist (else already decided). */
+/**
+ * Decide a pending request inside one tx: the request must still exist (else already decided).
+ * Lock order is group, person, then the request row on every path (direct add and request
+ * creation lock group and person before touching requests), so approval cannot deadlock
+ * with them. Reject only touches the request row, so it takes no other lock.
+ */
 async function decideRequest(actor: number, requestId: number, approve: boolean): Promise<ActionResult> {
   const out = await prisma.$transaction(async (tx) => {
     const req = await tx.groupMemberRequest.findUnique({ where: { id: requestId }, select: { groupId: true, personId: true } })
     if (!req) return { err: REQUEST_GONE, req: null, groupId: null }
-    // Claim first: only the decision that deletes the row may act, so a concurrent approve/reject loses.
+    if (approve) {
+      const gone = await lockGroupAndPerson(tx, req.groupId, req.personId)
+      // Cleanup of the stuck request commits with this error, so the caller must still revalidate.
+      if (gone) return { err: gone, req: null, groupId: req.groupId }
+    }
+    // Claim: only the decision that deletes the row may act, so a concurrent approve/reject loses.
     const { count: claimed } = await tx.groupMemberRequest.deleteMany({ where: { id: requestId } })
     if (claimed === 0) return { err: REQUEST_GONE, req: null, groupId: null }
-    if (approve) {
-      const err = await insertMemberTx(tx, actor, req.groupId, req.personId)
-      // The claim and any gone-group/person cleanup commit with this error, so the caller must still revalidate.
-      if (err) return { err, req: null, groupId: req.groupId }
-    }
+    if (approve) await insertLockedMember(tx, actor, req.groupId, req.personId)
     await logAuditTx(tx, actor, approve ? "GROUP_MEMBER_REQUEST_APPROVED" : "GROUP_MEMBER_REQUEST_REJECTED", ENTITY, req.groupId, { personId: req.personId })
     return { err: null, req, groupId: req.groupId }
   })

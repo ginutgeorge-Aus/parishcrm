@@ -10,6 +10,7 @@ import { FormFeedback } from "@/components/ui/FormFeedback"
 import {
   addGroupMember, removeGroupMember, searchGroupCandidates, updateGroupMember, type GroupCandidate,
 } from "@/lib/actions/group"
+import { toastResult } from "@/lib/toastResult"
 import type { ActionResultWithSuccess } from "@/lib/actions/types"
 import { GROUP_ROLES, GROUP_ROLE_LABELS, MAX_MEMBER_TITLE, MIN_ORGANISER_PERSON_SEARCH, MIN_PERSON_SEARCH, type MemberRow } from "@/lib/groups"
 
@@ -30,19 +31,17 @@ type Props = Readonly<{
  */
 export function MembersPanel({ groupId, members, readOnly = false, linkPeople = false, leader = false }: Props) {
   const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
 
   /** Run a membership action, surfacing any error; `onOk` runs on success. */
   function run(fn: () => Promise<ActionResultWithSuccess>, onOk?: () => void) {
     setError(null)
-    setSuccess(null)
     startTransition(async () => {
       try {
         const res = await fn()
         if (res && "error" in res) setError(res.error)
         else {
-          if (res && "success" in res) setSuccess(res.success)
+          toastResult(res)
           onOk?.()
         }
       } catch {
@@ -54,7 +53,7 @@ export function MembersPanel({ groupId, members, readOnly = false, linkPeople = 
   return (
     <div className="space-y-4">
       {!readOnly && <AddMember groupId={groupId} disabled={pending} run={run} leader={leader} />}
-      <FormFeedback state={{ error, success }} />
+      <FormFeedback state={{ error }} />
       {members.length === 0 ? (
         <p className="text-sm text-muted-foreground">No members yet.</p>
       ) : (

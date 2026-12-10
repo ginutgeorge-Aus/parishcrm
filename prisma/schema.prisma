@@ -1765,6 +1765,7 @@ model GroupMemberRequest {
 
   @@unique([groupId, personId])
   @@index([personId])
+  @@index([requestedById])
 }
 
 /// EVENT_ORGANISER login that may manage this group's membership from /my-groups (twin of SundaySchoolRollMarker).

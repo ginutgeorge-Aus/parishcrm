@@ -13,8 +13,10 @@ jest.mock("@/lib/prisma", () => {
     $transaction: jest.fn(),
     $queryRaw: jest.fn(),
   }
-  m.$transaction.mockImplementation((fn: (tx: typeof m) => unknown) => fn(m))
-  return { prisma: m }
+  // A distinct client for the tx callback, so a write outside the tx is distinguishable from one inside it.
+  const tx = { ...m }
+  m.$transaction.mockImplementation((fn: (tx: typeof m) => unknown) => fn(tx))
+  return { prisma: m, tx }
 })
 jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn() }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
@@ -42,6 +44,7 @@ const p = prisma as unknown as {
   $queryRaw: jest.Mock
 }
 const audit = logAuditTx as jest.Mock
+const { tx } = jest.requireMock("@/lib/prisma") as { tx: unknown }
 
 /** Row-lock queries: Group row live/archived, Person row live/archived. */
 const locks = (groupLive = true, personLive = true) =>
@@ -82,7 +85,8 @@ beforeEach(() => {
 /** The tx passed to logAuditTx must be the transaction client, i.e. audit ran inside the tx. */
 function expectAuditInTx(action: string, metadata?: Record<string, unknown>) {
   expect(p.$transaction).toHaveBeenCalled()
-  expect(audit).toHaveBeenCalledWith(prisma, 9, action, "Group", 4, ...(metadata ? [metadata] : []))
+  expect(tx).not.toBe(prisma)
+  expect(audit).toHaveBeenCalledWith(tx, 9, action, "Group", 4, ...(metadata ? [metadata] : []))
 }
 
 describe("group manager actions", () => {
@@ -184,10 +188,25 @@ describe("member request decisions", () => {
 
   it("approve adds the member, clears the request, audits both", async () => {
     await expect(approveGroupMemberRequest(5)).resolves.toBeUndefined()
+    expect(p.groupMemberRequest.findUnique).toHaveBeenCalledWith({ where: { id: 5 }, select: { groupId: true, personId: true } })
+    expect(p.groupMemberRequest.deleteMany).toHaveBeenCalledWith({ where: { id: 5 } })
     expect(p.groupMember.createMany).toHaveBeenCalledWith({ data: [{ groupId: 4, personId: 3 }], skipDuplicates: true })
     expect(p.groupMemberRequest.deleteMany).toHaveBeenCalledWith({ where: { groupId: 4, personId: 3 } })
     expectAuditInTx("GROUP_MEMBER_ADDED", { personId: 3 })
     expectAuditInTx("GROUP_MEMBER_REQUEST_APPROVED", { personId: 3 })
+  })
+
+  it("approve locks group and person BEFORE claiming the request (same order as direct add, no deadlock)", async () => {
+    await approveGroupMemberRequest(5)
+    const claim = p.groupMemberRequest.deleteMany.mock.calls.findIndex(([a]) => a.where.id === 5)
+    const claimAt = p.groupMemberRequest.deleteMany.mock.invocationCallOrder[claim]
+    expect(p.$queryRaw).toHaveBeenCalledTimes(2)
+    for (const lockAt of p.$queryRaw.mock.invocationCallOrder) expect(lockAt).toBeLessThan(claimAt)
+  })
+
+  it("reject takes no group or person lock", async () => {
+    await rejectGroupMemberRequest(5)
+    expect(p.$queryRaw).not.toHaveBeenCalled()
   })
 
   it("reject deletes the request and adds nobody", async () => {
