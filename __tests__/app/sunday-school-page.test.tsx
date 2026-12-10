@@ -124,7 +124,7 @@ describe("/sunday-school", () => {
     const html = await render("2026")
     expect(html).toContain("No classes for 2026 yet")
     expect(html.match(/New class/g)).toHaveLength(1)
-    expect(html).toContain("/sunday-school/new?year=2026")
+    expect(html).toContain('href="/sunday-school/new?year=2026"')
   })
 
   it("empty state has no create action for a VIEWER", async () => {

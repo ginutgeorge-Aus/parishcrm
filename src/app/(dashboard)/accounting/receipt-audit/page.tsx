@@ -165,7 +165,13 @@ export default async function ReceiptAuditPage(props: Readonly<Props>) {
       </p>
 
       {sends.length === 0 ? (
-        <EmptyState icon={Mail} headingLevel={3} title="No receipt sends found" description="No receipts were sent in the selected period and status." />
+        <EmptyState
+          icon={Mail}
+          headingLevel={3}
+          title="No receipt sends found"
+          description="No receipts were sent in the selected period and status."
+          actions={[{ label: "Clear filters", href: "/accounting/receipt-audit", variant: "outline" }]}
+        />
       ) : (
         <>
         {/* Mobile: card per send (avoids sideways scroll on PII-dense table) */}

@@ -104,7 +104,8 @@ describe("/groups", () => {
   it("filtered empty state offers Clear filters and keeps one header New group", async () => {
     const html = renderToStaticMarkup(await GroupsPage(sp({ category: "COMMITTEE" })))
     expect(html).toContain("No groups match these filters")
-    expect(html).toContain("Clear filters")
+    expect(html).toMatch(/<a[^>]*href="\/groups"[^>]*>Clear filters<\/a>/)
+    expect(html).not.toMatch(/href="[^"]*category=COMMITTEE[^"]*"[^>]*>Clear filters/)
     expect(html.match(/New group/g)).toHaveLength(1)
   })
 
