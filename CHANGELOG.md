@@ -12,6 +12,13 @@ short, plain-English, user-facing highlights, on the release PR's branch.
 Also add checkpoints for that version to `TEST_CHECKPOINTS` in
 `src/lib/testCheckpoints.ts` (the `/verify` page); a test fails until you do.
 
+## [1.21.1](https://github.com/ginutgeorge-Aus/parishcrm/compare/v1.21.0...v1.21.1) (2026-12-10)
+
+
+### Fixed
+
+* **ci:** keep guard-scripts checkout out of the image build context ([#1198](https://github.com/ginutgeorge-Aus/parishcrm/issues/1198)) ([7441393](https://github.com/ginutgeorge-Aus/parishcrm/commit/7441393f3c2ba990e48b4ab72bc74809db2590df))
+
 ## [1.21.0](https://github.com/ginutgeorge-Aus/parishcrm/compare/v1.20.1...v1.21.0) (2026-12-10)
 
 
