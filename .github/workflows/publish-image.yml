@@ -112,6 +112,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash guard-scripts/.github/scripts/ghcr-tag-guard.sh
 
+      # The guard checkout has root files too (sparse cone mode), incl.
+      # playwright.config.ts. Left in place, `COPY . .` puts it in the build
+      # context and `next build` type-checks it (tsconfig **/*.ts), failing on
+      # its relative ./e2e/env import. Remove it before the image build.
+      - name: Remove guard checkout from build context
+        run: rm -rf guard-scripts
+
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # Single build. Pushed by digest only (no tag), so nothing a user can pull
