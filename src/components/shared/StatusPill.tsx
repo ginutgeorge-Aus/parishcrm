@@ -1,16 +1,19 @@
 import type { ReactNode } from "react"
 import { cn } from "@/lib/utils"
 
-/** Semantic tone of a status pill. Text and tint come from theme tokens, so a THEME_* override recolours them. */
+/**
+ * Semantic tone of a status pill. Text and tint come from theme tokens, so a THEME_* override recolours them.
+ * Status tints are 5% so text stays >= 4.5:1 (AA) on the cream page background, not just on cards.
+ */
 export type StatusTone = "neutral" | "success" | "warning" | "danger" | "info" | "accent"
 
 const TONE_CLASS: Record<StatusTone, string> = {
   neutral: "bg-muted text-muted-foreground",
-  success: "bg-success/10 text-success",
-  warning: "bg-warning/10 text-warning",
-  danger: "bg-destructive/10 text-destructive",
-  info: "bg-info/10 text-info",
-  accent: "bg-gold/15 text-gold-foreground",
+  success: "bg-success/5 text-success",
+  warning: "bg-warning/5 text-warning",
+  danger: "bg-destructive/5 text-destructive",
+  info: "bg-info/5 text-info",
+  accent: "bg-gold/10 text-gold-foreground",
 }
 
 /**
