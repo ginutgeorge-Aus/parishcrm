@@ -19,6 +19,8 @@ import {
 } from "@/components/ui/select"
 import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
 import { DgrReceiptRowActions } from "@/components/accounting/DgrReceiptRowActions"
+import { EmptyState } from "@/components/shared/EmptyState"
+import { Receipt } from "lucide-react"
 
 type Props = { searchParams: Promise<{ fy?: string }> }
 
@@ -79,7 +81,13 @@ export default async function DgrReceiptsPage(props: Readonly<Props>) {
       </form>
 
       {rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No receipts found.</p>
+        <EmptyState
+          icon={Receipt}
+          headingLevel={3}
+          title="No receipts found"
+          description={fyEndYear ? "No DGR receipts match the selected financial year." : "No DGR receipts have been issued yet."}
+          actions={fyEndYear ? [{ label: "Show all years", href: "/accounting/dgr-receipts", variant: "outline" }] : []}
+        />
       ) : (
         <>
           <div className="hidden md:block bg-card border border-border rounded-lg overflow-x-auto">

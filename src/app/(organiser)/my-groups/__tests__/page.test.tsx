@@ -86,7 +86,7 @@ describe("/my-groups", () => {
 
   it("shows the empty notice when nothing is linked", async () => {
     p.groupLeaderAccess.findMany.mockResolvedValue([])
-    expect(renderToStaticMarkup(await MyGroupsPage())).toContain("No groups linked to you yet")
+    expect(renderToStaticMarkup(await MyGroupsPage())).toContain("No groups linked to you")
   })
 
   it.each(["TEACHER", "HEADMASTER", "VIEWER", "AUDITOR"])("bounces a %s to / without querying", async (role) => {

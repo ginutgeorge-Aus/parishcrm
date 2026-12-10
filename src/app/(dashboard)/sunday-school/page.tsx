@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { RolloverButton } from "@/components/sunday-school/RolloverButton"
 import { FormFeedback } from "@/components/ui/FormFeedback"
+import { EmptyState } from "@/components/shared/EmptyState"
+import { GraduationCap } from "lucide-react"
 
 type Props = { searchParams: Promise<{ year?: string; rolled?: string }> }
 
@@ -90,7 +92,7 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
         </div>
       )}
 
-      {editor && (
+      {editor && classes.length > 0 && (
         <div className="flex flex-wrap items-start gap-3">
           <Button asChild>
             <Link href={`/sunday-school/new?year=${year}`}>New class</Link>
@@ -104,15 +106,13 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
       )}
 
       {classes.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          No classes for {year} yet.
-          {editor && (
-            <>
-              {" "}
-              <Link href={`/sunday-school/new?year=${year}`} className="underline hover:text-foreground">Create the first class</Link>.
-            </>
-          )}
-        </p>
+        <EmptyState
+          icon={GraduationCap}
+          headingLevel={3}
+          title={`No classes for ${year} yet`}
+          description="Sunday School classes for this school year will be listed here."
+          actions={editor ? [{ label: "New class", href: `/sunday-school/new?year=${year}` }] : []}
+        />
       ) : (
         [...groups.entries()].map(([location, rows]) => (
           <section key={`loc:${location}`} className="space-y-2">

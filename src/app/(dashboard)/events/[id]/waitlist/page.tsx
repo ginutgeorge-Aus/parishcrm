@@ -16,6 +16,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { EmptyState } from "@/components/shared/EmptyState"
+import { Clock } from "lucide-react"
 
 type Props = { params: Promise<{ id: string }> }
 
@@ -75,7 +77,7 @@ export default async function WaitlistPage(props: Readonly<Props>) {
       />
 
       {rows.length === 0 ? (
-        <p className="text-muted-foreground text-sm">No one on the waitlist yet.</p>
+        <EmptyState icon={Clock} headingLevel={2} title="Waitlist is empty" description="People who join the waitlist for this event will appear here." />
       ) : (
         <>
           <div className="hidden md:block overflow-x-auto">
