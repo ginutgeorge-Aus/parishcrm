@@ -13,6 +13,7 @@ jest.mock("@/lib/prisma", () => ({
   prisma: {
     group: { findMany: jest.fn(), findUnique: jest.fn() },
     groupLeaderAccess: { findMany: jest.fn() },
+    groupMemberRequest: { findMany: jest.fn() },
   },
 }))
 jest.mock("@/lib/groupMembers", () => ({ loadMemberRows: jest.fn() }))
@@ -48,6 +49,7 @@ import { listAssignableOrganisers } from "@/lib/actions/eventAccess"
 const p = prisma as unknown as {
   group: { findMany: jest.Mock; findUnique: jest.Mock }
   groupLeaderAccess: { findMany: jest.Mock }
+  groupMemberRequest: { findMany: jest.Mock }
 }
 const as = (role?: string) => (auth as jest.Mock).mockResolvedValue(role ? { user: { id: "1", role } } : null)
 const sp = (o: { category?: string; archived?: string } = {}) => ({ searchParams: Promise.resolve(o) })
@@ -63,6 +65,7 @@ beforeEach(() => {
     { user: { id: 7, name: "Liz", email: "l@example.com", role: "EVENT_ORGANISER" } },
     { user: { id: 8, name: "Old", email: "o@example.com", role: "VIEWER" } },
   ])
+  p.groupMemberRequest.findMany.mockResolvedValue([])
   ;(loadMemberRows as jest.Mock).mockResolvedValue([{ personId: 3, name: "Jo Doe" }])
   ;(listAssignableOrganisers as jest.Mock).mockResolvedValue([])
 })
@@ -136,6 +139,33 @@ describe("/groups/[id]", () => {
     await expect(GroupPage(params("4"))).rejects.toThrow("NEXT_NOT_FOUND")
   })
 
+  it("lists pending add requests with count, names, requester fallback and archived-person label", async () => {
+    p.groupMemberRequest.findMany.mockResolvedValue([
+      { id: 11, person: { firstName: "Ann", lastName: "Lee", archivedAt: null, family: { name: "Lee" } }, requestedBy: { name: "Liz" } },
+      { id: 12, person: { firstName: "Bob", lastName: "Roe", archivedAt: new Date("2026-01-01"), family: { name: "Roe" } }, requestedBy: null },
+    ])
+    const html = renderToStaticMarkup(await GroupPage(params("4")))
+    expect(p.groupMemberRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { groupId: 4 } }))
+    expect(html).toContain("Pending add requests (2)")
+    expect(html).toContain("Ann Lee")
+    expect(html).not.toContain("Ann Lee (archived)")
+    expect(html).toContain("Bob Roe (archived)")
+    expect(html).toContain("Liz")
+    expect(html).toContain("a removed login")
+  })
+
+  it("does not load or show pending requests for an archived group or a read-only viewer", async () => {
+    p.groupMemberRequest.findMany.mockResolvedValue([
+      { id: 11, person: { firstName: "Ann", lastName: "Lee", archivedAt: null, family: { name: "Lee" } }, requestedBy: null },
+    ])
+    p.group.findUnique.mockResolvedValue({ ...group, archivedAt: new Date("2026-01-01") })
+    expect(renderToStaticMarkup(await GroupPage(params("4")))).not.toContain("Pending add requests")
+    p.group.findUnique.mockResolvedValue(group)
+    as("VIEWER")
+    expect(renderToStaticMarkup(await GroupPage(params("4")))).not.toContain("Pending add requests")
+    expect(p.groupMemberRequest.findMany).not.toHaveBeenCalled()
+  })
+
   it("manager sees edit, members editable and leader logins", async () => {
     const html = renderToStaticMarkup(await GroupPage(params("4")))
     expect(html).toContain("Choir")
@@ -145,6 +175,20 @@ describe("/groups/[id]", () => {
     expect(html).toContain("Liz:true")
     expect(html).toContain("Old:false")
     expect(listAssignableOrganisers).toHaveBeenCalled()
+  })
+
+  it("manager sees pending add requests with names, requester fallback and archived label", async () => {
+    p.groupMemberRequest.findMany.mockResolvedValue([
+      { id: 1, person: { firstName: "Ann", lastName: "Lee", archivedAt: null, family: { name: "Lee" } }, requestedBy: { name: "Liz" } },
+      { id: 2, person: { firstName: "Bob", lastName: "Ray", archivedAt: new Date(), family: { name: "Ray" } }, requestedBy: null },
+    ])
+    const html = renderToStaticMarkup(await GroupPage(params("4")))
+    expect(html).toContain("Pending add requests (2)")
+    expect(html).toContain("Ann Lee")
+    expect(html).toContain("requested by Liz")
+    expect(html).toContain("Bob Ray (archived)")
+    expect(html).toContain("requested by a removed login")
+    expect(p.groupMemberRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { groupId: 4 } }))
   })
 
   it("viewer sees read-only members and no leader data", async () => {
@@ -165,6 +209,7 @@ describe("/groups/[id]", () => {
     expect(html).toContain('data-ro="true"')
     expect(html).not.toContain("/groups/4/edit")
     expect(listAssignableOrganisers).not.toHaveBeenCalled()
+    expect(p.groupMemberRequest.findMany).not.toHaveBeenCalled()
   })
 })
 

@@ -6,6 +6,7 @@ import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
 import { parseRouteId } from "@/lib/validation"
 import { canManageGroupMembers } from "@/lib/groupAccess"
+import { canManageGroups } from "@/lib/roleGuard"
 import { GROUP_CATEGORY_LABELS } from "@/lib/groups"
 import { loadMemberRows } from "@/lib/groupMembers"
 import { Button } from "@/components/ui/button"
@@ -49,7 +50,7 @@ export default async function MyGroupPage(props: Readonly<{ params: Promise<{ id
         }
       />
       <div className="rounded-lg border bg-card p-4">
-        <MembersPanel groupId={group.id} members={members} />
+        <MembersPanel groupId={group.id} members={members} leader={!canManageGroups(session.user.role)} />
       </div>
     </div>
   )

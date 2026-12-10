@@ -611,6 +611,8 @@ fundraiser.updateEntryPrice:canManageFundraiser
 givingStatement.listGivingStatements:canViewAccounting
 givingStatement.sendGivingStatements:canAccessAccounting
 givingStatement.listStatementSendLog:canViewAccounting
+group.approveGroupMemberRequest:canManageGroups
+group.rejectGroupMemberRequest:canManageGroups
 groupMessage.sendGroupMessage:canEditOrOrganise
 invoice.createInvoice:canAccessAccounting
 invoice.updateInvoice:canAccessAccounting
@@ -742,6 +744,7 @@ const PINNED_ALLOWED: Record<string, Role[]> = {
   canManageClearances: EDITORS,
   canManageRoster: EDITORS,
   canManageFundraiser: EDITORS,
+  canManageGroups: EDITORS,
   canViewSharedPrayerRequests: EDITORS,
   canViewSacraments: EDITORS,
   canAccessAccounting: PASTORAL,

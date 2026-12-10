@@ -94,6 +94,7 @@ model Person {
   sundaySchoolAttendance  SundaySchoolAttendance[]
   sundaySchoolExamResults SundaySchoolExamResult[]
   groupMemberships        GroupMember[]
+  groupMemberRequests     GroupMemberRequest[]
   groupMessageRecipients  GroupMessageRecipient[]
   invoices                Invoice[]
   followUpTasks           FollowUpTask[]
@@ -163,6 +164,7 @@ model User {
   auditLogs                    AuditLog[]
   sundaySchoolRollMarkers      SundaySchoolRollMarker[]
   groupLeaderAccess            GroupLeaderAccess[]
+  groupMemberRequests          GroupMemberRequest[]
   sundaySchoolAttendanceMarked SundaySchoolAttendance[] @relation("SsAttendanceMarkedBy")
   sundaySchoolExamMarked       SundaySchoolExamResult[] @relation("SsExamMarkedBy")
   invitesCreated               FamilyUpdateInvite[]     @relation("InviteCreatedBy")
@@ -1727,17 +1729,18 @@ enum GroupMemberRole {
 
 /// A ministry, committee or fellowship group (#303). Archive-only, never deleted.
 model Group {
-  id           Int                 @id @default(autoincrement())
-  name         String              @unique
-  category     GroupCategory
-  description  String              @default("")
-  archivedAt   DateTime?
-  createdAt    DateTime            @default(now())
-  updatedAt    DateTime            @updatedAt
-  members      GroupMember[]
-  leaderAccess GroupLeaderAccess[]
-  messages     GroupMessage[]
-  rosterRoles  RosterRole[]
+  id             Int                  @id @default(autoincrement())
+  name           String               @unique
+  category       GroupCategory
+  description    String               @default("")
+  archivedAt     DateTime?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  members        GroupMember[]
+  memberRequests GroupMemberRequest[]
+  leaderAccess   GroupLeaderAccess[]
+  messages       GroupMessage[]
+  rosterRoles    RosterRole[]
 
   @@index([category])
 }
@@ -1756,6 +1759,23 @@ model GroupMember {
 
   @@unique([groupId, personId])
   @@index([personId])
+}
+
+/// A group leader's request to add a person (#3312). Pending only: approve inserts the GroupMember and deletes this row, reject deletes it; history lives in the audit log.
+model GroupMemberRequest {
+  id            Int      @id @default(autoincrement())
+  groupId       Int
+  personId      Int
+  /// Null once the requesting login is deleted: the request stays for staff to decide.
+  requestedById Int?
+  createdAt     DateTime @default(now())
+  group         Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  person        Person   @relation(fields: [personId], references: [id], onDelete: Cascade)
+  requestedBy   User?    @relation(fields: [requestedById], references: [id], onDelete: SetNull)
+
+  @@unique([groupId, personId])
+  @@index([personId])
+  @@index([requestedById])
 }
 
 /// EVENT_ORGANISER login that may manage this group's membership from /my-groups (twin of SundaySchoolRollMarker).
