@@ -72,7 +72,7 @@ bar. See [Settings and Branding](/parishcrm/docs/settings-and-branding/).
 |---|---|
 | `THEME_PRIMARY` | Primary brand colour, hex `#RRGGBB`. Unset = deep slate. |
 | `THEME_PRIMARY_DARK` | Deeper primary shade (section bands, buttons). Falls back to `THEME_PRIMARY` when unset. |
-| `THEME_ACCENT` | Accent colour for emphasis / rule lines. Unset = muted terracotta `#cc6f50`. |
+| `THEME_ACCENT` | Accent colour for emphasis / rule lines. Unset = teal `#0f766e`. |
 
 ## Scheduled jobs (optional)
 

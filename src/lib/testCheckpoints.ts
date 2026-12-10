@@ -370,7 +370,7 @@ export const TEST_CHECKPOINTS: TestCheckpoint[] = [
     area: "Navigation",
     title: "Warmer theme and sentence-case labels",
     steps:
-      "Open the dashboard, People and Settings → confirm the warm neutral colours and terracotta accent (or your brand colour if THEME_ACCENT is set) → confirm buttons and labels use sentence case → check text is readable in both light and dark mode.",
+      "Open the dashboard, People and Settings → confirm the warm neutral colours and teal accent (or your brand colour if THEME_ACCENT is set) → confirm buttons and labels use sentence case → check text is readable in both light and dark mode.",
   },
   {
     id: "v1.9.0-setup-features",
