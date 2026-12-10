@@ -207,8 +207,11 @@ export async function searchGroupCandidates(groupId: number, query: string): Pro
 }
 
 /**
- * Lock the live group and the live person (FOR SHARE on both), so a concurrent
- * archive (an UPDATE on either row) waits for this transaction. Returns an
+ * Lock the live group (FOR SHARE) and the live person (FOR UPDATE), so a concurrent
+ * archive (an UPDATE on either row) waits for this transaction. The exclusive person
+ * lock also serializes direct adds, request creation and approval for the same
+ * person: FOR SHARE locks do not conflict, so a leader's membership check could
+ * otherwise run before an approval commits and then recreate a request. Returns an
  * error message or null. When either is gone, any pending request for the pair
  * is deleted: it could never be approved and would otherwise stay stuck.
  */
@@ -219,7 +222,7 @@ async function lockGroupAndPerson(tx: Prisma.TransactionClient, groupId: number,
   }
   // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
   const person = await tx.$queryRaw<{ id: number }[]>`
-    SELECT id FROM "Person" WHERE id = ${personId} AND "archivedAt" IS NULL FOR SHARE`
+    SELECT id FROM "Person" WHERE id = ${personId} AND "archivedAt" IS NULL FOR UPDATE`
   if (person.length === 0) {
     await tx.groupMemberRequest.deleteMany({ where: { groupId, personId } })
     return PERSON_GONE
@@ -229,7 +232,7 @@ async function lockGroupAndPerson(tx: Prisma.TransactionClient, groupId: number,
 
 /**
  * Add a live person to a live group as a MEMBER (insert in the caller's tx,
- * FOR SHARE on group and person). Returns an error message or null. Already a
+ * locks on group and person). Returns an error message or null. Already a
  * member = null with no audit row. Any pending request for the pair is cleared.
  */
 async function insertMemberTx(
@@ -284,17 +287,19 @@ export async function addGroupMember(groupId: number, personId: number): Promise
 async function decideRequest(actor: number, requestId: number, approve: boolean): Promise<ActionResult> {
   const out = await prisma.$transaction(async (tx) => {
     const req = await tx.groupMemberRequest.findUnique({ where: { id: requestId }, select: { groupId: true, personId: true } })
-    if (!req) return { err: REQUEST_GONE, req: null }
+    if (!req) return { err: REQUEST_GONE, req: null, groupId: null }
     // Claim first: only the decision that deletes the row may act, so a concurrent approve/reject loses.
     const { count: claimed } = await tx.groupMemberRequest.deleteMany({ where: { id: requestId } })
-    if (claimed === 0) return { err: REQUEST_GONE, req: null }
+    if (claimed === 0) return { err: REQUEST_GONE, req: null, groupId: null }
     if (approve) {
       const err = await insertMemberTx(tx, actor, req.groupId, req.personId)
-      if (err) return { err, req: null }
+      // The claim and any gone-group/person cleanup commit with this error, so the caller must still revalidate.
+      if (err) return { err, req: null, groupId: req.groupId }
     }
     await logAuditTx(tx, actor, approve ? "GROUP_MEMBER_REQUEST_APPROVED" : "GROUP_MEMBER_REQUEST_REJECTED", ENTITY, req.groupId, { personId: req.personId })
-    return { err: null, req }
+    return { err: null, req, groupId: req.groupId }
   })
+  if (out.err && out.groupId !== null) revalidateGroup(out.groupId)
   if (out.err || !out.req) return { error: out.err ?? REQUEST_GONE }
   revalidateGroup(out.req.groupId, out.req.personId)
 }
