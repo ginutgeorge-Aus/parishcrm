@@ -21,6 +21,30 @@ export type TestCheckpoint = {
 
 export const TEST_CHECKPOINTS: TestCheckpoint[] = [
   {
+    id: "v1.21.0-empty-states",
+    version: "v1.21.0",
+    area: "UI",
+    title: "Empty lists show a helpful message",
+    steps:
+      "Open a list page (e.g. DGR receipts) → apply a filter that matches nothing → confirm an empty-state message appears with a Clear filters button → click it and confirm rows return.",
+  },
+  {
+    id: "v1.21.0-toasts",
+    version: "v1.21.0",
+    area: "UI",
+    title: "Action confirmations appear as toasts",
+    steps:
+      "Edit and save a record → confirm a success toast appears and fades → trigger a validation error and confirm an error toast appears.",
+  },
+  {
+    id: "v1.21.0-event-registration-nonce",
+    version: "v1.21.0",
+    area: "Events",
+    title: "Public event registration rejects duplicate submits",
+    steps:
+      "Open a public event registration form → submit once and confirm success → resubmit the same form (back button / double click) and confirm it is rejected, not duplicated.",
+  },
+  {
     id: "v1.20.1-image-security-update",
     version: "v1.20.1",
     area: "Platform",

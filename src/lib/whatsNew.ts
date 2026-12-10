@@ -20,6 +20,15 @@ export type WhatsNewEntry = {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: "v1.21.0",
+    date: "2026-12-11",
+    highlights: [
+      "Lists now show a clear message when there is nothing to display, with a one-click way to clear filters.",
+      "Confirmation pop-ups (toasts) appear after you save, delete or update something.",
+      "Public event registration is safer against duplicate submissions.",
+    ],
+  },
+  {
     version: "v1.20.1",
     date: "2026-12-07",
     highlights: [
