@@ -48,9 +48,11 @@ describe("script-helpers wrong-database guard", () => {
 describe("requireHost (mandatory --host)", () => {
   const prevArgv = process.argv
   const prevUrl = process.env.DATABASE_URL
+  const prevPgPort = process.env.PGPORT
   let exit: jest.SpyInstance
   let err: jest.SpyInstance
   beforeEach(() => {
+    delete process.env.PGPORT // an inherited PGPORT must not change the 5432 default under test
     process.env.DATABASE_URL = "postgresql://u:p@db.example.com:5432/parish"
     err = jest.spyOn(console, "error").mockImplementation(() => {})
     exit = jest.spyOn(process, "exit").mockImplementation((() => { throw new Error("exit") }) as never)
@@ -119,6 +121,22 @@ describe("requireHost (mandatory --host)", () => {
     process.argv = ["node", "x", "--host", host]
     await expect(requireHost(async () => {})).rejects.toThrow("exit")
     expect(String(err.mock.calls[0][0])).toContain("no host")
+  })
+
+  it("accepts a numeric hostname (not an empty host)", async () => {
+    process.env.DATABASE_URL = "postgresql://u:p@2130706433/parish"
+    process.argv = ["node", "x", "--host", "2130706433:5432"]
+    await requireHost(async () => {})
+    expect(exit).not.toHaveBeenCalled()
+  })
+
+  it("pins the LAST repeated ?host= value, as the pg driver connects there", async () => {
+    process.env.DATABASE_URL = "postgresql://u:p@db.example.com:5432/d?host=good.example.com&host=bad.example.com"
+    process.argv = ["node", "x", "--host", "good.example.com:5432"]
+    await expect(requireHost(async () => {})).rejects.toThrow("exit")
+    process.argv = ["node", "x", "--host", "bad.example.com:5432"]
+    await requireHost(async () => {})
+    expect(exit).toHaveBeenCalledTimes(1)
   })
 
   describe("PGPORT fallback for a portless URL", () => {

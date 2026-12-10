@@ -36,8 +36,9 @@ export function parseScriptArgs(): ScriptArgs {
 export function dbHost(url: string | undefined): string {
   try {
     const u = new URL(url!)
-    const host = u.searchParams.get("host") || u.hostname
-    const port = u.searchParams.get("port") || u.port
+    // pg-connection-string keeps the LAST value of a repeated key, so do the same.
+    const host = u.searchParams.getAll("host").at(-1) || u.hostname
+    const port = u.searchParams.getAll("port").at(-1) || u.port
     return port ? `${host}:${port}` : host
   } catch {
     return "(unparseable DATABASE_URL)"
@@ -112,7 +113,7 @@ function hostPinError(expected: string | undefined): string | null {
   const target = dbTarget(process.env.DATABASE_URL)
   // An empty hostname (e.g. postgresql:///parish) leaves the driver to pick the host from
   // PGHOST or a local socket, so it cannot be verified either.
-  if (actual === UNPARSEABLE || /^:?\d*$/.test(actual)) {
+  if (actual === UNPARSEABLE || actual === "" || actual.startsWith(":")) {
     return "DATABASE_URL is missing or unparseable, or has no host, so no target host can be verified."
   }
   if (!expected || expected.startsWith("--")) {
