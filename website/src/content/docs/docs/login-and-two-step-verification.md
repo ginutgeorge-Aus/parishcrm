@@ -32,7 +32,7 @@ note explains why, because the email route is switched off so someone who takes 
 and your backup codes, ask an admin to reset your authenticator. The app code step re-checks your password in the
 same request, so it can't be used on its own.
 
-**Limit of the authenticator:** the emailed code can stand in for the app code once you have no unused backup codes left. Anyone who takes over your mailbox and knows your password could then sign in without your phone. Keep a few unused backup codes (or none can be spent by a mailbox thief while some remain) and protect your email account with its own two-step verification.
+**Limit of the authenticator:** the emailed code can stand in for the app code once you have no unused backup codes left. Anyone who takes over your mailbox and knows your password could then sign in without your phone. While you keep at least one unused backup code, the email route stays switched off, so keep a few in reserve and protect your email account with its own two-step verification.
 
 **Signing in with a passkey:** choose **Sign in with a passkey** on the login page. Your
 browser or phone asks you to pick a passkey and unlock it with your fingerprint, face or

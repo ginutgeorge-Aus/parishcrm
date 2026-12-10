@@ -111,7 +111,7 @@ describe("middleware session revocation", () => {
     const loginAt = now - 31 * 24 * 60 * 60 * 1000
     findUser.mockResolvedValue({ role: "ADMIN", archivedAt: null, sessionsValidFrom: null })
     const res = await run(req("/people", { id: "7", role: "ADMIN", remember: true, loginAt, lastActivity: now - 60_000 }))
-    expect(location(res)).toContain("/login")
+    expect(new URL(location(res)!, "http://localhost").pathname).toBe("/login")
   })
 
   it("#1099: a public path skips the user lookup entirely", async () => {
