@@ -12,6 +12,32 @@ short, plain-English, user-facing highlights, on the release PR's branch.
 Also add checkpoints for that version to `TEST_CHECKPOINTS` in
 `src/lib/testCheckpoints.ts` (the `/verify` page); a test fails until you do.
 
+## [1.21.0](https://github.com/ginutgeorge-Aus/parishcrm/compare/v1.20.1...v1.21.0) (2026-12-10)
+
+
+### Added
+
+* **ui:** shared EmptyState across list pages ([#1187](https://github.com/ginutgeorge-Aus/parishcrm/issues/1187)) ([d707579](https://github.com/ginutgeorge-Aus/parishcrm/commit/d7075795cde64278c56df0304f6caee6a05f53c9))
+* **ui:** sonner toasts for action confirmations ([#1180](https://github.com/ginutgeorge-Aus/parishcrm/issues/1180)) ([507e94a](https://github.com/ginutgeorge-Aus/parishcrm/commit/507e94a99b802532a7d1e2b6b7139336c262bb51))
+
+
+### Fixed
+
+* **deps:** resolve Dependabot alerts (glob, minimatch, otel, semgrep) ([#1196](https://github.com/ginutgeorge-Aus/parishcrm/issues/1196)) ([f286d18](https://github.com/ginutgeorge-Aus/parishcrm/commit/f286d1834ca5d60437e8044b15880f17a36bc7ad))
+* **events:** single-use form nonce on public registration ([#1175](https://github.com/ginutgeorge-Aus/parishcrm/issues/1175)) ([aa2715d](https://github.com/ginutgeorge-Aus/parishcrm/commit/aa2715d942930475741982c8a5902b260cb2e46a))
+
+
+### Changed
+
+* **actions:** requireRoleOnly rollout (accounting) + move familyActivity to lib ([#1176](https://github.com/ginutgeorge-Aus/parishcrm/issues/1176)) ([ee0d16f](https://github.com/ginutgeorge-Aus/parishcrm/commit/ee0d16f9b00e42213282e4dd8e43edf3447dbd55))
+* **auth:** requireRole rollout batch 5, accounting + petty cash ([#3372](https://github.com/ginutgeorge-Aus/parishcrm/issues/3372)) ([#1194](https://github.com/ginutgeorge-Aus/parishcrm/issues/1194)) ([cb809f3](https://github.com/ginutgeorge-Aus/parishcrm/commit/cb809f3b230391873ed6428c4a058a7634307db9))
+
+
+### Dependencies
+
+* Bump the minor-and-patch group across 1 directory with 12 updates ([#1186](https://github.com/ginutgeorge-Aus/parishcrm/issues/1186)) ([ccbf00f](https://github.com/ginutgeorge-Aus/parishcrm/commit/ccbf00fe4e37d1cc8305e68a67359408154ecf14))
+* Bump the website group in /website with 4 updates ([#1182](https://github.com/ginutgeorge-Aus/parishcrm/issues/1182)) ([7090ddc](https://github.com/ginutgeorge-Aus/parishcrm/commit/7090ddcd9857f65b22a782c42ccc4a2dfcde3651))
+
 ## [1.20.1](https://github.com/ginutgeorge-Aus/parishcrm/compare/v1.20.0...v1.20.1) (2026-12-06)
 
 
