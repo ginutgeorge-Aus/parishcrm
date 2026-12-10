@@ -20,6 +20,13 @@ export type WhatsNewEntry = {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: "v1.21.1",
+    date: "2026-12-11",
+    highlights: [
+      "Same features as v1.21.0, plus a fix so the server image builds and publishes correctly.",
+    ],
+  },
+  {
     version: "v1.21.0",
     date: "2026-12-11",
     highlights: [
