@@ -36,8 +36,13 @@ export function parseScriptArgs(): ScriptArgs {
 export function dbHost(url: string | undefined): string {
   try {
     const u = new URL(url!)
-    // pg-connection-string keeps the LAST value of a repeated key, so do the same.
-    const host = u.searchParams.getAll("host").at(-1) || u.hostname
+    // Mirrors pg-connection-string: the LAST repeated ?host=/?port= wins, and an empty winner
+    // is falsy so it falls back to the authority (not to an earlier repeat). The authority
+    // hostname loses its IPv6 brackets and is percent-decoded, as the driver does.
+    const authority = decodeURIComponent(u.hostname.replace(/^\[(.+)\]$/, "$1"))
+    const rawHost = u.searchParams.getAll("host").at(-1) || authority
+    // Re-bracket IPv6 so a trailing hextet is not mistaken for a port when comparing pins.
+    const host = rawHost.includes(":") ? `[${rawHost}]` : rawHost
     const port = u.searchParams.getAll("port").at(-1) || u.port
     return port ? `${host}:${port}` : host
   } catch {

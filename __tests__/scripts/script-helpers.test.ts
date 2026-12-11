@@ -24,6 +24,20 @@ describe("script-helpers wrong-database guard", () => {
     expect(dbHost("postgresql://u:p@a.example.com:5432/d?host=b.example.com&port=6543")).toBe("b.example.com:6543")
   })
 
+  // Expected values are what pg-connection-string resolves (last repeat wins; an empty winner is
+  // falsy and falls back to the URL authority), so the guard approves only what pg connects to.
+  it.each([
+    ["an explicitly empty final ?host= falls back to the authority", "postgresql://u:p@a.example.com:5432/d?host=good.example.com&host=", "a.example.com:5432"],
+    ["an empty ?port= falls back to the authority port", "postgresql://u:p@a.example.com:5432/d?port=", "a.example.com:5432"],
+    ["an empty final ?port= ignores an earlier repeat", "postgresql://u:p@a.example.com:5432/d?port=7&port=", "a.example.com:5432"],
+    ["an empty first ?port= does not mask a later one", "postgresql://u:p@a.example.com:5432/d?port=&port=7", "a.example.com:7"],
+    ["a ?host= with no authority host", "postgresql:///d?host=x.example.com", "x.example.com"],
+    ["an IPv6 authority host keeps its brackets", "postgresql://u:p@[::1]:5432/d", "[::1]:5432"],
+    ["a percent-encoded authority host is decoded", "postgresql://u:p@a%2eexample.com:5432/d", "a.example.com:5432"],
+  ])("dbHost: %s", (_n, url, expected) => {
+    expect(dbHost(url)).toBe(expected)
+  })
+
   it("dbTarget falls back safely on an unparseable URL", () => {
     expect(dbTarget(undefined)).toBe("(unparseable DATABASE_URL)")
   })
