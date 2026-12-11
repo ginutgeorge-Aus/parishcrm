@@ -36,8 +36,14 @@ export function parseScriptArgs(): ScriptArgs {
 export function dbHost(url: string | undefined): string {
   try {
     const u = new URL(url!)
-    const host = u.searchParams.get("host") || u.hostname
-    const port = u.searchParams.get("port") || u.port
+    // Mirrors pg-connection-string: the LAST repeated ?host=/?port= wins, and an empty winner
+    // is falsy so it falls back to the authority (not to an earlier repeat). The authority
+    // hostname loses its IPv6 brackets and is percent-decoded, as the driver does.
+    const authority = decodeURIComponent(u.hostname.replace(/^\[(.+)\]$/, "$1"))
+    const rawHost = u.searchParams.getAll("host").at(-1) || authority
+    // Re-bracket IPv6 so a trailing hextet is not mistaken for a port when comparing pins.
+    const host = rawHost.includes(":") ? `[${rawHost}]` : rawHost
+    const port = u.searchParams.getAll("port").at(-1) || u.port
     return port ? `${host}:${port}` : host
   } catch {
     return "(unparseable DATABASE_URL)"
@@ -60,7 +66,8 @@ export function dbTarget(url: string | undefined): string {
  * Enforce the dry-run-by-default guard: if `--apply` was passed without `--yes`,
  * print the refusal message, disconnect Prisma, and exit(1). No-op otherwise.
  *
- * Also honours an optional `--host <expected>` flag (AUD-7-12).
+ * Also honours an optional `--host <expected>` flag (AUD-7-12); the encryption scripts
+ * make it mandatory via {@link requireHost}.
  *
  * The default message matches the wording the encrypt/set-default backfill
  * scripts used; `backfill-petty-cash-sundays` passes its own (slightly shorter)
@@ -81,13 +88,69 @@ export async function requireConfirmation(
   // refused unless it equals the DATABASE_URL host (host:port). Omitted = old behaviour.
   const idx = process.argv.indexOf("--host")
   if (apply && idx !== -1) {
-    const expected = process.argv[idx + 1]
-    const actual = dbHost(process.env.DATABASE_URL)
-    if (expected !== actual) {
-      console.error(`Refusing to --apply: --host ${expected ?? "(missing)"} does not match target host ${actual} (database ${dbTarget(process.env.DATABASE_URL)}).`)
+    const problem = hostPinError(process.argv[idx + 1] ?? "")
+    if (problem) {
+      console.error(`Refusing to --apply: ${problem}`)
       await disconnect()
       process.exit(1)
     }
+  }
+}
+
+/** Placeholder `dbHost` returns when DATABASE_URL is missing or unparseable. */
+const UNPARSEABLE = "(unparseable DATABASE_URL)"
+
+/**
+ * Add the port the pg driver would use when a host has none, so `db` and `db:5432` compare
+ * equal. The driver falls back to `PGPORT`, then 5432, for a URL without a port.
+ */
+function withDefaultPort(hostPort: string): string {
+  return /:\d+$/.test(hostPort) ? hostPort : `${hostPort}:${process.env.PGPORT || 5432}`
+}
+
+/**
+ * Why a `--host` pin must be refused, or null if it matches the DATABASE_URL target.
+ * A missing or unparseable DATABASE_URL never matches: the pg adapter would fall back
+ * to default connection settings and could reach an unintended database.
+ */
+function hostPinError(expected: string | undefined): string | null {
+  const actual = dbHost(process.env.DATABASE_URL)
+  const target = dbTarget(process.env.DATABASE_URL)
+  // An empty hostname (e.g. postgresql:///parish) leaves the driver to pick the host from
+  // PGHOST or a local socket, so it cannot be verified either.
+  if (actual === UNPARSEABLE || actual === "" || actual.startsWith(":")) {
+    return "DATABASE_URL is missing or unparseable, or has no host, so no target host can be verified."
+  }
+  if (!expected || expected.startsWith("--")) {
+    return `--host <host:port> is required. Re-run with --host ${actual} if that is the intended target (database ${target}).`
+  }
+  if (withDefaultPort(expected) !== withDefaultPort(actual)) {
+    return `--host ${expected} does not match target host ${actual} (database ${target}).`
+  }
+  return null
+}
+
+/**
+ * The `--host <host:port> --apply --yes` flags an operator re-runs a guarded script with,
+ * filled in from the current DATABASE_URL so the printed hint works as pasted.
+ */
+export function applyFlags(): string {
+  return `--host ${dbHost(process.env.DATABASE_URL)} --apply --yes`
+}
+
+/**
+ * AUD-7-12: mandatory `--host <expected>` pin for the encryption / hashing scripts.
+ * Exits 1 (after disconnecting) if DATABASE_URL is unusable, `--host` is missing or has
+ * no value, or differs from the DATABASE_URL host (host:port; an omitted port means PGPORT, else 5432).
+ * Applies to dry runs too: they decrypt rows.
+ */
+export async function requireHost(disconnect: () => Promise<unknown>): Promise<void> {
+  const idx = process.argv.indexOf("--host")
+  const problem = hostPinError(idx === -1 ? undefined : process.argv[idx + 1])
+  if (problem) {
+    console.error(`Refusing to run: ${problem}`)
+    await disconnect()
+    process.exit(1)
   }
 }
 

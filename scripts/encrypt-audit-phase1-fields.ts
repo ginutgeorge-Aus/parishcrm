@@ -8,7 +8,7 @@ import { PrismaClient } from "../src/lib/generated/prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { encrypt, keyIdOf } from "../src/lib/cryptoCore"
 import { canonicalStoredToken } from "../src/lib/tokenHash"
-import { backfillWhere, dbHost, parseScriptArgs, requireConfirmation } from "./lib/script-helpers"
+import { applyFlags, backfillWhere, dbHost, parseScriptArgs, requireConfirmation, requireHost } from "./lib/script-helpers"
 
 // One-time backfill for audit 2026-11 phase 1 (AUD-1-17): these free-text columns are now
 // encrypted on every write path, but historical rows are still plaintext at rest:
@@ -87,6 +87,7 @@ async function hashTokens(): Promise<void> {
 async function main() {
   console.log(`Encrypting audit phase 1 fields — ${APPLY ? "APPLY" : "DRY RUN"}`)
   console.log(`Target DB host: ${dbHost(process.env.DATABASE_URL)}`)
+  await requireHost(() => prisma.$disconnect())
   await requireConfirmation(APPLY, CONFIRMED, () => prisma.$disconnect())
 
   await backfill("person.maritalStatus", prisma.person as unknown as Delegate, "maritalStatus", true)
@@ -98,7 +99,7 @@ async function main() {
 
   await hashTokens()
 
-  console.log(APPLY ? "Done." : "Dry run complete. Re-run with --apply --yes to write.")
+  console.log(APPLY ? "Done." : `Dry run complete. Re-run with ${applyFlags()} to write.`)
   await prisma.$disconnect()
 }
 

@@ -7,7 +7,7 @@ if (!process.env.DATABASE_URL) {
 import { PrismaClient } from "../src/lib/generated/prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { encrypt, keyIdOf } from "../src/lib/cryptoCore"
-import { dbHost, parseScriptArgs, requireConfirmation } from "./lib/script-helpers"
+import { applyFlags, dbHost, parseScriptArgs, requireConfirmation, requireHost } from "./lib/script-helpers"
 
 // One-time backfill for: Person.email was written in plaintext before
 // encryption was added on all write paths. Encrypt any row whose email is not
@@ -22,6 +22,7 @@ const { apply: APPLY, confirmed: CONFIRMED, batchSize: BATCH } = parseScriptArgs
 async function main() {
   console.log(`Encrypting plaintext Person.email values — ${APPLY ? "APPLY" : "DRY RUN"}`)
   console.log(`Target DB host: ${dbHost(process.env.DATABASE_URL)}`)
+  await requireHost(() => prisma.$disconnect())
   await requireConfirmation(APPLY, CONFIRMED, () => prisma.$disconnect())
 
   const total = await prisma.person.count({ where: { email: { not: null } } })
@@ -59,7 +60,7 @@ async function main() {
   } else {
     console.log(`person.email: ${changed} row(s) would be encrypted (of ${total} with an email)`)
   }
-  console.log(APPLY ? "Done." : "Dry run complete. Re-run with --apply --yes to write.")
+  console.log(APPLY ? "Done." : `Dry run complete. Re-run with ${applyFlags()} to write.`)
   await prisma.$disconnect()
 }
 

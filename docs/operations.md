@@ -7,10 +7,12 @@
 
 Run via `npx tsx scripts/<name>.ts`. Backfills are **idempotent + dry-run by default** — pass the write flag only after a dry run looks right.
 
+**`--host` is mandatory** on every `encrypt-*` script, `rehash-mobile`, `backfill-email-hash`, `backfill-mobile-hash`, `backfill-suburb-hash` and `hash-bankref-account`, dry runs included. Pass the `host:port` of the `DATABASE_URL` you mean to hit (e.g. `--host db.example.com:5432`; the port is part of the value, as the script prints it on its `Target DB host:` line). A port left out of `DATABASE_URL` counts as `PGPORT` if that is set, else `5432` (the pg driver's rule), so state the port in `DATABASE_URL` and in `--host`. A `DATABASE_URL` with no host (`postgresql:///db`) is refused. If `DATABASE_URL` repeats `?host=` or `?port=`, the last value counts, as the pg driver uses it. A missing or unparseable `DATABASE_URL`, a missing flag, or a value that does not match makes the script exit non-zero before it reads or writes anything.
+
 | Script | Purpose |
 |--------|---------|
 | `create-admin-user` | Create an ADMIN account |
-| `encrypt-person-email`, `encrypt-family-location`, `encrypt-registration-contact`, `encrypt-family-update-payload`, `encrypt-petty-cash-fields` (also encrypts closed-session close notes, `PettyCashSession.notes`), `encrypt-petty-cash-transfer`, `encrypt-registration-customanswers`, `encrypt-transaction-notes`, `encrypt-person-notes`, `encrypt-audit-phase1-fields` | Encryption backfills (idempotent, dry-run default). `encrypt-transaction-notes` encrypts historical plaintext `Transaction.notes` at rest; `encrypt-person-notes` does the same for `Person.notes`; `encrypt-audit-phase1-fields` encrypts `Person.maritalStatus`/`profession`, `GroupMessage.body`, both `reviewNote` columns and `Transaction.reference`, and hashes the venue calendar + volunteer tokens (run once after deploy: `npx tsx scripts/encrypt-audit-phase1-fields.ts --apply --yes`) |
+| `encrypt-person-email`, `encrypt-family-location`, `encrypt-registration-contact`, `encrypt-petty-cash-fields` (also encrypts closed-session close notes, `PettyCashSession.notes`), `encrypt-petty-cash-transfer`, `encrypt-transaction-notes`, `encrypt-person-notes`, `encrypt-audit-phase1-fields` | Encryption backfills (idempotent, dry-run default). `encrypt-transaction-notes` encrypts historical plaintext `Transaction.notes` at rest; `encrypt-person-notes` does the same for `Person.notes`; `encrypt-audit-phase1-fields` encrypts `Person.maritalStatus`/`profession`, `GroupMessage.body`, both `reviewNote` columns and `Transaction.reference`, and hashes the venue calendar + volunteer tokens (run once after deploy: `npx tsx scripts/encrypt-audit-phase1-fields.ts --host <host:port> --apply --yes`) |
 | `rotate-encryption-key` | Re-encrypt all fields under a new key (usage in the script header). Safe with the app running: each write is conditional on the ciphertext it read, so a concurrent edit is never reverted. A changed row is re-read and retried (3x); rows that keep changing are reported as conflicts and the run exits non-zero — re-run to finish |
 | `backfill-petty-cash-sundays` | Backfill the weekly petty-cash session for past Sundays that never had one auto-opened |
 | `backfill-petty-cash-xfer-legs` | Backfill (#487): set `paymentAccountId` to the cash account on legacy `XFER_OUT_` petty-cash legs where it is null. Always prints the count; writes only with `--apply --yes` and exactly one active CASH account. Idempotent, dry-run default |
@@ -78,9 +80,9 @@ Migration status:
    retry after a concurrent change), so the pair is never left half-hashed. Run in a quiet window:
 
    ```bash
-   npx tsx scripts/hash-bankref-account.ts               # dry run: counts legacy rows
-   npx tsx scripts/hash-bankref-account.ts --apply --yes # write
-   npx tsx scripts/hash-bankref-account.ts               # confirm 0 rows remain
+   npx tsx scripts/hash-bankref-account.ts --host <host:port> # dry run: counts legacy rows
+   npx tsx scripts/hash-bankref-account.ts --host <host:port> --apply --yes # write
+   npx tsx scripts/hash-bankref-account.ts --host <host:port> # confirm 0 rows remain
    npx tsx scripts/audit-data-integrity.ts               # Transaction.bankRef check must pass
    ```
 
@@ -99,10 +101,10 @@ detection the audit uses.
 
 ## Upgrading: raw-token fallbacks removed (breaking)
 
-The crew and venue-calendar link lookups no longer fall back to raw (unhashed) tokens, and `CheckoutSession` gains an `expiredAt` column. Links issued before the hash backfill stop working (404) if the backfill has not run. **Before upgrading**, run it on the old version:
+The crew and venue-calendar link lookups no longer fall back to raw (unhashed) tokens, and `CheckoutSession` gains an `expiredAt` column. Links issued before the hash backfill stop working (404) if the backfill has not run. **Before upgrading**, run it from a checkout that includes the `--host` guard (this release or later), against the old deployment's `DATABASE_URL`:
 
 ```bash
-npx tsx scripts/encrypt-audit-phase1-fields.ts --apply --yes
+npx tsx scripts/encrypt-audit-phase1-fields.ts --host <host:port> --apply --yes
 ```
 
 Re-run it without `--apply` afterwards: it should report nothing left to change. Then upgrade. If you upgraded first, run the script now; the old links start working again, nothing is lost.
@@ -127,8 +129,8 @@ instead of decrypting every family. The filter is now an **exact** suburb match 
 New and edited families get the hash on write. After `prisma migrate deploy`, fill it for existing families:
 
 ```bash
-npx tsx scripts/backfill-suburb-hash.ts               # dry run: counts rows to hash
-npx tsx scripts/backfill-suburb-hash.ts --apply --yes # write
+npx tsx scripts/backfill-suburb-hash.ts --host <host:port>               # dry run: counts rows to hash
+npx tsx scripts/backfill-suburb-hash.ts --host <host:port> --apply --yes # write
 ```
 
 Until the backfill has run, the page still finds unhashed families by decrypting up to 2000 of them per search
