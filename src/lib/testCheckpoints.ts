@@ -21,6 +21,14 @@ export type TestCheckpoint = {
 
 export const TEST_CHECKPOINTS: TestCheckpoint[] = [
   {
+    id: "v1.22.0-teal-accent",
+    version: "v1.22.0",
+    area: "UI",
+    title: "Teal default accent",
+    steps:
+      "Open the dashboard, People and Settings → confirm buttons, links and focus rings use the teal accent (or your brand colour if THEME_ACCENT is set) → check text is readable in both light and dark mode.",
+  },
+  {
     id: "v1.21.1-image-publishes",
     version: "v1.21.1",
     area: "Platform",

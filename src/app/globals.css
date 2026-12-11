@@ -106,13 +106,13 @@
        ~30-40, very low chroma) instead of cool slate. Background is a warm
        off-white; cards are a lighter warm white so they still lift off it
        (never pure #FFF). Primary/dark surface stays deep slate #1E293B. The
-       emphasis accent defaults to a muted terracotta; a deploy restores its own
+       emphasis accent defaults to a calm teal; a deploy restores its own
        brand colours via THEME_PRIMARY/THEME_ACCENT env (injected as a :root
        override by the root layout) with zero source edits (OSS Phase 2).
        Money has its own semantic green/red, never the accent hue.
        All text pairs below are >= 4.5:1 (WCAG AA) on background, card and
-       muted. The default terracotta ring/border (#CC6F50) is 3.44:1 on card
-       and 3.03:1 on background, just above the 3:1 non-text minimum; a
+       muted. The default teal ring/border (#0F766E) is 5.4:1 on card
+       and 4.8:1 on background, above the 3:1 non-text minimum; a
        THEME_ACCENT override is not checked. Re-check contrast when changing
        any colour. */
     --background: 36 30% 93%;         /* warm cream #F2EDE5 */
@@ -133,15 +133,15 @@
     --destructive-foreground: 38 25% 96%;
     --border: 35 15% 86%;             /* warm hairline #E2DDD5 */
     --input: 35 15% 86%;
-    --ring: 15 55% 56%;               /* terracotta focus ring; THEME_ACCENT overrides */
+    --ring: 175 77% 26%;              /* teal focus ring; THEME_ACCENT overrides */
     --radius: 0.5rem;
 
     /* Emphasis accent — distinct from shadcn --accent (the neutral hover bg).
-       Default = muted terracotta #CC6F50; THEME_ACCENT env restores a brand colour.
+       Default = teal #0F766E; THEME_ACCENT env restores a brand colour.
        --gold-foreground stays a fixed dark warm brown so it pairs with the
-       terracotta chip, any light brand accent (e.g. gold), and the
+       accent tints, any light brand accent (e.g. gold), and the
        bg-gold/10 tints that use it as text colour. */
-    --gold: 15 55% 56%;               /* terracotta #CC6F50 (neutral-warm default) */
+    --gold: 175 77% 26%;               /* teal #0F766E (calm default) */
     --gold-foreground: 30 25% 10%;    /* dark warm brown text on the accent (contrast) */
     /* Money semantics */
     --income: 142 72% 27%;            /* green #137638 — AA (4.9:1) on the warm cream bg */

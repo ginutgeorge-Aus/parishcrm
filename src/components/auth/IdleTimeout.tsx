@@ -205,7 +205,7 @@ export function IdleTimeout({ idleMinutes = 60 }: Readonly<{ idleMinutes?: numbe
   if (!showWarning) return null
 
   return (
-    <div role="alert" aria-live="assertive" className="fixed bottom-4 right-4 z-50 rounded-lg border border-gold bg-gold/10 px-4 py-3 text-sm text-foreground shadow-lg">
+    <div role="alert" aria-live="assertive" className="fixed bottom-4 right-4 z-50 rounded-lg border border-warning bg-warning/10 px-4 py-3 text-sm text-foreground shadow-lg">
       Session expiring in {WARN_MS / 60000} minute{WARN_MS / 60000 !== 1 ? "s" : ""} due to inactivity.{" "}
       <button
         className="font-semibold underline disabled:opacity-60"
