@@ -21,7 +21,7 @@ and neither do existing installs, admins created with
 
 ## Using it
 
-Sign in as an `ADMIN` and open **App Settings** from the sidebar, then the **Features** tab. Flip the
+Sign in as an `ADMIN` and open **App Settings** from the sidebar. The **Overview** tab shows a card for every settings area, including **Features** with how many are on. Open the **Features** tab. Flip the
 switches you want and press **Save**. The change applies to every user:
 pages of a switched-off feature are blocked within a few seconds of saving.
 Someone who already has the app open may need to refresh before the menu

@@ -3,6 +3,7 @@ import type { FeatureKey } from "@/lib/features"
 /** Every settings tab route; a typo or rename fails to compile where it is used. */
 export type SettingsTabHref =
   | "/settings"
+  | "/settings/overview"
   | "/settings/branding"
   | "/settings/email"
   | "/settings/members"
@@ -13,7 +14,7 @@ export type SettingsTabHref =
   | "/settings/usage"
   | "/settings/about"
 
-type SettingsTab = Readonly<{ href: SettingsTabHref; label: string }>
+type SettingsTab = Readonly<{ href: SettingsTabHref; label: string; description: string }>
 export type SettingsTabGroup = Readonly<{ label: string; tabs: readonly SettingsTab[] }>
 
 /** A tab, shown only when one of `anyOf` is on (always shown when omitted). */
@@ -25,21 +26,22 @@ const GROUPS: readonly GroupDef[] = [
   {
     label: "Church",
     tabs: [
-      { href: "/settings", label: "General" },
-      { href: "/settings/branding", label: "Branding" },
-      { href: "/settings/email", label: "Email" },
-      { href: "/settings/members", label: "Members", anyOf: ["welcomeLetter", "memberships"] },
-      { href: "/settings/receipts", label: "Receipts", anyOf: ["receipts", "dgrReceipts"] },
-      { href: "/settings/features", label: "Features" },
+      { href: "/settings/overview", label: "Overview", description: "Every settings area at a glance." },
+      { href: "/settings", label: "General", description: "Church name, address, contact email, session timeout and card fees." },
+      { href: "/settings/branding", label: "Branding", description: "Logo, favicon and the look of emails and receipts." },
+      { href: "/settings/email", label: "Email", description: "Email templates and sender details." },
+      { href: "/settings/members", label: "Members", description: "Membership form, welcome letters and review options.", anyOf: ["welcomeLetter", "memberships"] },
+      { href: "/settings/receipts", label: "Receipts", description: "Giving and DGR receipt wording, signatory and numbering.", anyOf: ["receipts", "dgrReceipts"] },
+      { href: "/settings/features", label: "Features", description: "Turn parts of the app on or off to fit your church." },
     ],
   },
   {
     label: "System",
     tabs: [
-      { href: "/settings/security", label: "Security" },
-      { href: "/settings/audit-log", label: "Audit Log" },
-      { href: "/settings/usage", label: "App Usage" },
-      { href: "/settings/about", label: "About" },
+      { href: "/settings/security", label: "Security", description: "Sign-in rules, trusted devices and two-factor options." },
+      { href: "/settings/audit-log", label: "Audit Log", description: "Who changed what, and when." },
+      { href: "/settings/usage", label: "App Usage", description: "Sign-ins and page activity across the app." },
+      { href: "/settings/about", label: "About", description: "App version, licence and system status." },
     ],
   },
 ]
@@ -61,7 +63,7 @@ export function buildSettingsTabs(features: ReadonlySet<FeatureKey>): SettingsTa
   return GROUPS.filter((g) => shown(g.anyOf, features))
     .map((g) => ({
       label: g.label,
-      tabs: g.tabs.filter((t) => shown(t.anyOf, features)).map(({ href, label }) => ({ href, label })),
+      tabs: g.tabs.filter((t) => shown(t.anyOf, features)).map(({ href, label, description }) => ({ href, label, description })),
     }))
     .filter((g) => g.tabs.length > 0)
 }
