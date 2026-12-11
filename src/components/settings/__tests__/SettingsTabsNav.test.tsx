@@ -34,8 +34,8 @@ jest.mock("@/components/ui/select", () => {
 })
 
 const groups: SettingsTabGroup[] = [
-  { label: "Church", tabs: [{ href: "/settings", label: "General" }, { href: "/settings/branding", label: "Branding" }] },
-  { label: "System", tabs: [{ href: "/settings/audit-log", label: "Audit Log" }] },
+  { label: "Church", tabs: [{ href: "/settings", label: "General", description: "" }, { href: "/settings/branding", label: "Branding", description: "" }] },
+  { label: "System", tabs: [{ href: "/settings/audit-log", label: "Audit Log", description: "" }] },
 ]
 
 /** Marks the page dirty. */
