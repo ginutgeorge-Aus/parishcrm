@@ -33,6 +33,8 @@ describe("script-helpers wrong-database guard", () => {
     ["an empty first ?port= does not mask a later one", "postgresql://u:p@a.example.com:5432/d?port=&port=7", "a.example.com:7"],
     ["a ?host= with no authority host", "postgresql:///d?host=x.example.com", "x.example.com"],
     ["an IPv6 authority host keeps its brackets", "postgresql://u:p@[::1]:5432/d", "[::1]:5432"],
+    ["a bracketed IPv6 ?host= is not double-bracketed", "postgresql://u:p@a.example.com:5432/d?host=[::1]", "[::1]:5432"],
+    ["an unbracketed IPv6 ?host= gets brackets", "postgresql://u:p@a.example.com:5432/d?host=::1", "[::1]:5432"],
     ["a percent-encoded authority host is decoded", "postgresql://u:p@a%2eexample.com:5432/d", "a.example.com:5432"],
   ])("dbHost: %s", (_n, url, expected) => {
     expect(dbHost(url)).toBe(expected)

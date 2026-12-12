@@ -40,7 +40,8 @@ export function dbHost(url: string | undefined): string {
     // is falsy so it falls back to the authority (not to an earlier repeat). The authority
     // hostname loses its IPv6 brackets and is percent-decoded, as the driver does.
     const authority = decodeURIComponent(u.hostname.replace(/^\[(.+)\]$/, "$1"))
-    const rawHost = u.searchParams.getAll("host").at(-1) || authority
+    // A ?host= value may already carry IPv6 brackets; strip them so re-bracketing is idempotent.
+    const rawHost = (u.searchParams.getAll("host").at(-1) || authority).replace(/^\[(.+)\]$/, "$1")
     // Re-bracket IPv6 so a trailing hextet is not mistaken for a port when comparing pins.
     const host = rawHost.includes(":") ? `[${rawHost}]` : rawHost
     const port = u.searchParams.getAll("port").at(-1) || u.port
