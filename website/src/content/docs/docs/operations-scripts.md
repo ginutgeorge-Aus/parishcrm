@@ -17,6 +17,8 @@ review the dry-run output, then pass the script's write flag (commonly
 `--apply`, sometimes with `--yes` to skip a confirmation prompt) to actually
 write.
 
+The encryption and hashing scripts (`encrypt-*`, `rehash-mobile`, `backfill-email-hash`, `backfill-mobile-hash`, `backfill-suburb-hash`, `hash-bankref-account`) also **require `--host <host:port>`**, even for a dry run. Pass the host and port of your `DATABASE_URL` (the script prints it on its `Target DB host:` line). If the flag is missing or does not match, the script exits with an error before touching any data.
+
 | Script | Purpose |
 |---|---|
 | `create-admin-user` | Create an account with a given role (default `ADMIN`) from `USER_EMAIL` / `USER_PASSWORD` / `USER_ROLE`. The normal way to bootstrap a real deployment — see [Installation](/parishcrm/docs/installation/). |
@@ -26,7 +28,7 @@ write.
 | `backfill-email-hash` | Populate the email blind-index (used for lookups without decryption) for rows that predate it. |
 | `backfill-mobile-hash` | Populate the mobile-number blind index for pre-existing rows; also encrypts any pre-existing plaintext mobile numbers. |
 | `rehash-mobile` | Unconditionally recompute the mobile blind index — needed after a change to how mobile numbers are normalised before hashing. |
-| `encrypt-person-email`, `encrypt-family-location`, `encrypt-registration-contact`, `encrypt-family-update-payload`, `encrypt-petty-cash-fields`, `encrypt-petty-cash-transfer`, `encrypt-registration-customanswers`, `encrypt-transaction-notes`, `encrypt-person-notes`, `encrypt-audit-phase1-fields` | Encryption backfills — encrypt historical plaintext values in a given field after that field is moved behind field-level encryption. See [Data Encryption](/parishcrm/docs/data-encryption/). |
+| `encrypt-person-email`, `encrypt-family-location`, `encrypt-registration-contact`, `encrypt-petty-cash-fields`, `encrypt-petty-cash-transfer`, `encrypt-transaction-notes`, `encrypt-person-notes`, `encrypt-audit-phase1-fields` | Encryption backfills — encrypt historical plaintext values in a given field after that field is moved behind field-level encryption. See [Data Encryption](/parishcrm/docs/data-encryption/). |
 | `rotate-encryption-key` | Re-encrypt all encrypted fields under a newly-added key version. Usage documented in the script's own header comment. See [Environment Variables](/parishcrm/docs/environment-variables/) → Encryption key rotation. |
 | `audit-data-integrity` | **Read-only** diagnostic — scans encrypted-at-rest fields for plaintext leaks, checks blind-index completeness, and verifies invariants the database schema can't enforce on its own. Exits non-zero on any finding. Safe to run against a restored backup. |
 | `purge-registration-pii` | Retention purge — anonymises event-registration personal data a set period after the event ends, while preserving financial aggregates (ticket counts, revenue). Idempotent. The in-app scheduler runs the same purge monthly; use the script for a dry run or when the scheduler is off. |
@@ -36,7 +38,7 @@ write.
 
 ## Upgrading: raw-token links (breaking)
 
-Crew and venue-calendar links are now looked up by their hashed token only. Before upgrading, run `npx tsx scripts/encrypt-audit-phase1-fields.ts --apply --yes` on the old version so every existing link is hashed. Links that were never hashed return a 404 after the upgrade; if that happens, run the script and they work again.
+Crew and venue-calendar links are now looked up by their hashed token only. Before upgrading, run `npx tsx scripts/encrypt-audit-phase1-fields.ts --host <host:port> --apply --yes` from a checkout that includes the `--host` guard (this release or later) against the old deployment's `DATABASE_URL`, so every existing link is hashed. Links that were never hashed return a 404 after the upgrade; if that happens, run the script and they work again.
 
 ## Health endpoint
 

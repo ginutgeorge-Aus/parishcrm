@@ -7,7 +7,7 @@ if (!process.env.DATABASE_URL) {
 import { PrismaClient } from "../src/lib/generated/prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { encrypt, keyIdOf } from "../src/lib/cryptoCore"
-import { dbHost, parseScriptArgs, requireConfirmation } from "./lib/script-helpers"
+import { applyFlags, dbHost, parseScriptArgs, requireConfirmation, requireHost } from "./lib/script-helpers"
 
 // One-time backfill for: PettyCashExpense.payee/description and
 // PettyCashReceipt.notes and PettyCashSession.notes (close notes) were written in plaintext before encryption was added
@@ -134,13 +134,14 @@ async function backfillSessions(): Promise<number> {
 async function main() {
   console.log(`Encrypting plaintext petty-cash fields — ${APPLY ? "APPLY" : "DRY RUN"}`)
   console.log(`Target DB host: ${dbHost(process.env.DATABASE_URL)}`)
+  await requireHost(() => prisma.$disconnect())
   await requireConfirmation(APPLY, CONFIRMED, () => prisma.$disconnect())
 
   await backfillExpenses()
   await backfillReceipts()
   await backfillSessions()
 
-  console.log(APPLY ? "Done." : "Dry run complete. Re-run with --apply --yes to write.")
+  console.log(APPLY ? "Done." : `Dry run complete. Re-run with ${applyFlags()} to write.`)
   await prisma.$disconnect()
 }
 
