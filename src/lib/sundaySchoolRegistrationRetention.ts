@@ -6,7 +6,7 @@ import { membershipRetentionCutoff } from "./membershipRetention"
 // minors' data.
 export const SUNDAY_SCHOOL_REGISTRATION_RETENTION_MONTHS = 12
 
-export const REDACTED_PARENT_NAME = "Redacted"
+const REDACTED_PARENT_NAME = "Redacted"
 
 /**
  * Cutoff instant: a decision made strictly before this is past retention.
