@@ -332,6 +332,15 @@ describe("rejectSundaySchoolRegistration", () => {
 })
 
 describe("findRegistrationMatches", () => {
+  it("searches the submitted surname, not the tail of parentName, for a multi-word given name", async () => {
+    mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "7" } })
+    const enc = encryptRegistrationPayload(sundaySchoolRegistrationSchema.parse({ ...payload, parent: { ...payload.parent, firstName: "Mary Jane", lastName: "Smith" } }))
+    regDb.findUnique.mockResolvedValue({ emailHash: null, mobileHash: null, parentName: "Mary Jane Smith", payload: enc })
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
+    await findRegistrationMatches(9)
+    expect((prisma.person.findMany as jest.Mock).mock.calls[0][0].where.lastName).toEqual({ equals: "Smith", mode: "insensitive" })
+  })
+
   it.each(["VIEWER", "HEADMASTER"])("returns nothing to %s", async (role) => {
     mockAuth.mockResolvedValue({ user: { role, id: "7" } })
     expect(await findRegistrationMatches(9)).toEqual([])

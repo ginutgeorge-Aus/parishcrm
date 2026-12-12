@@ -19,6 +19,8 @@ type Reg = {
   notes: string | null
   children: { name: string; dateOfBirth: string; grade: string; medicalNotes: string | null }[]
   matches: RegistrationMatch[]
+  /** The family lookup errored: say so instead of implying there is no existing family. */
+  matchesFailed?: boolean
 }
 type UnreadableReg = { id: number; submitted: string; unreadable: true }
 type ClassOpt = { id: number; name: string; location: string }
@@ -119,6 +121,9 @@ function ReadableRegistration({ reg, classes }: Readonly<{ reg: Reg; classes: Cl
           <input type="radio" name={`fam-${reg.id}`} checked={familyId === null} onChange={() => setFamilyId(null)} />
           Create a new family
         </label>
+        {reg.matchesFailed && (
+          <p role="status" className="text-sm text-muted-foreground">Could not check for existing families. Reload before choosing Create a new family, to avoid a duplicate.</p>
+        )}
         {reg.matches.map((m) => (
           <label key={`${m.familyId}-${m.reason}`} className="flex items-center gap-2 text-sm">
             <input type="radio" name={`fam-${reg.id}`} checked={familyId === m.familyId} onChange={() => setFamilyId(m.familyId)} />

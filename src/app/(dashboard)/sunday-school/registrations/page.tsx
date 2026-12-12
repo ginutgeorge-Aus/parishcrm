@@ -62,7 +62,7 @@ export default async function SundaySchoolRegistrationsPage() {
             name: `${c.firstName} ${c.lastName}`, dateOfBirth: c.dateOfBirth, grade: c.grade, medicalNotes: c.medicalNotes,
           })),
           // A failed match lookup must not hide a readable registration: fall back to "create new family" only.
-          matches: await findRegistrationMatches(r.id).catch(() => []),
+          ...(await findRegistrationMatches(r.id).then((matches) => ({ matches, matchesFailed: false }), () => ({ matches: [], matchesFailed: true }))),
         }
       }
     }),

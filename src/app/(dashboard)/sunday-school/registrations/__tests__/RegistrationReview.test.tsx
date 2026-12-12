@@ -89,3 +89,8 @@ it("an unreadable registration offers reject only", async () => {
   await waitFor(() => expect(reject).toHaveBeenCalledWith(9, "Unreadable submission"))
   await waitFor(() => expect(refresh).toHaveBeenCalled())
 })
+
+it("tells staff when the existing-family lookup failed", () => {
+  render(<RegistrationReview reg={{ ...reg, matches: [], matchesFailed: true }} classes={classes} />)
+  expect(screen.getByText(/Could not check for existing families/)).toBeInTheDocument()
+})

@@ -26,7 +26,7 @@ import { PUBLIC_FEATURE_OFF_MESSAGE } from "@/lib/features"
 import { sydneyToday } from "@/lib/dates"
 import { currentSchoolYear } from "@/lib/sundaySchool"
 import {
-  MAX_REGISTRATION_CHILDREN, sundaySchoolRegistrationSchema, type SundaySchoolRegistrationPayload,
+  MAX_REGISTRATION_CHILDREN, personKey, sundaySchoolRegistrationSchema, type SundaySchoolRegistrationPayload,
 } from "@/lib/sundaySchoolRegistrationSchema"
 import { encryptRegistrationPayload, readRegistrationPayload, buildChildNotes, buildChildHealthNotes } from "@/lib/sundaySchoolRegistration"
 import type { Prisma } from "@/lib/generated/prisma/client"
@@ -106,7 +106,7 @@ export async function findRegistrationMatches(registrationId: number): Promise<R
 async function matchesImpl(registrationId: number): Promise<RegistrationMatch[]> {
   const reg = await prisma.sundaySchoolRegistration.findUnique({
     where: { id: registrationId },
-    select: { emailHash: true, mobileHash: true, parentName: true },
+    select: { emailHash: true, mobileHash: true, parentName: true, payload: true },
   })
   if (!reg) return []
 
@@ -121,8 +121,12 @@ async function matchesImpl(registrationId: number): Promise<RegistrationMatch[]>
   }
   if (reg.emailHash) for (const h of await prisma.person.findMany({ where: { emailHash: reg.emailHash, archivedAt: null, family: { archivedAt: null } }, select: sel })) push(h, "email")
   if (reg.mobileHash) for (const h of await prisma.person.findMany({ where: { mobileHash: reg.mobileHash, archivedAt: null, family: { archivedAt: null } }, select: sel })) push(h, "mobile")
-  // parentName is "first last": everything after the first token is the surname, so "de Silva" is not cut to "Silva".
-  const surname = reg.parentName.trim().split(/\s+/).slice(1).join(" ")
+  // Prefer the submitted surname: parentName is "first last", so splitting it cuts "Mary Jane Smith" to "Jane Smith".
+  // An unreadable payload falls back to everything after the first token.
+  let surname = reg.parentName.trim().split(/\s+/).slice(1).join(" ")
+  try {
+    surname = readRegistrationPayload(reg.payload as string).parent.lastName.trim()
+  } catch { /* fallback above */ }
   if (surname) for (const h of await prisma.person.findMany({ where: { lastName: { equals: surname, mode: "insensitive" }, archivedAt: null, family: { archivedAt: null } }, select: sel, orderBy: { id: "asc" }, take: 10 })) push(h, "surname")
   return out.slice(0, 10)
 }
@@ -139,7 +143,6 @@ type Placement = z.infer<typeof placementArg>
 type ApproveOpts = z.infer<typeof approveOptsArg>
 
 type Seed = { firstName: string; lastName: string; role: FamilyRole }
-const personKey = (f: string, l: string) => `${f.trim().toLowerCase()}|${l.trim().toLowerCase()}`
 
 // Family.name is unique: disambiguate a same-surname family with the parent's first name, then a counter.
 async function uniqueFamilyName(tx: Prisma.TransactionClient, surname: string, firstName: string): Promise<string> {

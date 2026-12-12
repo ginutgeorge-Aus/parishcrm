@@ -107,9 +107,10 @@ enrol yet", then **Approve**. Approval creates the parent (classified Visitor) a
 (classified Student) unless they are already in that family, and enrols the children you gave a
 class. For a **new** child, the school grade and photo consent go in the child's encrypted notes and
 the allergies in their pastoral notes (visible to the same roles as other pastoral notes, not to
-read-only viewers); the parent's note goes on the parent. A child who is **already in the family
-is matched by name and left unchanged**, so check the registration for allergies or photo consent
-and update their record yourself. Two people in one request cannot share a name, and approval stops
+read-only viewers); the parent's note goes on the parent. A parent or child who is **already in the
+family is matched by name and their record is left unchanged**, so check the registration for
+allergies, photo consent or the parent's note and update the record yourself. A matched child is
+still enrolled in the class you choose (or moved to it). Two people in one request cannot share a name, and approval stops
 with a message if the family already holds someone with a submitted name, including an archived
 person (restore them first). The parent is not opted in to email. **Reject** discards the request,
 with an optional private note; a request that cannot be read can only be rejected. Decided requests
