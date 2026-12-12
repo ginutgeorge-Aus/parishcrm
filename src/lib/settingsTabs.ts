@@ -27,21 +27,21 @@ const GROUPS: readonly GroupDef[] = [
     label: "Church",
     tabs: [
       { href: "/settings/overview", label: "Overview", description: "Every settings area at a glance." },
-      { href: "/settings", label: "General", description: "Church name, address, contact email, session timeout and card fees." },
+      { href: "/settings", label: "General", description: "Church details, alerts, sign-out timing, card fees and venue bookings." },
       { href: "/settings/branding", label: "Branding", description: "Logo, favicon and the look of emails and receipts." },
-      { href: "/settings/email", label: "Email", description: "Email templates and sender details." },
-      { href: "/settings/members", label: "Members", description: "Membership form, welcome letters and review options.", anyOf: ["welcomeLetter", "memberships"] },
-      { href: "/settings/receipts", label: "Receipts", description: "Giving and DGR receipt wording, signatory and numbering.", anyOf: ["receipts", "dgrReceipts"] },
+      { href: "/settings/email", label: "Email", description: "Email templates, footer, and birthday and anniversary emails." },
+      { href: "/settings/members", label: "Members", description: "Welcome letter and public membership form options.", anyOf: ["welcomeLetter", "memberships"] },
+      { href: "/settings/receipts", label: "Receipts", description: "Donation receipt wording and DGR details.", anyOf: ["receipts", "dgrReceipts"] },
       { href: "/settings/features", label: "Features", description: "Turn parts of the app on or off to fit your church." },
     ],
   },
   {
     label: "System",
     tabs: [
-      { href: "/settings/security", label: "Security", description: "Sign-in rules, trusted devices and two-factor options." },
+      { href: "/settings/security", label: "Security", description: "Recent security-relevant changes and event registrations." },
       { href: "/settings/audit-log", label: "Audit Log", description: "Who changed what, and when." },
-      { href: "/settings/usage", label: "App Usage", description: "Sign-ins and page activity across the app." },
-      { href: "/settings/about", label: "About", description: "App version, licence and system status." },
+      { href: "/settings/usage", label: "App Usage", description: "Which features get used, from audit log counts." },
+      { href: "/settings/about", label: "About", description: "The app version and build this site runs." },
     ],
   },
 ]

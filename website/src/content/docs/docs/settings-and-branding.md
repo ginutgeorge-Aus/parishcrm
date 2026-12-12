@@ -16,12 +16,14 @@ so on), see [Choosing Features](/parishcrm/docs/choosing-features/).
 
 Sign in as an `ADMIN` and open **App Settings** from the sidebar (or the gear
 icon in the top bar). Settings is one area with a list of tabs on the left,
-in two groups. On a phone the list becomes a section picker at the top of the
+in two groups. **Overview** shows a card with a one-line description for
+every other tab you can see; the **Features** card also counts how many are on. On a phone the list becomes a section picker at the top of the
 page. Every page `/settings/*` keeps **App Settings** highlighted in the
 sidebar.
 
 | Group | Tab | URL |
 |---|---|---|
+| Church | Overview | `/settings/overview` |
 | Church | General | `/settings` |
 | Church | Branding | `/settings/branding` |
 | Church | Email | `/settings/email` |
