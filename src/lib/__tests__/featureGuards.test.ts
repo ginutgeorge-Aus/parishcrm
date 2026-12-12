@@ -19,6 +19,8 @@ const GUARDED_LAYOUTS: Record<string, string> = {
   "src/app/(dashboard)/memberships/layout.tsx": "memberships",
   "src/app/(print)/memberships/layout.tsx": "memberships",
   "src/app/(public)/membershipform/layout.tsx": "memberships",
+  "src/app/(public)/sundayschoolform/layout.tsx": "sundaySchoolRegistration",
+  "src/app/(dashboard)/sunday-school/registrations/layout.tsx": "sundaySchoolRegistration",
   "src/app/(print)/accounting/layout.tsx": "accounting",
   "src/app/(print)/petty-cash/layout.tsx": "pettyCash",
   "src/app/(dashboard)/sunday-school/layout.tsx": "sundaySchool",
@@ -61,6 +63,7 @@ const GUARDED_ACTIONS: Record<string, string> = {
   "src/lib/actions/sundaySchool.ts": "sundaySchool",
   "src/lib/actions/sundaySchoolAttendance.ts": "sundaySchool",
   "src/lib/actions/sundaySchoolExam.ts": "sundaySchool",
+  "src/lib/actions/sundaySchoolRegistration.ts": "sundaySchoolRegistration",
   "src/lib/actions/clearance.ts": "clearances",
   "src/lib/actions/familyUpdate.ts": "familyUpdates",
   "src/lib/actions/birthday.ts": "celebrations",
@@ -418,6 +421,7 @@ it("every Server Action file is classified (feature-owned, mixed, or core)", () 
 // Everything else must authenticate before the feature check.
 const PUBLIC_ACTIONS = new Set([
   "membership.ts:submitMembershipApplication",
+  "sundaySchoolRegistration.ts:submitSundaySchoolRegistration",
   "familyUpdate.ts:submitFamilyUpdate",
   "eventCheckout.ts:startEventCheckout",
   "eventCheckout.ts:startExistingRegistrationCheckout",

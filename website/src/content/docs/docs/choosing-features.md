@@ -84,6 +84,7 @@ shared stop working:
 | Membership forms | Public membership application form and review inbox |
 | Welcome letters | Welcome letters for new families |
 | Sunday School | Classes, teachers and attendance |
+| ↳ Sunday School parent registration | Public form where parents request a place for their children; staff review before anything is created (off by default) |
 | Events | Events, registrations, check-in and online payments |
 | Accounting | Transactions, accounts, funds and financial reports |
 | ↳ Bank reconciliation | Matching transactions to bank statements |

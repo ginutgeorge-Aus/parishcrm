@@ -2,7 +2,7 @@ import Link from "next/link"
 import { redirect } from "next/navigation"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
-import { canBrowseSundaySchool, canManageSundaySchool, isAdmin } from "@/lib/roleGuard"
+import { canBrowseSundaySchool, canEdit, canManageSundaySchool, isAdmin } from "@/lib/roleGuard"
 import { LockedYearNotice, LockYearButton } from "@/components/sunday-school/LockedYearNotice"
 import { currentSchoolYear, parseSchoolYear } from "@/lib/sundaySchool"
 import { lockedYears } from "@/lib/sundaySchoolYearLock"
@@ -13,6 +13,7 @@ import { RolloverButton } from "@/components/sunday-school/RolloverButton"
 import { FormFeedback } from "@/components/ui/FormFeedback"
 import { EmptyState } from "@/components/shared/EmptyState"
 import { GraduationCap } from "lucide-react"
+import { isFeatureOn } from "@/lib/featureFlags"
 
 type Props = { searchParams: Promise<{ year?: string; rolled?: string }> }
 
@@ -38,6 +39,9 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
   // A rolled-over year is closed: no new classes or second rollover.
   const editor = canManageSundaySchool(session.user.role) && !locked
   const rolled = rolledSummary(sp.rolled)
+  // Parent registrations: link + pending count for editors, only while that feature is on.
+  const regsOn = canEdit(session.user.role) && (await isFeatureOn("sundaySchoolRegistration"))
+  const pendingRegs = regsOn ? await prisma.sundaySchoolRegistration.count({ where: { status: "PENDING" } }) : 0
 
   const classes = await prisma.sundaySchoolClass.findMany({
     where: { year, archivedAt: null },
@@ -62,6 +66,11 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-2xl font-semibold text-foreground">Sunday School</h2>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          {regsOn && (
+            <Link href="/sunday-school/registrations" className="text-sm text-muted-foreground underline hover:text-foreground min-h-11 inline-flex items-center sm:min-h-0">
+              Registrations{pendingRegs > 0 ? ` (${pendingRegs})` : ""}
+            </Link>
+          )}
           <Link href={`/sunday-school/progress?year=${year}`} className="text-sm text-muted-foreground underline hover:text-foreground min-h-11 inline-flex items-center sm:min-h-0">
             {year} progress
           </Link>

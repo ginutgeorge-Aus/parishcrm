@@ -1,0 +1,310 @@
+/** @jest-environment node */
+
+jest.mock("@/lib/featureFlags")
+jest.mock("@/auth", () => ({ auth: jest.fn() }))
+jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn(), info: jest.fn(), warn: jest.fn() } }))
+jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
+jest.mock("next/headers", () => ({ headers: jest.fn(async () => new Headers({ "x-forwarded-for": "203.0.113.9" })) }))
+jest.mock("@/lib/turnstile", () => ({ verifyTurnstile: jest.fn() }))
+jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn() }))
+jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn(() => true) }))
+jest.mock("@/lib/familyFields", () => ({ encryptFamilyFields: jest.fn() }))
+jest.mock("@/lib/sundaySchoolYearLock", () => ({ lockLiveClass: jest.fn() }))
+jest.mock("@/lib/auditGuard", () => ({ logAuditGuardedTx: jest.fn().mockResolvedValue(undefined), auditTxErrorResult: jest.fn(() => null) }))
+jest.mock("@/lib/crypto", () => ({
+  encrypt: jest.fn((v: string) => `enc:${v}`),
+  decrypt: jest.fn((v: string) => v.replace(/^enc:/, "")),
+  safeDecrypt: jest.fn((v: string) => v.replace(/^enc:/, "")),
+  hmacEmail: jest.fn((v: string) => `hash:${v.trim().toLowerCase()}`),
+  hmacMobile: jest.fn((v: string) => `mhash:${v.trim()}`),
+}))
+
+const tx = {
+  $queryRaw: jest.fn().mockResolvedValue([{ id: 5 }]),
+  family: { findFirst: jest.fn(), findUnique: jest.fn(), create: jest.fn() },
+  person: { findMany: jest.fn(), create: jest.fn() },
+  sundaySchoolClass: { findMany: jest.fn() },
+  sundaySchoolEnrolment: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
+  sundaySchoolRegistration: { updateMany: jest.fn(), update: jest.fn() },
+}
+jest.mock("@/lib/prisma", () => ({
+  prisma: {
+    sundaySchoolRegistration: { create: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn() },
+    person: { findMany: jest.fn() },
+    $transaction: jest.fn(async (cb: (t: typeof tx) => unknown) => cb(tx)),
+  },
+}))
+
+import { auth } from "@/auth"
+import { prisma } from "@/lib/prisma"
+import { featureGuard } from "@/lib/featureFlags"
+import { verifyTurnstile } from "@/lib/turnstile"
+import { dbRateLimit } from "@/lib/dbRateLimit"
+import { lockLiveClass } from "@/lib/sundaySchoolYearLock"
+import { logAuditGuardedTx } from "@/lib/auditGuard"
+import { PUBLIC_FEATURE_OFF_MESSAGE } from "@/lib/features"
+import { encryptRegistrationPayload } from "@/lib/sundaySchoolRegistration"
+import { sundaySchoolRegistrationSchema } from "@/lib/sundaySchoolRegistrationSchema"
+import {
+  submitSundaySchoolRegistration, approveSundaySchoolRegistration, rejectSundaySchoolRegistration, findRegistrationMatches,
+} from "@/lib/actions/sundaySchoolRegistration"
+
+const mockAuth = auth as jest.Mock
+const regDb = prisma.sundaySchoolRegistration as unknown as Record<string, jest.Mock>
+
+const payload = {
+  parent: { firstName: "Pat", lastName: "Example", email: "Pat@Example.com", mobile: "0400000000" },
+  children: [
+    { firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: null, grade: "Year 2", medicalNotes: "Peanut allergy" },
+    { firstName: "Kim", lastName: "Example", dateOfBirth: "2020-05-06", gender: "FEMALE", grade: "Prep", medicalNotes: null },
+  ],
+  emergencyContact: { name: "Alex Example", phone: "0400000001" },
+  photoConsent: true,
+  privacyConsent: true,
+  notes: null,
+}
+const stored = () => encryptRegistrationPayload(sundaySchoolRegistrationSchema.parse(payload))
+
+beforeEach(() => {
+  jest.clearAllMocks()
+  ;(featureGuard as jest.Mock).mockResolvedValue(null)
+  ;(verifyTurnstile as jest.Mock).mockResolvedValue(true)
+  ;(dbRateLimit as jest.Mock).mockResolvedValue(true)
+  ;(lockLiveClass as jest.Mock).mockResolvedValue("ok")
+  tx.sundaySchoolEnrolment.findUnique.mockResolvedValue(null)
+  mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "7" } })
+  tx.sundaySchoolRegistration.updateMany.mockResolvedValue({ count: 1 })
+  tx.family.findFirst.mockResolvedValue(null)
+  tx.family.create.mockResolvedValue({ id: 50 })
+  tx.person.findMany.mockResolvedValue([])
+  // Stable ids by who is being created (a Once queue would leak between tests).
+  tx.person.create.mockReset()
+  tx.person.create.mockImplementation(async ({ data }: { data: { firstName: string } }) => ({ id: { Pat: 1, Sam: 11, Kim: 12 }[data.firstName] ?? 99 }))
+  tx.sundaySchoolClass.findMany.mockResolvedValue([{ id: 3, year: 2027 }])
+  regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: stored(), linkedFamilyId: null })
+})
+
+describe("submitSundaySchoolRegistration", () => {
+  it("stores a PENDING row with encrypted contact fields and no plaintext child data", async () => {
+    const res = await submitSundaySchoolRegistration({ payload, turnstileToken: "t" })
+    expect(res).toMatchObject({ success: expect.stringContaining("received") })
+    const data = regDb.create.mock.calls[0][0].data
+    expect(data).toMatchObject({
+      email: "enc:Pat@Example.com", emailHash: "hash:pat@example.com", mobile: "enc:0400000000",
+      parentName: "Pat Example", childCount: 2,
+    })
+    expect(data.payload).toMatch(/^enc:/)
+    // Child details live only inside the encrypted payload column, never in another column.
+    const { payload: _payload, ...columns } = data
+    expect(JSON.stringify(columns)).not.toContain("Peanut")
+    expect(JSON.stringify(columns)).not.toContain("2018-03-04")
+    expect(JSON.stringify(columns)).not.toContain("Sam")
+  })
+
+  it("returns a generic failure and writes nothing when the honeypot is filled", async () => {
+    expect(await submitSundaySchoolRegistration({ payload, website: "http://spam" })).toEqual({ error: "Submission failed" })
+    expect(regDb.create).not.toHaveBeenCalled()
+  })
+
+  it("uses the public wording while the feature is off", async () => {
+    ;(featureGuard as jest.Mock).mockResolvedValue({ error: "This feature is turned off." })
+    expect(await submitSundaySchoolRegistration({ payload })).toEqual({ error: PUBLIC_FEATURE_OFF_MESSAGE })
+    expect(regDb.create).not.toHaveBeenCalled()
+  })
+
+  it("rejects an invalid payload with a field path and does not burn the Turnstile token", async () => {
+    const res = await submitSundaySchoolRegistration({ payload: { ...payload, children: [] } })
+    expect(res).toMatchObject({ field: "children" })
+    expect(verifyTurnstile).not.toHaveBeenCalled()
+  })
+
+  it("rejects a failed Turnstile check", async () => {
+    ;(verifyTurnstile as jest.Mock).mockResolvedValue(false)
+    expect(await submitSundaySchoolRegistration({ payload })).toEqual({ error: "Verification failed. Please try again." })
+    expect(regDb.create).not.toHaveBeenCalled()
+  })
+
+  it("stops at the per-email quota", async () => {
+    ;(dbRateLimit as jest.Mock).mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    expect(await submitSundaySchoolRegistration({ payload })).toEqual({ error: "Too many submissions. Please try again later." })
+    expect(regDb.create).not.toHaveBeenCalled()
+  })
+})
+
+describe("approveSundaySchoolRegistration", () => {
+  it("creates the family, parent and children, and enrols only the placed child", async () => {
+    const res = await approveSundaySchoolRegistration(9, { mode: "create" }, [
+      { childIndex: 0, classId: 3 }, { childIndex: 1, classId: null },
+    ])
+    expect(res).toEqual({ success: "Registration approved", familyId: 50 })
+    expect(tx.family.create).toHaveBeenCalledTimes(1)
+    // parent + 2 children
+    expect(tx.person.create).toHaveBeenCalledTimes(3)
+    const parent = tx.person.create.mock.calls[0][0].data
+    expect(parent).toMatchObject({ role: "HEAD", classification: "VISITOR" })
+    const kid = tx.person.create.mock.calls[1][0].data
+    expect(kid).toMatchObject({ role: "CHILD", classification: "STUDENT" })
+    // health note lands in the (encrypted) notes field, not anywhere plaintext
+    expect(kid.notes).toMatch(/^enc:/)
+    expect(lockLiveClass).toHaveBeenCalledWith(tx, 3)
+    expect(tx.sundaySchoolEnrolment.create).toHaveBeenCalledTimes(1)
+    expect(tx.sundaySchoolEnrolment.create).toHaveBeenCalledWith({ data: { classId: 3, personId: 11, year: 2027 } })
+    expect(logAuditGuardedTx).toHaveBeenCalledWith(tx, 7, "SS_REGISTRATION_APPROVED", "SundaySchoolRegistration", 9, expect.objectContaining({ mode: "create", placed: 1 }))
+  })
+
+  it("merges into an existing family without duplicating a parent or child already there", async () => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([
+      { id: 100, firstName: "pat", lastName: "EXAMPLE", role: "HEAD" },
+      { id: 101, firstName: "Sam", lastName: "Example", role: "CHILD" },
+    ])
+    const res = await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [{ childIndex: 0, classId: 3 }])
+    expect(res).toEqual({ success: "Registration approved", familyId: 42 })
+    expect(tx.family.create).not.toHaveBeenCalled()
+    // only Kim is new
+    expect(tx.person.create).toHaveBeenCalledTimes(1)
+    expect(tx.person.create.mock.calls[0][0].data.firstName).toBe("Kim")
+    expect(tx.sundaySchoolEnrolment.create).toHaveBeenCalledWith({ data: { classId: 3, personId: 101, year: 2027 } })
+  })
+
+  it("moving an already enrolled child resets enrolledAt; the same class is left alone", async () => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([
+      { id: 100, firstName: "Pat", lastName: "Example", role: "HEAD" },
+      { id: 101, firstName: "Sam", lastName: "Example", role: "CHILD" },
+      { id: 102, firstName: "Kim", lastName: "Example", role: "CHILD" },
+    ])
+    tx.sundaySchoolEnrolment.findUnique.mockImplementation(async ({ where }: { where: { personId_year: { personId: number } } }) =>
+      ({ classId: where.personId_year.personId === 101 ? 8 : 3 }))
+    await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [{ childIndex: 0, classId: 3 }, { childIndex: 1, classId: 3 }])
+    expect(tx.sundaySchoolEnrolment.update).toHaveBeenCalledTimes(1)
+    expect(tx.sundaySchoolEnrolment.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { personId_year: { personId: 101, year: 2027 } },
+      data: { classId: 3, enrolledAt: expect.any(Date) },
+    }))
+    expect(tx.sundaySchoolEnrolment.create).not.toHaveBeenCalled()
+  })
+
+  it("does not enrol an adult who shares a child's name; it stops with a clear message", async () => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([
+      { id: 100, firstName: "Pat", lastName: "Example", role: "HEAD" },
+      { id: 103, firstName: "Sam", lastName: "Example", role: "OTHER" },
+    ])
+    expect(await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [{ childIndex: 0, classId: 3 }]))
+      .toMatchObject({ error: expect.stringContaining("same name") })
+    expect(tx.sundaySchoolEnrolment.create).not.toHaveBeenCalled()
+  })
+
+  it("adds a new parent as OTHER when the target family already has a head", async () => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([{ id: 100, firstName: "Chris", lastName: "Example", role: "HEAD" }])
+    await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])
+    expect(tx.person.create.mock.calls[0][0].data.role).toBe("OTHER")
+  })
+
+  it("refuses to merge into an archived family", async () => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: new Date() })
+    expect(await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])).toMatchObject({ error: expect.stringContaining("archived") })
+  })
+
+  it("refuses a placement into an archived or missing class", async () => {
+    ;(lockLiveClass as jest.Mock).mockResolvedValue("gone")
+    expect(await approveSundaySchoolRegistration(9, { mode: "create" }, [{ childIndex: 0, classId: 3 }])).toMatchObject({ error: expect.stringContaining("no longer available") })
+  })
+
+  it("refuses a placement into a locked school year", async () => {
+    ;(lockLiveClass as jest.Mock).mockResolvedValue("locked")
+    expect(await approveSundaySchoolRegistration(9, { mode: "create" }, [{ childIndex: 0, classId: 3 }])).toMatchObject({ error: expect.stringContaining("no longer available") })
+  })
+
+  it("loses cleanly to a concurrent reviewer", async () => {
+    tx.sundaySchoolRegistration.updateMany.mockResolvedValue({ count: 0 })
+    expect(await approveSundaySchoolRegistration(9, { mode: "create" }, [])).toEqual({ error: "This registration has already been reviewed." })
+    expect(tx.family.create).not.toHaveBeenCalled()
+  })
+
+  it("tells the reviewer when the stored payload cannot be read", async () => {
+    regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: "enc:{not json", linkedFamilyId: null })
+    expect(await approveSundaySchoolRegistration(9, { mode: "create" }, [])).toMatchObject({ error: expect.stringContaining("could not be read") })
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+  })
+
+  it("is idempotent for an already approved registration", async () => {
+    regDb.findUnique.mockResolvedValue({ id: 9, status: "APPROVED", payload: stored(), linkedFamilyId: 50 })
+    expect(await approveSundaySchoolRegistration(9, { mode: "create" }, [])).toEqual({ success: "Already approved", familyId: 50 })
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+  })
+
+  it("refuses a rejected registration", async () => {
+    regDb.findUnique.mockResolvedValue({ id: 9, status: "REJECTED", payload: stored(), linkedFamilyId: null })
+    expect(await approveSundaySchoolRegistration(9, { mode: "create" }, [])).toMatchObject({ error: expect.stringContaining("already been reviewed") })
+  })
+
+  it.each([
+    ["a child index out of range", [{ childIndex: 2, classId: null }]],
+    ["the same child twice", [{ childIndex: 0, classId: null }, { childIndex: 0, classId: 3 }]],
+  ])("rejects %s", async (_n, placements) => {
+    expect(await approveSundaySchoolRegistration(9, { mode: "create" }, placements)).toEqual({ error: "Invalid placements" })
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+  })
+
+  it.each(["VIEWER", "TEACHER", "AUDITOR", "EVENT_ORGANISER", "HEADMASTER"])("refuses role %s", async (role) => {
+    mockAuth.mockResolvedValue({ user: { role, id: "7" } })
+    expect(await approveSundaySchoolRegistration(9, { mode: "create" }, [])).toEqual({ error: "Unauthorized" })
+    expect(regDb.findUnique).not.toHaveBeenCalled()
+  })
+
+  it("refuses an unauthenticated caller and a non-id argument", async () => {
+    mockAuth.mockResolvedValue(null)
+    expect(await approveSundaySchoolRegistration(9, { mode: "create" }, [])).toEqual({ error: "Unauthorized" })
+    mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "7" } })
+    expect(await approveSundaySchoolRegistration({ not: "an id" } as never, { mode: "create" }, [])).toMatchObject({ error: expect.any(String) })
+    expect(regDb.findUnique).not.toHaveBeenCalled()
+  })
+
+  it("stops while the feature is off", async () => {
+    ;(featureGuard as jest.Mock).mockResolvedValue({ error: "This feature is turned off." })
+    expect(await approveSundaySchoolRegistration(9, { mode: "create" }, [])).toEqual({ error: "This feature is turned off." })
+    expect(regDb.findUnique).not.toHaveBeenCalled()
+  })
+})
+
+describe("rejectSundaySchoolRegistration", () => {
+  it("marks a pending registration rejected and stores the note encrypted", async () => {
+    regDb.findUnique.mockResolvedValue({ status: "PENDING" })
+    tx.sundaySchoolRegistration.updateMany.mockResolvedValue({ count: 1 })
+    expect(await rejectSundaySchoolRegistration(9, " duplicate ")).toEqual({ success: "Registration rejected" })
+    expect(tx.sundaySchoolRegistration.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 9, status: "PENDING" },
+      data: expect.objectContaining({ status: "REJECTED", reviewNote: "enc:duplicate" }),
+    }))
+    expect(logAuditGuardedTx).toHaveBeenCalledWith(tx, 7, "SS_REGISTRATION_REJECTED", "SundaySchoolRegistration", 9, { hasNote: true })
+  })
+
+  it("will not reject one already reviewed", async () => {
+    regDb.findUnique.mockResolvedValue({ status: "APPROVED" })
+    expect(await rejectSundaySchoolRegistration(9)).toMatchObject({ error: expect.stringContaining("already been reviewed") })
+  })
+
+  it("is editors only (no Headmaster)", async () => {
+    mockAuth.mockResolvedValue({ user: { role: "HEADMASTER", id: "7" } })
+    expect(await rejectSundaySchoolRegistration(9)).toEqual({ error: "Unauthorized" })
+  })
+})
+
+describe("findRegistrationMatches", () => {
+  it.each(["VIEWER", "HEADMASTER"])("returns nothing to %s", async (role) => {
+    mockAuth.mockResolvedValue({ user: { role, id: "7" } })
+    expect(await findRegistrationMatches(9)).toEqual([])
+    expect(regDb.findUnique).not.toHaveBeenCalled()
+  })
+
+  it("matches by blind index then surname and de-duplicates families", async () => {
+    regDb.findUnique.mockResolvedValue({ emailHash: "hash:pat@example.com", mobileHash: "mhash:0400000000", parentName: "Pat Example" })
+    const hit = { familyId: 42, family: { name: "Example", _count: { people: 3 } } }
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([hit])
+    expect(await findRegistrationMatches(9)).toEqual([{ familyId: 42, familyName: "Example", reason: "email", memberCount: 3 }])
+    expect((prisma.person.findMany as jest.Mock).mock.calls[0][0].where).toMatchObject({ emailHash: "hash:pat@example.com", archivedAt: null })
+  })
+})

@@ -58,7 +58,7 @@ describe("featuresForPath", () => {
     const covered = new Set(["/events", "/memberships", "/sunday-school", "/welcome-letter", "/people/clearances",
       "/people/birthdays", "/families/updates", "/accounting", "/petty-cash", "/accounting/reconciliation",
       "/accounting/import", "/accounting/dues", "/accounting/send-receipts", "/accounting/dgr-receipts",
-      "/accounting/invoices", "/accounting/budget"].flatMap(featuresForPath))
+      "/accounting/invoices", "/accounting/budget", "/sundayschoolform"].flatMap(featuresForPath))
     expect([...FEATURE_KEYS].filter((k) => !covered.has(k))).toEqual([])
   })
 })

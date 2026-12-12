@@ -1,0 +1,74 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+
+const refresh = jest.fn()
+jest.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }))
+jest.mock("@/lib/actions/sundaySchoolRegistration", () => ({
+  approveSundaySchoolRegistration: jest.fn(),
+  rejectSundaySchoolRegistration: jest.fn(),
+}))
+
+import { approveSundaySchoolRegistration, rejectSundaySchoolRegistration } from "@/lib/actions/sundaySchoolRegistration"
+import { RegistrationReview } from "../RegistrationReview"
+
+const approve = approveSundaySchoolRegistration as jest.Mock
+const reject = rejectSundaySchoolRegistration as jest.Mock
+
+const reg = {
+  id: 9,
+  submitted: "2026-12-12",
+  parent: { name: "Pat Example", email: "pat@example.com", mobile: "0400000000" },
+  emergency: { name: "Alex Example", phone: "0400000001" },
+  photoConsent: true,
+  notes: null,
+  children: [
+    { name: "Sam Example", dateOfBirth: "2018-03-04", grade: "Year 2", medicalNotes: "Peanut allergy" },
+    { name: "Kim Example", dateOfBirth: "2020-05-06", grade: "Prep", medicalNotes: null },
+  ],
+  matches: [{ familyId: 42, familyName: "Example", reason: "email" as const, memberCount: 3 }],
+}
+const classes = [{ id: 3, name: "Year 2", location: "Hall" }]
+
+beforeEach(() => jest.clearAllMocks())
+
+it("shows the registration details including the medical note", () => {
+  render(<RegistrationReview reg={reg} classes={classes} />)
+  expect(screen.getByText("Pat Example")).toBeInTheDocument()
+  expect(screen.getByText(/Peanut allergy/)).toBeInTheDocument()
+  expect(screen.getByText(/school grade Year 2/)).toBeInTheDocument()
+})
+
+it("approves into a new family by default, enrolling only the child given a class", async () => {
+  approve.mockResolvedValue({ success: "Registration approved", familyId: 50 })
+  render(<RegistrationReview reg={reg} classes={classes} />)
+  fireEvent.change(screen.getByLabelText("Class for Sam Example"), { target: { value: "3" } })
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+  await waitFor(() => expect(approve).toHaveBeenCalledWith(9, { mode: "create" }, [
+    { childIndex: 0, classId: 3 }, { childIndex: 1, classId: null },
+  ]))
+  await waitFor(() => expect(refresh).toHaveBeenCalled())
+})
+
+it("merges into the chosen existing family", async () => {
+  approve.mockResolvedValue({ success: "Registration approved", familyId: 42 })
+  render(<RegistrationReview reg={reg} classes={classes} />)
+  fireEvent.click(screen.getByLabelText(/Add to/))
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+  await waitFor(() => expect(approve).toHaveBeenCalledWith(9, { mode: "merge", familyId: 42 }, expect.any(Array)))
+})
+
+it("shows an approval error and does not refresh", async () => {
+  approve.mockResolvedValue({ error: "A chosen class is no longer available (archived or its year is locked). Pick another." })
+  render(<RegistrationReview reg={reg} classes={classes} />)
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+  expect(await screen.findByRole("alert")).toHaveTextContent("no longer available")
+  expect(refresh).not.toHaveBeenCalled()
+})
+
+it("rejects with a note", async () => {
+  reject.mockResolvedValue({ success: "Registration rejected" })
+  render(<RegistrationReview reg={reg} classes={classes} />)
+  fireEvent.click(screen.getByRole("button", { name: "Reject" }))
+  fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "duplicate" } })
+  fireEvent.click(screen.getByRole("button", { name: "Confirm reject" }))
+  await waitFor(() => expect(reject).toHaveBeenCalledWith(9, "duplicate"))
+})

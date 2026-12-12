@@ -89,6 +89,28 @@ many results were not counted. Children are listed by name, never ranked.
 ADMIN, PASTOR, OFFICE_ADMIN, Headmaster and VIEWER can open progress pages. Teacher logins
 cannot yet.
 
+### Parent registration (optional)
+
+Turn on **Settings → Features → Sunday School parent registration** (off by default) to publish a
+public form at `/sundayschoolform`. A parent enters their own details, one to six children (name,
+date of birth, school grade, optional allergies or medical needs), an emergency contact, a photo
+consent tick and a privacy-notice tick. Link to it from your parish website; it needs no login and is
+protected by the same spam checks as the membership form (hidden honeypot field, Cloudflare Turnstile
+when configured, and per-address rate limits).
+
+Submitting creates a **pending request only**: no person, family or enrolment exists yet. Editors
+(ADMIN, PASTOR, OFFICE_ADMIN) review requests under **Sunday School → Registrations**
+(`/sunday-school/registrations`; Headmasters and Teachers cannot, because it shows parent contact
+details). For each request choose a family (create a new one, or add to a matching existing family
+found by email, mobile or surname) and, per child, a class for the current school year or "Don't
+enrol yet", then **Approve**. Approval creates the parent (classified Visitor) and children
+(classified Student) unless they are already in that family, puts the allergies and photo consent
+in each child's encrypted notes, and enrols the children you gave a class. **Reject** discards the
+request, with an optional private note. Decided requests are scrubbed 12 months after the decision
+(payload, parent name, email, mobile and review note are blanked; the decision, reviewer and linked
+family stay) by the same monthly purge as membership applications. The page is unavailable, and the form returns "no longer
+available", while the feature is off.
+
 ### Who sees what
 
 | Role | Sunday School access |
@@ -104,7 +126,11 @@ under Users; only ADMIN can assign ADMIN or PASTOR.
 ## How it works
 
 Classes, teacher links and enrolments are three tables keyed to People; nothing here is
-encrypted because it holds only names you already see in People, class names and levels.
+encrypted because it holds only names you already see in People, class names and levels. The one
+exception is parent registration requests, which hold contact details and children's health notes:
+the whole request, the parent's email and mobile, and any review note are encrypted at rest
+(AES-256-GCM, with blind indexes for the family match), and the allergies move into the child's
+encrypted notes only on approval.
 One-class-per-child-per-year is enforced by the database. Every change made through Sunday School is written to the audit log.
 
 A roll (one per class and date) is created on the first mark; a child with no mark has no row.

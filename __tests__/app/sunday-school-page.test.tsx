@@ -11,6 +11,7 @@ jest.mock("@/lib/prisma", () => ({
     sundaySchoolRollMarker: { findMany: jest.fn().mockResolvedValue([]) },
     sundaySchoolSession: { findMany: jest.fn().mockResolvedValue([]) },
     sundaySchoolYearLock: { findMany: jest.fn().mockResolvedValue([]) },
+    sundaySchoolRegistration: { count: jest.fn().mockResolvedValue(0) },
   },
 }))
 jest.mock("next/navigation", () => ({
@@ -280,5 +281,32 @@ describe("/sunday-school/[id]", () => {
     expect(html).not.toContain("Take roll")
     expect(html).toContain('data-readonly="true"')
     expect(prisma.person.findMany).not.toHaveBeenCalled()
+  })
+})
+
+describe("/sunday-school registrations link", () => {
+  beforeEach(() => {
+    ;(isFeatureOn as jest.Mock).mockResolvedValue(true)
+    ;(prisma.sundaySchoolRegistration.count as jest.Mock).mockResolvedValue(3)
+  })
+
+  it("shows the link with the pending count to an editor", async () => {
+    as("OFFICE_ADMIN")
+    const html = await render()
+    expect(html).toContain('href="/sunday-school/registrations"')
+    expect(html).toContain("Registrations (3)")
+  })
+
+  it("hides it from a Headmaster (parent contact details stay with editors)", async () => {
+    as("HEADMASTER")
+    expect(await render()).not.toContain("/sunday-school/registrations")
+    expect(prisma.sundaySchoolRegistration.count).not.toHaveBeenCalled()
+  })
+
+  it("hides it while the registration feature is off", async () => {
+    as("ADMIN")
+    ;(isFeatureOn as jest.Mock).mockResolvedValue(false)
+    expect(await render()).not.toContain("/sunday-school/registrations")
+    expect(prisma.sundaySchoolRegistration.count).not.toHaveBeenCalled()
   })
 })

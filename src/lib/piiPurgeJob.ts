@@ -8,7 +8,7 @@ const LAST_MONTH_KEY = "piiPurgeLastMonth"
 /** Renewed every third while the purge runs (see periodLease), so a long first backlog stays exclusive. */
 const LEASE_MS = 30 * 60_000
 
-const EMPTY: PiiPurgeResult = { registrations: null, membershipApplications: null, venueUsage: null }
+const EMPTY: PiiPurgeResult = { registrations: null, membershipApplications: null, sundaySchoolRegistrations: null, venueUsage: null }
 
 /**
  * In-app scheduler entry for the monthly PII retention purge (AUD-6-17). Runs at most once per Sydney month

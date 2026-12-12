@@ -30,6 +30,7 @@ model Family {
   updateInvites          FamilyUpdateInvite[]
   updateSubmissions      FamilyUpdateSubmission[]
   membershipApplications MembershipApplication[]  @relation("MembershipFamily")
+  sundaySchoolRegistrations SundaySchoolRegistration[] @relation("SundaySchoolRegistrationFamily")
   fundraiserEntries      FundraiserEntry[]
   followUpTasks          FollowUpTask[]
 
@@ -176,6 +177,7 @@ model User {
   dgrReceiptsCreated           DgrReceipt[]             @relation("DgrReceiptCreatedBy")
   dgrReceiptsSent              DgrReceipt[]             @relation("DgrReceiptSentBy")
   membershipReviews            MembershipApplication[]  @relation("MembershipReviewedBy")
+  sundaySchoolRegistrationReviews SundaySchoolRegistration[] @relation("SundaySchoolRegistrationReviewedBy")
   transactionAttachments       TransactionAttachment[]  @relation("TransactionAttachmentUploadedBy")
   managedEvents                EventManager[]
   clearancesVerified           PersonClearance[]        @relation("ClearanceVerifiedBy")
@@ -1332,6 +1334,40 @@ model MembershipApplication {
   // Set by the retention purge when this row's PII (payload/signature/
   // email/mobile) has been scrubbed for a reviewed application past the
   // retention window. Idempotency marker.
+  anonymizedAt   DateTime?
+
+  @@index([status])
+  @@index([emailHash])
+  @@index([mobileHash])
+}
+
+enum SundaySchoolRegistrationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// A parent's public request to enrol children in Sunday School. Nothing here is a
+// live Person or enrolment: staff review the row, then approval creates or merges
+// the family, the parent and child Persons, and the enrolments.
+model SundaySchoolRegistration {
+  id             Int                            @id @default(autoincrement())
+  status         SundaySchoolRegistrationStatus @default(PENDING)
+  payload        Json // parent + children + consents; AES-256-GCM encrypted JSON string in a Json column
+  parentName     String // plaintext, review-list display only
+  childCount     Int
+  email          String // parent email, encrypted at rest
+  emailHash      String? // HMAC blind index of email → family match
+  mobile         String? // parent mobile, encrypted at rest
+  mobileHash     String? // HMAC blind index of mobile → family match
+  linkedFamilyId Int?
+  linkedFamily   Family?                        @relation("SundaySchoolRegistrationFamily", fields: [linkedFamilyId], references: [id], onDelete: SetNull)
+  reviewedById   Int?
+  reviewedBy     User?                          @relation("SundaySchoolRegistrationReviewedBy", fields: [reviewedById], references: [id])
+  reviewedAt     DateTime?
+  reviewNote     String? // encrypted at rest
+  createdAt      DateTime                       @default(now())
+  // Set by the retention purge once a decided row's PII is scrubbed (idempotency marker).
   anonymizedAt   DateTime?
 
   @@index([status])

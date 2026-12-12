@@ -13,8 +13,14 @@ describe("features registry", () => {
     expect(new Set(FEATURE_KEYS).size).toBe(FEATURE_KEYS.length)
   })
 
-  it("all features on with no overrides", () => {
-    expect(resolveFeatures({}).size).toBe(FEATURE_KEYS.length)
+  it("every default-on feature is on with no overrides", () => {
+    expect(resolveFeatures({}).size).toBe(FEATURES.filter((f) => f.defaultOn).length)
+  })
+
+  it("Sunday School parent registration is off by default and needs Sunday School on", () => {
+    expect(resolveFeatures({}).has("sundaySchoolRegistration")).toBe(false)
+    expect(resolveFeatures({ sundaySchoolRegistration: true }).has("sundaySchoolRegistration")).toBe(true)
+    expect(resolveFeatures({ sundaySchoolRegistration: true, sundaySchool: false }).has("sundaySchoolRegistration")).toBe(false)
   })
 
   it("explicit false turns a feature off", () => {

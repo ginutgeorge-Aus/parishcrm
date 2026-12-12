@@ -39,6 +39,9 @@ const PUBLIC_TREES = [
   // Public membership registration form: /membershipform + /membershipform/success.
   // Submit is a server action guarded by Turnstile + rate-limit (no API route).
   "/membershipform",
+  // Public Sunday School parent registration form (feature-gated, off by default). Submit is a server
+  // action guarded by honeypot + Turnstile + rate limits, like /membershipform.
+  "/sundayschoolform",
   // Public prayer request form (#702). Submit is a server action guarded by a
   // honeypot + per-IP rate limit. Exact match: "/prayer-requests" (staff list) stays gated.
   "/prayer-request",

@@ -11,7 +11,7 @@ function pages(ids: number[]) {
     ids.filter((id) => id > a.where.id.gt).slice(0, a.take).map((id) => ({ id })))
 }
 
-function mockDb(opts: { events?: number[]; undated?: number[]; regs?: number[]; waitlist?: number[]; checkouts?: number[]; apps?: number[]; orphans?: number; fenceCount?: number } = {}) {
+function mockDb(opts: { events?: number[]; undated?: number[]; regs?: number[]; waitlist?: number[]; checkouts?: number[]; apps?: number[]; ssRegs?: number[]; orphans?: number; fenceCount?: number } = {}) {
   const db = {
     event: {
       // The undated-events query has no OR; the past-retention query does.
@@ -24,6 +24,7 @@ function mockDb(opts: { events?: number[]; undated?: number[]; regs?: number[]; 
     waitlist: { findMany: pages(opts.waitlist ?? []), updateMany: jest.fn(async (_a: unknown) => ({})) },
     checkoutSession: { findMany: pages(opts.checkouts ?? []), updateMany: jest.fn(async (_a: unknown) => ({})) },
     membershipApplication: { findMany: pages(opts.apps ?? []), update: jest.fn(async (_a: unknown) => ({})) },
+    sundaySchoolRegistration: { findMany: pages(opts.ssRegs ?? []), update: jest.fn(async (_a: unknown) => ({})) },
     venueUsage: { count: jest.fn(async () => 3), updateMany: jest.fn(async (_a: unknown) => ({ count: 2 })) },
     $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(db)),
   } as Record<string, any>
@@ -165,10 +166,12 @@ describe("purgeVenueUsageText", () => {
 
 describe("runPiiPurgeJob (monthly scheduler job)", () => {
   it("applies both purges and returns counts only", async () => {
-    const { db, client } = mockDb({ events: [1], regs: [5], apps: [4] })
+    const { db, client } = mockDb({ events: [1], regs: [5], apps: [4], ssRegs: [8] })
     const r = await runPiiPurgeJob(client, NOW)
     expect(r.registrations).toMatchObject({ registrations: 1 })
     expect(r.membershipApplications).toEqual({ applications: 1 })
+    expect(r.sundaySchoolRegistrations).toEqual({ registrations: 1 })
+    expect(db.sundaySchoolRegistration.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 8 }, data: expect.objectContaining({ payload: "", anonymizedAt: NOW }) }))
     expect(r.venueUsage).toEqual({ rows: 2 })
     expect(db.$transaction).toHaveBeenCalled()
     expect(db.membershipApplication.update).toHaveBeenCalled()
