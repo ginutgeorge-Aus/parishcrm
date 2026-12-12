@@ -220,22 +220,56 @@ function appendNote(existing: string | null | undefined, addition: string, max: 
 }
 
 /**
+ * Date-only (YYYY-MM-DD) form of a stored date of birth. Person edits accept any parseable date string, so a
+ * stored value may be a timestamp; its leading calendar date is what the person form wrote and shows.
+ * @param v decrypted stored date of birth
+ * @returns the YYYY-MM-DD date, or `v` unchanged when it has no recognisable date
+ */
+function dateOnly(v: string): string {
+  const lead = /^\d{4}-\d{2}-\d{2}/.exec(v.trim())
+  if (lead) return lead[0]
+  const d = new Date(v)
+  return Number.isNaN(d.getTime()) ? v : d.toISOString().slice(0, 10)
+}
+
+/** Case- and spacing-insensitive name key, for comparing an emergency contact name. */
+const contactNameKey = (v: string) => v.trim().replaceAll(/\s+/g, " ").toLowerCase()
+/** Digits-only phone key, so "0400 000 001" and "0400000001" compare equal. */
+const contactPhoneKey = (v: string) => v.replaceAll(/\D/g, "")
+
+/**
+ * Emergency-contact fields to fill on a matched child. Both empty: take the submitted contact. One empty: fill
+ * it only when the stored half matches the submitted contact, so one person's phone is never attached to
+ * another person's name. Both set: keep them.
+ * @param e the matched existing child (fields encrypted)
+ * @param contact the submitted emergency contact
+ */
+function emergencyContactFill(e: ExistingPerson, contact: SundaySchoolRegistrationPayload["emergencyContact"]): Record<string, string> {
+  const name = e.emergencyContactName ? decrypt(e.emergencyContactName) : null
+  const phone = e.emergencyContactPhone ? decrypt(e.emergencyContactPhone) : null
+  if (!name && !phone) return { emergencyContactName: contact.name, emergencyContactPhone: contact.phone }
+  if (!name && phone && contactPhoneKey(phone) === contactPhoneKey(contact.phone)) return { emergencyContactName: contact.name }
+  if (!phone && name && contactNameKey(name) === contactNameKey(contact.name)) return { emergencyContactPhone: contact.phone }
+  return {}
+}
+
+/**
  * Update data for a child already in the family: the registration's grade/photo line and health notes are
- * appended (never replace), and date of birth and emergency contact fill only empty fields. A stored date of
- * birth that differs means a different child with the same name, so approval stops instead of merging them.
+ * appended (never replace), date of birth fills only an empty field, and the emergency contact follows
+ * {@link emergencyContactFill}. A stored date of birth on a different day means a different child with the
+ * same name, so approval stops instead of merging them.
  * @param e the matched existing child
  * @param p the registration payload
  * @param c the submitted child
  */
 function matchedChildData(e: ExistingPerson, p: SundaySchoolRegistrationPayload, c: SundaySchoolRegistrationPayload["children"][number]) {
   const storedDob = e.dateOfBirth ? decrypt(e.dateOfBirth) : null
-  if (storedDob && storedDob !== c.dateOfBirth) throw new ChildIdentityError()
+  if (storedDob && dateOnly(storedDob) !== c.dateOfBirth) throw new ChildIdentityError()
   const data: Record<string, unknown> = { notes: appendNote(e.notes, buildChildNotes(p, c), NOTES_MAX) }
   const health = buildChildHealthNotes(c)
   if (health) data.pastoralNotes = appendNote(e.pastoralNotes, health, PASTORAL_NOTES_MAX)
   if (!storedDob) data.dateOfBirth = c.dateOfBirth
-  if (!e.emergencyContactName) data.emergencyContactName = p.emergencyContact.name
-  if (!e.emergencyContactPhone) data.emergencyContactPhone = p.emergencyContact.phone
+  Object.assign(data, emergencyContactFill(e, p.emergencyContact))
   encryptPersonFields(data)
   return data
 }
@@ -243,11 +277,12 @@ function matchedChildData(e: ExistingPerson, p: SundaySchoolRegistrationPayload,
 /**
  * Inside the approval transaction: claim PENDING→APPROVED, create or merge the family,
  * add the parent and children that don't already exist, enrol the placed children.
+ * @returns the family id, and the names of existing children the registration updated
  */
 async function runApproval(
   tx: Prisma.TransactionClient, id: number, reviewerId: number, opts: ApproveOpts,
   p: SundaySchoolRegistrationPayload, placements: Placement[],
-): Promise<number> {
+): Promise<{ familyId: number; updatedChildren: string[] }> {
   // The status read outside the transaction can race another reviewer; the guarded
   // updateMany matches 0 rows for the loser, which aborts before any write.
   const claimed = await tx.sundaySchoolRegistration.updateMany({
@@ -304,6 +339,7 @@ async function runApproval(
   }
   // The schema already rejects two submitted people with one name, so each key here is one distinct child.
   const childIds: number[] = []
+  const updatedChildren: string[] = []
   for (const c of p.children) {
     const key = personKey(c.firstName, c.lastName)
     const match = childByKey.get(key)
@@ -312,6 +348,7 @@ async function runApproval(
     if (match) {
       await tx.person.update({ where: { id: match.id }, data: matchedChildData(match, p, c) as never })
       childIds.push(match.id)
+      updatedChildren.push(`${match.firstName} ${match.lastName}`)
     } else {
       childIds.push((await tx.person.create({ data: childData(familyId, p, c) as never, select: { id: true } })).id)
     }
@@ -355,7 +392,7 @@ async function runApproval(
   await tx.sundaySchoolRegistration.update({ where: { id }, data: { linkedFamilyId: familyId } })
   // Audit row commits with the approval; an audit failure rolls the whole approval back.
   await logAuditGuardedTx(tx, reviewerId, "SS_REGISTRATION_APPROVED", ENTITY, id, { mode: opts.mode, familyId, children: p.children.length, placed: placed.length })
-  return familyId
+  return { familyId, updatedChildren }
 }
 
 function approvalError(e: unknown, attempt: number): ActionResultWithSuccess | null {
@@ -416,23 +453,27 @@ async function approveImpl(
   const reviewerId = actorId(session)
   // Two reviewers can pass uniqueFamilyName's check-then-act read before either commits and then
   // race on Family.name's unique constraint — retry once on P2002 rather than surface a 500.
-  let familyId: number | undefined
-  for (let attempt = 0; attempt < 2 && familyId === undefined; attempt++) {
+  let outcome: { familyId: number; updatedChildren: string[] } | undefined
+  for (let attempt = 0; attempt < 2 && outcome === undefined; attempt++) {
     try {
       // Sequential writes plus class locks can outlast Prisma's 5s default interactive-transaction timeout.
-      familyId = await prisma.$transaction((tx) => runApproval(tx, id, reviewerId, opts, p, placements), { timeout: 30_000, maxWait: 10_000 })
+      outcome = await prisma.$transaction((tx) => runApproval(tx, id, reviewerId, opts, p, placements), { timeout: 30_000, maxWait: 10_000 })
     } catch (e) {
       const result = approvalError(e, attempt)
       if (result) return result
     }
   }
-  if (familyId === undefined) return { error: "Another approval just used the same family or child — please try again." }
+  if (outcome === undefined) return { error: "Another approval just used the same family or child — please try again." }
 
   revalidatePath("/sunday-school/registrations")
   revalidatePath("/sunday-school", "layout") // overview and every class page the placements touched
   revalidatePath("/families")
   revalidatePath("/people")
-  return { success: "Registration approved", familyId }
+  // Name each existing child the registration changed, so the reviewer knows to check that record.
+  const success = outcome.updatedChildren.length
+    ? `Registration approved. Existing child updated: ${outcome.updatedChildren.join(", ")}.`
+    : "Registration approved"
+  return { success, familyId: outcome.familyId }
 }
 
 /** Reject a registration. canEdit. The note is stored encrypted and never shown to the parent. */

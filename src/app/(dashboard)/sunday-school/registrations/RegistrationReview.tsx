@@ -7,6 +7,7 @@ import { approveSundaySchoolRegistration, rejectSundaySchoolRegistration, type R
 import { Button } from "@/components/ui/button"
 import { FormFeedback } from "@/components/ui/FormFeedback"
 import { Textarea } from "@/components/ui/textarea"
+import { toastResult } from "@/lib/toastResult"
 
 type Reg = {
   id: number
@@ -43,7 +44,11 @@ function UnreadableRegistration({ reg }: Readonly<{ reg: UnreadableReg }>) {
       try {
         const res = await rejectSundaySchoolRegistration(reg.id, "Unreadable submission")
         if (res && "error" in res) setError(res.error)
-        else router.refresh()
+        else {
+          // The card leaves the list on refresh, so the result (e.g. which existing child was updated) goes to a toast.
+          if (res) toastResult(res)
+          router.refresh()
+        }
       } catch {
         setError("Something went wrong. Please try again.")
       }
@@ -68,13 +73,21 @@ function ReadableRegistration({ reg, classes }: Readonly<{ reg: Reg; classes: Cl
   const [rejecting, setRejecting] = useState(false)
   const [note, setNote] = useState("")
 
+  /**
+   * Run an approve/reject action: show its error inline, or toast its result and refresh the list.
+   * @param action the Server Action call to run
+   */
   function run(action: () => Promise<{ error: string } | { success: string } | undefined>) {
     setError(null)
     startTransition(async () => {
       try {
         const res = await action()
         if (res && "error" in res) setError(res.error)
-        else router.refresh()
+        else {
+          // The card leaves the list on refresh, so the result (e.g. which existing child was updated) goes to a toast.
+          if (res) toastResult(res)
+          router.refresh()
+        }
       } catch {
         // Transport failure: the server action never answered, so show a retry message instead of an unhandled rejection.
         setError("Something went wrong. Please try again.")

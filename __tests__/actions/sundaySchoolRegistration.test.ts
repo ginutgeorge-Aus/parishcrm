@@ -164,7 +164,8 @@ describe("approveSundaySchoolRegistration", () => {
       { id: 101, firstName: "Sam", lastName: "Example", archivedAt: null, role: "CHILD" },
     ])
     const res = await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [{ childIndex: 0, classId: 3 }])
-    expect(res).toEqual({ success: "Registration approved", familyId: 42 })
+    // A matched child is named in the result so the reviewer knows an existing record was updated.
+    expect(res).toEqual({ success: "Registration approved. Existing child updated: Sam Example.", familyId: 42 })
     expect(tx.family.create).not.toHaveBeenCalled()
     // only Kim is new
     expect(tx.person.create).toHaveBeenCalledTimes(1)
@@ -183,13 +184,50 @@ describe("approveSundaySchoolRegistration", () => {
     const sam = tx.person.update.mock.calls.find((c) => c[0].where.id === 101)?.[0].data
     expect(sam.notes).toMatch(/^enc:Old note\n\nSunday School registration — school grade: Year 2/)
     expect(sam.pastoralNotes).toMatch(/^enc:Prayer request\n\nAllergies \/ medical .*Peanut allergy$/)
-    // An existing emergency contact name is kept; a missing phone is filled in.
+    // The stored contact (Gran) is not the submitted one (Alex): Alex's phone must not be attached to Gran.
     expect(sam).not.toHaveProperty("emergencyContactName")
-    expect(sam.emergencyContactPhone).toBe("enc:0400000001")
+    expect(sam).not.toHaveProperty("emergencyContactPhone")
     expect(sam).not.toHaveProperty("dateOfBirth")
     // The matched parent keeps their notes and gains the parent's message.
     const pat = tx.person.update.mock.calls.find((c) => c[0].where.id === 100)?.[0].data
     expect(pat.notes).toBe("enc:Lives nearby\n\nSunday School registration note: Picks up at 11")
+  })
+
+  it.each([
+    ["both fields empty: fills name and phone", null, null, { emergencyContactName: "enc:Alex Example", emergencyContactPhone: "enc:0400000001" }, []],
+    ["same contact name, phone empty: fills the phone", "enc: alex EXAMPLE ", null, { emergencyContactPhone: "enc:0400000001" }, ["emergencyContactName"]],
+    ["same contact phone, name empty: fills the name", null, "enc:0400 000 001", { emergencyContactName: "enc:Alex Example" }, ["emergencyContactPhone"]],
+    ["different phone, name empty: keeps the stored contact", null, "enc:0499999999", {}, ["emergencyContactName", "emergencyContactPhone"]],
+  ])("emergency contact on a matched child — %s", async (_label, name, phone, expected, absent) => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([
+      { id: 101, firstName: "Sam", lastName: "Example", archivedAt: null, role: "CHILD", notes: null, pastoralNotes: null, dateOfBirth: null, emergencyContactName: name, emergencyContactPhone: phone },
+    ])
+    await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])
+    const sam = tx.person.update.mock.calls.find((c) => c[0].where.id === 101)?.[0].data
+    expect(sam).toMatchObject(expected)
+    for (const k of absent as string[]) expect(sam).not.toHaveProperty(k)
+  })
+
+  it("treats a stored timestamp for the same day as the same date of birth", async () => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([
+      { id: 101, firstName: "Sam", lastName: "Example", archivedAt: null, role: "CHILD", notes: null, pastoralNotes: null, dateOfBirth: "enc:2018-03-04T00:00:00.000Z", emergencyContactName: null, emergencyContactPhone: null },
+    ])
+    const res = await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])
+    expect(res).toMatchObject({ familyId: 42 })
+    const sam = tx.person.update.mock.calls.find((c) => c[0].where.id === 101)?.[0].data
+    expect(sam).not.toHaveProperty("dateOfBirth")
+  })
+
+  it("refuses a stored timestamp on a different day", async () => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([
+      { id: 101, firstName: "Sam", lastName: "Example", archivedAt: null, role: "CHILD", notes: null, pastoralNotes: null, dateOfBirth: "enc:2016-01-01T00:00:00.000Z", emergencyContactName: null, emergencyContactPhone: null },
+    ])
+    expect(await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, []))
+      .toMatchObject({ error: expect.stringContaining("different date of birth") })
+    expect(tx.person.update).not.toHaveBeenCalled()
   })
 
   it("refuses to merge a child into a same-named child with a different date of birth", async () => {

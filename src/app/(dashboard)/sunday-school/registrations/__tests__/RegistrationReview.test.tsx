@@ -6,8 +6,10 @@ jest.mock("@/lib/actions/sundaySchoolRegistration", () => ({
   approveSundaySchoolRegistration: jest.fn(),
   rejectSundaySchoolRegistration: jest.fn(),
 }))
+jest.mock("sonner", () => ({ toast: { success: jest.fn() } }))
 
 import { approveSundaySchoolRegistration, rejectSundaySchoolRegistration } from "@/lib/actions/sundaySchoolRegistration"
+import { toast } from "sonner"
 import { RegistrationReview } from "../RegistrationReview"
 
 const approve = approveSundaySchoolRegistration as jest.Mock
@@ -54,6 +56,14 @@ it("merges into the chosen existing family", async () => {
   fireEvent.click(screen.getByLabelText(/Add to/))
   fireEvent.click(screen.getByRole("button", { name: "Approve" }))
   await waitFor(() => expect(approve).toHaveBeenCalledWith(9, { mode: "merge", familyId: 42 }, expect.any(Array)))
+})
+
+it("shows the approval result, naming any existing child that was updated", async () => {
+  approve.mockResolvedValue({ success: "Registration approved. Existing child updated: Sam Example.", familyId: 42 })
+  render(<RegistrationReview reg={reg} classes={classes} />)
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+  await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Registration approved. Existing child updated: Sam Example."))
+  expect(refresh).toHaveBeenCalled()
 })
 
 it("shows an approval error and does not refresh", async () => {
