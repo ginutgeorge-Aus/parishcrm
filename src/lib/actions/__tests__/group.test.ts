@@ -188,7 +188,9 @@ describe("group manager actions", () => {
 })
 
 describe("member request decisions", () => {
-  beforeEach(() => t.groupMemberRequest.findUnique.mockResolvedValue({ groupId: 4, personId: 3 }))
+  // Return the fixture only for the expected selector, so a lookup by a wrong id finds nothing.
+  beforeEach(() => t.groupMemberRequest.findUnique.mockImplementation(async ({ where }: { where: { id: number } }) =>
+    where.id === 5 ? { groupId: 4, personId: 3 } : null))
 
   it.each([UserRole.VIEWER, UserRole.AUDITOR, UserRole.EVENT_ORGANISER, undefined])("deny %s", async (role) => {
     as(role)
@@ -322,8 +324,10 @@ describe("membership actions", () => {
     t.groupMemberRequest.createMany.mockResolvedValueOnce({ count: 0 })
     await expect(addGroupMember(4, 3)).resolves.toEqual({ success: expect.stringContaining("Already requested") })
     expect(audit).not.toHaveBeenCalled()
-    t.groupMember.findUnique.mockResolvedValueOnce({ id: 1 })
+    t.groupMember.findUnique.mockImplementation(async ({ where }: { where: { groupId_personId: { groupId: number; personId: number } } }) =>
+      where.groupId_personId.groupId === 4 && where.groupId_personId.personId === 3 ? { id: 1 } : null)
     await expect(addGroupMember(4, 3)).resolves.toEqual({ success: expect.stringContaining("Already a member") })
+    expect(t.groupMember.findUnique).toHaveBeenCalledWith({ where: { groupId_personId: { groupId: 4, personId: 3 } }, select: { id: true } })
     expect(t.groupMemberRequest.createMany).toHaveBeenCalledTimes(1)
   })
 
