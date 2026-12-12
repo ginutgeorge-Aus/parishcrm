@@ -7,6 +7,7 @@ import { logAudit } from "@/lib/audit"
 import { sydneyTodayYMD } from "@/lib/dates"
 import { PageHeader } from "@/components/shared/PageHeader"
 import { currentSchoolYear } from "@/lib/sundaySchool"
+import { lockedYears } from "@/lib/sundaySchoolYearLock"
 import { readRegistrationPayload } from "@/lib/sundaySchoolRegistration"
 import { findRegistrationMatches } from "@/lib/actions/sundaySchoolRegistration"
 import { EmptyState } from "@/components/shared/EmptyState"
@@ -23,7 +24,7 @@ export default async function SundaySchoolRegistrationsPage() {
   if (!canEdit(session.user.role)) redirect("/")
 
   const year = currentSchoolYear()
-  const [regs, classes] = await Promise.all([
+  const [regs, classes, locked] = await Promise.all([
     prisma.sundaySchoolRegistration.findMany({
       where: { status: "PENDING" },
       orderBy: { createdAt: "asc" },
@@ -35,7 +36,10 @@ export default async function SundaySchoolRegistrationsPage() {
       orderBy: [{ location: "asc" }, { level: "asc" }, { name: "asc" }],
       select: { id: true, name: true, location: true },
     }),
+    lockedYears([year]),
   ])
+  // A rollover can close the current year before the calendar changes; approval then refuses every placement.
+  const yearLocked = locked.has(year)
 
   const truncated = regs.length > PAGE_CAP
   const shown = regs.slice(0, PAGE_CAP)
@@ -88,7 +92,7 @@ export default async function SundaySchoolRegistrationsPage() {
       {rows.length === 0 ? (
         <EmptyState icon={ClipboardList} title="No pending registrations" description="New parent requests will appear here." />
       ) : (
-        rows.map((r) => <RegistrationReview key={r.id} reg={r} classes={classes} />)
+        rows.map((r) => <RegistrationReview key={r.id} reg={r} classes={yearLocked ? [] : classes} yearLocked={yearLocked} />)
       )}
     </div>
   )

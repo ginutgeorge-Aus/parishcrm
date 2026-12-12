@@ -4,7 +4,7 @@ import { useState, useTransition } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { submitSundaySchoolRegistration } from "@/lib/actions/sundaySchoolRegistration"
-import { MAX_REGISTRATION_CHILDREN } from "@/lib/sundaySchoolRegistrationSchema"
+import { EMERGENCY_NAME_MAX, MAX_REGISTRATION_CHILDREN } from "@/lib/sundaySchoolRegistrationSchema"
 import { TURNSTILE_SITE_KEY } from "@/lib/appConfig"
 import { sydneyTodayYMD } from "@/lib/dates"
 import { TurnstileWidget } from "@/components/public/TurnstileWidget"
@@ -134,7 +134,7 @@ export function SundaySchoolRegistrationForm({ churchName }: Readonly<{ churchNa
       <fieldset className="space-y-4">
         <legend className="text-lg font-semibold">Emergency contact</legend>
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5"><Label htmlFor="e-name">Name</Label><Input id="e-name" required maxLength={200} value={emergency.name} onChange={(e) => setEmergency({ ...emergency, name: e.target.value })} /></div>
+          <div className="space-y-1.5"><Label htmlFor="e-name">Name</Label><Input id="e-name" required maxLength={EMERGENCY_NAME_MAX} value={emergency.name} onChange={(e) => setEmergency({ ...emergency, name: e.target.value })} /></div>
           <div className="space-y-1.5"><Label htmlFor="e-phone">Phone</Label><Input id="e-phone" type="tel" required maxLength={50} value={emergency.phone} onChange={(e) => setEmergency({ ...emergency, phone: e.target.value })} /></div>
         </div>
       </fieldset>

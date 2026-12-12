@@ -22,7 +22,7 @@ jest.mock("@/lib/crypto", () => ({
 const tx = {
   $queryRaw: jest.fn().mockResolvedValue([{ id: 5 }]),
   family: { findFirst: jest.fn(), findUnique: jest.fn(), create: jest.fn() },
-  person: { findMany: jest.fn(), create: jest.fn(), update: jest.fn() },
+  person: { findMany: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
   sundaySchoolClass: { findMany: jest.fn() },
   sundaySchoolEnrolment: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
   sundaySchoolRegistration: { updateMany: jest.fn(), update: jest.fn() },
@@ -76,6 +76,7 @@ beforeEach(() => {
   tx.sundaySchoolEnrolment.findUnique.mockResolvedValue(null)
   mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "7" } })
   tx.sundaySchoolRegistration.updateMany.mockResolvedValue({ count: 1 })
+  tx.person.updateMany.mockResolvedValue({ count: 1 })
   tx.family.findFirst.mockResolvedValue(null)
   tx.family.create.mockResolvedValue({ id: 50 })
   tx.person.findMany.mockResolvedValue([])
@@ -181,7 +182,7 @@ describe("approveSundaySchoolRegistration", () => {
     ])
     regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: encryptRegistrationPayload(sundaySchoolRegistrationSchema.parse({ ...payload, notes: "Picks up at 11" })), linkedFamilyId: null })
     await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])
-    const sam = tx.person.update.mock.calls.find((c) => c[0].where.id === 101)?.[0].data
+    const sam = tx.person.updateMany.mock.calls.find((c) => c[0].where.id === 101)?.[0].data
     expect(sam.notes).toMatch(/^enc:Old note\n\nSunday School registration — school grade: Year 2/)
     expect(sam.pastoralNotes).toMatch(/^enc:Prayer request\n\nAllergies \/ medical .*Peanut allergy$/)
     // The stored contact (Gran) is not the submitted one (Alex): Alex's phone must not be attached to Gran.
@@ -189,7 +190,7 @@ describe("approveSundaySchoolRegistration", () => {
     expect(sam).not.toHaveProperty("emergencyContactPhone")
     expect(sam).not.toHaveProperty("dateOfBirth")
     // The matched parent keeps their notes and gains the parent's message.
-    const pat = tx.person.update.mock.calls.find((c) => c[0].where.id === 100)?.[0].data
+    const pat = tx.person.updateMany.mock.calls.find((c) => c[0].where.id === 100)?.[0].data
     expect(pat.notes).toBe("enc:Lives nearby\n\nSunday School registration note: Picks up at 11")
   })
 
@@ -204,7 +205,7 @@ describe("approveSundaySchoolRegistration", () => {
       { id: 101, firstName: "Sam", lastName: "Example", archivedAt: null, role: "CHILD", notes: null, pastoralNotes: null, dateOfBirth: null, emergencyContactName: name, emergencyContactPhone: phone },
     ])
     await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])
-    const sam = tx.person.update.mock.calls.find((c) => c[0].where.id === 101)?.[0].data
+    const sam = tx.person.updateMany.mock.calls.find((c) => c[0].where.id === 101)?.[0].data
     expect(sam).toMatchObject(expected)
     for (const k of absent as string[]) expect(sam).not.toHaveProperty(k)
   })
@@ -216,7 +217,7 @@ describe("approveSundaySchoolRegistration", () => {
     ])
     const res = await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])
     expect(res).toMatchObject({ familyId: 42 })
-    const sam = tx.person.update.mock.calls.find((c) => c[0].where.id === 101)?.[0].data
+    const sam = tx.person.updateMany.mock.calls.find((c) => c[0].where.id === 101)?.[0].data
     expect(sam).not.toHaveProperty("dateOfBirth")
   })
 
@@ -227,7 +228,7 @@ describe("approveSundaySchoolRegistration", () => {
     ])
     expect(await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, []))
       .toMatchObject({ error: expect.stringContaining("different date of birth") })
-    expect(tx.person.update).not.toHaveBeenCalled()
+    expect(tx.person.updateMany).not.toHaveBeenCalled()
   })
 
   it("refuses to merge a child into a same-named child with a different date of birth", async () => {
@@ -238,7 +239,7 @@ describe("approveSundaySchoolRegistration", () => {
     expect(await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [{ childIndex: 0, classId: 3 }]))
       .toMatchObject({ error: expect.stringContaining("different date of birth") })
     expect(tx.sundaySchoolEnrolment.create).not.toHaveBeenCalled()
-    expect(tx.person.update).not.toHaveBeenCalled()
+    expect(tx.person.updateMany).not.toHaveBeenCalled()
   })
 
   it("stops when a matched child's notes would grow past the person-edit limit", async () => {
@@ -247,7 +248,7 @@ describe("approveSundaySchoolRegistration", () => {
       { id: 101, firstName: "Sam", lastName: "Example", archivedAt: null, role: "CHILD", notes: `enc:${"x".repeat(1990)}`, pastoralNotes: null, dateOfBirth: null, emergencyContactName: null, emergencyContactPhone: null },
     ])
     expect(await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])).toMatchObject({ error: expect.stringContaining("too long") })
-    expect(tx.person.update).not.toHaveBeenCalled()
+    expect(tx.person.updateMany).not.toHaveBeenCalled()
   })
 
   it("moving an already enrolled child resets enrolledAt; the same class is left alone", async () => {
@@ -449,5 +450,107 @@ describe("findRegistrationMatches", () => {
     const call = (prisma.person.findMany as jest.Mock).mock.calls[0][0]
     expect(call.where.lastName).toEqual({ equals: "de Silva", mode: "insensitive" })
     expect(call.orderBy).toEqual({ id: "asc" })
+  })
+})
+
+describe("approval hardening (review round 4)", () => {
+  const merge = () => approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])
+  const pat = { id: 100, firstName: "Pat", lastName: "Example", archivedAt: null, role: "HEAD" }
+  const child = (id: number, firstName: string, dob: string | null, extra: object = {}) =>
+    ({ id, firstName, lastName: "Example", archivedAt: null, role: "CHILD", dateOfBirth: dob ? `enc:${dob}` : null, notes: null, pastoralNotes: null, ...extra })
+
+  beforeEach(() => tx.family.findUnique.mockResolvedValue({ archivedAt: null }))
+
+  it("keeps a given name and surname apart in the match key", async () => {
+    const { personNameKey } = await import("@/lib/sundaySchoolRegistrationSchema")
+    expect(personNameKey("Jo|Lee", "Tan")).not.toBe(personNameKey("Jo", "Lee|Tan"))
+    expect(personNameKey(" JO ", "Tan")).toBe(personNameKey("jo", " tan"))
+  })
+
+  it("picks the case-variant twin with the submitted date of birth, whatever the row order", async () => {
+    tx.person.findMany.mockResolvedValue([pat, child(101, "SAM", "2015-01-01"), child(102, "Sam", "2018-03-04")])
+    expect(await merge()).toMatchObject({ success: expect.stringContaining("Sam Example") })
+    expect(tx.person.updateMany.mock.calls.map((c) => c[0].where.id)).toEqual([102])
+  })
+
+  it("stops when two same-name children cannot be told apart, instead of letting row order choose", async () => {
+    tx.person.findMany.mockResolvedValue([pat, child(101, "SAM", null), child(102, "Sam", null)])
+    expect(await merge()).toMatchObject({ error: expect.stringContaining("tell them apart") })
+    expect(tx.person.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("aborts when a matched person was edited after approval read them", async () => {
+    const seen = new Date("2026-12-01T00:00:00Z")
+    tx.person.findMany.mockResolvedValue([pat, child(101, "Sam", "2018-03-04", { updatedAt: seen })])
+    tx.person.updateMany.mockResolvedValue({ count: 0 })
+    expect(await merge()).toMatchObject({ error: expect.stringContaining("edited while approving") })
+    expect(tx.person.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 101, updatedAt: seen } }))
+  })
+
+  it("does not match emergency contacts on phones with no digits", async () => {
+    regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: encryptRegistrationPayload(sundaySchoolRegistrationSchema.parse({ ...payload, emergencyContact: { name: "Alex Example", phone: "N/A" } })), linkedFamilyId: null })
+    tx.person.findMany.mockResolvedValue([pat, child(101, "Sam", "2018-03-04", { emergencyContactPhone: "enc:unknown" })])
+    await merge()
+    expect(tx.person.updateMany.mock.calls.find((c) => c[0].where.id === 101)?.[0].data).not.toHaveProperty("emergencyContactName")
+  })
+
+  it("leaves an unreadable stored emergency contact alone and refuses to overwrite unreadable notes", async () => {
+    const { decrypt } = jest.requireMock("@/lib/crypto") as { decrypt: jest.Mock }
+    const real = decrypt.getMockImplementation()!
+    decrypt.mockImplementation((v: string) => { if (v.includes("BAD")) throw new Error("bad key"); return real(v) })
+    try {
+      tx.person.findMany.mockResolvedValue([pat, child(101, "Sam", "2018-03-04", { emergencyContactName: "enc:BAD", notes: null })])
+      expect(await merge()).toMatchObject({ success: expect.any(String) })
+      expect(tx.person.updateMany.mock.calls.find((c) => c[0].where.id === 101)?.[0].data).not.toHaveProperty("emergencyContactName")
+      tx.person.updateMany.mockClear()
+      tx.person.findMany.mockResolvedValue([pat, child(101, "Sam", "2018-03-04", { notes: "enc:BAD" })])
+      expect(await merge()).toMatchObject({ error: expect.stringContaining("could not be read") })
+      expect(tx.person.updateMany).not.toHaveBeenCalled()
+    } finally {
+      decrypt.mockImplementation(real)
+    }
+  })
+
+  it("keeps a generated family name within the family edit limit", async () => {
+    const long = "L".repeat(100)
+    regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: encryptRegistrationPayload(sundaySchoolRegistrationSchema.parse({ ...payload, parent: { ...payload.parent, firstName: "F".repeat(100), lastName: long } })), linkedFamilyId: null })
+    tx.family.findFirst.mockResolvedValue({ id: 1 }) // every candidate taken until the counter form
+    tx.family.findFirst.mockResolvedValueOnce({ id: 1 }).mockResolvedValueOnce({ id: 1 }).mockResolvedValue(null)
+    await approveSundaySchoolRegistration(9, { mode: "create" }, [])
+    const name = (tx.family.findFirst.mock.calls.at(-1)?.[0] as { where: { name: string } }).where.name
+    expect(name.length).toBeLessThanOrEqual(200)
+    expect(name.endsWith(" (2)")).toBe(true)
+  })
+
+  it("asks for distinct families on the surname lookup, so one family cannot fill the cap", async () => {
+    regDb.findUnique.mockResolvedValue({ emailHash: null, mobileHash: null, parentName: "Pat Smith", payload: "enc:{not json" })
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
+    await findRegistrationMatches(9)
+    expect((prisma.person.findMany as jest.Mock).mock.calls[0][0]).toMatchObject({ distinct: ["familyId"], take: 10 })
+  })
+
+  it("runs the mobile lookup and lists a shared family once with the higher-priority reason", async () => {
+    regDb.findUnique.mockResolvedValue({ emailHash: "hash:p", mobileHash: "mhash:1", parentName: "Pat Example", payload: "enc:{not json" })
+    const shared = { familyId: 1, family: { name: "Shared", _count: { people: 2 } } }
+    const mobileOnly = { familyId: 2, family: { name: "Mobile", _count: { people: 1 } } }
+    ;(prisma.person.findMany as jest.Mock).mockImplementation(async ({ where }: { where: Record<string, unknown> }) =>
+      where.emailHash ? [shared] : where.mobileHash ? [shared, mobileOnly] : [])
+    expect(await findRegistrationMatches(9)).toEqual([
+      { familyId: 1, familyName: "Shared", reason: "email", memberCount: 2 },
+      { familyId: 2, familyName: "Mobile", reason: "mobile", memberCount: 1 },
+    ])
+  })
+
+  it("takes the enrolment advisory lock, then the row lock, before reading the placement", async () => {
+    const order: string[] = []
+    tx.$queryRaw.mockImplementation(async (q: string[]) => {
+      const sql = q.join("?")
+      if (sql.includes("pg_advisory_xact_lock(")) order.push("advisory")
+      else if (sql.includes('"SundaySchoolEnrolment"')) order.push("row")
+      return [{ id: 5 }]
+    })
+    tx.sundaySchoolEnrolment.findUnique.mockImplementation(async () => { order.push("read"); return null })
+    await approveSundaySchoolRegistration(9, { mode: "create" }, [{ childIndex: 0, classId: 3 }])
+    expect(order.slice(0, 3)).toEqual(["advisory", "row", "read"])
   })
 })

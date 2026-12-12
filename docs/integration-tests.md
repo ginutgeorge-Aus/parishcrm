@@ -14,6 +14,7 @@ Postgres *delivers* it under parallel load.
 | `db-rate-limit-race.test.ts` | `dbRateLimit` burst: exactly `limit` allowed, never more |
 | `login-lockout-race.test.ts` | parallel wrong passwords: exactly 5 compare, account locks, no lost counter |
 | `sunday-school-enrolment-race.test.ts` | first enrolment of one child into several classes at once: exactly one row, no raw error (#960/#961) |
+| `sunday-school-approval-rollback.test.ts` | approving a parent registration that fails mid-way: family, people and claimed status all roll back (#1206) |
 
 ## Opt-in
 

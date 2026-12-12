@@ -6,6 +6,9 @@ import { sydneyTodayYMD } from "@/lib/dates"
 /** Most children one submission may carry (bounds the encrypt + review-screen work). */
 export const MAX_REGISTRATION_CHILDREN = 6
 
+/** Same limit as the Person edit form (person.ts), so an approved contact name stays editable. */
+export const EMERGENCY_NAME_MAX = 100
+
 const DATE_MSG = "Enter a valid date"
 const emailRule = z.string().trim().max(255, EMAIL_MSG).refine(isValidEmail, EMAIL_MSG)
 const text = (max: number) => z.string().trim().min(1, "This field is required").max(max, "Too long")
@@ -24,7 +27,7 @@ function plausibleBirthDate(ymd: string): boolean {
  * @param lastName surname
  */
 export function personNameKey(firstName: string, lastName: string): string {
-  return `${firstName.trim().toLowerCase()}|${lastName.trim().toLowerCase()}`
+  return JSON.stringify([firstName.trim().toLowerCase(), lastName.trim().toLowerCase()])
 }
 
 const nameKey = (p: { firstName: string; lastName: string }) => personNameKey(p.firstName, p.lastName)
@@ -50,7 +53,7 @@ export const sundaySchoolRegistrationSchema = z.object({
     mobile: text(50),
   }),
   children: z.array(child).min(1, "Add at least one child").max(MAX_REGISTRATION_CHILDREN),
-  emergencyContact: z.object({ name: text(200), phone: text(50) }),
+  emergencyContact: z.object({ name: text(EMERGENCY_NAME_MAX), phone: text(50) }),
   photoConsent: z.boolean(),
   privacyConsent: z.literal(true, { error: "You must accept the privacy notice" }),
   notes: optionalText(1000),

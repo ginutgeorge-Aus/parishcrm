@@ -28,9 +28,9 @@ type ClassOpt = { id: number; name: string; location: string }
 const REASON: Record<RegistrationMatch["reason"], string> = { email: "same email", mobile: "same mobile", surname: "same surname" }
 
 /** One pending registration: details, a family choice (new or existing), a class per child, approve or reject. */
-export function RegistrationReview({ reg, classes }: Readonly<{ reg: Reg | UnreadableReg; classes: ClassOpt[] }>) {
+export function RegistrationReview({ reg, classes, yearLocked = false }: Readonly<{ reg: Reg | UnreadableReg; classes: ClassOpt[]; yearLocked?: boolean }>) {
   if (reg.unreadable) return <UnreadableRegistration reg={reg} />
-  return <ReadableRegistration reg={reg} classes={classes} />
+  return <ReadableRegistration reg={reg} classes={classes} yearLocked={yearLocked} />
 }
 
 /** A pending row whose stored payload cannot be read. Staff can only reject it. */
@@ -64,7 +64,7 @@ function UnreadableRegistration({ reg }: Readonly<{ reg: UnreadableReg }>) {
   )
 }
 
-function ReadableRegistration({ reg, classes }: Readonly<{ reg: Reg; classes: ClassOpt[] }>) {
+function ReadableRegistration({ reg, classes, yearLocked }: Readonly<{ reg: Reg; classes: ClassOpt[]; yearLocked: boolean }>) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
@@ -104,6 +104,11 @@ function ReadableRegistration({ reg, classes }: Readonly<{ reg: Reg; classes: Cl
         {reg.notes && <p className="mt-1 text-sm">Note: {reg.notes}</p>}
       </div>
 
+      {yearLocked && (
+        <p role="status" className="text-sm text-muted-foreground">
+          This school year is locked by rollover, so children cannot be placed in a class now. Approve without a class and enrol them later.
+        </p>
+      )}
       <ul className="divide-y rounded-md border">
         {reg.children.map((c, i) => (
           <li key={i} className="space-y-1 px-3 py-2 text-sm">
@@ -112,6 +117,7 @@ function ReadableRegistration({ reg, classes }: Readonly<{ reg: Reg; classes: Cl
             <label className="flex items-center gap-2">
               <span className="text-muted-foreground">Class</span>
               <select
+                disabled={yearLocked}
                 className="h-9 rounded-md border bg-background px-2 text-sm"
                 aria-label={`Class for ${c.name}`}
                 value={classFor[i] ?? ""}
@@ -138,6 +144,11 @@ function ReadableRegistration({ reg, classes }: Readonly<{ reg: Reg; classes: Cl
             Could not check for existing families, so approving now might duplicate one. Reload the page to try again.
           </p>
         )}
+        {familyId !== null && reg.matches !== null && !reg.matches.some((m) => m.familyId === familyId) && (
+          <p role="alert" className="text-sm text-destructive">
+            The family you picked is no longer a match. Choose a current match or create a new family.
+          </p>
+        )}
         {(reg.matches ?? []).map((m) => (
           <label key={`${m.familyId}-${m.reason}`} className="flex items-center gap-2 text-sm">
             <input type="radio" name={`fam-${reg.id}`} checked={familyId === m.familyId} onChange={() => setFamilyId(m.familyId)} />
@@ -153,7 +164,7 @@ function ReadableRegistration({ reg, classes }: Readonly<{ reg: Reg; classes: Cl
       <FormFeedback state={{ error }} />
       <div className="flex flex-wrap gap-3">
         <Button
-          disabled={pending || reg.matches === null}
+          disabled={pending || reg.matches === null || (familyId !== null && !(reg.matches ?? []).some((m) => m.familyId === familyId))}
           onClick={() => run(() => approveSundaySchoolRegistration(
             reg.id,
             familyId === null ? { mode: "create" } : { mode: "merge", familyId },

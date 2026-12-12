@@ -19,7 +19,8 @@ underlying fields are protected, and [Roles-and-Permissions](/parishcrm/docs/rol
 - An ADMIN can export a full JSON record of a person's stored data via the person export
   feature — used to respond to an access request.
 - The app's in-process scheduler runs the four retention purges once a month; there's no
-  "purge now" button in the UI. With the scheduler off, run the purge scripts yourself, ideally
+  "purge now" button in the UI. With the scheduler off, or with `PII_PURGE=false` (which skips
+  all four purges even while the scheduler runs), run the purge scripts yourself, ideally
   monthly — see **How it works**.
 
 ## How it works

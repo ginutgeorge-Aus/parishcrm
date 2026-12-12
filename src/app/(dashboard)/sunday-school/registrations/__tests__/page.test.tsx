@@ -7,6 +7,7 @@ jest.mock("@/lib/prisma", () => ({
   prisma: {
     sundaySchoolRegistration: { findMany: jest.fn() },
     sundaySchoolClass: { findMany: jest.fn() },
+    sundaySchoolYearLock: { findMany: jest.fn().mockResolvedValue([]) },
   },
 }))
 jest.mock("@/lib/actions/sundaySchoolRegistration", () => ({ findRegistrationMatches: jest.fn() }))

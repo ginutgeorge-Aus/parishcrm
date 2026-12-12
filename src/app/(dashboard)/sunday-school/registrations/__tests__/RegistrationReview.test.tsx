@@ -106,3 +106,20 @@ it("when the family-match lookup failed, says so and blocks approval until a rel
   expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled()
   expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled()
 })
+
+it("when the year is locked by rollover, explains it and disables the class pickers", () => {
+  render(<RegistrationReview reg={reg} classes={[]} yearLocked />)
+  expect(screen.getByRole("status")).toHaveTextContent(/locked by rollover/i)
+  expect(screen.getByLabelText("Class for Sam Example")).toBeDisabled()
+  expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled()
+})
+
+it("blocks approval when the picked family is no longer a match, until another choice is made", () => {
+  const { rerender } = render(<RegistrationReview reg={reg} classes={classes} />)
+  fireEvent.click(screen.getByLabelText(/Add to/))
+  rerender(<RegistrationReview reg={{ ...reg, matches: [] }} classes={classes} />)
+  expect(screen.getByRole("alert")).toHaveTextContent(/no longer a match/i)
+  expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled()
+  fireEvent.click(screen.getByLabelText("Create a new family"))
+  expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled()
+})

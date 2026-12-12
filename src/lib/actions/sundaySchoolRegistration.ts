@@ -50,6 +50,12 @@ class TargetFamilyMissingError extends Error {}
 class ArchivedNameError extends Error {}
 /** Thrown when a submitted child matches an existing child by name but the stored date of birth differs. */
 class ChildIdentityError extends Error {}
+/** Thrown when a stored note or date of birth on a matched person cannot be decrypted: writing over it would destroy it. */
+class UnreadableRecordError extends Error {}
+/** Thrown when several existing children share a submitted child's name and their data does not pick one. */
+class AmbiguousChildError extends Error {}
+/** Thrown when a matched person was edited after approval read them (the guarded write matched 0 rows). */
+class ConcurrentEditError extends Error {}
 /** Thrown when appending the registration details would push a matched person's notes past the edit-form limit. */
 class NotesTooLongError extends Error {}
 
@@ -131,7 +137,7 @@ async function matchesImpl(registrationId: number): Promise<RegistrationMatch[]>
   if (reg.emailHash) for (const h of await prisma.person.findMany({ where: { emailHash: reg.emailHash, archivedAt: null, family: { archivedAt: null } }, select: sel })) push(h, "email")
   if (reg.mobileHash) for (const h of await prisma.person.findMany({ where: { mobileHash: reg.mobileHash, archivedAt: null, family: { archivedAt: null } }, select: sel })) push(h, "mobile")
   const surname = registrationSurname(reg.payload, reg.parentName)
-  if (surname) for (const h of await prisma.person.findMany({ where: { lastName: { equals: surname, mode: "insensitive" }, archivedAt: null, family: { archivedAt: null } }, select: sel, orderBy: { id: "asc" }, take: 10 })) push(h, "surname")
+  if (surname) for (const h of await prisma.person.findMany({ where: { lastName: { equals: surname, mode: "insensitive" }, archivedAt: null, family: { archivedAt: null } }, select: sel, distinct: ["familyId"], orderBy: { id: "asc" }, take: 10 })) push(h, "surname")
   return out.slice(0, 10)
 }
 
@@ -165,17 +171,30 @@ type ExistingPerson = {
   id: number; firstName: string; lastName: string; role: FamilyRole; archivedAt: Date | null
   notes?: string | null; pastoralNotes?: string | null; dateOfBirth?: string | null
   emergencyContactName?: string | null; emergencyContactPhone?: string | null
+  updatedAt?: Date
 }
 const personKey = personNameKey
 
-// Family.name is unique: disambiguate a same-surname family with the parent's first name, then a counter.
+/** Family edit form limit (family.ts FamilySchema): a longer stored name would block every later edit. */
+const FAMILY_NAME_MAX = 200
+
+/**
+ * Family.name is unique: disambiguate a same-surname family with the parent's first name, then a counter.
+ * Every candidate stays within FAMILY_NAME_MAX: the base is shortened to leave room for the counter.
+ * @param tx approval transaction
+ * @param surname parent surname
+ * @param firstName parent given name
+ */
 async function uniqueFamilyName(tx: Prisma.TransactionClient, surname: string, firstName: string): Promise<string> {
+  const free = async (name: string) => !(await tx.family.findFirst({ where: { name }, select: { id: true } }))
   for (const name of [surname, `${firstName} ${surname}`]) {
-    if (!(await tx.family.findFirst({ where: { name }, select: { id: true } }))) return name
+    const candidate = name.slice(0, FAMILY_NAME_MAX)
+    if (await free(candidate)) return candidate
   }
   for (let n = 2; ; n++) {
-    const name = `${surname} (${n})`
-    if (!(await tx.family.findFirst({ where: { name }, select: { id: true } }))) return name
+    const suffix = ` (${n})`
+    const name = `${`${firstName} ${surname}`.slice(0, FAMILY_NAME_MAX - suffix.length)}${suffix}`
+    if (await free(name)) return name
   }
 }
 
@@ -207,13 +226,36 @@ function childData(familyId: number, p: SundaySchoolRegistrationPayload, c: Sund
 }
 
 /**
+ * Plaintext of a stored encrypted field.
+ * @param v stored (encrypted) value
+ * @throws UnreadableRecordError when it cannot be decrypted, so approval stops instead of overwriting it
+ */
+function readStored(v: string): string {
+  try {
+    return decrypt(v)
+  } catch {
+    throw new UnreadableRecordError()
+  }
+}
+
+/** Plaintext of a stored encrypted field, or null when it is empty or cannot be decrypted. */
+function readStoredOrNull(v: string | null | undefined): string | null {
+  if (!v) return null
+  try {
+    return decrypt(v)
+  } catch {
+    return null
+  }
+}
+
+/**
  * Decrypted `existing` note followed by `addition`, a blank line between, so earlier notes are kept.
  * @param existing stored (encrypted) note, or null
  * @param addition plaintext to append
  * @param max edit-form limit for the field; longer throws NotesTooLongError
  */
 function appendNote(existing: string | null | undefined, addition: string, max: number): string {
-  const prior = existing ? decrypt(existing).trim() : ""
+  const prior = existing ? readStored(existing).trim() : ""
   const merged = prior ? `${prior}\n\n${addition}` : addition
   if (merged.length > max) throw new NotesTooLongError()
   return merged
@@ -245,10 +287,14 @@ const contactPhoneKey = (v: string) => v.replaceAll(/\D/g, "")
  * @param contact the submitted emergency contact
  */
 function emergencyContactFill(e: ExistingPerson, contact: SundaySchoolRegistrationPayload["emergencyContact"]): Record<string, string> {
-  const name = e.emergencyContactName ? decrypt(e.emergencyContactName) : null
-  const phone = e.emergencyContactPhone ? decrypt(e.emergencyContactPhone) : null
+  // An unreadable stored half is neither empty nor a match: leave the contact alone rather than overwrite it.
+  if ((e.emergencyContactName && readStoredOrNull(e.emergencyContactName) === null) || (e.emergencyContactPhone && readStoredOrNull(e.emergencyContactPhone) === null)) return {}
+  const name = readStoredOrNull(e.emergencyContactName)
+  const phone = readStoredOrNull(e.emergencyContactPhone)
   if (!name && !phone) return { emergencyContactName: contact.name, emergencyContactPhone: contact.phone }
-  if (!name && phone && contactPhoneKey(phone) === contactPhoneKey(contact.phone)) return { emergencyContactName: contact.name }
+  // A phone with no digits ("unknown", "N/A") has an empty key and must never count as a match.
+  const phoneKey = phone ? contactPhoneKey(phone) : ""
+  if (!name && phoneKey && phoneKey === contactPhoneKey(contact.phone)) return { emergencyContactName: contact.name }
   if (!phone && name && contactNameKey(name) === contactNameKey(contact.name)) return { emergencyContactPhone: contact.phone }
   return {}
 }
@@ -263,7 +309,7 @@ function emergencyContactFill(e: ExistingPerson, contact: SundaySchoolRegistrati
  * @param c the submitted child
  */
 function matchedChildData(e: ExistingPerson, p: SundaySchoolRegistrationPayload, c: SundaySchoolRegistrationPayload["children"][number]) {
-  const storedDob = e.dateOfBirth ? decrypt(e.dateOfBirth) : null
+  const storedDob = e.dateOfBirth ? readStored(e.dateOfBirth) : null
   if (storedDob && dateOnly(storedDob) !== c.dateOfBirth) throw new ChildIdentityError()
   const data: Record<string, unknown> = { notes: appendNote(e.notes, buildChildNotes(p, c), NOTES_MAX) }
   const health = buildChildHealthNotes(c)
@@ -272,6 +318,41 @@ function matchedChildData(e: ExistingPerson, p: SundaySchoolRegistrationPayload,
   Object.assign(data, emergencyContactFill(e, p.emergencyContact))
   encryptPersonFields(data)
   return data
+}
+
+/**
+ * The one existing child a submitted child maps to, when several share its name (the Person index is
+ * case-sensitive, so "Sam Example" and "SAM Example" can sit in one family). The stored date of birth picks:
+ * exactly one with the submitted date, else exactly one with no date. Row order never decides.
+ * @param candidates active existing children with the same name key (non-empty)
+ * @param dateOfBirth the submitted child's date of birth (YYYY-MM-DD)
+ * @throws AmbiguousChildError when the data does not identify one child
+ * @throws ChildIdentityError when every candidate has a different date of birth
+ */
+function pickChild(candidates: ExistingPerson[], dateOfBirth: string): ExistingPerson {
+  if (candidates.length === 1) return candidates[0]
+  const dobOf = (e: ExistingPerson) => (e.dateOfBirth ? dateOnly(readStored(e.dateOfBirth)) : null)
+  const same = candidates.filter((e) => dobOf(e) === dateOfBirth)
+  if (same.length === 1) return same[0]
+  if (same.length > 1) throw new AmbiguousChildError()
+  const undated = candidates.filter((e) => dobOf(e) === null)
+  if (undated.length === 1) return undated[0]
+  if (undated.length > 1) throw new AmbiguousChildError()
+  throw new ChildIdentityError()
+}
+
+/**
+ * Write to a person already in the family, guarded on the `updatedAt` read earlier in the transaction: a staff
+ * edit that committed in between matches 0 rows, so approval aborts instead of overwriting it (same optimistic
+ * guard as updatePerson).
+ * @param tx approval transaction
+ * @param e the existing person as read
+ * @param data encrypted update data
+ * @throws ConcurrentEditError when the row changed since it was read
+ */
+async function updateExistingPerson(tx: Prisma.TransactionClient, e: ExistingPerson, data: Record<string, unknown>): Promise<void> {
+  const res = await tx.person.updateMany({ where: e.updatedAt ? { id: e.id, updatedAt: e.updatedAt } : { id: e.id }, data: data as never })
+  if (res.count === 0) throw new ConcurrentEditError()
 }
 
 /**
@@ -314,18 +395,22 @@ async function runApproval(
     where: { familyId },
     select: {
       id: true, firstName: true, lastName: true, role: true, archivedAt: true,
-      notes: true, pastoralNotes: true, dateOfBirth: true, emergencyContactName: true, emergencyContactPhone: true,
+      notes: true, pastoralNotes: true, dateOfBirth: true, emergencyContactName: true, emergencyContactPhone: true, updatedAt: true,
     },
   })
   const active = existing.filter((e) => e.archivedAt === null)
   activeRoles = active.map((e) => e.role)
   // A child only matches an existing CHILD: an adult who shares the child's name must not be enrolled.
-  const childByKey = new Map(active.filter((e) => e.role === "CHILD").map((e) => [personKey(e.firstName, e.lastName), e]))
+  const childrenByKey = new Map<string, ExistingPerson[]>()
+  for (const e of active.filter((x) => x.role === "CHILD")) {
+    const k = personKey(e.firstName, e.lastName)
+    childrenByKey.set(k, [...(childrenByKey.get(k) ?? []), e])
+  }
   const adultByKey = new Map(active.filter((e) => e.role !== "CHILD").map((e) => [personKey(e.firstName, e.lastName), e]))
   const archivedKeys = new Set(existing.filter((e) => e.archivedAt !== null).map((e) => personKey(e.firstName, e.lastName)))
 
   const parentKey = personKey(p.parent.firstName, p.parent.lastName)
-  if (childByKey.has(parentKey)) throw new NameClashError()
+  if (childrenByKey.has(parentKey)) throw new NameClashError()
   if (archivedKeys.has(parentKey)) throw new ArchivedNameError()
   const existingParent = adultByKey.get(parentKey)
   if (!existingParent) {
@@ -335,18 +420,19 @@ async function runApproval(
     // Keep the parent's message: it would otherwise reach no Person record once the payload is purged.
     const data: Record<string, unknown> = { notes: appendNote(existingParent.notes, `Sunday School registration note: ${p.notes}`, NOTES_MAX) }
     encryptPersonFields(data)
-    await tx.person.update({ where: { id: existingParent.id }, data: data as never })
+    await updateExistingPerson(tx, existingParent, data)
   }
   // The schema already rejects two submitted people with one name, so each key here is one distinct child.
   const childIds: number[] = []
   const updatedChildren: string[] = []
   for (const c of p.children) {
     const key = personKey(c.firstName, c.lastName)
-    const match = childByKey.get(key)
+    const candidates = childrenByKey.get(key)
+    const match = candidates ? pickChild(candidates, c.dateOfBirth) : undefined
     if (!match && adultByKey.has(key)) throw new NameClashError()
     if (!match && archivedKeys.has(key)) throw new ArchivedNameError()
     if (match) {
-      await tx.person.update({ where: { id: match.id }, data: matchedChildData(match, p, c) as never })
+      await updateExistingPerson(tx, match, matchedChildData(match, p, c))
       childIds.push(match.id)
       updatedChildren.push(`${match.firstName} ${match.lastName}`)
     } else {
@@ -403,6 +489,9 @@ function approvalError(e: unknown, attempt: number): ActionResultWithSuccess | n
   if (e instanceof NameClashError) return { error: "An adult with the same name as a child is already in that family. Choose another family or create a new one." }
   if (e instanceof ArchivedNameError) return { error: "An archived person in that family already has the same name as the parent or a child. Restore them first, or create a new family." }
   if (e instanceof ChildIdentityError) return { error: "A child already in that family has the same name but a different date of birth. Check the family, or create a new one." }
+  if (e instanceof AmbiguousChildError) return { error: "Several children in that family match one submitted child by name and the stored dates of birth do not tell them apart. Check the family's records, or create a new family." }
+  if (e instanceof UnreadableRecordError) return { error: "An existing person's stored notes or date of birth could not be read, so approval would overwrite them. Ask an administrator to check that record first." }
+  if (e instanceof ConcurrentEditError) return { error: "A person in that family was edited while approving. Please try again." }
   if (e instanceof NotesTooLongError) return { error: "An existing person's notes are too long to add this registration's details. Shorten their notes first, then approve." }
   if (e instanceof ClassUnavailableError) return { error: "A chosen class is no longer available (archived, locked, or not in the current year). Pick another." }
   if (isP2002(e) && attempt === 0) return null
