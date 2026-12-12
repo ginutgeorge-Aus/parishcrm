@@ -4,7 +4,7 @@ import { EventHero } from "@/components/public-event/EventHero"
 import { RegistrationForm } from "@/components/public-event/RegistrationForm"
 import { WaitlistForm } from "@/components/public-event/WaitlistForm"
 import { RegistrationClosedPanel } from "@/components/public-event/RegistrationClosedPanel"
-import { issueFormToken } from "@/lib/formToken"
+import { issueNoncedFormToken } from "@/lib/formToken"
 import { stripeConfigured } from "@/lib/stripe"
 import { hasBankDetails } from "@/lib/eventPaymentRule"
 import { getCardFeeConfig } from "@/lib/cardFeeSettings"
@@ -80,7 +80,7 @@ export default async function PublicEventPage(props: Readonly<Props>) {
   // Per-request bot-protection token. Date.now() is intentionally impure
   // here — this is a dynamic server component that must stamp each render.
   // eslint-disable-next-line react-hooks/purity
-  const formToken = issueFormToken(Date.now(), `event:${params.slug}`)
+  const formToken = issueNoncedFormToken(Date.now(), `event:${params.slug}`)
 
   // Card-fee rate for the display-only surcharge preview — only read when the
   // event passes the fee (avoids a needless AppSetting query otherwise).

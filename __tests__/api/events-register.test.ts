@@ -4,18 +4,19 @@ import { POST } from "@/app/api/events/[slug]/register/route"
 import { prisma } from "@/lib/prisma"
 import { NextRequest } from "next/server"
 import { featureNotFound } from "@/lib/featureFlags"
-import { issueFormToken } from "@/lib/formToken"
+import { issueFormToken, issueNoncedFormToken } from "@/lib/formToken"
 import { sendRegistrationConfirmationEmail } from "@/lib/email"
 
 // A token stamped ~5s in the past clears the 3s timing trap and is well within
 // the 2h max age — injected into every request unless a test overrides it.
-const validToken = () => issueFormToken(Date.now() - 5_000, "event:harvest")
+const validToken = () => issueNoncedFormToken(Date.now() - 5_000, "event:harvest")
 
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     event: { findUnique: jest.fn() },
     registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn() },
     registrationItem: { create: jest.fn() },
+    formNonce: { deleteMany: jest.fn(() => Promise.resolve({ count: 0 })) },
     $transaction: jest.fn(),
   },
 }))
@@ -101,7 +102,7 @@ describe("POST /api/events/[slug]/register", () => {
   it("uses endDate over date to decide a multi-day event is still open", async () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ ...mockEvent, date: new Date("2020-01-01"), endDate: new Date("2999-12-31") })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1 }) }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1 }) }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
     )
     const res = await POST(makeRequest({ firstName: "A", lastName: "B", email: "a@b.com", tickets: { "1": 1 } }), { params: Promise.resolve({ slug: "harvest" }) })
     expect(res.status).toBe(200)
@@ -115,7 +116,7 @@ describe("POST /api/events/[slug]/register", () => {
     })
     const createMock = jest.fn().mockResolvedValue({ id: 1, publicToken: "tok" })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: createMock }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: createMock }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
     )
     const res = await POST(makeRequest({ firstName: "A", lastName: "B", email: "a@b.com", tickets: { "1": 7 } }), { params: Promise.resolve({ slug: "harvest" }) })
     expect(res.status).toBe(200)
@@ -127,7 +128,7 @@ describe("POST /api/events/[slug]/register", () => {
   it("allows registration on a recurring event with no date set", async () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ ...mockEvent, date: null, endDate: null })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1 }) }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1 }) }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
     )
     const res = await POST(makeRequest({ firstName: "A", lastName: "B", email: "a@b.com", tickets: { "1": 1 } }), { params: Promise.resolve({ slug: "harvest" }) })
     expect(res.status).toBe(200)
@@ -148,7 +149,7 @@ describe("POST /api/events/[slug]/register", () => {
   it("creates registration and returns the opaque ref token on success", async () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent)
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 42, publicToken: "REG-DEADBEEF12" }) }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 42, publicToken: "REG-DEADBEEF12" }) }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
     )
     const res = await POST(
       makeRequest({ firstName: "A", lastName: "B", email: "a@b.com", phone: "", tickets: { "1": 2 }, customAnswers: {} }),
@@ -166,7 +167,7 @@ describe("POST /api/events/[slug]/register", () => {
     const create = jest.fn()
     const findFirst = jest.fn().mockResolvedValue({ publicToken: "REG-ORIGINAL01" })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst, create }, registrationItem: { create: jest.fn(), aggregate: jest.fn() } })
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst, create }, registrationItem: { create: jest.fn(), aggregate: jest.fn() } })
     )
     const res = await POST(
       makeRequest({ firstName: "A", lastName: "B", email: "a@b.com", tickets: { "1": 1 } }),
@@ -195,7 +196,7 @@ describe("POST /api/events/[slug]/register", () => {
     const create = jest.fn()
     const findFirst = jest.fn().mockResolvedValue({ publicToken: "REG-VICTIM0001" })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst, create }, registrationItem: { create: jest.fn(), aggregate: jest.fn() } })
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst, create }, registrationItem: { create: jest.fn(), aggregate: jest.fn() } })
     )
     const res = await POST(
       makeRequest({ firstName: "Mal", lastName: "Actor", email: "a@b.com", tickets: { "1": 1 } }),
@@ -212,7 +213,7 @@ describe("POST /api/events/[slug]/register", () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent)
     const create = jest.fn().mockResolvedValue({ id: 42, publicToken: "REG-X" })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
     )
     await POST(
       makeRequest({ firstName: "A", lastName: "B", email: "a@b.com", tickets: { "1": 1 } }),
@@ -273,7 +274,7 @@ describe("POST /api/events/[slug]/register", () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent)
     const createMock = jest.fn().mockResolvedValue({ id: 42 })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: createMock }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: createMock }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
     )
     await POST(
       makeRequest({ firstName: "A", lastName: "B", email: "a@b.com", phone: "0400111222", tickets: { "1": 1 } }),
@@ -288,7 +289,7 @@ describe("POST /api/events/[slug]/register", () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent)
     const createMock = jest.fn().mockResolvedValue({ id: 42 })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: createMock }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: createMock }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
     )
     await POST(
       makeRequest({ firstName: "A", lastName: "B", email: "A@B.com", tickets: { "1": 1 } }),
@@ -354,7 +355,7 @@ describe("POST /api/events/[slug]/register", () => {
       ticketTypes: [{ id: 1, name: "Adult", price: 45, capacity: null, registrationItems: [] }],
     })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
         registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1, publicToken: "tok" }) },
         registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() },
       })
@@ -393,7 +394,7 @@ describe("POST /api/events/[slug]/register", () => {
       customQuestions: [{ id: "q1", label: "Diet", type: "text", required: false }],
     })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 7 }) }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 7 }) }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
     )
     const res = await POST(
       makeRequest({ firstName: "A", lastName: "B", email: "a@b.com", tickets: { "1": 1 }, customAnswers: { q1: "vegan" } }),
@@ -409,7 +410,7 @@ describe("POST /api/events/[slug]/register", () => {
     })
     const createMock = jest.fn().mockResolvedValue({ id: 7, publicToken: "tok" })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: createMock }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: createMock }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
     )
     const res = await POST(
       makeRequest({ firstName: "A", lastName: "B", email: "a@b.com", tickets: { "1": 1 }, customAnswers: { q1: "vegan" } }),
@@ -428,7 +429,7 @@ describe("POST /api/events/[slug]/register", () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent)
     const createMock = jest.fn().mockResolvedValue({ id: 8, publicToken: "tok" })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: createMock }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: createMock }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
     )
     const res = await POST(
       makeRequest({ firstName: "A", lastName: "B", email: "a@b.com", tickets: { "1": 1 } }),
@@ -460,6 +461,7 @@ describe("POST /api/events/[slug]/register", () => {
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
       fn({
         registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 99 }) },
+        formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
         registrationItem: {
           create: itemCreate,
           aggregate: jest.fn().mockResolvedValue({ _sum: { quantity: 10 } }), // last seat taken
@@ -481,6 +483,7 @@ describe("POST /api/events/[slug]/register", () => {
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
       fn({
         registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 100 }) },
+        formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
         registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate },
         ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: 10 }) },
       })
@@ -506,6 +509,7 @@ describe("POST /api/events/[slug]/register", () => {
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
       fn({
         registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 101 }) },
+        formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
         registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn().mockResolvedValue({ _sum: { quantity: 9 } }) },
         ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: 10 }) },
       })
@@ -529,7 +533,7 @@ describe("POST /api/events/[slug]/register", () => {
     })
     const itemCreate = jest.fn().mockResolvedValue({ id: 1 })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
         registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1, publicToken: "REG-UNLIMITED01" }) },
         registrationItem: { create: itemCreate, aggregate: jest.fn().mockResolvedValue({ _sum: { quantity: 9999 } }) },
       })
@@ -545,7 +549,7 @@ describe("POST /api/events/[slug]/register", () => {
   it("runs the registration transaction at Serializable isolation", async () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent)
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 42 }) }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 42 }) }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
     )
     await POST(
       makeRequest({ firstName: "A", lastName: "B", email: "a@b.com", tickets: { "1": 1 } }),
@@ -573,7 +577,7 @@ describe("POST /api/events/[slug]/register", () => {
     ;(prisma.$transaction as jest.Mock)
       .mockRejectedValueOnce(conflict)
       .mockImplementationOnce(async (fn: (client: unknown) => Promise<unknown>) =>
-        fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 7, publicToken: "REG-CCCCCCCCCCCC" }) }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
+        fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 7, publicToken: "REG-CCCCCCCCCCCC" }) }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
       )
     const res = await POST(
       makeRequest({ firstName: "A", lastName: "B", email: "a@b.com", tickets: { "1": 1 } }),
@@ -608,7 +612,7 @@ describe("POST /api/events/[slug]/register", () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent)
     const itemCreate = jest.fn().mockResolvedValue({ id: 1 })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1, publicToken: "REG-OK" }) }, registrationItem: { create: itemCreate, aggregate: jest.fn() } })
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1, publicToken: "REG-OK" }) }, registrationItem: { create: itemCreate, aggregate: jest.fn() } })
     )
     const res = await POST(
       makeRequest({ firstName: "A", lastName: "B", email: "a@b.com", tickets: { "1": 2 }, attendeeNames: { "1": ["  Alice Garcia ", "Bob Garcia"] } }),
@@ -653,7 +657,7 @@ describe("POST /api/events/[slug]/register", () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(eventWithQ)
     const createMock = jest.fn().mockResolvedValue({ id: 7, publicToken: "REG-X" })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
         registrationItem: { aggregate: jest.fn().mockResolvedValue({ _sum: { quantity: 0 } }), create: jest.fn().mockResolvedValue({ id: 1 }) },
         registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: createMock },
       })
@@ -685,7 +689,7 @@ describe("POST /api/events/[slug]/register", () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(eventWithStatementsQ)
     const createMock = jest.fn().mockResolvedValue({ id: 7, publicToken: "REG-X" })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
         registrationItem: { aggregate: jest.fn().mockResolvedValue({ _sum: { quantity: 0 } }), create: jest.fn().mockResolvedValue({ id: 1 }) },
         registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: createMock },
       })
@@ -718,7 +722,7 @@ describe("POST /api/events/[slug]/register — bot protection", () => {
     jest.clearAllMocks()
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent)
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1, publicToken: "REG-OK" }) }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1, publicToken: "REG-OK" }) }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
     )
   })
 
@@ -752,14 +756,14 @@ describe("POST /api/events/[slug]/register — bot protection", () => {
   })
 
   it("rejects a submission faster than the 3s timing trap", async () => {
-    const res = await POST(makeRequest({ ...base, formToken: issueFormToken(Date.now() - 500, "event:harvest") }), params)
+    const res = await POST(makeRequest({ ...base, formToken: issueNoncedFormToken(Date.now() - 500, "event:harvest") }), params)
     expect(res.status).toBe(400)
     expect((await res.json()).error).toBe("Registration failed")
     expect(prisma.$transaction).not.toHaveBeenCalled()
   })
 
   it("rejects a token issued for a different event (#3312)", async () => {
-    const res = await POST(makeRequest({ ...base, formToken: issueFormToken(Date.now() - 5_000, "event:other") }), params)
+    const res = await POST(makeRequest({ ...base, formToken: issueNoncedFormToken(Date.now() - 5_000, "event:other") }), params)
     expect(res.status).toBe(400)
     expect((await res.json()).error).toMatch(/refresh/i)
     expect(prisma.$transaction).not.toHaveBeenCalled()
@@ -771,8 +775,62 @@ describe("POST /api/events/[slug]/register — bot protection", () => {
     expect(prisma.$transaction).not.toHaveBeenCalled()
   })
 
+  it("rejects a legacy nonce-less token (#3312)", async () => {
+    const res = await POST(makeRequest({ ...base, formToken: issueFormToken(Date.now() - 5_000, "event:harvest") }), params)
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toMatch(/refresh/i)
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+  })
+
+  it("rejects a replayed token: second use of the same form token creates nothing (#3312)", async () => {
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent)
+    const spent = new Set<string>()
+    const regCreate = jest.fn().mockResolvedValue({ id: 1, publicToken: "T" })
+    ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
+      fn({
+        formNonce: {
+          createMany: jest.fn(async ({ data }: { data: { nonce: string }[] }) => {
+            if (spent.has(data[0].nonce)) return { count: 0 }
+            spent.add(data[0].nonce)
+            return { count: 1 }
+          }),
+        },
+        ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
+        registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: regCreate },
+        registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() },
+      })
+    )
+    const token = validToken()
+    const first = await POST(makeRequest({ ...base, formToken: token }), params)
+    expect(first.status).toBe(200)
+    const replay = await POST(makeRequest({ ...base, email: "other@b.com", formToken: token }), params)
+    expect(replay.status).toBe(400)
+    expect((await replay.json()).error).toMatch(/refresh/i)
+    expect(regCreate).toHaveBeenCalledTimes(1)
+  })
+
+  it("a same-email retry of a spent token on the dedupe path is treated as a duplicate, not rejected (#3312)", async () => {
+    ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent)
+    const create = jest.fn()
+    ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
+      fn({
+        formNonce: { createMany: jest.fn().mockResolvedValue({ count: 0 }) }, // already spent
+        ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
+        registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue({ publicToken: "REG-ORIGINAL01" }), create },
+        registrationItem: { create: jest.fn(), aggregate: jest.fn() },
+      })
+    )
+    const res = await POST(makeRequest({ ...base, formToken: validToken() }), params)
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.ref).toBeUndefined()
+    expect(body.duplicate).toBe(true)
+    expect(create).not.toHaveBeenCalled()
+    expect(sendRegistrationConfirmationEmail).not.toHaveBeenCalled()
+  })
+
   it("rejects a stale token older than the 2h max age", async () => {
-    const res = await POST(makeRequest({ ...base, formToken: issueFormToken(Date.now() - 3 * 60 * 60 * 1000, "event:harvest") }), params)
+    const res = await POST(makeRequest({ ...base, formToken: issueNoncedFormToken(Date.now() - 3 * 60 * 60 * 1000, "event:harvest") }), params)
     expect(res.status).toBe(400)
     expect((await res.json()).error).toMatch(/refresh/i)
   })
@@ -842,7 +900,7 @@ describe("POST /api/events/[slug]/register — per-attendee answers", () => {
     })
     const regCreateMock = jest.fn().mockResolvedValue({ id: 5, publicToken: "REG-ATTEST01" })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
         registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: regCreateMock },
         registrationItem: { create: itemCreateMock, aggregate: jest.fn().mockResolvedValue({ _sum: { quantity: 0 } }) },
       })
@@ -875,7 +933,7 @@ describe("POST /api/events/[slug]/register — per-attendee answers", () => {
       return Promise.resolve({ id: 10 })
     })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
         registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 5, publicToken: "REG-ALIGN01" }) },
         registrationItem: { create: itemCreateMock, aggregate: jest.fn().mockResolvedValue({ _sum: { quantity: 0 } }) },
       })
@@ -927,7 +985,7 @@ describe("POST /api/events/[slug]/register — per-ticket question applicability
   beforeEach(() => {
     jest.clearAllMocks()
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1, publicToken: "REG-OK" }) }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1, publicToken: "REG-OK" }) }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
     )
   })
 
@@ -957,7 +1015,7 @@ describe("POST /api/events/[slug]/register — per-ticket question applicability
     })
     const createMock = jest.fn().mockResolvedValue({ id: 1, publicToken: "REG-OK" })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: createMock }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) }, registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: createMock }, registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() } })
     )
     // Send answer for q0 but only Adult ticket selected — answer should be dropped
     await POST(makeRequest({ firstName: "A", lastName: "B", email: "a@b.com", tickets: { "1": 1 }, customAnswers: { q0: "7" } }), ctx("x"))
@@ -985,7 +1043,7 @@ describe("POST /api/events/[slug]/register — confirmation email", () => {
 
   const okTransaction = (publicToken: string) =>
     (prisma.$transaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
+      fn({ formNonce: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, ticketType: { findUnique: jest.fn().mockResolvedValue({ capacity: null }) },
         registration: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 1, publicToken }) },
         registrationItem: { create: jest.fn().mockResolvedValue({ id: 1 }), aggregate: jest.fn() },
       })

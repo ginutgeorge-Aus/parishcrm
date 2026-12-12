@@ -15,6 +15,8 @@ jest.mock("@/lib/crypto", () => ({
 }))
 jest.mock("@/lib/formToken", () => ({
   verifyFormToken: jest.fn(() => "ok"),
+  formTokenNonce: jest.fn(() => null),
+  FORM_TOKEN_MAX_AGE_MS: 7_200_000,
 }))
 jest.mock("@/lib/turnstile", () => ({
   verifyTurnstile: jest.fn(() => Promise.resolve(true)),

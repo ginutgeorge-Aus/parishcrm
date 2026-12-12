@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma"
 import { z } from "zod"
 import { toCents, centsToNumber } from "@/lib/formatting"
 import { hmacEmail } from "@/lib/crypto"
-import { verifyFormToken } from "@/lib/formToken"
+import { formTokenNonce, verifyFormToken } from "@/lib/formToken"
 import { validateAnswer, isQuestionApplicable, isAttendeeScoped, type CustomQuestion, type CustomAnswer } from "@/lib/eventQuestions"
 import { verifyTurnstile } from "@/lib/turnstile"
 import { computeFamilyWaiver } from "@/lib/eventWaiver"
@@ -167,6 +167,8 @@ export interface PricedRegistration {
   totalAmount: number
   waivedCount: number
   capacityChecks: CapacityCheck[]
+  /** Single-use form nonce to spend inside the persist txn (public path only; absent for Stripe-webhook rows). */
+  formNonce?: string
 }
 
 /**
@@ -201,7 +203,7 @@ export async function validateAndPriceRegistration(
     return { ok: false, status: 400, error: "Registration failed" }
   }
   // Timing token: reject missing/forged/too-fast/stale submissions.
-  switch (verifyFormToken(parsed.data.formToken, Date.now(), `event:${event.slug}`)) {
+  switch (verifyFormToken(parsed.data.formToken, Date.now(), `event:${event.slug}`, { requireNonce: true })) {
     case "ok":
       break
     case "tooFast":
@@ -444,6 +446,7 @@ export async function validateAndPriceRegistration(
       totalAmount,
       waivedCount,
       capacityChecks,
+      formNonce: formTokenNonce(parsed.data.formToken as string) ?? undefined,
     },
   }
 }

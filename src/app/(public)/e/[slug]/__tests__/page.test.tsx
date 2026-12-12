@@ -5,7 +5,7 @@ jest.mock("@/lib/featureFlags")
 const notFound = jest.fn(() => { throw new Error("NEXT_NOT_FOUND") })
 jest.mock("next/navigation", () => ({ notFound: () => notFound() }))
 jest.mock("@/lib/stripe", () => ({ stripeConfigured: () => false }))
-jest.mock("@/lib/formToken", () => ({ issueFormToken: () => "token" }))
+jest.mock("@/lib/formToken", () => ({ issueNoncedFormToken: () => "token" }))
 // cardFeeSettings.ts imports next/cache's unstable_cache, which needs
 // TextEncoder (unavailable in the jsdom test env) just to load the module —
 // mock it out rather than pull that in (see reference-jest-nextserver-route-trap).

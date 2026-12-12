@@ -60,6 +60,16 @@ describe("DgrReceiptsPage", () => {
     expect(html).toContain("/accounting/dgr-receipts/new")
   })
 
+  it("empty state: all years vs a selected year", async () => {
+    mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    mockList.mockResolvedValue([])
+    const all = render(await DgrReceiptsPage({ searchParams: Promise.resolve({}) }))
+    expect(all).toContain("No receipts found")
+    expect(all).toContain("have been issued yet")
+    const fy = render(await DgrReceiptsPage({ searchParams: Promise.resolve({ fy: "2025" }) }))
+    expect(fy).toContain("match the selected financial year")
+  })
+
   it("shows the sent date in the church timezone, not the server's", async () => {
     mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
     // 22:00 UTC on 7 Jul = 8:00 AM 8 Jul in Sydney.

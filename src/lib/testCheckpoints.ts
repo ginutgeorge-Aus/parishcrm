@@ -21,6 +21,46 @@ export type TestCheckpoint = {
 
 export const TEST_CHECKPOINTS: TestCheckpoint[] = [
   {
+    id: "v1.22.0-teal-accent",
+    version: "v1.22.0",
+    area: "UI",
+    title: "Teal default accent",
+    steps:
+      "Open the dashboard, People and Settings → confirm buttons, links and focus rings use the teal accent (or your brand colour if THEME_ACCENT is set) → check text is readable in both light and dark mode.",
+  },
+  {
+    id: "v1.21.1-image-publishes",
+    version: "v1.21.1",
+    area: "Platform",
+    title: "App starts and signs in from the published image",
+    steps:
+      "Pull the v1.21.1 image and start it → open the app → confirm the login page loads and you can sign in.",
+  },
+  {
+    id: "v1.21.0-empty-states",
+    version: "v1.21.0",
+    area: "UI",
+    title: "Empty lists show a helpful message",
+    steps:
+      "Open a list page (e.g. DGR receipts) → apply a filter that matches nothing → confirm an empty-state message appears with a Clear filters button → click it and confirm rows return.",
+  },
+  {
+    id: "v1.21.0-toasts",
+    version: "v1.21.0",
+    area: "UI",
+    title: "Action confirmations appear as toasts",
+    steps:
+      "Edit and save a record → confirm a success toast appears and fades → trigger a validation error and confirm an error toast appears.",
+  },
+  {
+    id: "v1.21.0-event-registration-nonce",
+    version: "v1.21.0",
+    area: "Events",
+    title: "Public event registration rejects duplicate submits",
+    steps:
+      "Open a public event registration form → submit once and confirm success → resubmit the same form (back button / double click) and confirm it is rejected, not duplicated.",
+  },
+  {
     id: "v1.20.1-image-security-update",
     version: "v1.20.1",
     area: "Platform",

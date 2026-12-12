@@ -101,17 +101,25 @@ describe("/groups", () => {
     expect(html).toContain("Show archived groups")
   })
 
+  it("filtered empty state offers Clear filters and keeps one header New group", async () => {
+    const html = renderToStaticMarkup(await GroupsPage(sp({ category: "COMMITTEE" })))
+    expect(html).toContain("No groups match these filters")
+    expect(html).toMatch(/<a[^>]*href="\/groups"[^>]*>Clear filters<\/a>/)
+    expect(html).not.toMatch(/href="[^"]*category=COMMITTEE[^"]*"[^>]*>Clear filters/)
+    expect(html.match(/New group/g)).toHaveLength(1)
+  })
+
   it("empty state offers create to managers only; archived view has no New", async () => {
-    expect(renderToStaticMarkup(await GroupsPage(sp()))).toContain("Create the first group")
+    expect(renderToStaticMarkup(await GroupsPage(sp())).match(/New group/g)).toHaveLength(1)
     as("VIEWER")
     const viewer = renderToStaticMarkup(await GroupsPage(sp()))
-    expect(viewer).toContain("No groups yet.")
+    expect(viewer).toContain("No groups yet")
     expect(viewer).not.toContain("New group")
     as("ADMIN")
     const arch = renderToStaticMarkup(await GroupsPage(sp({ archived: "1" })))
     expect(p.group.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { archivedAt: { not: null } } }))
     expect(arch).toContain("Archived groups")
-    expect(arch).toContain("No archived groups.")
+    expect(arch).toContain("No archived groups")
     expect(arch).toContain("Back to active groups")
   })
 })

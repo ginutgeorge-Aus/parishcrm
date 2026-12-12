@@ -8,6 +8,8 @@ import { PageHeader } from "@/components/shared/PageHeader"
 import type { ReportStatus, ReportType } from "@/lib/generated/prisma/enums"
 import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
 import { MAX_LISTED_REPORTS } from "@/lib/reportStatus"
+import { EmptyState } from "@/components/shared/EmptyState"
+import { MessageSquare } from "lucide-react"
 
 const TYPE_LABEL: Record<ReportType, string> = {
   BUG: "Bug",
@@ -59,12 +61,12 @@ export default async function ReportsPage() {
       />
 
       {reports.length === 0 ? (
-        <div className="rounded-lg border border-dashed p-6 text-center">
-          <p className="text-sm font-medium text-foreground">No reports yet</p>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Found a bug or have an idea? Click <strong>Feedback</strong> in the sidebar to send it.
-          </p>
-        </div>
+        <EmptyState
+          icon={MessageSquare}
+          headingLevel={2}
+          title="No reports yet"
+          description="Found a bug or have an idea? Click Feedback in the sidebar to send it."
+        />
       ) : (
         <ul className="space-y-3">
           {reports.map((r) => (

@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { cn } from "@/lib/utils"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { EmptyState } from "@/components/shared/EmptyState"
+import { Users } from "lucide-react"
 
 type Props = { searchParams: Promise<{ category?: string; archived?: string }> }
 
@@ -49,7 +51,7 @@ export default async function GroupsPage(props: Readonly<Props>) {
     <div className="space-y-4">
       <PageHeader
         title={archived ? "Archived groups" : "Groups"}
-        actions={manager && !archived ? <Button asChild><Link href="/groups/new">New group</Link></Button> : undefined}
+        actions={manager && !archived && (groups.length > 0 || category) ? <Button asChild><Link href="/groups/new">New group</Link></Button> : undefined}
       />
 
       <nav aria-label="Filter by category" className="flex flex-wrap gap-2">
@@ -62,15 +64,23 @@ export default async function GroupsPage(props: Readonly<Props>) {
       </nav>
 
       {groups.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          {archived ? "No archived groups." : "No groups yet."}
-          {manager && !archived && (
-            <>
-              {" "}
-              <Link href="/groups/new" className="underline hover:text-foreground">Create the first group</Link>.
-            </>
-          )}
-        </p>
+        category ? (
+          <EmptyState
+            icon={Users}
+            headingLevel={2}
+            title="No groups match these filters"
+            description={archived ? "No archived groups in this category." : "No groups in this category."}
+            actions={[{ label: "Clear filters", href: href(null, archived), variant: "outline" }]}
+          />
+        ) : (
+          <EmptyState
+            icon={Users}
+            headingLevel={2}
+            title={archived ? "No archived groups" : "No groups yet"}
+            description={archived ? "Groups you archive will be listed here." : "Groups and ministries your church runs, with their members, will be listed here."}
+            actions={manager && !archived ? [{ label: "New group", href: "/groups/new" }] : []}
+          />
+        )
       ) : (
         <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
           {groups.map((g) => {
