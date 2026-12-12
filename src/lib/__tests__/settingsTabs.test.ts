@@ -11,7 +11,7 @@ describe("buildSettingsTabs", () => {
 
   it("shows the always-on tabs with no features", () => {
     expect(hrefs(on())).toEqual([
-      "/settings", "/settings/branding", "/settings/email", "/settings/features",
+      "/settings/overview", "/settings", "/settings/branding", "/settings/email", "/settings/features",
       "/settings/security", "/settings/audit-log", "/settings/usage", "/settings/about",
     ])
   })
