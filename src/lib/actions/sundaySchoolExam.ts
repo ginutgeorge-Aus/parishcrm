@@ -1,7 +1,7 @@
 "use server"
 
 // Sunday School exams: create/edit/archive an exam for a class, and enter a
-// child's score. Gated by canMarkExam (editors + HEADMASTER any class; an
+// child's score. Gated by canMarkRoll (editors + HEADMASTER any class; an
 // assigned TEACHER / EVENT_ORGANISER their own classes). Every write runs under
 // the live-class lock, so a rolled-over (locked) year refuses changes.
 
@@ -13,10 +13,10 @@ import { logAuditGuardedTx } from "@/lib/auditGuard"
 import { assertNotDemo } from "@/lib/demoMode"
 import { prisma } from "@/lib/prisma"
 import { canManageSundaySchool, canMarkSomeSundaySchool } from "@/lib/roleGuard"
-import { canMarkExam } from "@/lib/sundaySchoolAccess"
+import { canMarkRoll } from "@/lib/sundaySchoolAccess"
 import { CLASS_GONE, lockEnrolled, withAuditedLiveClass } from "@/lib/sundaySchoolYearLock"
 import { ExamFormSchema, isDateInYear, parseScore } from "@/lib/sundaySchoolExam"
-import { ymdToDbDate } from "@/lib/sundaySchoolRollView"
+import { ymdToUtcDate } from "@/lib/venueUsage"
 import { isP2002, isValidPgId } from "@/lib/validation"
 import type { ActionResult } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
@@ -66,7 +66,7 @@ async function examPreamble(): Promise<Preamble> {
 }
 
 /**
- * Per-class checks once the preamble passed: valid class id, canMarkExam for
+ * Per-class checks once the preamble passed: valid class id, canMarkRoll for
  * that class, live class. Returns the actor and class year.
  * @param session the authenticated session
  * @param classId the class to act on
@@ -74,7 +74,7 @@ async function examPreamble(): Promise<Preamble> {
 async function classChecks(session: Session & { user: NonNullable<Session["user"]> }, classId: number): Promise<ExamGuard> {
   if (!isValidPgId(classId)) return { error: "Invalid class" }
   const actor = actorId(session)
-  if (!(await canMarkExam(actor, classId, session.user.role))) return { error: "Unauthorized" }
+  if (!(await canMarkRoll(actor, classId, session.user.role))) return { error: "Unauthorized" }
   const cls = await prisma.sundaySchoolClass.findFirst({ where: { id: classId, archivedAt: null }, select: { id: true, year: true } })
   if (!cls) return { error: CLASS_GONE }
   return { actor, classId: cls.id, year: cls.year }
@@ -121,7 +121,7 @@ function parseExamForm(formData: FormData, year: number): { error: string } | { 
   })
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input" }
   if (!isDateInYear(parsed.data.date, year)) return { error: `Exam date must be a valid date in ${year}` }
-  return { data: { name: parsed.data.name, date: ymdToDbDate(parsed.data.date), totalMarks: parsed.data.totalMarks } }
+  return { data: { name: parsed.data.name, date: ymdToUtcDate(parsed.data.date), totalMarks: parsed.data.totalMarks } }
 }
 
 /** Refresh every page that lists a class's exams. */
@@ -144,7 +144,7 @@ async function orDup<T>(write: Promise<T>): Promise<T | "dup"> {
   }
 }
 
-/** Create an exam (name, date in the class year, total marks) for a class. canMarkExam-gated. */
+/** Create an exam (name, date in the class year, total marks) for a class. canMarkRoll-gated. */
 export async function createExam(classId: number, _prev: ActionResult, formData: FormData): Promise<ActionResult> {
   const g = await examClassGuard(classId)
   if ("error" in g) return { error: g.error }
@@ -170,7 +170,7 @@ export async function createExam(classId: number, _prev: ActionResult, formData:
 
 /**
  * Edit an exam's name, date and total marks. Refused when the new total is
- * below an already-entered score. canMarkExam-gated.
+ * below an already-entered score. canMarkRoll-gated.
  */
 export async function updateExam(id: number, _prev: ActionResult, formData: FormData): Promise<ActionResult> {
   const g = await examGuard(id)
@@ -207,7 +207,7 @@ export async function updateExam(id: number, _prev: ActionResult, formData: Form
   revalidateExams(g.classId)
 }
 
-/** Archive (never delete) an exam so its results survive. canMarkExam-gated. */
+/** Archive (never delete) an exam so its results survive. canMarkRoll-gated. */
 export async function archiveExam(id: number): Promise<ActionResult> {
   const g = await examGuard(id)
   if ("error" in g) return { error: g.error }
@@ -225,7 +225,7 @@ export async function archiveExam(id: number): Promise<ActionResult> {
  * Set one child's score for an exam; `raw` blank clears it (row deleted, "0" is
  * a real mark). Score is 0..total, 2 dp max. The child must be enrolled (live)
  * in the exam's class; clearing an existing mark is always allowed.
- * markedById = the caller. canMarkExam-gated.
+ * markedById = the caller. canMarkRoll-gated.
  */
 export async function setExamScore(examId: number, personId: number, raw: string): Promise<ActionResult> {
   const g = await examGuard(examId)
