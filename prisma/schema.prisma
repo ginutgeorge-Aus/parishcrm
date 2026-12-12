@@ -1363,7 +1363,7 @@ model SundaySchoolRegistration {
   linkedFamilyId Int?
   linkedFamily   Family?                        @relation("SundaySchoolRegistrationFamily", fields: [linkedFamilyId], references: [id], onDelete: SetNull)
   reviewedById   Int?
-  reviewedBy     User?                          @relation("SundaySchoolRegistrationReviewedBy", fields: [reviewedById], references: [id])
+  reviewedBy     User?                          @relation("SundaySchoolRegistrationReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
   reviewedAt     DateTime?
   reviewNote     String? // encrypted at rest
   createdAt      DateTime                       @default(now())

@@ -22,7 +22,7 @@ jest.mock("@/lib/crypto", () => ({
 const tx = {
   $queryRaw: jest.fn().mockResolvedValue([{ id: 5 }]),
   family: { findFirst: jest.fn(), findUnique: jest.fn(), create: jest.fn() },
-  person: { findMany: jest.fn(), create: jest.fn() },
+  person: { findMany: jest.fn(), create: jest.fn(), update: jest.fn() },
   sundaySchoolClass: { findMany: jest.fn() },
   sundaySchoolEnrolment: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
   sundaySchoolRegistration: { updateMany: jest.fn(), update: jest.fn() },
@@ -172,6 +172,46 @@ describe("approveSundaySchoolRegistration", () => {
     expect(tx.sundaySchoolEnrolment.create).toHaveBeenCalledWith({ data: { classId: 3, personId: 101, year: YEAR } })
   })
 
+  it("adds the submitted details to a matched child, keeping what is already on the record", async () => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([
+      { id: 100, firstName: "Pat", lastName: "Example", archivedAt: null, role: "HEAD", notes: "enc:Lives nearby", pastoralNotes: null, dateOfBirth: null, emergencyContactName: null, emergencyContactPhone: null },
+      { id: 101, firstName: "Sam", lastName: "Example", archivedAt: null, role: "CHILD", notes: "enc:Old note", pastoralNotes: "enc:Prayer request", dateOfBirth: "enc:2018-03-04", emergencyContactName: "enc:Gran", emergencyContactPhone: null },
+    ])
+    regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: encryptRegistrationPayload(sundaySchoolRegistrationSchema.parse({ ...payload, notes: "Picks up at 11" })), linkedFamilyId: null })
+    await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])
+    const sam = tx.person.update.mock.calls.find((c) => c[0].where.id === 101)?.[0].data
+    expect(sam.notes).toMatch(/^enc:Old note\n\nSunday School registration — school grade: Year 2/)
+    expect(sam.pastoralNotes).toMatch(/^enc:Prayer request\n\nAllergies \/ medical .*Peanut allergy$/)
+    // An existing emergency contact name is kept; a missing phone is filled in.
+    expect(sam).not.toHaveProperty("emergencyContactName")
+    expect(sam.emergencyContactPhone).toBe("enc:0400000001")
+    expect(sam).not.toHaveProperty("dateOfBirth")
+    // The matched parent keeps their notes and gains the parent's message.
+    const pat = tx.person.update.mock.calls.find((c) => c[0].where.id === 100)?.[0].data
+    expect(pat.notes).toBe("enc:Lives nearby\n\nSunday School registration note: Picks up at 11")
+  })
+
+  it("refuses to merge a child into a same-named child with a different date of birth", async () => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([
+      { id: 101, firstName: "Sam", lastName: "Example", archivedAt: null, role: "CHILD", notes: null, pastoralNotes: null, dateOfBirth: "enc:2016-01-01", emergencyContactName: null, emergencyContactPhone: null },
+    ])
+    expect(await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [{ childIndex: 0, classId: 3 }]))
+      .toMatchObject({ error: expect.stringContaining("different date of birth") })
+    expect(tx.sundaySchoolEnrolment.create).not.toHaveBeenCalled()
+    expect(tx.person.update).not.toHaveBeenCalled()
+  })
+
+  it("stops when a matched child's notes would grow past the person-edit limit", async () => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([
+      { id: 101, firstName: "Sam", lastName: "Example", archivedAt: null, role: "CHILD", notes: `enc:${"x".repeat(1990)}`, pastoralNotes: null, dateOfBirth: null, emergencyContactName: null, emergencyContactPhone: null },
+    ])
+    expect(await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])).toMatchObject({ error: expect.stringContaining("too long") })
+    expect(tx.person.update).not.toHaveBeenCalled()
+  })
+
   it("moving an already enrolled child resets enrolledAt; the same class is left alone", async () => {
     tx.family.findUnique.mockResolvedValue({ archivedAt: null })
     tx.person.findMany.mockResolvedValue([
@@ -221,6 +261,15 @@ describe("approveSundaySchoolRegistration", () => {
   it("tells the reviewer when the target family no longer exists", async () => {
     tx.family.findUnique.mockResolvedValue(null)
     expect(await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])).toMatchObject({ error: expect.stringContaining("no longer exists") })
+  })
+
+  it("takes the same per-child enrolment locks as enrolChildren before placing", async () => {
+    await approveSundaySchoolRegistration(9, { mode: "create" }, [{ childIndex: 0, classId: 3 }])
+    const sql = tx.$queryRaw.mock.calls.map((c) => (c[0] as string[]).join("?"))
+    expect(sql.some((q) => q.includes("pg_advisory_xact_lock("))).toBe(true)
+    expect(sql.some((q) => q.includes('"SundaySchoolEnrolment"') && q.includes("FOR UPDATE"))).toBe(true)
+    const adv = tx.$queryRaw.mock.calls.find((c) => (c[0] as string[]).join("?").includes("pg_advisory_xact_lock("))
+    expect(adv?.[1]).toBe(String(YEAR * 2147483648 + 11))
   })
 
   it("refuses a class from another school year even if it is live and unlocked", async () => {
@@ -355,8 +404,8 @@ describe("findRegistrationMatches", () => {
     expect((prisma.person.findMany as jest.Mock).mock.calls[0][0].where).toMatchObject({ emailHash: "hash:pat@example.com", archivedAt: null })
   })
 
-  it("uses everything after the first name as the surname, in a stable order", async () => {
-    regDb.findUnique.mockResolvedValue({ emailHash: null, mobileHash: null, parentName: "Ana de Silva" })
+  it("falls back to everything after the first name when the payload is unreadable, in a stable order", async () => {
+    regDb.findUnique.mockResolvedValue({ emailHash: null, mobileHash: null, parentName: "Ana de Silva", payload: "enc:{not json" })
     ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
     await findRegistrationMatches(9)
     const call = (prisma.person.findMany as jest.Mock).mock.calls[0][0]

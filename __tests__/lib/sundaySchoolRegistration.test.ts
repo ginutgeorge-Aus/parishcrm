@@ -47,9 +47,9 @@ describe("sundaySchoolRegistrationSchema", () => {
 describe("payload encryption round trip", () => {
   it("leaves no plaintext in the stored string and reads back equal", () => {
     const p = sundaySchoolRegistrationSchema.parse({ ...valid, children: [{ ...child, medicalNotes: "Peanut allergy" }] })
-    // Long markers only: random base64 ciphertext can contain a short token such as "Sam" by chance.
     const stored = encryptRegistrationPayload(p)
-    for (const secret of ["Peanut allergy", "Sam Example", "pat@example.com", "2018-03-04"]) expect(stored).not.toContain(secret)
+    // Markers hold characters base64 never emits (space, quote, @, -), so random ciphertext cannot contain them by chance.
+    for (const secret of ["Peanut allergy", '"Sam"', "pat@example.com", "2018-03-04"]) expect(stored).not.toContain(secret)
     expect(readRegistrationPayload(stored)).toEqual(p)
   })
 

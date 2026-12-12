@@ -107,16 +107,22 @@ enrol yet", then **Approve**. Approval creates the parent (classified Visitor) a
 (classified Student) unless they are already in that family, and enrols the children you gave a
 class. For a **new** child, the school grade and photo consent go in the child's encrypted notes and
 the allergies in their pastoral notes (visible to the same roles as other pastoral notes, not to
-read-only viewers); the parent's note goes on the parent. A parent or child who is **already in the
-family is matched by name and their record is left unchanged**, so check the registration for
-allergies, photo consent or the parent's note and update the record yourself. A matched child is
-still enrolled in the class you choose (or moved to it). Two people in one request cannot share a name, and approval stops
-with a message if the family already holds someone with a submitted name, including an archived
-person (restore them first). The parent is not opted in to email. **Reject** discards the request,
+read-only viewers); the parent's note goes on the parent. A child who is **already in the family** is
+matched by name: the same grade, photo consent and allergy lines are **added below** their existing
+notes and pastoral notes (nothing is overwritten), a missing date of birth or emergency contact is
+filled in, and the class you pick adds or moves their enrolment as usual. If the parent is already
+in the family, their note is added below their existing notes. Two people in one request cannot share
+a name. Approval stops with a message, and nothing is saved, when: an adult in the family has a
+child's name (or a child has the parent's name); an archived person holds a submitted name (restore
+them first); a same-named child has a different date of birth (a different child, so check the
+family or create a new one); or the added lines would make an existing person's notes longer than
+the person form allows (shorten them first). If the check for matching families fails, the request
+says so and **Approve** stays off until you reload the page. The parent is not opted in to email.
+**Reject** discards the request,
 with an optional private note; a request that cannot be read can only be rejected. Decided requests
 are scrubbed 12 months after the decision (payload, email, mobile and review note are blanked and
 the parent name is replaced with "Redacted"; the decision, reviewer and linked family stay) by the
-same monthly purge as membership applications. The page is unavailable, and the form returns "no longer
+same monthly purge as membership applications (with `IN_APP_CRON=false`, run `scripts/purge-sunday-school-registration-pii.ts` monthly instead; see [Scheduled Jobs](/parishcrm/docs/scheduled-jobs/)). The page is unavailable, and the form returns "no longer
 available", while the feature is off. The queue shows the 50 oldest pending requests and says so
 when more are waiting.
 

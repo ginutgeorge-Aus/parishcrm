@@ -90,7 +90,9 @@ it("an unreadable registration offers reject only", async () => {
   await waitFor(() => expect(refresh).toHaveBeenCalled())
 })
 
-it("tells staff when the existing-family lookup failed", () => {
-  render(<RegistrationReview reg={{ ...reg, matches: [], matchesFailed: true }} classes={classes} />)
-  expect(screen.getByText(/Could not check for existing families/)).toBeInTheDocument()
+it("when the family-match lookup failed, says so and blocks approval until a reload", () => {
+  render(<RegistrationReview reg={{ ...reg, matches: null }} classes={classes} />)
+  expect(screen.getByRole("alert")).toHaveTextContent(/could not check for existing families/i)
+  expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled()
+  expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled()
 })

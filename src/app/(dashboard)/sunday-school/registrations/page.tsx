@@ -49,21 +49,20 @@ export default async function SundaySchoolRegistrationsPage() {
         // Keep it visible so staff can reject it: a silent skip would leave an unrejectable row and a falsely empty queue.
         return { id: r.id, submitted, unreadable: true as const }
       }
-      {
-        return {
-          unreadable: false as const,
-          id: r.id,
-          submitted,
-          parent: { name: `${p.parent.firstName} ${p.parent.lastName}`, email: p.parent.email, mobile: p.parent.mobile },
-          emergency: p.emergencyContact,
-          photoConsent: p.photoConsent,
-          notes: p.notes,
-          children: p.children.map((c) => ({
-            name: `${c.firstName} ${c.lastName}`, dateOfBirth: c.dateOfBirth, grade: c.grade, medicalNotes: c.medicalNotes,
-          })),
-          // A failed match lookup must not hide a readable registration: fall back to "create new family" only.
-          ...(await findRegistrationMatches(r.id).then((matches) => ({ matches, matchesFailed: false }), () => ({ matches: [], matchesFailed: true }))),
-        }
+      return {
+        unreadable: false as const,
+        id: r.id,
+        submitted,
+        parent: { name: `${p.parent.firstName} ${p.parent.lastName}`, email: p.parent.email, mobile: p.parent.mobile },
+        emergency: p.emergencyContact,
+        photoConsent: p.photoConsent,
+        notes: p.notes,
+        children: p.children.map((c) => ({
+          name: `${c.firstName} ${c.lastName}`, dateOfBirth: c.dateOfBirth, grade: c.grade, medicalNotes: c.medicalNotes,
+        })),
+        // A failed lookup must not hide a readable registration, nor look like "no matches": null makes the
+        // review block approval until a reload, so staff cannot create a duplicate family unknowingly.
+        matches: await findRegistrationMatches(r.id).catch(() => null),
       }
     }),
   )

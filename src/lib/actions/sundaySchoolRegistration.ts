@@ -8,7 +8,7 @@ import { prisma } from "@/lib/prisma"
 import { logger } from "@/lib/logger"
 import { actorId } from "@/lib/actor"
 import { canEdit } from "@/lib/roleGuard"
-import { encrypt, hmacEmail, hmacMobile } from "@/lib/crypto"
+import { encrypt, decrypt, hmacEmail, hmacMobile } from "@/lib/crypto"
 import { encryptFamilyFields } from "@/lib/familyFields"
 import { encryptPersonFields } from "@/lib/personFields"
 import { verifyTurnstile } from "@/lib/turnstile"
@@ -19,6 +19,7 @@ import { logAuditGuardedTx, auditTxErrorResult } from "@/lib/auditGuard"
 import { isP2002 } from "@/lib/validation"
 import { resolveMergedRole } from "@/lib/membershipMerge"
 import { lockLiveClass } from "@/lib/sundaySchoolYearLock"
+import { enrolmentLockKey } from "@/lib/sundaySchoolEnrolmentLock"
 import { firstIssueMessage } from "@/lib/membership"
 import { featureGuard } from "@/lib/featureFlags"
 import { guardedAction, pgIdArg } from "@/lib/guardedAction"
@@ -26,7 +27,7 @@ import { PUBLIC_FEATURE_OFF_MESSAGE } from "@/lib/features"
 import { sydneyToday } from "@/lib/dates"
 import { currentSchoolYear } from "@/lib/sundaySchool"
 import {
-  MAX_REGISTRATION_CHILDREN, personKey, sundaySchoolRegistrationSchema, type SundaySchoolRegistrationPayload,
+  MAX_REGISTRATION_CHILDREN, personNameKey, sundaySchoolRegistrationSchema, type SundaySchoolRegistrationPayload,
 } from "@/lib/sundaySchoolRegistrationSchema"
 import { encryptRegistrationPayload, readRegistrationPayload, buildChildNotes, buildChildHealthNotes } from "@/lib/sundaySchoolRegistration"
 import type { Prisma } from "@/lib/generated/prisma/client"
@@ -47,6 +48,14 @@ class ClassUnavailableError extends Error {}
 class TargetFamilyMissingError extends Error {}
 /** Thrown when an archived person in the target family already holds a submitted name (Person is unique per family + name, archived rows included). */
 class ArchivedNameError extends Error {}
+/** Thrown when a submitted child matches an existing child by name but the stored date of birth differs. */
+class ChildIdentityError extends Error {}
+/** Thrown when appending the registration details would push a matched person's notes past the edit-form limit. */
+class NotesTooLongError extends Error {}
+
+// Mirror the person edit form's limits (person.ts PersonSchema): a longer note would block every later edit.
+const NOTES_MAX = 2000
+const PASTORAL_NOTES_MAX = 5000
 
 type SubmitResult = ActionResultWithSuccess | { error: string; field: string }
 const submitInputArg = z.object({ payload: z.unknown(), turnstileToken: z.string().max(4096).optional(), website: z.string().max(500).optional() })
@@ -121,14 +130,24 @@ async function matchesImpl(registrationId: number): Promise<RegistrationMatch[]>
   }
   if (reg.emailHash) for (const h of await prisma.person.findMany({ where: { emailHash: reg.emailHash, archivedAt: null, family: { archivedAt: null } }, select: sel })) push(h, "email")
   if (reg.mobileHash) for (const h of await prisma.person.findMany({ where: { mobileHash: reg.mobileHash, archivedAt: null, family: { archivedAt: null } }, select: sel })) push(h, "mobile")
-  // Prefer the submitted surname: parentName is "first last", so splitting it cuts "Mary Jane Smith" to "Jane Smith".
-  // An unreadable payload falls back to everything after the first token.
-  let surname = reg.parentName.trim().split(/\s+/).slice(1).join(" ")
-  try {
-    surname = readRegistrationPayload(reg.payload as string).parent.lastName.trim()
-  } catch { /* fallback above */ }
+  const surname = registrationSurname(reg.payload, reg.parentName)
   if (surname) for (const h of await prisma.person.findMany({ where: { lastName: { equals: surname, mode: "insensitive" }, archivedAt: null, family: { archivedAt: null } }, select: sel, orderBy: { id: "asc" }, take: 10 })) push(h, "surname")
   return out.slice(0, 10)
+}
+
+/**
+ * Surname to match families on: the submitted `parent.lastName`, so "Mary Jane Smith" matches Smith and
+ * "Ana de Silva" matches de Silva. An unreadable payload falls back to everything after the first token of
+ * the display name.
+ * @param payload stored encrypted payload
+ * @param parentName plaintext "first last" display name
+ */
+function registrationSurname(payload: unknown, parentName: string): string {
+  try {
+    return readRegistrationPayload(payload as string).parent.lastName.trim()
+  } catch {
+    return parentName.trim().split(/\s+/).slice(1).join(" ")
+  }
 }
 
 const placementArg = z.object({
@@ -142,7 +161,12 @@ const approveOptsArg = z.discriminatedUnion("mode", [
 type Placement = z.infer<typeof placementArg>
 type ApproveOpts = z.infer<typeof approveOptsArg>
 
-type Seed = { firstName: string; lastName: string; role: FamilyRole }
+type ExistingPerson = {
+  id: number; firstName: string; lastName: string; role: FamilyRole; archivedAt: Date | null
+  notes?: string | null; pastoralNotes?: string | null; dateOfBirth?: string | null
+  emergencyContactName?: string | null; emergencyContactPhone?: string | null
+}
+const personKey = personNameKey
 
 // Family.name is unique: disambiguate a same-surname family with the parent's first name, then a counter.
 async function uniqueFamilyName(tx: Prisma.TransactionClient, surname: string, firstName: string): Promise<string> {
@@ -183,6 +207,40 @@ function childData(familyId: number, p: SundaySchoolRegistrationPayload, c: Sund
 }
 
 /**
+ * Decrypted `existing` note followed by `addition`, a blank line between, so earlier notes are kept.
+ * @param existing stored (encrypted) note, or null
+ * @param addition plaintext to append
+ * @param max edit-form limit for the field; longer throws NotesTooLongError
+ */
+function appendNote(existing: string | null | undefined, addition: string, max: number): string {
+  const prior = existing ? decrypt(existing).trim() : ""
+  const merged = prior ? `${prior}\n\n${addition}` : addition
+  if (merged.length > max) throw new NotesTooLongError()
+  return merged
+}
+
+/**
+ * Update data for a child already in the family: the registration's grade/photo line and health notes are
+ * appended (never replace), and date of birth and emergency contact fill only empty fields. A stored date of
+ * birth that differs means a different child with the same name, so approval stops instead of merging them.
+ * @param e the matched existing child
+ * @param p the registration payload
+ * @param c the submitted child
+ */
+function matchedChildData(e: ExistingPerson, p: SundaySchoolRegistrationPayload, c: SundaySchoolRegistrationPayload["children"][number]) {
+  const storedDob = e.dateOfBirth ? decrypt(e.dateOfBirth) : null
+  if (storedDob && storedDob !== c.dateOfBirth) throw new ChildIdentityError()
+  const data: Record<string, unknown> = { notes: appendNote(e.notes, buildChildNotes(p, c), NOTES_MAX) }
+  const health = buildChildHealthNotes(c)
+  if (health) data.pastoralNotes = appendNote(e.pastoralNotes, health, PASTORAL_NOTES_MAX)
+  if (!storedDob) data.dateOfBirth = c.dateOfBirth
+  if (!e.emergencyContactName) data.emergencyContactName = p.emergencyContact.name
+  if (!e.emergencyContactPhone) data.emergencyContactPhone = p.emergencyContact.phone
+  encryptPersonFields(data)
+  return data
+}
+
+/**
  * Inside the approval transaction: claim PENDING→APPROVED, create or merge the family,
  * add the parent and children that don't already exist, enrol the placed children.
  */
@@ -217,32 +275,46 @@ async function runApproval(
 
   // Person is unique per family + name, archived rows included. Active people count as "already present";
   // an archived namesake cannot be reused or duplicated, so it gets its own error instead of a P2002 retry loop.
-  const existing = await tx.person.findMany({ where: { familyId }, select: { id: true, firstName: true, lastName: true, role: true, archivedAt: true } })
+  const existing: ExistingPerson[] = await tx.person.findMany({
+    where: { familyId },
+    select: {
+      id: true, firstName: true, lastName: true, role: true, archivedAt: true,
+      notes: true, pastoralNotes: true, dateOfBirth: true, emergencyContactName: true, emergencyContactPhone: true,
+    },
+  })
   const active = existing.filter((e) => e.archivedAt === null)
   activeRoles = active.map((e) => e.role)
   // A child only matches an existing CHILD: an adult who shares the child's name must not be enrolled.
-  const byKey = new Map(active.filter((e) => e.role === "CHILD").map((e) => [personKey(e.firstName, e.lastName), e.id]))
-  const adultKeys = new Set(active.filter((e) => e.role !== "CHILD").map((e) => personKey(e.firstName, e.lastName)))
+  const childByKey = new Map(active.filter((e) => e.role === "CHILD").map((e) => [personKey(e.firstName, e.lastName), e]))
+  const adultByKey = new Map(active.filter((e) => e.role !== "CHILD").map((e) => [personKey(e.firstName, e.lastName), e]))
   const archivedKeys = new Set(existing.filter((e) => e.archivedAt !== null).map((e) => personKey(e.firstName, e.lastName)))
 
   const parentKey = personKey(p.parent.firstName, p.parent.lastName)
-  if (byKey.has(parentKey)) throw new NameClashError()
+  if (childByKey.has(parentKey)) throw new NameClashError()
   if (archivedKeys.has(parentKey)) throw new ArchivedNameError()
-  if (!adultKeys.has(parentKey)) {
+  const existingParent = adultByKey.get(parentKey)
+  if (!existingParent) {
     const role = resolveMergedRole("HEAD", activeRoles)
     await tx.person.create({ data: parentData(familyId, p, role) as never })
+  } else if (p.notes) {
+    // Keep the parent's message: it would otherwise reach no Person record once the payload is purged.
+    const data: Record<string, unknown> = { notes: appendNote(existingParent.notes, `Sunday School registration note: ${p.notes}`, NOTES_MAX) }
+    encryptPersonFields(data)
+    await tx.person.update({ where: { id: existingParent.id }, data: data as never })
   }
+  // The schema already rejects two submitted people with one name, so each key here is one distinct child.
   const childIds: number[] = []
   for (const c of p.children) {
     const key = personKey(c.firstName, c.lastName)
-    let personId = byKey.get(key)
-    if (personId === undefined && adultKeys.has(key)) throw new NameClashError()
-    if (personId === undefined && archivedKeys.has(key)) throw new ArchivedNameError()
-    if (personId === undefined) {
-      personId = (await tx.person.create({ data: childData(familyId, p, c) as never, select: { id: true } })).id
-      byKey.set(key, personId)
+    const match = childByKey.get(key)
+    if (!match && adultByKey.has(key)) throw new NameClashError()
+    if (!match && archivedKeys.has(key)) throw new ArchivedNameError()
+    if (match) {
+      await tx.person.update({ where: { id: match.id }, data: matchedChildData(match, p, c) as never })
+      childIds.push(match.id)
+    } else {
+      childIds.push((await tx.person.create({ data: childData(familyId, p, c) as never, select: { id: true } })).id)
     }
-    childIds.push(personId)
   }
 
   const placed = placements.filter((x): x is { childIndex: number; classId: number } => x.classId !== null)
@@ -255,17 +327,27 @@ async function runApproval(
     const classes = await tx.sundaySchoolClass.findMany({ where: { id: { in: placed.map((x) => x.classId) } }, select: { id: true, year: true } })
     const yearOf = new Map(classes.map((c) => [c.id, c.year]))
     const thisYear = currentSchoolYear()
+    // The review page offers only current-year classes: a crafted call must not enrol into another open year.
+    if (placed.some((x) => yearOf.get(x.classId) !== thisYear)) throw new ClassUnavailableError()
+    // Same per-(child, year) locks as enrolChildren, in the same order after the class locks: an advisory lock
+    // (a FIRST enrolment has no row to lock yet), sorted to avoid deadlocks, then the existing enrolment rows,
+    // so a concurrent enrol or move cannot change a placement between the read below and the write.
+    const placedIds = [...new Set(placed.map((x) => childIds[x.childIndex]))].sort((a, b) => a - b)
+    for (const personId of placedIds) {
+      // nosemgrep: crm-no-raw-sql — advisory lock; Prisma has no locking API
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(${enrolmentLockKey(personId, thisYear)}::bigint)` // nosemgrep: crm-no-raw-sql
+    }
+    // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
+    await tx.$queryRaw`SELECT id FROM "SundaySchoolEnrolment" WHERE "personId" = ANY(${placedIds}) AND year = ${thisYear} FOR UPDATE` // nosemgrep: crm-no-raw-sql
     for (const x of placed) {
-      const year = yearOf.get(x.classId)
-      // The review page offers only current-year classes: a crafted call must not enrol into another open year.
-      if (year === undefined || year !== thisYear) throw new ClassUnavailableError()
       const personId = childIds[x.childIndex]
+      const key = { personId_year: { personId, year: thisYear } }
       // One class per child per year: placing again moves the child, resetting enrolledAt like enrolChildren
       // so earlier rolls and exams of the old class don't count against the new one.
-      const current = await tx.sundaySchoolEnrolment.findUnique({ where: { personId_year: { personId, year } }, select: { classId: true } })
-      if (!current) await tx.sundaySchoolEnrolment.create({ data: { classId: x.classId, personId, year } })
+      const current = await tx.sundaySchoolEnrolment.findUnique({ where: key, select: { classId: true } })
+      if (!current) await tx.sundaySchoolEnrolment.create({ data: { classId: x.classId, personId, year: thisYear } })
       else if (current.classId !== x.classId) {
-        await tx.sundaySchoolEnrolment.update({ where: { personId_year: { personId, year } }, data: { classId: x.classId, enrolledAt: new Date() } })
+        await tx.sundaySchoolEnrolment.update({ where: key, data: { classId: x.classId, enrolledAt: new Date() } })
       }
     }
   }
@@ -283,6 +365,8 @@ function approvalError(e: unknown, attempt: number): ActionResultWithSuccess | n
   if (e instanceof ArchivedFamilyError) return { error: "That family is archived — restore it before merging, or create a new family." }
   if (e instanceof NameClashError) return { error: "An adult with the same name as a child is already in that family. Choose another family or create a new one." }
   if (e instanceof ArchivedNameError) return { error: "An archived person in that family already has the same name as the parent or a child. Restore them first, or create a new family." }
+  if (e instanceof ChildIdentityError) return { error: "A child already in that family has the same name but a different date of birth. Check the family, or create a new one." }
+  if (e instanceof NotesTooLongError) return { error: "An existing person's notes are too long to add this registration's details. Shorten their notes first, then approve." }
   if (e instanceof ClassUnavailableError) return { error: "A chosen class is no longer available (archived, locked, or not in the current year). Pick another." }
   if (isP2002(e) && attempt === 0) return null
   if (e instanceof TargetFamilyMissingError) return { error: "That family no longer exists. Pick another or create a new family." }

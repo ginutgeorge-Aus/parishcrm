@@ -17,8 +17,17 @@ function plausibleBirthDate(ymd: string): boolean {
   return ymd >= "1900-01-01" && ymd <= sydneyTodayYMD()
 }
 
-/** Case- and whitespace-insensitive identity of a person within one family (Person is unique per family + name). */
-export const personKey = (first: string, last: string) => `${first.trim().toLowerCase()}|${last.trim().toLowerCase()}`
+/**
+ * Case- and space-insensitive identity key for a person's name. Shared by submit validation and the approval
+ * matcher, so both agree on what "the same name" means (Person is unique per family + name).
+ * @param firstName given name
+ * @param lastName surname
+ */
+export function personNameKey(firstName: string, lastName: string): string {
+  return `${firstName.trim().toLowerCase()}|${lastName.trim().toLowerCase()}`
+}
+
+const nameKey = (p: { firstName: string; lastName: string }) => personNameKey(p.firstName, p.lastName)
 
 const child = z.object({
   firstName: text(100),
@@ -47,9 +56,9 @@ export const sundaySchoolRegistrationSchema = z.object({
   notes: optionalText(1000),
 }).superRefine((v, ctx) => {
   // Person is unique per family + name, so two people in one submission cannot share a name.
-  const seen = new Set<string>([personKey(v.parent.firstName, v.parent.lastName)])
+  const seen = new Set<string>([nameKey(v.parent)])
   v.children.forEach((c, i) => {
-    const k = personKey(c.firstName, c.lastName)
+    const k = nameKey(c)
     if (seen.has(k)) ctx.addIssue({ code: "custom", path: ["children", i, "firstName"], message: "Each child needs a different name, and a child cannot share the parent's name. Add a middle initial or nickname." })
     seen.add(k)
   })

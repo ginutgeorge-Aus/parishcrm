@@ -28,6 +28,10 @@ describe("featuresForPath", () => {
     ["/families/12/giving", ["accounting"]],
     ["/e/summer/crew", ["events"]],
     ["/family/some-token", ["familyUpdates"]],
+    ["/sundayschoolform", ["sundaySchoolRegistration"]],
+    ["/sundayschoolform/", ["sundaySchoolRegistration"]],
+    // The confirmation page must survive a flag flip between submit and redirect.
+    ["/sundayschoolform/success", []],
     ["/people/birthdays", ["celebrations"]],
     ["/petty-cash/sessions/3", ["pettyCash"]],
     ["/events/%E0%A4%A/x", ["events"]],

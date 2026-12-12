@@ -18,9 +18,8 @@ type Reg = {
   photoConsent: boolean
   notes: string | null
   children: { name: string; dateOfBirth: string; grade: string; medicalNotes: string | null }[]
-  matches: RegistrationMatch[]
-  /** The family lookup errored: say so instead of implying there is no existing family. */
-  matchesFailed?: boolean
+  /** null = the family-match lookup failed (distinct from "no matches"): approval waits for a reload. */
+  matches: RegistrationMatch[] | null
 }
 type UnreadableReg = { id: number; submitted: string; unreadable: true }
 type ClassOpt = { id: number; name: string; location: string }
@@ -121,10 +120,12 @@ function ReadableRegistration({ reg, classes }: Readonly<{ reg: Reg; classes: Cl
           <input type="radio" name={`fam-${reg.id}`} checked={familyId === null} onChange={() => setFamilyId(null)} />
           Create a new family
         </label>
-        {reg.matchesFailed && (
-          <p role="status" className="text-sm text-muted-foreground">Could not check for existing families. Reload before choosing Create a new family, to avoid a duplicate.</p>
+        {reg.matches === null && (
+          <p role="alert" className="text-sm text-destructive">
+            Could not check for existing families, so approving now might duplicate one. Reload the page to try again.
+          </p>
         )}
-        {reg.matches.map((m) => (
+        {(reg.matches ?? []).map((m) => (
           <label key={`${m.familyId}-${m.reason}`} className="flex items-center gap-2 text-sm">
             <input type="radio" name={`fam-${reg.id}`} checked={familyId === m.familyId} onChange={() => setFamilyId(m.familyId)} />
             <span>
@@ -139,7 +140,7 @@ function ReadableRegistration({ reg, classes }: Readonly<{ reg: Reg; classes: Cl
       <FormFeedback state={{ error }} />
       <div className="flex flex-wrap gap-3">
         <Button
-          disabled={pending}
+          disabled={pending || reg.matches === null}
           onClick={() => run(() => approveSundaySchoolRegistration(
             reg.id,
             familyId === null ? { mode: "create" } : { mode: "merge", familyId },

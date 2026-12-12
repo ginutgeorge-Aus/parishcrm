@@ -12,8 +12,8 @@ jest.mock("@/lib/prisma", () => ({
 jest.mock("@/lib/actions/sundaySchoolRegistration", () => ({ findRegistrationMatches: jest.fn() }))
 jest.mock("@/lib/sundaySchoolRegistration", () => ({ readRegistrationPayload: jest.fn() }))
 jest.mock("../RegistrationReview", () => ({
-  RegistrationReview: ({ reg }: { reg: { id: number; unreadable?: boolean; submitted: string } }) =>
-    `<review id=${reg.id} unreadable=${Boolean(reg.unreadable)} submitted=${reg.submitted}>`,
+  RegistrationReview: ({ reg }: { reg: { id: number; unreadable?: boolean; submitted: string; matches?: unknown } }) =>
+    `<review id=${reg.id} unreadable=${Boolean(reg.unreadable)} submitted=${reg.submitted} matchesFailed=${reg.matches === null}>`,
 }))
 
 import { auth } from "@/auth"
@@ -58,7 +58,10 @@ it("keeps an unreadable registration in the queue so it can be rejected", async 
 it("still shows a readable registration when the family match lookup fails", async () => {
   regFind.mockResolvedValue([row(1)])
   ;(findRegistrationMatches as jest.Mock).mockRejectedValue(new Error("db"))
-  expect(await render()).toContain("id=1 unreadable=false")
+  const html = await render()
+  expect(html).toContain("id=1 unreadable=false")
+  // A failed lookup is its own state, not "no matches", so the review can block create-mode approval.
+  expect(html).toContain("matchesFailed=true")
 })
 
 it("fetches one more than the cap and warns when the queue is truncated", async () => {
