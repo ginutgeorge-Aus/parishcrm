@@ -1373,6 +1373,7 @@ model SundaySchoolRegistration {
   @@index([status])
   @@index([emailHash])
   @@index([mobileHash])
+  @@index([linkedFamilyId])
 }
 
 // Captures logged/uncaught prod errors so the weekly error-issues cron can file

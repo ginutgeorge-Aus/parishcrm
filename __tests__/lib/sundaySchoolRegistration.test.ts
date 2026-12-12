@@ -1,10 +1,6 @@
 /** @jest-environment node */
-jest.mock("@/lib/crypto", () => ({
-  encrypt: jest.fn((v: string) => `enc:${v}`),
-  decrypt: jest.fn((v: string) => v.replace(/^enc:/, "")),
-}))
-
-import { encryptRegistrationPayload, readRegistrationPayload, buildChildNotes } from "@/lib/sundaySchoolRegistration"
+// Real AES-GCM on purpose: a mocked crypto would let a plaintext regression pass these security tests.
+import { encryptRegistrationPayload, readRegistrationPayload, buildChildNotes, buildChildHealthNotes } from "@/lib/sundaySchoolRegistration"
 import { sundaySchoolRegistrationSchema, MAX_REGISTRATION_CHILDREN } from "@/lib/sundaySchoolRegistrationSchema"
 
 const child = { firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: null, grade: "Year 2", medicalNotes: null }
@@ -27,6 +23,8 @@ describe("sundaySchoolRegistrationSchema", () => {
     ["too many children", { ...valid, children: Array.from({ length: MAX_REGISTRATION_CHILDREN + 1 }, () => child) }],
     ["impossible date of birth", { ...valid, children: [{ ...child, dateOfBirth: "2018-02-31" }] }],
     ["future date of birth", { ...valid, children: [{ ...child, dateOfBirth: "2999-01-01" }] }],
+    ["two children with the same name", { ...valid, children: [child, { ...child, dateOfBirth: "2019-01-01" }] }],
+    ["a child with the parent's name", { ...valid, children: [{ ...child, firstName: " pat ", lastName: "EXAMPLE" }] }],
     ["date of birth before 1900", { ...valid, children: [{ ...child, dateOfBirth: "1800-01-01" }] }],
     ["malformed date of birth", { ...valid, children: [{ ...child, dateOfBirth: "04/03/2018" }] }],
     ["bad parent email", { ...valid, parent: { ...valid.parent, email: "pat@bad" } }],
@@ -47,32 +45,42 @@ describe("sundaySchoolRegistrationSchema", () => {
 })
 
 describe("payload encryption round trip", () => {
-  it("never leaves plaintext in the stored string and reads back equal", () => {
-    const p = sundaySchoolRegistrationSchema.parse(valid)
+  it("leaves no plaintext in the stored string and reads back equal", () => {
+    const p = sundaySchoolRegistrationSchema.parse({ ...valid, children: [{ ...child, medicalNotes: "Peanut allergy" }] })
     const stored = encryptRegistrationPayload(p)
-    expect(stored.startsWith("enc:")).toBe(true)
+    for (const secret of ["Peanut", "Sam", "pat@example.com", "2018-03-04"]) expect(stored).not.toContain(secret)
     expect(readRegistrationPayload(stored)).toEqual(p)
   })
 
-  it("rejects a tampered payload at the boundary", () => {
-    expect(() => readRegistrationPayload('enc:{"parent":{}}')).toThrow()
+  it("rejects a tampered ciphertext (authenticated encryption)", () => {
+    const stored = encryptRegistrationPayload(sundaySchoolRegistrationSchema.parse(valid))
+    const flipped = stored.slice(0, -4) + (stored.endsWith("AAAA") ? "BBBB" : "AAAA")
+    expect(() => readRegistrationPayload(flipped)).toThrow()
+  })
+
+  it("rejects a validly encrypted but malformed payload at the boundary", () => {
+    const { encrypt } = jest.requireActual("@/lib/crypto") as { encrypt: (v: string) => string }
+    expect(() => readRegistrationPayload(encrypt('{"parent":{}}'))).toThrow()
   })
 })
 
-describe("buildChildNotes", () => {
-  it("records grade, medical note, photo consent and parent note", () => {
+describe("buildChildNotes / buildChildHealthNotes", () => {
+  it("general notes hold grade and photo consent but never health or the parent note", () => {
     const p = sundaySchoolRegistrationSchema.parse({ ...valid, notes: "Picks up at 11" })
     const text = buildChildNotes(p, { ...p.children[0], medicalNotes: "Peanut allergy" })
     expect(text).toContain("school grade: Year 2")
-    expect(text).toContain("Allergies / medical: Peanut allergy")
     expect(text).toContain("Photo consent: yes")
-    expect(text).toContain("Parent note: Picks up at 11")
+    expect(text).not.toContain("Peanut")
+    expect(text).not.toContain("Picks up")
   })
 
-  it("omits the medical line when there is none", () => {
+  it("photo consent no", () => {
     const p = sundaySchoolRegistrationSchema.parse({ ...valid, photoConsent: false })
-    const text = buildChildNotes(p, p.children[0])
-    expect(text).not.toContain("Allergies")
-    expect(text).toContain("Photo consent: no")
+    expect(buildChildNotes(p, p.children[0])).toContain("Photo consent: no")
+  })
+
+  it("health notes carry the medical text, or null when none", () => {
+    expect(buildChildHealthNotes({ ...child, medicalNotes: "Peanut allergy" })).toContain("Peanut allergy")
+    expect(buildChildHealthNotes(child)).toBeNull()
   })
 })

@@ -31,6 +31,9 @@ CREATE INDEX "SundaySchoolRegistration_emailHash_idx" ON "SundaySchoolRegistrati
 -- CreateIndex
 CREATE INDEX "SundaySchoolRegistration_mobileHash_idx" ON "SundaySchoolRegistration"("mobileHash");
 
+-- CreateIndex
+CREATE INDEX "SundaySchoolRegistration_linkedFamilyId_idx" ON "SundaySchoolRegistration"("linkedFamilyId");
+
 -- AddForeignKey
 ALTER TABLE "SundaySchoolRegistration" ADD CONSTRAINT "SundaySchoolRegistration_linkedFamilyId_fkey" FOREIGN KEY ("linkedFamilyId") REFERENCES "Family"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 

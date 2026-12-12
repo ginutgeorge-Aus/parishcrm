@@ -16,11 +16,15 @@ export function readRegistrationPayload(encrypted: string): SundaySchoolRegistra
   return sundaySchoolRegistrationSchema.parse(JSON.parse(decrypt(encrypted)))
 }
 
-/** Notes block stored on each child's (encrypted) Person.notes at approval. Plain text, no PII beyond the child's own. */
+/** General (non-health) notes on each child's Person.notes at approval: grade and photo consent. */
 export function buildChildNotes(p: SundaySchoolRegistrationPayload, c: SundaySchoolRegistrationPayload["children"][number]): string {
-  const lines = [`Sunday School registration — school grade: ${c.grade}`]
-  if (c.medicalNotes) lines.push(`Allergies / medical: ${c.medicalNotes}`)
-  lines.push(`Photo consent: ${p.photoConsent ? "yes" : "no"}`)
-  if (p.notes) lines.push(`Parent note: ${p.notes}`)
-  return lines.join("\n")
+  return [
+    `Sunday School registration — school grade: ${c.grade}`,
+    `Photo consent: ${p.photoConsent ? "yes" : "no"}`,
+  ].join("\n")
+}
+
+/** Health block for the child's role-gated pastoral notes. Null when the parent gave none. */
+export function buildChildHealthNotes(c: SundaySchoolRegistrationPayload["children"][number]): string | null {
+  return c.medicalNotes ? `Allergies / medical (Sunday School registration): ${c.medicalNotes}` : null
 }

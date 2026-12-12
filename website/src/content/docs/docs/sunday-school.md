@@ -104,12 +104,20 @@ Submitting creates a **pending request only**: no person, family or enrolment ex
 details). For each request choose a family (create a new one, or add to a matching existing family
 found by email, mobile or surname) and, per child, a class for the current school year or "Don't
 enrol yet", then **Approve**. Approval creates the parent (classified Visitor) and children
-(classified Student) unless they are already in that family, puts the allergies and photo consent
-in each child's encrypted notes, and enrols the children you gave a class. **Reject** discards the
-request, with an optional private note. Decided requests are scrubbed 12 months after the decision
-(payload, parent name, email, mobile and review note are blanked; the decision, reviewer and linked
-family stay) by the same monthly purge as membership applications. The page is unavailable, and the form returns "no longer
-available", while the feature is off.
+(classified Student) unless they are already in that family, and enrols the children you gave a
+class. For a **new** child, the school grade and photo consent go in the child's encrypted notes and
+the allergies in their pastoral notes (visible to the same roles as other pastoral notes, not to
+read-only viewers); the parent's note goes on the parent. A child who is **already in the family
+is matched by name and left unchanged**, so check the registration for allergies or photo consent
+and update their record yourself. Two people in one request cannot share a name, and approval stops
+with a message if the family already holds someone with a submitted name, including an archived
+person (restore them first). The parent is not opted in to email. **Reject** discards the request,
+with an optional private note; a request that cannot be read can only be rejected. Decided requests
+are scrubbed 12 months after the decision (payload, email, mobile and review note are blanked and
+the parent name is replaced with "Redacted"; the decision, reviewer and linked family stay) by the
+same monthly purge as membership applications. The page is unavailable, and the form returns "no longer
+available", while the feature is off. The queue shows the 50 oldest pending requests and says so
+when more are waiting.
 
 ### Who sees what
 
@@ -128,9 +136,11 @@ under Users; only ADMIN can assign ADMIN or PASTOR.
 Classes, teacher links and enrolments are three tables keyed to People; nothing here is
 encrypted because it holds only names you already see in People, class names and levels. The one
 exception is parent registration requests, which hold contact details and children's health notes:
-the whole request, the parent's email and mobile, and any review note are encrypted at rest
-(AES-256-GCM, with blind indexes for the family match), and the allergies move into the child's
-encrypted notes only on approval.
+the request details (parent, children, allergies, emergency contact), the parent's email and mobile,
+and any review note are encrypted at rest (AES-256-GCM, with blind indexes for the family match).
+The parent's name is kept in plain text on the pending row so staff can match by surname; it is
+replaced with "Redacted" when the request is purged. The allergies move into the child's encrypted
+pastoral notes only on approval.
 One-class-per-child-per-year is enforced by the database. Every change made through Sunday School is written to the audit log.
 
 A roll (one per class and date) is created on the first mark; a child with no mark has no row.

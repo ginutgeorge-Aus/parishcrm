@@ -295,6 +295,7 @@ describe("/sunday-school registrations link", () => {
     const html = await render()
     expect(html).toContain('href="/sunday-school/registrations"')
     expect(html).toContain("Registrations (3)")
+    expect(prisma.sundaySchoolRegistration.count).toHaveBeenCalledWith({ where: { status: "PENDING" } })
   })
 
   it("hides it from a Headmaster (parent contact details stay with editors)", async () => {

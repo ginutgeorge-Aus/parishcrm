@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation"
 import { submitSundaySchoolRegistration } from "@/lib/actions/sundaySchoolRegistration"
 import { MAX_REGISTRATION_CHILDREN } from "@/lib/sundaySchoolRegistrationSchema"
 import { TURNSTILE_SITE_KEY } from "@/lib/appConfig"
+import { sydneyTodayYMD } from "@/lib/dates"
 import { TurnstileWidget } from "@/components/public/TurnstileWidget"
 import { Button } from "@/components/ui/button"
 import { FormFeedback } from "@/components/ui/FormFeedback"
@@ -34,9 +35,16 @@ export function SundaySchoolRegistrationForm({ churchName }: Readonly<{ churchNa
   const [notes, setNotes] = useState("")
   const [website, setWebsite] = useState("")
   const [turnstileToken, setTurnstileToken] = useState("")
+  // Turnstile tokens are single-use: after any failed submit the widget is remounted for a fresh one.
+  const [widgetKey, setWidgetKey] = useState(0)
 
   const setChild = (i: number, patch: Partial<ChildRow>) =>
     setChildren((rows) => rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+
+  function resetVerification() {
+    setTurnstileToken("")
+    setWidgetKey((k) => k + 1)
+  }
 
   function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -59,10 +67,13 @@ export function SundaySchoolRegistrationForm({ churchName }: Readonly<{ churchNa
           turnstileToken,
           website,
         })
-        if (res && "error" in res) setError(res.error)
-        else router.push("/sundayschoolform/success")
+        if (res && "error" in res) {
+          setError(res.error)
+          resetVerification()
+        } else router.push("/sundayschoolform/success")
       } catch {
         setError("Something went wrong. Please try again.")
+        resetVerification()
       }
     })
   }
@@ -95,7 +106,7 @@ export function SundaySchoolRegistrationForm({ churchName }: Readonly<{ churchNa
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5"><Label htmlFor={`c${i}-first`}>First name</Label><Input id={`c${i}-first`} required maxLength={100} value={c.firstName} onChange={(e) => setChild(i, { firstName: e.target.value })} /></div>
             <div className="space-y-1.5"><Label htmlFor={`c${i}-last`}>Last name</Label><Input id={`c${i}-last`} required maxLength={100} value={c.lastName} onChange={(e) => setChild(i, { lastName: e.target.value })} /></div>
-            <div className="space-y-1.5"><Label htmlFor={`c${i}-dob`}>Date of birth</Label><Input id={`c${i}-dob`} type="date" required min="1900-01-01" max={new Date().toISOString().slice(0, 10)} value={c.dateOfBirth} onChange={(e) => setChild(i, { dateOfBirth: e.target.value })} /></div>
+            <div className="space-y-1.5"><Label htmlFor={`c${i}-dob`}>Date of birth</Label><Input id={`c${i}-dob`} type="date" required min="1900-01-01" max={sydneyTodayYMD()} value={c.dateOfBirth} onChange={(e) => setChild(i, { dateOfBirth: e.target.value })} /></div>
             <div className="space-y-1.5">
               <Label htmlFor={`c${i}-gender`}>Gender (optional)</Label>
               <select id={`c${i}-gender`} className={selectClass} value={c.gender} onChange={(e) => setChild(i, { gender: e.target.value })}>
@@ -144,7 +155,7 @@ export function SundaySchoolRegistrationForm({ churchName }: Readonly<{ churchNa
         </label>
       </div>
 
-      <TurnstileWidget onToken={setTurnstileToken} />
+      <TurnstileWidget key={widgetKey} onToken={setTurnstileToken} />
       <FormFeedback state={{ error }} />
       <Button type="submit" disabled={pending} className="min-h-11 w-full sm:min-h-0 sm:w-auto">{pending ? "Sending…" : "Send registration"}</Button>
     </form>

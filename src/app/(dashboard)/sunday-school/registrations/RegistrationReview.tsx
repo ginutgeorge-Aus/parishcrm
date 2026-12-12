@@ -11,6 +11,8 @@ import { Textarea } from "@/components/ui/textarea"
 type Reg = {
   id: number
   submitted: string
+  /** Payload could not be decrypted or validated: no details, reject only. */
+  unreadable?: false
   parent: { name: string; email: string; mobile: string }
   emergency: { name: string; phone: string }
   photoConsent: boolean
@@ -18,12 +20,45 @@ type Reg = {
   children: { name: string; dateOfBirth: string; grade: string; medicalNotes: string | null }[]
   matches: RegistrationMatch[]
 }
+type UnreadableReg = { id: number; submitted: string; unreadable: true }
 type ClassOpt = { id: number; name: string; location: string }
 
 const REASON: Record<RegistrationMatch["reason"], string> = { email: "same email", mobile: "same mobile", surname: "same surname" }
 
 /** One pending registration: details, a family choice (new or existing), a class per child, approve or reject. */
-export function RegistrationReview({ reg, classes }: Readonly<{ reg: Reg; classes: ClassOpt[] }>) {
+export function RegistrationReview({ reg, classes }: Readonly<{ reg: Reg | UnreadableReg; classes: ClassOpt[] }>) {
+  if (reg.unreadable) return <UnreadableRegistration reg={reg} />
+  return <ReadableRegistration reg={reg} classes={classes} />
+}
+
+/** A pending row whose stored payload cannot be read. Staff can only reject it. */
+function UnreadableRegistration({ reg }: Readonly<{ reg: UnreadableReg }>) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+  function reject() {
+    setError(null)
+    startTransition(async () => {
+      try {
+        const res = await rejectSundaySchoolRegistration(reg.id, "Unreadable submission")
+        if (res && "error" in res) setError(res.error)
+        else router.refresh()
+      } catch {
+        setError("Something went wrong. Please try again.")
+      }
+    })
+  }
+  return (
+    <section className="space-y-3 rounded-lg border border-destructive/40 bg-card p-4">
+      <h3 className="font-semibold">Unreadable registration (submitted {reg.submitted})</h3>
+      <p className="text-sm text-muted-foreground">This request could not be decrypted or read, so it cannot be approved. Reject it; the parent can submit the form again.</p>
+      <FormFeedback state={{ error }} />
+      <Button variant="destructive" disabled={pending} onClick={reject}>Reject</Button>
+    </section>
+  )
+}
+
+function ReadableRegistration({ reg, classes }: Readonly<{ reg: Reg; classes: ClassOpt[] }>) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
@@ -35,9 +70,14 @@ export function RegistrationReview({ reg, classes }: Readonly<{ reg: Reg; classe
   function run(action: () => Promise<{ error: string } | { success: string } | undefined>) {
     setError(null)
     startTransition(async () => {
-      const res = await action()
-      if (res && "error" in res) setError(res.error)
-      else router.refresh()
+      try {
+        const res = await action()
+        if (res && "error" in res) setError(res.error)
+        else router.refresh()
+      } catch {
+        // Transport failure: the server action never answered, so show a retry message instead of an unhandled rejection.
+        setError("Something went wrong. Please try again.")
+      }
     })
   }
 

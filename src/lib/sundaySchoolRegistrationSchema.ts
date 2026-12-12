@@ -1,6 +1,7 @@
 // Client-safe: no server-only imports, so the public form can use MAX_REGISTRATION_CHILDREN.
 import { z } from "zod"
 import { isRealCalendarDate, isValidEmail, EMAIL_MSG } from "@/lib/validation"
+import { sydneyTodayYMD } from "@/lib/dates"
 
 /** Most children one submission may carry (bounds the encrypt + review-screen work). */
 export const MAX_REGISTRATION_CHILDREN = 6
@@ -11,10 +12,12 @@ const text = (max: number) => z.string().trim().min(1, "This field is required")
 const optionalText = (max: number) =>
   z.string().trim().max(max, "Too long").nullable().transform((v) => (v ? v : null))
 
-/** Not in the future (a day of slack for time zones) and not before 1900. */
+/** Not after today in the church's time zone and not before 1900. */
 function plausibleBirthDate(ymd: string): boolean {
-  return ymd >= "1900-01-01" && ymd <= new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
+  return ymd >= "1900-01-01" && ymd <= sydneyTodayYMD()
 }
+
+const nameKey = (p: { firstName: string; lastName: string }) => `${p.firstName.trim().toLowerCase()}|${p.lastName.trim().toLowerCase()}`
 
 const child = z.object({
   firstName: text(100),
@@ -41,6 +44,14 @@ export const sundaySchoolRegistrationSchema = z.object({
   photoConsent: z.boolean(),
   privacyConsent: z.literal(true, { error: "You must accept the privacy notice" }),
   notes: optionalText(1000),
+}).superRefine((v, ctx) => {
+  // Person is unique per family + name, so two people in one submission cannot share a name.
+  const seen = new Set<string>([nameKey(v.parent)])
+  v.children.forEach((c, i) => {
+    const k = nameKey(c)
+    if (seen.has(k)) ctx.addIssue({ code: "custom", path: ["children", i, "firstName"], message: "Each child needs a different name, and a child cannot share the parent's name. Add a middle initial or nickname." })
+    seen.add(k)
+  })
 })
 
 export type SundaySchoolRegistrationPayload = z.infer<typeof sundaySchoolRegistrationSchema>

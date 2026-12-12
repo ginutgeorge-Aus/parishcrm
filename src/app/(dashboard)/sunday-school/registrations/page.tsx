@@ -2,12 +2,19 @@ import { redirect } from "next/navigation"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { canEdit } from "@/lib/roleGuard"
+import { actorId } from "@/lib/actor"
+import { logAudit } from "@/lib/audit"
+import { sydneyTodayYMD } from "@/lib/dates"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { currentSchoolYear } from "@/lib/sundaySchool"
 import { readRegistrationPayload } from "@/lib/sundaySchoolRegistration"
 import { findRegistrationMatches } from "@/lib/actions/sundaySchoolRegistration"
 import { EmptyState } from "@/components/shared/EmptyState"
 import { ClipboardList } from "lucide-react"
 import { RegistrationReview } from "./RegistrationReview"
+
+// Queue size cap per page load; a notice shows when more are waiting.
+const PAGE_CAP = 50
 
 /** Pending parent registrations for Sunday School. ADMIN, PASTOR and OFFICE_ADMIN only: shows parent contact details and children's health notes, and approval creates families. */
 export default async function SundaySchoolRegistrationsPage() {
@@ -20,7 +27,7 @@ export default async function SundaySchoolRegistrationsPage() {
     prisma.sundaySchoolRegistration.findMany({
       where: { status: "PENDING" },
       orderBy: { createdAt: "asc" },
-      take: 50,
+      take: PAGE_CAP + 1,
       select: { id: true, payload: true, createdAt: true },
     }),
     prisma.sundaySchoolClass.findMany({
@@ -30,13 +37,23 @@ export default async function SundaySchoolRegistrationsPage() {
     }),
   ])
 
+  const truncated = regs.length > PAGE_CAP
+  const shown = regs.slice(0, PAGE_CAP)
   const items = await Promise.all(
-    regs.map(async (r) => {
+    shown.map(async (r) => {
+      const submitted = sydneyTodayYMD(r.createdAt)
+      let p: ReturnType<typeof readRegistrationPayload>
       try {
-        const p = readRegistrationPayload(r.payload as string)
+        p = readRegistrationPayload(r.payload as string)
+      } catch {
+        // Keep it visible so staff can reject it: a silent skip would leave an unrejectable row and a falsely empty queue.
+        return { id: r.id, submitted, unreadable: true as const }
+      }
+      {
         return {
+          unreadable: false as const,
           id: r.id,
-          submitted: r.createdAt.toISOString().slice(0, 10),
+          submitted,
           parent: { name: `${p.parent.firstName} ${p.parent.lastName}`, email: p.parent.email, mobile: p.parent.mobile },
           emergency: p.emergencyContact,
           photoConsent: p.photoConsent,
@@ -44,22 +61,31 @@ export default async function SundaySchoolRegistrationsPage() {
           children: p.children.map((c) => ({
             name: `${c.firstName} ${c.lastName}`, dateOfBirth: c.dateOfBirth, grade: c.grade, medicalNotes: c.medicalNotes,
           })),
-          matches: await findRegistrationMatches(r.id),
+          // A failed match lookup must not hide a readable registration: fall back to "create new family" only.
+          matches: await findRegistrationMatches(r.id).catch(() => []),
         }
-      } catch {
-        // A row that fails to decrypt/validate is skipped, not allowed to blank the whole queue.
-        return null
       }
     }),
   )
-  const rows = items.filter((x) => x !== null)
+  const rows = items
+  // Read audit: ids and counts only, no names or values.
+  await logAudit(actorId(session), "SS_REGISTRATIONS_VIEWED", "SundaySchoolRegistration", undefined, {
+    rowCount: rows.length,
+    childCount: rows.reduce((n, r) => n + (r.unreadable ? 0 : r.children.length), 0),
+    truncated,
+  })
 
   return (
     <div className="space-y-4">
-      <h2 className="text-2xl font-semibold text-foreground">Sunday School registrations</h2>
-      <p className="text-sm text-muted-foreground">
-        Requests from parents. Nothing is created until you approve. Classes shown are for {year}.
-      </p>
+      <PageHeader
+        title="Sunday School registrations"
+        description={`Requests from parents. Nothing is created until you approve. Classes shown are for ${year}.`}
+      />
+      {truncated && (
+        <p role="status" className="rounded-md border bg-muted px-3 py-2 text-sm">
+          Showing the oldest {PAGE_CAP} pending requests. Review these and the rest will appear.
+        </p>
+      )}
       {rows.length === 0 ? (
         <EmptyState icon={ClipboardList} title="No pending registrations" description="New parent requests will appear here." />
       ) : (

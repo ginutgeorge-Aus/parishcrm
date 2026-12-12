@@ -19,7 +19,7 @@ const GUARDED_LAYOUTS: Record<string, string> = {
   "src/app/(dashboard)/memberships/layout.tsx": "memberships",
   "src/app/(print)/memberships/layout.tsx": "memberships",
   "src/app/(public)/membershipform/layout.tsx": "memberships",
-  "src/app/(public)/sundayschoolform/layout.tsx": "sundaySchoolRegistration",
+  "src/app/(public)/sundayschoolform/page.tsx": "sundaySchoolRegistration", // page, not layout: the success page must outlive a flag flip
   "src/app/(dashboard)/sunday-school/registrations/layout.tsx": "sundaySchoolRegistration",
   "src/app/(print)/accounting/layout.tsx": "accounting",
   "src/app/(print)/petty-cash/layout.tsx": "pettyCash",

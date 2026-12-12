@@ -14,7 +14,7 @@ describe("features registry", () => {
   })
 
   it("every default-on feature is on with no overrides", () => {
-    expect(resolveFeatures({}).size).toBe(FEATURES.filter((f) => f.defaultOn).length)
+    expect([...resolveFeatures({})].sort()).toEqual(FEATURES.filter((f) => f.defaultOn).map((f) => f.key).sort())
   })
 
   it("Sunday School parent registration is off by default and needs Sunday School on", () => {

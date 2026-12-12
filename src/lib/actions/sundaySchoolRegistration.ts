@@ -24,10 +24,11 @@ import { featureGuard } from "@/lib/featureFlags"
 import { guardedAction, pgIdArg } from "@/lib/guardedAction"
 import { PUBLIC_FEATURE_OFF_MESSAGE } from "@/lib/features"
 import { sydneyToday } from "@/lib/dates"
+import { currentSchoolYear } from "@/lib/sundaySchool"
 import {
   MAX_REGISTRATION_CHILDREN, sundaySchoolRegistrationSchema, type SundaySchoolRegistrationPayload,
 } from "@/lib/sundaySchoolRegistrationSchema"
-import { encryptRegistrationPayload, readRegistrationPayload, buildChildNotes } from "@/lib/sundaySchoolRegistration"
+import { encryptRegistrationPayload, readRegistrationPayload, buildChildNotes, buildChildHealthNotes } from "@/lib/sundaySchoolRegistration"
 import type { Prisma } from "@/lib/generated/prisma/client"
 import type { FamilyRole } from "@/lib/generated/prisma/enums"
 import type { ActionResultWithSuccess } from "./types"
@@ -40,8 +41,12 @@ class AlreadyReviewedError extends Error {}
 class ArchivedFamilyError extends Error {}
 /** Thrown when an adult already in the target family shares a child's name (Person is unique per family + name). */
 class NameClashError extends Error {}
-/** Thrown when a chosen class is gone, archived, or in a locked school year. */
+/** Thrown when a chosen class is gone, archived, in a locked school year, or not in the current year. */
 class ClassUnavailableError extends Error {}
+/** Thrown when the target family no longer exists. */
+class TargetFamilyMissingError extends Error {}
+/** Thrown when an archived person in the target family already holds a submitted name (Person is unique per family + name, archived rows included). */
+class ArchivedNameError extends Error {}
 
 type SubmitResult = ActionResultWithSuccess | { error: string; field: string }
 const submitInputArg = z.object({ payload: z.unknown(), turnstileToken: z.string().max(4096).optional(), website: z.string().max(500).optional() })
@@ -116,8 +121,9 @@ async function matchesImpl(registrationId: number): Promise<RegistrationMatch[]>
   }
   if (reg.emailHash) for (const h of await prisma.person.findMany({ where: { emailHash: reg.emailHash, archivedAt: null, family: { archivedAt: null } }, select: sel })) push(h, "email")
   if (reg.mobileHash) for (const h of await prisma.person.findMany({ where: { mobileHash: reg.mobileHash, archivedAt: null, family: { archivedAt: null } }, select: sel })) push(h, "mobile")
-  const surname = reg.parentName.trim().split(/\s+/).pop() ?? ""
-  if (surname) for (const h of await prisma.person.findMany({ where: { lastName: { equals: surname, mode: "insensitive" }, archivedAt: null, family: { archivedAt: null } }, select: sel, take: 10 })) push(h, "surname")
+  // parentName is "first last": everything after the first token is the surname, so "de Silva" is not cut to "Silva".
+  const surname = reg.parentName.trim().split(/\s+/).slice(1).join(" ")
+  if (surname) for (const h of await prisma.person.findMany({ where: { lastName: { equals: surname, mode: "insensitive" }, archivedAt: null, family: { archivedAt: null } }, select: sel, orderBy: { id: "asc" }, take: 10 })) push(h, "surname")
   return out.slice(0, 10)
 }
 
@@ -151,7 +157,10 @@ function parentData(familyId: number, p: SundaySchoolRegistrationPayload, role: 
     familyId, firstName: p.parent.firstName, lastName: p.parent.lastName, role,
     // Not a member just because they registered a child: staff reclassify if they join.
     classification: "VISITOR", email: p.parent.email, mobile: p.parent.mobile,
+    // The form collects no email-marketing consent: do not inherit the column default of true.
+    emailConsent: false,
   }
+  if (p.notes) data.notes = p.notes
   encryptPersonFields(data)
   return data
 }
@@ -163,6 +172,9 @@ function childData(familyId: number, p: SundaySchoolRegistrationPayload, c: Sund
     emergencyContactName: p.emergencyContact.name, emergencyContactPhone: p.emergencyContact.phone,
   }
   if (c.gender) data.gender = c.gender
+  // Health data goes to the role-gated pastoral field, not the general notes every viewer can read.
+  const health = buildChildHealthNotes(c)
+  if (health) data.pastoralNotes = health
   encryptPersonFields(data)
   return data
 }
@@ -196,18 +208,24 @@ async function runApproval(
     // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
     await tx.$queryRaw`SELECT id FROM "Family" WHERE id = ${familyId} FOR UPDATE` // nosemgrep: crm-no-raw-sql
     const fam = await tx.family.findUnique({ where: { id: familyId }, select: { archivedAt: true } })
-    if (!fam) throw new Error("Target family not found")
+    if (!fam) throw new TargetFamilyMissingError()
     if (fam.archivedAt) throw new ArchivedFamilyError()
   }
 
-  // Only ACTIVE people count as "already present": an archived namesake must not suppress the new row.
-  const existing = await tx.person.findMany({ where: { familyId, archivedAt: null }, select: { id: true, firstName: true, lastName: true, role: true } })
-  activeRoles = existing.map((e) => e.role)
+  // Person is unique per family + name, archived rows included. Active people count as "already present";
+  // an archived namesake cannot be reused or duplicated, so it gets its own error instead of a P2002 retry loop.
+  const existing = await tx.person.findMany({ where: { familyId }, select: { id: true, firstName: true, lastName: true, role: true, archivedAt: true } })
+  const active = existing.filter((e) => e.archivedAt === null)
+  activeRoles = active.map((e) => e.role)
   // A child only matches an existing CHILD: an adult who shares the child's name must not be enrolled.
-  const byKey = new Map(existing.filter((e) => e.role === "CHILD").map((e) => [personKey(e.firstName, e.lastName), e.id]))
-  const adultKeys = new Set(existing.filter((e) => e.role !== "CHILD").map((e) => personKey(e.firstName, e.lastName)))
+  const byKey = new Map(active.filter((e) => e.role === "CHILD").map((e) => [personKey(e.firstName, e.lastName), e.id]))
+  const adultKeys = new Set(active.filter((e) => e.role !== "CHILD").map((e) => personKey(e.firstName, e.lastName)))
+  const archivedKeys = new Set(existing.filter((e) => e.archivedAt !== null).map((e) => personKey(e.firstName, e.lastName)))
 
-  if (!adultKeys.has(personKey(p.parent.firstName, p.parent.lastName)) && !byKey.has(personKey(p.parent.firstName, p.parent.lastName))) {
+  const parentKey = personKey(p.parent.firstName, p.parent.lastName)
+  if (byKey.has(parentKey)) throw new NameClashError()
+  if (archivedKeys.has(parentKey)) throw new ArchivedNameError()
+  if (!adultKeys.has(parentKey)) {
     const role = resolveMergedRole("HEAD", activeRoles)
     await tx.person.create({ data: parentData(familyId, p, role) as never })
   }
@@ -216,6 +234,7 @@ async function runApproval(
     const key = personKey(c.firstName, c.lastName)
     let personId = byKey.get(key)
     if (personId === undefined && adultKeys.has(key)) throw new NameClashError()
+    if (personId === undefined && archivedKeys.has(key)) throw new ArchivedNameError()
     if (personId === undefined) {
       personId = (await tx.person.create({ data: childData(familyId, p, c) as never, select: { id: true } })).id
       byKey.set(key, personId)
@@ -232,9 +251,11 @@ async function runApproval(
   if (placed.length) {
     const classes = await tx.sundaySchoolClass.findMany({ where: { id: { in: placed.map((x) => x.classId) } }, select: { id: true, year: true } })
     const yearOf = new Map(classes.map((c) => [c.id, c.year]))
+    const thisYear = currentSchoolYear()
     for (const x of placed) {
       const year = yearOf.get(x.classId)
-      if (year === undefined) throw new ClassUnavailableError()
+      // The review page offers only current-year classes: a crafted call must not enrol into another open year.
+      if (year === undefined || year !== thisYear) throw new ClassUnavailableError()
       const personId = childIds[x.childIndex]
       // One class per child per year: placing again moves the child, resetting enrolledAt like enrolChildren
       // so earlier rolls and exams of the old class don't count against the new one.
@@ -258,9 +279,10 @@ function approvalError(e: unknown, attempt: number): ActionResultWithSuccess | n
   if (audited) return audited
   if (e instanceof ArchivedFamilyError) return { error: "That family is archived — restore it before merging, or create a new family." }
   if (e instanceof NameClashError) return { error: "An adult with the same name as a child is already in that family. Choose another family or create a new one." }
-  if (e instanceof ClassUnavailableError) return { error: "A chosen class is no longer available (archived or its year is locked). Pick another." }
+  if (e instanceof ArchivedNameError) return { error: "An archived person in that family already has the same name as the parent or a child. Restore them first, or create a new family." }
+  if (e instanceof ClassUnavailableError) return { error: "A chosen class is no longer available (archived, locked, or not in the current year). Pick another." }
   if (isP2002(e) && attempt === 0) return null
-  if (e instanceof Error && e.message === "Target family not found") return { error: "That family no longer exists. Pick another or create a new family." }
+  if (e instanceof TargetFamilyMissingError) return { error: "That family no longer exists. Pick another or create a new family." }
   logger.error("approveSundaySchoolRegistration failed", { message: e instanceof Error ? e.message : "unknown" })
   // A second P2002 is the only case where retrying helps; anything else is not a retry problem.
   if (isP2002(e)) return { error: "Another approval just used the same family or child — please try again." }
@@ -310,7 +332,8 @@ async function approveImpl(
   let familyId: number | undefined
   for (let attempt = 0; attempt < 2 && familyId === undefined; attempt++) {
     try {
-      familyId = await prisma.$transaction((tx) => runApproval(tx, id, reviewerId, opts, p, placements))
+      // Sequential writes plus class locks can outlast Prisma's 5s default interactive-transaction timeout.
+      familyId = await prisma.$transaction((tx) => runApproval(tx, id, reviewerId, opts, p, placements), { timeout: 30_000, maxWait: 10_000 })
     } catch (e) {
       const result = approvalError(e, attempt)
       if (result) return result
@@ -319,7 +342,7 @@ async function approveImpl(
   if (familyId === undefined) return { error: "Another approval just used the same family or child — please try again." }
 
   revalidatePath("/sunday-school/registrations")
-  revalidatePath("/sunday-school")
+  revalidatePath("/sunday-school", "layout") // overview and every class page the placements touched
   revalidatePath("/families")
   revalidatePath("/people")
   return { success: "Registration approved", familyId }
