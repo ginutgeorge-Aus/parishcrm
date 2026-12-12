@@ -7,7 +7,7 @@ if (!process.env.DATABASE_URL) {
 import { PrismaClient } from "../src/lib/generated/prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { encrypt, keyIdOf } from "../src/lib/cryptoCore"
-import { dbHost, parseScriptArgs, requireConfirmation } from "./lib/script-helpers"
+import { applyFlags, dbHost, parseScriptArgs, requireConfirmation, requireHost } from "./lib/script-helpers"
 
 // One-time backfill for: Family.state and Family.postcode were written in
 // plaintext before encryption was added on all write paths (they sit beside the
@@ -23,6 +23,7 @@ const { apply: APPLY, confirmed: CONFIRMED, batchSize: BATCH } = parseScriptArgs
 async function main() {
   console.log(`Encrypting plaintext Family.state / Family.postcode values — ${APPLY ? "APPLY" : "DRY RUN"}`)
   console.log(`Target DB host: ${dbHost(process.env.DATABASE_URL)}`)
+  await requireHost(() => prisma.$disconnect())
   await requireConfirmation(APPLY, CONFIRMED, () => prisma.$disconnect())
 
   const total = await prisma.family.count({
@@ -68,7 +69,7 @@ async function main() {
   console.log(`family.state:    ${changedState} value(s) ${APPLY ? "planned" : "would be encrypted"}`)
   console.log(`family.postcode: ${changedPostcode} value(s) ${APPLY ? "planned" : "would be encrypted"}`)
   if (APPLY) console.log(`family rows: ${writtenRows} encrypted, ${plannedRows - writtenRows} skipped (edited since read; re-run)`)
-  console.log(APPLY ? "Done." : "Dry run complete. Re-run with --apply --yes to write.")
+  console.log(APPLY ? "Done." : `Dry run complete. Re-run with ${applyFlags()} to write.`)
   await prisma.$disconnect()
 }
 
