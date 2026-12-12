@@ -10,6 +10,7 @@ import {
   anonymisedCheckoutSessionData,
 } from "./registrationRetention"
 import { membershipRetentionCutoff, anonymisedMembershipApplicationData } from "./membershipRetention"
+import { sundaySchoolRegistrationCutoff, anonymisedSundaySchoolRegistrationData } from "./sundaySchoolRegistrationRetention"
 import { venueTextRetentionCutoff } from "./venueRetention"
 
 export type PurgeOptions = {
@@ -226,6 +227,33 @@ export async function purgeMembershipApplicationPii(db: PrismaClient, opts: Purg
 }
 
 /**
+ * SundaySchoolRegistration PII retention purge. Scrubs payload (children's DOB, health notes, emergency contact),
+ * parent email/mobile (+ blind indexes), parent name and review note of DECIDED registrations reviewed more than
+ * SUNDAY_SCHOOL_REGISTRATION_RETENTION_MONTHS ago. PENDING rows are never touched. Idempotent via `anonymizedAt`.
+ * @param db - Prisma client (the app singleton or a script's own client).
+ * @param opts - Reference time, dry run vs apply, page size.
+ * @returns Count of registrations anonymised (or that would be, in a dry run).
+ */
+export async function purgeSundaySchoolRegistrationPii(db: PrismaClient, opts: PurgeOptions): Promise<{ registrations: number }> {
+  const { now, apply } = opts
+  const cutoff = sundaySchoolRegistrationCutoff(now)
+  const registrations = await walkById(
+    (afterId) => db.sundaySchoolRegistration.findMany({
+      where: { id: { gt: afterId }, anonymizedAt: null, status: { in: ["APPROVED", "REJECTED"] }, reviewedAt: { not: null, lt: cutoff } },
+      orderBy: { id: "asc" },
+      take: opts.batchSize ?? DEFAULT_BATCH,
+      select: { id: true },
+    }),
+    async (id) => {
+      if (!apply) return
+      opts.beforeWrite?.()
+      await db.sundaySchoolRegistration.update({ where: { id }, data: { ...anonymisedSundaySchoolRegistrationData(now), payload: "" } })
+    },
+  )
+  return { registrations }
+}
+
+/**
  * VenueUsage free-text retention purge (AUD-4-35). Blanks `purpose` and `notes` on bookings whose date is
  * more than VENUE_TEXT_RETENTION_MONTHS in the past. Dates, times, status and invoice markers stay (the
  * monthly invoice history needs them). Idempotent: rows already blank are not matched. One updateMany (small
@@ -253,10 +281,11 @@ export async function purgeVenueUsageText(db: PrismaClient, opts: PurgeOptions):
  * @returns Counts per purge.
  */
 export async function runPiiPurgeJob(db: PrismaClient, now: Date = new Date(), beforeWrite?: () => void): Promise<PiiPurgeResult> {
-  const result: PiiPurgeResult = { registrations: null, membershipApplications: null, venueUsage: null }
+  const result: PiiPurgeResult = { registrations: null, membershipApplications: null, sundaySchoolRegistrations: null, venueUsage: null }
   let failure: unknown = null
   try { result.registrations = await purgeRegistrationPii(db, { now, apply: true, beforeWrite }) } catch (e) { failure = e }
   try { result.membershipApplications = await purgeMembershipApplicationPii(db, { now, apply: true, beforeWrite }) } catch (e) { failure ??= e }
+  try { result.sundaySchoolRegistrations = await purgeSundaySchoolRegistrationPii(db, { now, apply: true, beforeWrite }) } catch (e) { failure ??= e }
   try { result.venueUsage = await purgeVenueUsageText(db, { now, apply: true, beforeWrite }) } catch (e) { failure ??= e }
   if (failure) throw failure
   return result
@@ -266,5 +295,6 @@ export async function runPiiPurgeJob(db: PrismaClient, now: Date = new Date(), b
 export type PiiPurgeResult = {
   registrations: RegistrationPurgeResult | null
   membershipApplications: { applications: number } | null
+  sundaySchoolRegistrations: { registrations: number } | null
   venueUsage: { rows: number } | null
 }

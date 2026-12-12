@@ -13,7 +13,7 @@ export const PUBLIC_FEATURE_OFF_MESSAGE = "This form is no longer available."
 
 export type FeatureKey =
   | "celebrations" | "clearances" | "familyUpdates" | "memberships" | "welcomeLetter"
-  | "sundaySchool" | "events" | "accounting"
+  | "sundaySchool" | "sundaySchoolRegistration" | "events" | "accounting"
   | "reconciliation" | "bankImport" | "pettyCash" | "dues" | "receipts" | "dgrReceipts" | "invoices" | "budget"
 
 export type FeatureDef = {
@@ -39,6 +39,7 @@ export const FEATURES: readonly FeatureDef[] = [
   { key: "memberships", label: "Membership forms", description: "Public membership application form and review inbox.", defaultOn: true, publicWarning: "The public membership form will stop working." },
   { key: "welcomeLetter", label: "Welcome letters", description: "Generate welcome letters for new families.", defaultOn: true },
   { key: "sundaySchool", label: "Sunday School", description: "Classes, teachers and attendance.", defaultOn: true },
+  { key: "sundaySchoolRegistration", parent: "sundaySchool", label: "Sunday School parent registration", description: "Public form where parents request a place for their children; staff review before anything is created.", defaultOn: false, publicWarning: "The public Sunday School registration form will stop working." },
   { key: "events", label: "Events", description: "Events, registrations, check-in and online payments.", defaultOn: true, publicWarning: "Public event pages and registration links will stop working." },
   { key: "accounting", label: "Accounting", description: "Transactions, accounts, funds and financial reports.", defaultOn: true },
   { key: "reconciliation", parent: "accounting", label: "Bank reconciliation", description: "Match transactions to bank statements.", defaultOn: true },
