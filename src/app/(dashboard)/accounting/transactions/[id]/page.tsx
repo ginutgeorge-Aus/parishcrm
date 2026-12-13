@@ -1,5 +1,6 @@
 import { notFound, redirect } from "next/navigation"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { SignedMoney } from "@/components/shared/SignedMoney"
 import { SendOutcome } from "@/lib/generated/prisma/enums"
 import Link from "next/link"
 import { auth } from "@/auth"
@@ -8,7 +9,6 @@ import { prisma } from "@/lib/prisma"
 import { canAccessAccounting, canViewAccounting, canViewPeople } from "@/lib/roleGuard"
 import { logAudit } from "@/lib/audit"
 import { safeDecrypt } from "@/lib/crypto"
-import { fmtAUD } from "@/lib/formatting"
 import { format } from "date-fns"
 import { formatSydneyDateTime } from "@/lib/dates"
 import { Badge } from "@/components/ui/badge"
@@ -100,10 +100,7 @@ export default async function TransactionDetailPage(props: Readonly<Props>) {
     {
       label: "Amount",
       value: (
-        <span className={tx.type === "INCOME" ? "text-income" : "text-expense"}>
-          {tx.type === "INCOME" ? "+" : "-"}
-          {fmtAUD(Number(tx.amount))}
-        </span>
+        <SignedMoney type={tx.type} amount={Number(tx.amount)} />
       ),
     },
     ...(tx.paymentAccountRel ? [{ label: "Payment Account", value: tx.paymentAccountRel.name }] : []),

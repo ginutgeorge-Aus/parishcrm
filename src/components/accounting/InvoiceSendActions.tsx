@@ -8,13 +8,13 @@ import { sendInvoice, markInvoiceSent, resendInvoice } from "@/lib/actions/invoi
 import type { InvoiceStatus } from "@/lib/generated/prisma/enums"
 
 /** Send / Mark as sent (DRAFT) and Re-send (SENT) buttons with inline result message. */
-export function InvoiceSendActions({ id, status, hasEmail }: Readonly<{ id: number; status: InvoiceStatus; hasEmail: boolean }>) {
+export function InvoiceSendActions({ id, name, status, hasEmail }: Readonly<{ id: number; name: string; status: InvoiceStatus; hasEmail: boolean }>) {
   const router = useRouter()
   const [pending, start] = useTransition()
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const { confirm, dialog } = useConfirm()
   const run = async (fn: (id: number) => Promise<{ success: string } | { error: string }>, confirmText: string) => {
-    if (!(await confirm({ title: confirmText }))) return
+    if (!(await confirm({ title: `${confirmText} (${name})` }))) return
     start(async () => {
       const r = await fn(id)
       setMsg("error" in r ? { ok: false, text: r.error } : { ok: true, text: r.success })

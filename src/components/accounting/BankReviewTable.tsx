@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/command"
 import { cn } from "@/lib/utils"
 import { fmtAmountString } from "@/lib/formatting"
+import { cleanMoneyInput, isPartialMoney } from "@/lib/moneyInput"
 import { ReviewSummary } from "./import/ReviewSummary"
 import { ReviewFilterTabs } from "./import/ReviewFilterTabs"
 import { matchesFilter, needsCategory, reviewStats, type ReviewFilter } from "@/lib/bankReviewFilter"
@@ -538,10 +539,10 @@ export function BankReviewTable({
                             className="w-24 text-sm border rounded px-2 py-1 bg-background tabular text-right"
                             value={s.amount}
                             onChange={(e) => {
-                              // Reject non-numeric keystrokes so a mistype can't reach
-                              // toCents() and render "NaN unallocated".
-                              const v = e.target.value
-                              if (v === "" || /^\d*\.?\d{0,2}$/.test(v)) patchSplit(row, i, j, { amount: v })
+                              // Strip commas, then reject non-numeric keystrokes so a mistype
+                              // can't reach toCents() and render "NaN unallocated".
+                              const v = cleanMoneyInput(e.target.value)
+                              if (isPartialMoney(v)) patchSplit(row, i, j, { amount: v })
                             }}
                           />
                           <Select
@@ -805,8 +806,8 @@ export function BankReviewTable({
                           className="w-full text-sm border rounded px-2 py-1 bg-background tabular"
                           value={s.amount}
                           onChange={(e) => {
-                            const v = e.target.value
-                            if (v === "" || /^\d*\.?\d{0,2}$/.test(v)) patchSplit(row, i, j, { amount: v })
+                            const v = cleanMoneyInput(e.target.value)
+                            if (isPartialMoney(v)) patchSplit(row, i, j, { amount: v })
                           }}
                         />
                       </div>

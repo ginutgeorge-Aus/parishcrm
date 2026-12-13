@@ -1,5 +1,6 @@
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
+import { EventStatusBadge } from "@/components/events/EventStatusBadge"
 import { redirect } from "next/navigation"
 import Link from "next/link"
 import { formatSydneyDate } from "@/lib/dates"
@@ -8,7 +9,6 @@ import { deleteEvent } from "@/lib/actions/event"
 import { DeleteEventButton } from "@/components/events/DeleteEventButton"
 import { ResyncEventsButton } from "@/components/events/ResyncEventsButton"
 import { WebsiteSyncWarning } from "@/components/events/WebsiteSyncWarning"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Table,
@@ -158,15 +158,7 @@ export default async function EventsPage(
             <li key={event.id} className="rounded-lg border bg-card p-4">
               <div className="flex items-start justify-between gap-2">
                 <span className="truncate font-semibold text-foreground" title={event.title}>{event.title}</span>
-                <Badge
-                  className={
-                    event.isPublished
-                      ? "bg-income/10 text-income shrink-0"
-                      : "bg-muted text-muted-foreground shrink-0"
-                  }
-                >
-                  {event.isPublished ? "Published" : "Draft"}
-                </Badge>
+                <EventStatusBadge isPublished={event.isPublished} registrationClosed={event.registrationClosed} className="shrink-0" />
               </div>
               <div className="mt-1 text-sm text-muted-foreground">
                 {event.date ? formatSydneyDate(event.date) : (event.recursLabel || "Recurring")}
@@ -227,15 +219,7 @@ export default async function EventsPage(
                     {event.date ? formatSydneyDate(event.date) : (event.recursLabel || "Recurring")}
                   </TableCell>
                   <TableCell>
-                    <Badge
-                      className={
-                        event.isPublished
-                          ? "bg-income/10 text-income"
-                          : "bg-muted text-muted-foreground"
-                      }
-                    >
-                      {event.isPublished ? "Published" : "Draft"}
-                    </Badge>
+                    <EventStatusBadge isPublished={event.isPublished} registrationClosed={event.registrationClosed} />
                   </TableCell>
                   <TableCell className="text-muted-foreground">{ticketsSold}</TableCell>
                   <TableCell className="tabular font-semibold text-foreground">{fmtAUD(revenue)}</TableCell>

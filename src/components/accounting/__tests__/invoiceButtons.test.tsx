@@ -1,4 +1,5 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import { toast } from "sonner"
 import { DeleteDraftButton } from "@/components/accounting/InvoiceRowActions"
 import { InvoiceSendActions } from "@/components/accounting/InvoiceSendActions"
 import { InvoiceSettingsForm } from "@/components/accounting/InvoiceSettingsForm"
@@ -13,12 +14,10 @@ jest.mock("@/lib/actions/invoice", () => ({ deleteDraftInvoice: jest.fn() }))
 jest.mock("@/lib/actions/invoiceSend", () => ({ sendInvoice: jest.fn(), markInvoiceSent: jest.fn(), resendInvoice: jest.fn() }))
 jest.mock("@/lib/actions/invoiceSettings", () => ({ updateInvoiceSettings: jest.fn() }))
 
-let alertSpy: jest.SpyInstance
+jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }))
 beforeEach(() => {
   jest.clearAllMocks()
-  alertSpy = jest.spyOn(window, "alert").mockImplementation(() => {})
 })
-afterEach(() => { alertSpy.mockRestore() })
 
 /** Answer the open confirm dialog. */
 const answer = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }))
@@ -26,22 +25,22 @@ const answer = async (name: string) => fireEvent.click(await screen.findByRole("
 describe("DeleteDraftButton", () => {
   it("deletes and returns to the list", async () => {
     ;(deleteDraftInvoice as jest.Mock).mockResolvedValue({ success: "Draft deleted" })
-    render(<DeleteDraftButton id={11} />)
+    render(<DeleteDraftButton id={11} name="Test Customer" />)
     fireEvent.click(screen.getByRole("button", { name: "Delete draft" }))
     await answer("Delete")
     await waitFor(() => expect(push).toHaveBeenCalledWith("/accounting/invoices"))
     expect(deleteDraftInvoice).toHaveBeenCalledWith(11)
   })
-  it("alerts on error and stays", async () => {
+  it("toasts the error and stays", async () => {
     ;(deleteDraftInvoice as jest.Mock).mockResolvedValue({ error: "Only unnumbered draft invoices can be deleted" })
-    render(<DeleteDraftButton id={11} />)
+    render(<DeleteDraftButton id={11} name="Test Customer" />)
     fireEvent.click(screen.getByRole("button", { name: "Delete draft" }))
     await answer("Delete")
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Only unnumbered draft invoices can be deleted"))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Only unnumbered draft invoices can be deleted"))
     expect(push).not.toHaveBeenCalled()
   })
   it("does nothing when not confirmed", async () => {
-    render(<DeleteDraftButton id={11} />)
+    render(<DeleteDraftButton id={11} name="Test Customer" />)
     fireEvent.click(screen.getByRole("button", { name: "Delete draft" }))
     await answer("Cancel")
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
@@ -52,7 +51,7 @@ describe("DeleteDraftButton", () => {
 describe("InvoiceSendActions", () => {
   it("sends a draft by email and shows the result", async () => {
     ;(sendInvoice as jest.Mock).mockResolvedValue({ success: "Invoice INV-0007 emailed" })
-    render(<InvoiceSendActions id={11} status="DRAFT" hasEmail />)
+    render(<InvoiceSendActions id={11} name="invoice INV-1" status="DRAFT" hasEmail />)
     fireEvent.click(screen.getByRole("button", { name: "Send by email" }))
     await answer("Confirm")
     expect(await screen.findByRole("status")).toHaveTextContent("Invoice INV-0007 emailed")
@@ -60,7 +59,7 @@ describe("InvoiceSendActions", () => {
   })
   it("disables email send without an address but allows mark as sent", async () => {
     ;(markInvoiceSent as jest.Mock).mockResolvedValue({ error: "Church ABN not configured" })
-    render(<InvoiceSendActions id={11} status="DRAFT" hasEmail={false} />)
+    render(<InvoiceSendActions id={11} name="invoice INV-1" status="DRAFT" hasEmail={false} />)
     expect(screen.getByRole("button", { name: "Send by email" })).toBeDisabled()
     fireEvent.click(screen.getByRole("button", { name: /Mark as sent/ }))
     await answer("Confirm")
@@ -68,13 +67,13 @@ describe("InvoiceSendActions", () => {
   })
   it("re-sends a sent invoice", async () => {
     ;(resendInvoice as jest.Mock).mockResolvedValue({ success: "Invoice INV-0007 re-sent" })
-    render(<InvoiceSendActions id={11} status="SENT" hasEmail />)
+    render(<InvoiceSendActions id={11} name="invoice INV-1" status="SENT" hasEmail />)
     fireEvent.click(screen.getByRole("button", { name: "Re-send" }))
     await answer("Confirm")
     expect(await screen.findByRole("status")).toHaveTextContent("re-sent")
   })
   it("skips the action when not confirmed", async () => {
-    render(<InvoiceSendActions id={11} status="SENT" hasEmail />)
+    render(<InvoiceSendActions id={11} name="invoice INV-1" status="SENT" hasEmail />)
     fireEvent.click(screen.getByRole("button", { name: "Re-send" }))
     await answer("Cancel")
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())

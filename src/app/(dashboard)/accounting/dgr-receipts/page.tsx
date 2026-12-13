@@ -4,7 +4,7 @@ import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { canViewAccounting, canAccessAccounting } from "@/lib/roleGuard"
 import { logAudit } from "@/lib/audit"
-import { fmtAUD } from "@/lib/formatting"
+import { fmtAUD, fmtDateShort } from "@/lib/formatting"
 import { fyLabel, currentFyEndYear, dgrStatusBadgeVariant, dgrShowsSentAt, dgrSendAction } from "@/lib/dgr"
 import { listDgrReceipts } from "@/lib/actions/dgrReceipt"
 import { Badge } from "@/components/ui/badge"
@@ -17,7 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
+import { APP_TIMEZONE } from "@/lib/appConfig"
 import { DgrReceiptRowActions } from "@/components/accounting/DgrReceiptRowActions"
 import { EmptyState } from "@/components/shared/EmptyState"
 import { Receipt } from "lucide-react"
@@ -115,7 +115,7 @@ export default async function DgrReceiptsPage(props: Readonly<Props>) {
                       <Badge variant={dgrStatusBadgeVariant(r.status)}>{r.status}</Badge>
                     </td>
                     <td className="px-4 py-2 text-xs text-muted-foreground whitespace-nowrap">
-                      {r.sentAt && dgrShowsSentAt(r.status) ? r.sentAt.toLocaleDateString(APP_LOCALE, { timeZone: APP_TIMEZONE }) : "—"}
+                      {r.sentAt && dgrShowsSentAt(r.status) ? fmtDateShort(r.sentAt, APP_TIMEZONE) : "—"}
                     </td>
                     <td className="px-4 py-2">
                       <DgrReceiptRowActions
@@ -151,7 +151,7 @@ export default async function DgrReceiptsPage(props: Readonly<Props>) {
                 <div className="mt-2 flex items-center justify-between gap-2">
                   <Badge variant={dgrStatusBadgeVariant(r.status)}>{r.status}</Badge>
                   <span className="text-xs text-muted-foreground">
-                    {r.sentAt && dgrShowsSentAt(r.status) ? r.sentAt.toLocaleDateString(APP_LOCALE, { timeZone: APP_TIMEZONE }) : "—"}
+                    {r.sentAt && dgrShowsSentAt(r.status) ? fmtDateShort(r.sentAt, APP_TIMEZONE) : "—"}
                   </span>
                 </div>
                 <div className="mt-2 flex flex-wrap gap-2 border-t pt-2">

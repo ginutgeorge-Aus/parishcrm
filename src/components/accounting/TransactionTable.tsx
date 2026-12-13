@@ -1,14 +1,14 @@
 import Link from "next/link"
 import { RetentionGate } from "@/components/shared/RetentionGate"
+import { SignedMoney } from "@/components/shared/SignedMoney"
 import { isDateLocked } from "@/lib/accountingLock"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { DeleteTransactionButton } from "@/components/accounting/DeleteTransactionButton"
 import { ReconcileToggleButton } from "@/components/accounting/ReconcileToggleButton"
 import { RiskFlagBadges } from "@/components/accounting/RiskFlagBadges"
-import { fmtAUD } from "@/lib/formatting"
+import { fmtAUD, fmtDateShort } from "@/lib/formatting"
 import type { TransactionRow, TransactionsData } from "@/lib/reports/transactionsQuery"
-import { APP_LOCALE } from "@/lib/appConfig"
 import { transactionEditHref } from "@/lib/transactionFilters"
 
 type Props = {
@@ -66,7 +66,7 @@ export function TransactionTable({
             return (
             <tr key={tx.id} className="border-b last:border-0 hover:bg-muted/30">
               <td className="py-2 pr-4 whitespace-nowrap">
-                {tx.date.toLocaleDateString(APP_LOCALE, { timeZone: "UTC" })}
+                {fmtDateShort(tx.date)}
               </td>
               <td className="py-2 pr-4">
                 <div className="flex flex-wrap items-center gap-2">
@@ -84,8 +84,8 @@ export function TransactionTable({
                 {tx.paymentAccountRel?.name ?? "—"}
               </td>
               <td className="py-2 pr-4 text-muted-foreground">{tx.family?.name ?? "—"}</td>
-              <td className={`py-2 pr-4 text-right tabular whitespace-nowrap font-medium ${tx.type === "INCOME" ? "text-income" : "text-expense"}`}>
-                {tx.type === "INCOME" ? "+" : "-"}{fmtAUD(Number(tx.amount))}
+              <td className="py-2 pr-4 text-right font-medium">
+                <SignedMoney type={tx.type} amount={Number(tx.amount)} />
               </td>
               <td className="py-2 pr-4">
                 {userCanEdit && tx.paymentAccountId ? (

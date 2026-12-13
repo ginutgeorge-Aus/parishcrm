@@ -9,10 +9,10 @@ import { SessionCustodianEditor } from "@/components/petty-cash/SessionCustodian
 import { SessionReceiptsTable } from "@/components/petty-cash/SessionReceiptsTable"
 import { SessionExpensesTable } from "@/components/petty-cash/SessionExpensesTable"
 import { SessionTransfersTable } from "@/components/petty-cash/SessionTransfersTable"
-import { fmtAUD as fmt } from "@/lib/formatting"
+import { fmtAUD as fmt, fmtDateShort } from "@/lib/formatting"
 import { varianceLabel } from "@/lib/pettyCashLedger"
 import { getSessionDetailData } from "./page.data"
-import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
+import { APP_TIMEZONE } from "@/lib/appConfig"
 import { parseRouteId } from "@/lib/validation"
 // Close notes are encrypted since AUD-3-04; older plaintext rows pass through unchanged.
 import { safeDecrypt } from "@/lib/crypto"
@@ -58,9 +58,9 @@ export default async function SessionDetailPage(
               )}
             </div>
             <p className="text-sm text-muted-foreground mt-1">
-              Opened: {pcSession.openedAt.toLocaleDateString(APP_LOCALE, { timeZone: APP_TIMEZONE })}
+              Opened: {fmtDateShort(pcSession.openedAt, APP_TIMEZONE)}
               {pcSession.closedAt &&
-                ` · Closed: ${pcSession.closedAt.toLocaleDateString(APP_LOCALE, { timeZone: APP_TIMEZONE })}`}
+                ` · Closed: ${fmtDateShort(pcSession.closedAt, APP_TIMEZONE)}`}
             </p>
             {pcSession.notes && (
               <p className="text-sm text-muted-foreground mt-1">Note: {safeDecrypt(pcSession.notes)}</p>
