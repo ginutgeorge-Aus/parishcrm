@@ -1,6 +1,7 @@
 import type { ComplianceBuckets, BucketEntry } from "@/lib/clearanceCompliance"
 import { COMPLIANCE_FILTERS, type ComplianceFilter } from "@/lib/clearanceComplianceView"
 import { CLEARANCE_TYPE_LABELS, EXPIRING_WINDOW_DAYS } from "@/lib/clearanceStatus"
+import { escapeHtml } from "@/lib/escapeHtml"
 
 /** Names listed per bucket before "and N more" (keeps the email a sane size). */
 export const NAMES_PER_BUCKET = 50
@@ -10,11 +11,6 @@ const HEADINGS: Record<ComplianceFilter, string> = {
   expiring: `Expiring within ${EXPIRING_WINDOW_DAYS} days`,
   missing: "Missing",
   unverified: "Unverified",
-}
-
-/** Escapes text for safe interpolation into HTML. */
-function esc(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")
 }
 
 /** "Name — WWCC, Safe Ministry". */
@@ -42,7 +38,7 @@ export function renderClearanceDigestEmail(input: {
 
   const textParts: string[] = [`Clearance compliance as of ${asOf} — ${churchName}`, ""]
   const htmlParts: string[] = [
-    `<p>Clearance compliance as of <strong>${esc(asOf)}</strong> — ${esc(churchName)}</p>`,
+    `<p>Clearance compliance as of <strong>${escapeHtml(asOf)}</strong> — ${escapeHtml(churchName)}</p>`,
   ]
 
   for (const key of COMPLIANCE_FILTERS) {
@@ -55,24 +51,24 @@ export function renderClearanceDigestEmail(input: {
     if (more > 0) textParts.push(`  ...and ${more} more`)
     textParts.push("")
     htmlParts.push(
-      `<h3 style="font-family:Arial,sans-serif;margin:16px 0 4px">${esc(heading)}</h3>`,
+      `<h3 style="font-family:Arial,sans-serif;margin:16px 0 4px">${escapeHtml(heading)}</h3>`,
       `<ul style="font-family:Arial,sans-serif;font-size:14px;margin:0;padding-left:20px">${shown
-        .map((e) => `<li>${esc(entryLine(e))}</li>`)
+        .map((e) => `<li>${escapeHtml(entryLine(e))}</li>`)
         .join("")}${more > 0 ? `<li>...and ${more} more</li>` : ""}</ul>`
     )
   }
 
   if (complianceUrl) {
     textParts.push(`Review and verify: ${complianceUrl}`)
-    htmlParts.push(`<p style="font-family:Arial,sans-serif;font-size:14px"><a href="${esc(complianceUrl)}">Open the clearance compliance page</a></p>`)
+    htmlParts.push(`<p style="font-family:Arial,sans-serif;font-size:14px"><a href="${escapeHtml(complianceUrl)}">Open the clearance compliance page</a></p>`)
   } else {
     textParts.push("Review and verify: open People > Clearances in the CRM.")
     htmlParts.push(`<p style="font-family:Arial,sans-serif;font-size:14px">Review and verify: open People &gt; Clearances in the CRM.</p>`)
   }
   textParts.push("", reminder, "", footer)
   htmlParts.push(
-    `<p style="font-family:Arial,sans-serif;font-size:14px"><strong>${esc(reminder)}</strong></p>`,
-    `<p style="font-family:Arial,sans-serif;font-size:12px;color:#94a3b8">${esc(footer)}</p>`
+    `<p style="font-family:Arial,sans-serif;font-size:14px"><strong>${escapeHtml(reminder)}</strong></p>`,
+    `<p style="font-family:Arial,sans-serif;font-size:12px;color:#94a3b8">${escapeHtml(footer)}</p>`
   )
 
   return { subject, html: htmlParts.join("\n"), text: textParts.join("\n") }

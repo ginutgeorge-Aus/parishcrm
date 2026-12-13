@@ -14,3 +14,12 @@ describe("escapeHtml", () => {
     expect(escapeHtml("")).toBe("")
   })
 })
+
+describe("escapeHtml single-copy guard", () => {
+  it("no other source file re-implements the five-entity escape", () => {
+    const { execSync } = require("node:child_process") as typeof import("node:child_process")
+    const out = execSync(`grep -rlF '&#39;' src --include=*.ts || true`, { encoding: "utf8" })
+    const files = out.split("\n").filter((f) => f && !f.includes("__tests__") && !f.endsWith("src/lib/escapeHtml.ts"))
+    expect(files).toEqual([])
+  })
+})

@@ -18,6 +18,7 @@ import "server-only"
  * needs the database, not just the HMAC.
  */
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
+import { getAuthSecret } from "@/lib/authSecret"
 
 // A human must pick tickets and type name + email — sub-3s submission is a bot.
 const MIN_FILL_MS = 3_000
@@ -34,7 +35,7 @@ const MAX_AGE_MS = 2 * 60 * 60 * 1000
 function sign(ts: string, scope: string, nonce = ""): string {
   // NEXTAUTH_SECRET fallback: a half-renamed prod env must never silently
   // fall back to an empty key — an empty HMAC key lets anyone forge a token.
-  const secret = process.env.AUTH_SECRET ?? process.env.NEXTAUTH_SECRET
+  const secret = getAuthSecret()
   if (!secret) throw new Error("AUTH_SECRET is required to sign form tokens")
   // The scope (e.g. "event:<slug>") is part of the signed payload, so a token
   // minted for one form cannot be replayed on another event or form (#3312).

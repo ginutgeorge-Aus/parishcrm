@@ -13,6 +13,7 @@ import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
 import { zoneLabel } from "@/lib/dates"
 import { redactPagePath } from "@/lib/redactPagePath"
 import { resolveClientIp } from "@/lib/clientIp"
+import { escapeHtml } from "@/lib/escapeHtml"
 
 const RATE_LIMIT = 5
 const RATE_WINDOW_MS = 60 * 60 * 1000
@@ -60,10 +61,6 @@ const Schema = z.discriminatedUnion("type", [BugSchema, FeedbackSchema])
 
 export type PublicFeedbackInput = z.input<typeof Schema>
 
-function escHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")
-}
-
 async function notifyChurch(opts: {
   typeLabel: string
   summary: string
@@ -82,14 +79,14 @@ async function notifyChurch(opts: {
   const kind = opts.typeLabel.toLowerCase()
   const contact = opts.contact ?? "Not provided"
   const rows = [
-    `<tr><td style="color:#64748b;padding:6px 16px 6px 0">Reply to</td><td>${escHtml(contact)}</td></tr>`,
-    `<tr><td style="color:#64748b;padding:6px 16px 6px 0">Page</td><td>${escHtml(opts.pageUrl ?? "unknown")}</td></tr>`,
+    `<tr><td style="color:#64748b;padding:6px 16px 6px 0">Reply to</td><td>${escapeHtml(contact)}</td></tr>`,
+    `<tr><td style="color:#64748b;padding:6px 16px 6px 0">Page</td><td>${escapeHtml(opts.pageUrl ?? "unknown")}</td></tr>`,
     `<tr><td style="color:#64748b;padding:6px 16px 6px 0">Tracking</td><td>Issue #${opts.issueNumber}</td></tr>`,
-    `<tr><td style="color:#64748b;padding:6px 16px 6px 0">Time</td><td>${escHtml(opts.timestamp)}</td></tr>`,
+    `<tr><td style="color:#64748b;padding:6px 16px 6px 0">Time</td><td>${escapeHtml(opts.timestamp)}</td></tr>`,
   ].join("")
-  const detail = opts.details.map((d) => `<p><strong>${escHtml(d.label)}:</strong> ${escHtml(d.value)}</p>`).join("")
+  const detail = opts.details.map((d) => `<p><strong>${escapeHtml(d.label)}:</strong> ${escapeHtml(d.value)}</p>`).join("")
   const subject = `New public ${kind} — ${opts.summary.replace(/[\r\n]+/g, " ").slice(0, 60)}`
-  const html = `<p>A visitor submitted ${escHtml(kind)} from a public page.</p>${detail}<table style="font-family:Arial,sans-serif;font-size:14px;border-collapse:collapse">${rows}</table>`
+  const html = `<p>A visitor submitted ${escapeHtml(kind)} from a public page.</p>${detail}<table style="font-family:Arial,sans-serif;font-size:14px;border-collapse:collapse">${rows}</table>`
   const text = `New public ${kind} from a public page.\n${opts.details.map((d) => `${d.label}: ${d.value}`).join("\n")}\nReply to: ${contact}\nPage: ${opts.pageUrl ?? "unknown"}\nIssue #${opts.issueNumber}\nTime: ${opts.timestamp}`
   await sendEmail(setting.value, subject, html, text)
 }
