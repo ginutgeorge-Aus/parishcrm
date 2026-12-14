@@ -13,7 +13,11 @@ export async function countLinkedGivingTx(
   const byPerson = "personId" in scope
   const receiptWhere = byPerson ? { personId: scope.personId } : { person: { familyId: scope.familyId } }
   const [transactions, dgr, pettyCash] = await Promise.all([
-    tx.transaction.count({ where: byPerson ? { personId: scope.personId } : { familyId: scope.familyId } }),
+    tx.transaction.count({
+      // A family delete also cascades its members, so count rows linked to the
+      // family directly OR only through a member (familyId null, personId set).
+      where: byPerson ? { personId: scope.personId } : { OR: [{ familyId: scope.familyId }, { person: { familyId: scope.familyId } }] },
+    }),
     tx.dgrReceipt.count({ where: receiptWhere }),
     tx.pettyCashReceipt.count({ where: receiptWhere }),
   ])

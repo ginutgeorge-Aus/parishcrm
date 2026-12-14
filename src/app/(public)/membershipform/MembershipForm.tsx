@@ -420,7 +420,7 @@ export function MembershipForm({
         </div>
         <div>
           <label htmlFor="postcode" className={label}>Postcode *</label>
-          <Input id="postcode" inputMode="numeric" autoComplete="postal-code" pattern="[0-9]{4}" maxLength={4} title="4-digit postcode" value={postcode} onChange={(e) => setPostcode(e.target.value)} required {...fe("postcode")} />
+          <Input id="postcode" inputMode="numeric" autoComplete="postal-code" pattern="[0-9]{4}" title="4-digit postcode" value={postcode} onChange={(e) => setPostcode(e.target.value)} required {...fe("postcode")} />
           {feMsg("postcode")}
         </div>
         <div className="sm:col-span-2">

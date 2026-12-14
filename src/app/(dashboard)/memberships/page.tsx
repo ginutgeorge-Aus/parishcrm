@@ -23,7 +23,7 @@ export default async function MembershipsInbox({
   const { status } = await searchParams
   const active: Status = STATUSES.includes(status as Status) ? (status as Status) : "PENDING"
 
-  const [apps, totalPending] = await Promise.all([
+  const [apps, totalPending, emailGroups] = await Promise.all([
     prisma.membershipApplication.findMany({
       where: { status: active },
       select: { id: true, applicantName: true, createdAt: true, status: true, emailHash: true },
@@ -32,15 +32,22 @@ export default async function MembershipsInbox({
     }),
     // React-cached: shared with the sidebar badge and the dashboard.
     countPendingMemberships(),
+    // Grouped over ALL pending rows (not the 200-row display window) so a match
+    // outside the window is still flagged.
+    active === "PENDING"
+      ? prisma.membershipApplication.groupBy({
+          by: ["emailHash"],
+          where: { status: "PENDING", emailHash: { not: null } },
+          _count: { _all: true },
+        })
+      : Promise.resolve([]),
   ])
 
   // Two pending applications with the same email (blind index) are likely one
   // household applying twice: flag them so staff merge instead of making two families.
-  const hashCounts = new Map<string, number>()
-  if (active === "PENDING") {
-    for (const a of apps) if (a.emailHash) hashCounts.set(a.emailHash, (hashCounts.get(a.emailHash) ?? 0) + 1)
-  }
-  const isDuplicate = (h: string | null) => h !== null && (hashCounts.get(h) ?? 0) > 1
+  const duplicateHashes = new Set<string>()
+  for (const g of emailGroups) if (g.emailHash && g._count._all > 1) duplicateHashes.add(g.emailHash)
+  const isDuplicate = (h: string | null) => h !== null && duplicateHashes.has(h)
 
   return (
     <div className="max-w-3xl">

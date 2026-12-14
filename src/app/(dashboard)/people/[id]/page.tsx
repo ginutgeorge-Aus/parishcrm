@@ -5,7 +5,7 @@ import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
 import { NOT_XFER } from "@/lib/xferAccount"
-import { canEdit, canManageRoster, isAdmin, canSeePastoralNotes, canViewAccounting, canViewPeople, canManageClearances, canViewClearanceStatus, canViewSacraments, canEditSacraments } from "@/lib/roleGuard"
+import { canEdit, canManageRoster, isAdmin, canSeePastoralNotes, canViewAccounting, canAccessAccounting, canViewPeople, canManageClearances, canViewClearanceStatus, canViewSacraments, canEditSacraments } from "@/lib/roleGuard"
 import { logAudit } from "@/lib/audit"
 import { safeDecrypt } from "@/lib/crypto"
 import { sumCents, centsToNumber, fmtAUD } from "@/lib/formatting"
@@ -202,9 +202,11 @@ type GivingTxn = { id: number; date: Date; description: string; amount: { toStri
 function GivingHistoryCard({
   givingYears,
   givingByYear,
+  canEditTxn,
 }: Readonly<{
   givingYears: number[]
   givingByYear: Record<number, GivingTxn[]>
+  canEditTxn: boolean
 }>) {
   return (
     <Card>
@@ -246,12 +248,16 @@ function GivingHistoryCard({
                               })}
                             </TableCell>
                             <TableCell className="text-sm">
-                              <Link
-                                href={`/accounting/transactions/${t.id}/edit`}
-                                className="hover:underline"
-                              >
-                                {t.description}
-                              </Link>
+                              {canEditTxn ? (
+                                <Link
+                                  href={`/accounting/transactions/${t.id}/edit`}
+                                  className="hover:underline"
+                                >
+                                  {t.description}
+                                </Link>
+                              ) : (
+                                t.description
+                              )}
                             </TableCell>
                             <TableCell className="text-right text-sm text-income tabular">
                               {fmtAUD(Number(t.amount))}
@@ -443,7 +449,7 @@ export default async function PersonDetailPage(props: Readonly<{ params: Promise
       {canManageRoster(session?.user?.role) && <PersonRosterSection personId={person.id} />}
 
       {userCanSeeGiving && (
-        <GivingHistoryCard givingYears={givingYears} givingByYear={givingByYear} />
+        <GivingHistoryCard givingYears={givingYears} givingByYear={givingByYear} canEditTxn={canAccessAccounting(role)} />
       )}
     </div>
   )

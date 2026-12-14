@@ -418,6 +418,15 @@ describe("deleteFamily", () => {
     expect(mockDelete).not.toHaveBeenCalled()
   })
 
+  it("counts transactions linked only through a member's personId", async () => {
+    mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
+    mockTxCount.mockResolvedValue(0)
+    await deleteFamily(5)
+    expect(mockTxCount).toHaveBeenCalledWith({
+      where: { OR: [{ familyId: 5 }, { person: { familyId: 5 } }] },
+    })
+  })
+
   it("blocks delete when family has members — Person cascade would destroy them", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
     mockTxCount.mockResolvedValue(0)

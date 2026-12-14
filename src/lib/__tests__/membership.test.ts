@@ -144,6 +144,10 @@ describe("splitPhoneEmail", () => {
     expect(splitPhoneEmail("kid@example.com")).toEqual({ email: "kid@example.com", mobile: null })
     expect(splitPhoneEmail("+61 412 345 678")).toEqual({ email: null, mobile: "+61 412 345 678" })
   })
+  it("keeps a slash inside the email local part", () => {
+    expect(splitPhoneEmail("kid/test@example.com")).toEqual({ email: "kid/test@example.com", mobile: null })
+    expect(splitPhoneEmail("0412345678, kid/test@example.com")).toEqual({ email: "kid/test@example.com", mobile: "0412345678" })
+  })
   it("drops empty, junk and invalid values", () => {
     expect(splitPhoneEmail(null)).toEqual({ email: null, mobile: null })
     expect(splitPhoneEmail("ask mum")).toEqual({ email: null, mobile: null })

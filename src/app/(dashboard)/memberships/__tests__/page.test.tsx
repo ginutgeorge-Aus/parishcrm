@@ -14,7 +14,7 @@ jest.mock("next/navigation", () => ({
 jest.mock("@/lib/membershipSettings", () => ({ getMembershipSettings: jest.fn().mockResolvedValue({ parishFields: false, minDues: null }) }))
 jest.mock("@/lib/prisma", () => ({
   prisma: {
-    membershipApplication: { findMany: jest.fn(), count: jest.fn() },
+    membershipApplication: { findMany: jest.fn(), count: jest.fn(), groupBy: jest.fn().mockResolvedValue([]) },
   },
 }))
 
@@ -54,6 +54,21 @@ it("flags pending applications that share an email (blind index) and no others",
     { id: 3, applicantName: "Cy Three", createdAt: new Date("2026-07-11"), status: "PENDING", emailHash: "h2" },
   ])
   ;(prisma.membershipApplication.count as jest.Mock).mockResolvedValue(3)
+  ;(prisma.membershipApplication.groupBy as jest.Mock).mockResolvedValue([
+    { emailHash: "h1", _count: { _all: 2 } },
+    { emailHash: "h2", _count: { _all: 1 } },
+  ])
   const html = renderToStaticMarkup(await MembershipsInbox({ searchParams: sp() }))
-  expect(html.match(/Same email as another pending application/g)).toHaveLength(2)
+  const flag = "Same email as another pending application"
+  const rows = html.split("<li").slice(1)
+  expect(rows).toHaveLength(3)
+  expect(rows[0]).toContain("Ann One")
+  expect(rows[0]).toContain(flag)
+  expect(rows[1]).toContain("Bob Two")
+  expect(rows[1]).toContain(flag)
+  expect(rows[2]).toContain("Cy Three")
+  expect(rows[2]).not.toContain(flag)
+  expect(prisma.membershipApplication.groupBy).toHaveBeenCalledWith(
+    expect.objectContaining({ where: { status: "PENDING", emailHash: { not: null } } }),
+  )
 })
