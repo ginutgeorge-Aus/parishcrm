@@ -43,6 +43,10 @@ it("shows opening balance + movement since its date; accounts without one show a
   expect(html).toContain("opening balance as of 01/07/2026")
   expect(html).toContain("Cash Box")
   expect(html).toContain("Set opening balance")
+  // Cash Box has no opening balance: its tile shows the dash, not a fallback figure.
+  const cashTile = html.slice(html.indexOf("Cash Box"), html.indexOf("Set opening balance"))
+  expect(cashTile).toContain("—")
+  expect(cashTile).not.toContain("$")
   expect(prisma.transaction.groupBy).toHaveBeenCalledWith(
     expect.objectContaining({
       where: {
@@ -57,4 +61,14 @@ it("skips the movement query when no account has an opening balance", async () =
   ;(prisma.accountOpeningBalance.findMany as jest.Mock).mockResolvedValue([])
   await AccountingPage()
   expect(prisma.transaction.groupBy).not.toHaveBeenCalled()
+})
+
+it("shows a dash, not the opening amount, while the opening date is still in the future", async () => {
+  ;(prisma.accountOpeningBalance.findMany as jest.Mock).mockResolvedValue([
+    { paymentAccountId: 1, amount: { toString: () => "1000.00" }, asOfDate: new Date("2999-01-01T00:00:00Z") },
+  ])
+  ;(prisma.transaction.groupBy as jest.Mock).mockResolvedValue([])
+  const html = renderToStaticMarkup(await AccountingPage())
+  expect(html).not.toContain("$1,000.00")
+  expect(html).toContain("opening balance as of 01/01/2999")
 })

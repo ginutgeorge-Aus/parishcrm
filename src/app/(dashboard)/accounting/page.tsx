@@ -13,6 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { BalanceTile } from "@/components/accounting/BalanceTile"
 import { NOT_XFER } from "@/lib/xferAccount"
+import { sydneyToday, endOfDayUTC } from "@/lib/dates"
 
 /**
  * Accounting overview: current-FY income/expense/net, per-payment-account
@@ -73,11 +74,14 @@ export default async function AccountingPage() {
   const net = centsToNumber(incomeCents - expenseCents)
 
   // Same figure as the balance sheet and the home dashboard: opening balance + movement since its date.
+  // A future-dated opening balance has no position yet (balance sheet shows "—" until its date).
+  const endOfToday = endOfDayUTC(sydneyToday())
   const accountBalances = accounts.map((acct) => {
     const ob = obByAccountId.get(acct.id) ?? null
+    const active = ob !== null && endOfToday >= ob.asOfDate
     const sumOf = (type: string) =>
       balanceRows.find((g) => g.paymentAccountId === acct.id && g.type === type)?._sum.amount ?? null
-    return { acct, ob, balance: ob ? accountBalance(ob.amount, sumOf("INCOME"), sumOf("EXPENSE")) : null }
+    return { acct, ob, balance: ob && active ? accountBalance(ob.amount, sumOf("INCOME"), sumOf("EXPENSE")) : null }
   })
   const userIsAdmin = isAdmin(session?.user?.role)
 
@@ -136,7 +140,7 @@ export default async function AccountingPage() {
         <div>
           <p className="text-xs font-medium text-muted-foreground">Account balances</p>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Opening balance plus every transaction since its date — the balance-sheet figure, not FY-scoped like the cards above. Accounts without an opening balance show &ldquo;—&rdquo;.
+            Opening balance plus every transaction since its date — the balance-sheet figure, not FY-scoped like the cards above. Accounts without an opening balance, or whose opening date is still in the future, show &ldquo;—&rdquo;.
           </p>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
