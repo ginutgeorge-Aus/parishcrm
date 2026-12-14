@@ -1,5 +1,7 @@
 import { auth } from "@/auth"
 import { redirect, notFound } from "next/navigation"
+import { EventStatusBadge } from "@/components/events/EventStatusBadge"
+import { isRegistrationClosed } from "@/lib/eventClose"
 import { prisma } from "@/lib/prisma"
 import { canEdit, canViewPeople, isAdmin } from "@/lib/roleGuard"
 import { resetEventRegistrations, lastRemindedAtByRegistration } from "@/lib/actions/registration"
@@ -22,7 +24,6 @@ import { VolunteerViewToggle } from "@/components/events/VolunteerViewToggle"
 import { EventManagersPanel } from "@/components/events/EventManagersPanel"
 import { listAssignableOrganisers } from "@/lib/actions/eventAccess"
 import { PageHeader } from "@/components/shared/PageHeader"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { parseRouteId } from "@/lib/validation"
 
@@ -160,13 +161,7 @@ export default async function RegistrationsPage(props: Readonly<Props>) {
           ) : (
             <p className="text-sm text-muted-foreground">Exporting requires an editor role.</p>
           )}
-          <Badge
-            className={
-              event.isPublished ? "bg-income/10 text-income" : "bg-muted text-muted-foreground"
-            }
-          >
-            {event.isPublished ? "Published" : "Draft"}
-          </Badge>
+          <EventStatusBadge isPublished={event.isPublished} registrationClosed={isRegistrationClosed(event)} />
           </>
         }
       />

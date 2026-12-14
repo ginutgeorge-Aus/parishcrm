@@ -1,4 +1,5 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import { toast } from "sonner"
 import CustomerForm from "@/components/accounting/CustomerForm"
 import { CustomerActiveToggle } from "@/app/(dashboard)/accounting/customers/CustomerActiveToggle"
 import { createCustomer, updateCustomer, setCustomerActive } from "@/lib/actions/customer"
@@ -6,6 +7,8 @@ import { createCustomer, updateCustomer, setCustomerActive } from "@/lib/actions
 const refresh = jest.fn()
 jest.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }))
 jest.mock("@/lib/actions/customer", () => ({ createCustomer: jest.fn(), updateCustomer: jest.fn(), setCustomerActive: jest.fn() }))
+
+jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }))
 
 beforeEach(() => jest.clearAllMocks())
 
@@ -39,12 +42,10 @@ describe("CustomerActiveToggle", () => {
     await waitFor(() => expect(refresh).toHaveBeenCalled())
     expect(setCustomerActive).toHaveBeenCalledWith(9, false)
   })
-  it("alerts on error", async () => {
-    const alertSpy = jest.spyOn(window, "alert").mockImplementation(() => {})
+  it("toasts the error", async () => {
     ;(setCustomerActive as jest.Mock).mockResolvedValue({ error: "Customer not found" })
     render(<CustomerActiveToggle id={9} isActive={false} />)
     fireEvent.click(screen.getByRole("button", { name: "Reactivate" }))
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Customer not found"))
-    alertSpy.mockRestore()
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Customer not found"))
   })
 })

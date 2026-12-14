@@ -1,16 +1,16 @@
 import { redirect } from "next/navigation"
 import Link from "next/link"
+import { SignedMoney } from "@/components/shared/SignedMoney"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { canAccessAccounting, canViewAccounting } from "@/lib/roleGuard"
 import { safeDecrypt } from "@/lib/crypto"
-import { fmtAUD, toCents, centsToNumber } from "@/lib/formatting"
+import { fmtAUD, toCents, centsToNumber, fmtDateShort } from "@/lib/formatting"
 import { currentFYYear, fyDateRange } from "@/lib/fiscalYear"
 import { getPaymentAccounts } from "@/lib/paymentAccounts"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { BalanceTile } from "@/components/accounting/BalanceTile"
-import { APP_LOCALE } from "@/lib/appConfig"
 import { NOT_XFER } from "@/lib/xferAccount"
 
 /**
@@ -155,12 +155,10 @@ export default async function AccountingPage() {
                         </Link>
                       </p>
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        {tx.date.toLocaleDateString(APP_LOCALE, { timeZone: "UTC" })} · {tx.account.code} {tx.account.name}
+                        {fmtDateShort(tx.date)} · {tx.account.code} {tx.account.name}
                       </p>
                     </div>
-                    <span className={`shrink-0 tabular font-semibold whitespace-nowrap ${tx.type === "INCOME" ? "text-income" : "text-expense"}`}>
-                      {tx.type === "INCOME" ? "+" : "-"}{fmt(Number(tx.amount))}
-                    </span>
+                    <SignedMoney type={tx.type} amount={Number(tx.amount)} className="shrink-0 font-semibold" />
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">{tx.family?.name ?? "—"}</p>
                 </li>
@@ -181,7 +179,7 @@ export default async function AccountingPage() {
                   {recentTx.map((tx) => (
                     <tr key={tx.id} className="border-b last:border-0">
                       <td className="py-2 pr-4 whitespace-nowrap">
-                        {tx.date.toLocaleDateString(APP_LOCALE, { timeZone: "UTC" })}
+                        {fmtDateShort(tx.date)}
                       </td>
                       <td className="py-2 pr-4">
                         <Link href={`/accounting/transactions/${tx.id}`} className="hover:underline">
@@ -190,8 +188,8 @@ export default async function AccountingPage() {
                       </td>
                       <td className="py-2 pr-4 text-muted-foreground">{tx.account.code} {tx.account.name}</td>
                       <td className="py-2 pr-4 text-muted-foreground">{tx.family?.name ?? "—"}</td>
-                      <td className={`py-2 text-right tabular whitespace-nowrap ${tx.type === "INCOME" ? "text-income" : "text-expense"}`}>
-                        {tx.type === "INCOME" ? "+" : "-"}{fmt(Number(tx.amount))}
+                      <td className="py-2 text-right">
+                        <SignedMoney type={tx.type} amount={Number(tx.amount)} />
                       </td>
                     </tr>
                   ))}

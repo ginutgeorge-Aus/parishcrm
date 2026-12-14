@@ -5,6 +5,7 @@ import { useActionState, useState } from "react"
 import { Check, ChevronsUpDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { MoneyInput } from "@/components/ui/MoneyInput"
 import { Label } from "@/components/ui/label"
 import {
   Popover,
@@ -116,15 +117,7 @@ export function SessionForm({
           Opening balance ({APP_CURRENCY}){" "}
           <span className="text-muted-foreground text-xs">(0 for new sessions)</span>
         </Label>
-        <Input
-          id="openingBalance"
-          name="openingBalance"
-          type="number"
-          step="0.01"
-          min="0"
-          defaultValue="0.00"
-          placeholder="0.00"
-        />
+        <MoneyInput id="openingBalance" name="openingBalance" defaultValue="0.00" />
       </div>
 
       <div className="flex gap-3 pt-2">

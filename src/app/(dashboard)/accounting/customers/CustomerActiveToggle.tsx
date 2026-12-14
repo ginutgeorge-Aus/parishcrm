@@ -2,6 +2,7 @@
 
 import { useTransition } from "react"
 import { useRouter } from "next/navigation"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { setCustomerActive } from "@/lib/actions/customer"
 
@@ -18,7 +19,7 @@ export function CustomerActiveToggle({ id, isActive }: Readonly<{ id: number; is
       onClick={() =>
         start(async () => {
           const res = await setCustomerActive(id, !isActive)
-          if ("error" in res) window.alert(res.error)
+          if ("error" in res) toast.error(res.error)
           router.refresh()
         })
       }
