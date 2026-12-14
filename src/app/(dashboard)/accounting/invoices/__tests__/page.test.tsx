@@ -131,6 +131,14 @@ describe("InvoicesPage", () => {
     expect(mockList).toHaveBeenCalledWith({ status: "PAID", overdue: false, from: undefined, to: "2026-10-31", after: undefined, before: undefined })
     await call({ overdue: "1" })
     expect(mockList).toHaveBeenLastCalledWith(expect.objectContaining({ overdue: true }))
+    // Overdue replaces Status: a submitted status=PAID must not reach the list or the controls.
+    mockList.mockResolvedValue({ rows: [row], nextCursor: "2026-10-11_11", prevCursor: null })
+    const html = renderToStaticMarkup(await call({ overdue: "1", status: "PAID" }))
+    expect(mockList).toHaveBeenLastCalledWith(expect.objectContaining({ overdue: true, status: undefined }))
+    expect(html).toContain("any Status is ignored")
+    expect(html).toContain("overdue=1")
+    expect(html).not.toContain("status=PAID")
+    expect(html).not.toMatch(/<option value="PAID" selected/)
   })
 
   it("shows outstanding, paid and GST collected tiles for this month by default", async () => {

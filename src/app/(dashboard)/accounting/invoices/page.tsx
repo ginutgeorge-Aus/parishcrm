@@ -115,9 +115,10 @@ export default async function InvoicesPage(props: Readonly<Props>) {
   if (!canViewAccounting(session?.user?.role)) redirect("/")
   void logAudit(actorId(session), "VIEW_FINANCIAL_REPORT", "Invoice", undefined, { report: "invoices" })
 
-  const status = STATUSES.find((s) => s === sp.status)
-  // "Overdue only" = sent and past due; it replaces the status filter.
+  // "Overdue only" = sent and past due; it replaces the status filter, so drop the status then
+  // (the select, pager and clear-filters links must match what the list actually shows).
   const overdue = sp.overdue === "1"
+  const status = overdue ? undefined : STATUSES.find((s) => s === sp.status)
   const from = sp.from && isRealCalendarDate(sp.from) ? sp.from : undefined
   const to = sp.to && isRealCalendarDate(sp.to) ? sp.to : undefined
   // Strictly validated; a malformed cursor is dropped so the list falls back to the first page.
@@ -163,6 +164,7 @@ export default async function InvoicesPage(props: Readonly<Props>) {
         <label className="flex min-h-11 items-center gap-2 md:min-h-9 any-pointer-coarse:min-h-11">
           <input type="checkbox" name="overdue" value="1" defaultChecked={overdue} />
           <span className="text-muted-foreground">Overdue only</span>
+          {overdue && <span className="text-xs text-muted-foreground">(sent and past due, any Status is ignored)</span>}
         </label>
         <label className="space-y-1">
           <span className="block text-muted-foreground">Issued from</span>
