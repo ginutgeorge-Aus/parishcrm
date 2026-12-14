@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto"
 import { prisma } from "@/lib/prisma"
 import { logger } from "@/lib/logger"
 import { isP2002 } from "@/lib/validation"
@@ -30,7 +31,7 @@ export type StripeClaim = { kind: "claimed"; token: Date | null } | { kind: "com
  * @param random injectable for tests; a value below the prune sample also purges expired ids
  * @returns whether to process, acknowledge as a duplicate, or ask Stripe to retry
  */
-export async function claimStripeEvent(eventId: unknown, random: number = Math.random()): Promise<StripeClaim> {
+export async function claimStripeEvent(eventId: unknown, random: number = randomInt(1_000_000) / 1_000_000): Promise<StripeClaim> {
   if (typeof eventId !== "string" || !eventId) return { kind: "claimed", token: null }
   const token = new Date()
   try {
