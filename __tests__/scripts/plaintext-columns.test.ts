@@ -43,6 +43,8 @@ const PLAIN_ON_PURPOSE: Record<string, string[]> = {
   invoice: ["recipientName", "voidReason"],
   membershipApplication: ["applicantName", "emailHash", "mobileHash", "placeSigned"],
   passkey: ["name"],
+  // parentName is review-list display only (like membershipApplication.applicantName); hashes are blind indexes.
+  sundaySchoolRegistration: ["parentName", "emailHash", "mobileHash"],
   paymentReminderSend: ["errorMessage"],
   person: ["firstName", "lastName", "middleName", "title", "suffix", "emailHash", "mobileHash", "photoUrl", "motherParish", "bankingName"],
   personClearance: ["documentType"],

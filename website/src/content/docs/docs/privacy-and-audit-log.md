@@ -5,7 +5,7 @@ description: "ParishCRM ships a public privacy policy page, an append-only audit
 
 ParishCRM ships a public privacy policy page, an append-only audit log covering the
 sensitive actions staff take, and scheduled purges of personal information that has passed
-its retention window. This page covers all three. See [Data-Encryption](/parishcrm/docs/data-encryption/) for how the
+its retention window. This page covers each of these. See [Data-Encryption](/parishcrm/docs/data-encryption/) for how the
 underlying fields are protected, and [Roles-and-Permissions](/parishcrm/docs/roles-and-permissions/) for who can see what.
 
 ## Using it
@@ -18,8 +18,10 @@ underlying fields are protected, and [Roles-and-Permissions](/parishcrm/docs/rol
   "Hidden".
 - An ADMIN can export a full JSON record of a person's stored data via the person export
   feature — used to respond to an access request.
-- Retention purges are **not** run automatically by the app, and there's no "purge now" button
-  in the UI. Run the purge scripts yourself, ideally monthly — see **How it works**.
+- The app's in-process scheduler runs the four retention purges once a month; there's no
+  "purge now" button in the UI. With the scheduler off, or with `PII_PURGE=false` (which skips
+  all four purges even while the scheduler runs), run the purge scripts yourself, ideally
+  monthly — see **How it works**.
 
 ## How it works
 
@@ -62,7 +64,7 @@ emailed, as part of receipt-audit accountability, but the recipient address is h
 roles without people access, so `AUDITOR` cannot see member PII (see [Roles-and-Permissions](/parishcrm/docs/roles-and-permissions/) for why `AUDITOR` is excluded from people/family records
 generally).
 
-**PII retention purges.** Three retention purges (each with an operator script) anonymise personal data once it's no longer
+**PII retention purges.** Four retention purges (each with an operator script) anonymise personal data once it's no longer
 needed for its original purpose, while preserving the aggregate figures accounting still
 needs:
 
@@ -86,10 +88,16 @@ needs:
   so the historical record of *that a decision was made* survives even though the underlying
   personal data doesn't.
 
+- **Sunday School registrations** — once a parent's registration request has been approved or
+  rejected and that decision is more than 12 months old, its encrypted payload (children's dates of
+  birth, health notes, emergency contact), the parent's contact details and name, and any review
+  note are scrubbed. Requests still awaiting review are never touched. The status, reviewer,
+  review date and linked family are kept.
+
 - **Venue booking text** — the free-text purpose and notes on a venue booking are cleared 24 months after the booking date. The date, times, status and invoice history are kept. Purpose is shown on the public calendar link, so do not enter personal names in it.
 
 All purges are idempotent — registrations and applications track an "already anonymised" marker, and venue text is simply already blank, so
-re-running is a no-op for rows already handled. The app's in-process scheduler runs all three
+re-running is a no-op for rows already handled. The app's in-process scheduler runs all four
 purges once a month (see [Scheduled Jobs](/parishcrm/docs/scheduled-jobs/)), so with the
 default setup there is nothing to schedule. If you turned the scheduler off
 (`IN_APP_CRON=false`), or want to preview or run a purge by hand, use the scripts. They share
@@ -99,6 +107,7 @@ production database from a checkout at the same tag as your deployment:
 ```bash
 npx tsx --env-file=.env scripts/purge-registration-pii.ts --apply --yes
 npx tsx --env-file=.env scripts/purge-membership-application-pii.ts --apply --yes
+npx tsx --env-file=.env scripts/purge-sunday-school-registration-pii.ts --apply --yes
 npx tsx --env-file=.env scripts/purge-venue-usage-text.ts --apply --yes
 ```
 

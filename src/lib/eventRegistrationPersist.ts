@@ -15,6 +15,7 @@ import { isP2002, isP2034 } from "@/lib/validation"
 import { spendFormNonce, purgeExpiredFormNonces } from "@/lib/formNonce"
 import type { PaymentStatus } from "@/lib/generated/prisma/enums"
 import type { EventWithTickets, PricedRegistration } from "@/lib/eventRegistrationPricing"
+import { serializationBackoffMs } from "@/lib/serializableWrite"
 
 // Discriminated result the API route maps to a NextResponse. Transport concerns
 // (per-IP rate limit, body-size cap, req.json()) stay in the route; this
@@ -245,7 +246,10 @@ async function persistRegistrationRow(
       }
       const mapped = classifyPersistTxnError(e)
       if (mapped !== "retry") return mapped
-      if (attempt < MAX_TX_ATTEMPTS) continue
+      if (attempt < MAX_TX_ATTEMPTS) {
+        await new Promise((resolve) => setTimeout(resolve, serializationBackoffMs(attempt)))
+        continue
+      }
       return { ok: false, status: 409, error: "Registration is busy, please try again" }
     }
   }

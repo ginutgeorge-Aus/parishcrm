@@ -120,7 +120,7 @@ src/
   app/                  Next.js App Router
     (auth)/             /login, /forgot-password, /reset-password — unauthenticated
     (dashboard)/        /, families, people, users, accounting/*, events/* — auth + sidebar
-    (public)/           /e/[slug], /privacy, /membershipform — public, no auth
+    (public)/           /e/[slug], /privacy, /membershipform, /sundayschoolform — public, no auth
     (print)/            print layouts
     api/                API routes
   components/           React components
@@ -145,7 +145,7 @@ docs/                   topic docs + specs/plans
 
 - **Families & members** — family + person records with member numbers, email-consent tracking, soft-archive, role-gated pastoral notes, and WWCC / Safe Ministry clearance tracking (encrypted document, expiry, verified-by) with a compliance page (filters, CSV), an OCG verify-batch helper and a monthly expiry digest email.
 - **Families & members** — family + person records with member numbers, email-consent tracking, soft-archive, role-gated pastoral notes, and WWCC / Safe Ministry clearance tracking (encrypted document, expiry, verified-by).
-- **Sunday School** — classes per school year with levels and locations, teacher assignment (clearance status shown), child enrolment from People, one-step year rollover, mobile roll (present/late/absent) for staff and assigned volunteer logins, exam marks, and read-only progress pages (attendance rate and exam average per grade, class and child).
+- **Sunday School** — classes per school year with levels and locations, teacher assignment (clearance status shown), child enrolment from People, one-step year rollover, mobile roll (present/late/absent) for staff and assigned volunteer logins, exam marks, and read-only progress pages (attendance rate and exam average per grade, class and child). Optional (off by default): a public parent registration form at `/sundayschoolform`, with a staff approval queue that creates or merges the family, adds the parent and any new children, and enrols the children you place.
 - **Sacramental register** — baptisms, confirmations, marriages and first communions with permanent per-rite, per-year register numbers (`BAP-2026-014`), a filterable register list, a Sacraments card on each person, encrypted spouse/godparent/notes fields, an audit row for every change, and a printable A4 certificate PDF with church letterhead. ADMIN and PASTOR edit; OFFICE_ADMIN reads and prints.
 - **Groups & ministries** — ministry/committee/fellowship groups with category filter and member counts, leader/member roles and titles, print + CSV export, group email to consenting members with per-person delivery status, a Groups card on each person, and volunteer leader logins that manage their own groups' members from a phone.
 - **Volunteer roster** — roster roles tied to groups, weekly Sunday and one-off services, conflict-aware assignee suggestions (unavailable dates, double-booking, least recently served first), confirm/decline links and reminder emails, group-leader rostering for their own roles, and a personal calendar feed link per volunteer (in progress: staff screens for creating roles and services are still to come).

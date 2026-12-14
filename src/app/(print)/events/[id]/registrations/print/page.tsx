@@ -8,13 +8,12 @@ import { safeDecrypt } from "@/lib/crypto"
 import { toAnswerMap } from "@/lib/eventAnswers"
 import { fmtAUD } from "@/lib/formatting"
 import { paymentStatusLabel } from "@/lib/registrationPayment"
-import { formatAnswerForCsv } from "@/lib/eventQuestions"
+import { coerceStoredQuestions, formatAnswerForCsv } from "@/lib/eventQuestions"
 import { redirect, notFound } from "next/navigation"
 import { headers } from "next/headers"
 import { formatSydneyDate, formatSydneyTime } from "@/lib/dates"
 import { PrintButton } from "@/components/ui/PrintButton"
 import { parseRouteId } from "@/lib/validation"
-import { parseExportQuestions } from "@/lib/eventCsvExport"
 
 type Props = { params: Promise<{ id: string }> }
 
@@ -50,7 +49,7 @@ export default async function PrintPage(props: Readonly<Props>) {
   await logAudit(actorId(session), "EXPORT_EVENT_REGISTRATIONS", "Event", eventId, { eventTitle: event.title }, ip)
 
   // Validate customQuestions shape (same guard as CSV export,/AUDIT-068).
-  const customQuestions = parseExportQuestions(event.customQuestions)
+  const customQuestions = coerceStoredQuestions(event.customQuestions)
 
   const attendees = event.registrations.flatMap(r =>
     r.items.flatMap(item => {

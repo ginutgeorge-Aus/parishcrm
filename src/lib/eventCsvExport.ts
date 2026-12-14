@@ -8,40 +8,13 @@ import { canEdit } from "@/lib/roleGuard"
 import { isEventManager } from "@/lib/eventManager"
 import { safeDecrypt } from "@/lib/crypto"
 import { toAnswerMap } from "@/lib/eventAnswers"
+import { coerceStoredQuestions } from "@/lib/eventQuestions"
 import { logAudit } from "@/lib/audit"
 import { auditIpFromRequest } from "@/lib/clientIp"
 import { rateLimit } from "@/lib/rateLimit"
 
 /** How the export route addresses the event: by public slug, or by integer id (slugless staff-only events). */
 export type EventKey = { slug: string } | { id: number }
-
-/**
- * Validate the Prisma Json `customQuestions` shape at the export boundary
- * (AUDIT-068): malformed entries are dropped instead of crashing or emitting garbage.
- * @param raw the event's customQuestions column value
- * @returns well-formed questions with a defaulted scope
- */
-export function parseExportQuestions(raw: unknown): { id: string; label: string; type: string | undefined; scope: "attendee" | "order" }[] {
-  const rawQuestions: unknown[] = Array.isArray(raw) ? raw : []
-  return rawQuestions
-    .filter(
-      (q): q is { id: string; label: string } =>
-        !!q &&
-        typeof q === "object" &&
-        typeof (q as { id?: unknown }).id === "string" &&
-        typeof (q as { label?: unknown }).label === "string"
-    )
-    .map((q) => {
-      const t = (q as { type?: unknown }).type
-      const s = (q as { scope?: unknown }).scope
-      return {
-        id: q.id,
-        label: q.label,
-        type: typeof t === "string" ? t : undefined,
-        scope: s === "attendee" || s === "order" ? (s as "attendee" | "order") : ("order" as const),
-      }
-    })
-}
 
 /**
  * Registrations CSV for one event: editors, or an assigned organiser. Shared by the
@@ -94,7 +67,7 @@ export async function exportEventCsv(req: NextRequest, session: Session & { user
   // fields) crashes `.map` or emits garbage. Validate the shape at the boundary.
   const truncated = event.registrations.length > EVENT_EXPORT_MAX_ROWS
   const registrations = truncated ? event.registrations.slice(0, EVENT_EXPORT_MAX_ROWS) : event.registrations
-  const questions = parseExportQuestions(event.customQuestions)
+  const questions = coerceStoredQuestions(event.customQuestions)
 
   const csv = generateCsv(
     registrations.map(r => ({

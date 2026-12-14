@@ -427,6 +427,8 @@ describe("FIELDS map", () => {
     // MembershipApplication was omitted entirely; written encrypted at
     // src/lib/actions/membership.ts (submitMembershipApplication).
     membershipApplication: ["payload", "signature", "email", "mobile", "reviewNote"],
+    // Parent Sunday School registration (src/lib/actions/sundaySchoolRegistration.ts).
+    sundaySchoolRegistration: ["payload", "email", "mobile", "reviewNote"],
     groupMessage: ["body"],
     // two more orphans the coverage guard surfaced — donorEmail
     // (dgrReceipt.ts) and filename (transactionAttachment.ts). The attachment

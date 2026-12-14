@@ -1,4 +1,5 @@
 import { formatSydneyDate } from "@/lib/dates"
+import { owesPayment } from "@/lib/registrationPayment"
 
 export type BookingStatus = "paid" | "unpaid" | "registered"
 export type VolunteerReg = {
@@ -10,11 +11,11 @@ export type VolunteerReg = {
 }
 export type VolunteerFill = { name: string; sold: number; capacity: number | null; pct: number | null }
 
-// Mirrors eventRegistration.ts:522 — a PENDING row with nothing owed is a free
+// "Unpaid" uses the shared owesPayment rule: a PENDING row with nothing owed is a free
 // registration, not an unpaid one.
 export function bookingStatus(paymentStatus: string, totalAmount: number): BookingStatus {
   if (paymentStatus === "PAID") return "paid"
-  if (totalAmount > 0) return "unpaid"
+  if (owesPayment({ paymentStatus, totalAmount })) return "unpaid"
   return "registered"
 }
 

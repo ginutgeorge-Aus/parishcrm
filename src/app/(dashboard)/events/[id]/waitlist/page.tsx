@@ -18,6 +18,10 @@ import {
 } from "@/components/ui/table"
 import { EmptyState } from "@/components/shared/EmptyState"
 import { Clock } from "lucide-react"
+import { actorId } from "@/lib/actor"
+import { logAudit } from "@/lib/audit"
+import { auditIpFromHeaders } from "@/lib/clientIp"
+import { headers } from "next/headers"
 
 type Props = { params: Promise<{ id: string }> }
 
@@ -49,6 +53,9 @@ export default async function WaitlistPage(props: Readonly<Props>) {
     },
   })
   if (!event) notFound()
+
+  // Decrypts waitlist contacts for display — audit on access, matching the print and CSV exports.
+  await logAudit(actorId(session), "VIEW_EVENT_WAITLIST", "Event", eventId, undefined, auditIpFromHeaders(await headers()))
 
   const editable = canEdit(session.user.role)
   const rows = event.waitlist.map(w => ({
