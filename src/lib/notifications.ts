@@ -1,11 +1,8 @@
 import { prisma } from "@/lib/prisma"
 import { sendEmail } from "@/lib/email"
+import { escapeHtml } from "@/lib/escapeHtml"
 import { getChurchName } from "@/lib/emailTemplateStore"
 import { APP_TIMEZONE, APP_LOCALE } from "@/lib/appConfig"
-
-function escHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")
-}
 
 export async function notifyFailedLogin(attemptedEmail: string): Promise<void> {
   const setting = await prisma.appSetting.findUnique({
@@ -20,9 +17,9 @@ export async function notifyFailedLogin(attemptedEmail: string): Promise<void> {
   })
   const subject = `Failed login attempt — ${churchName}`
   const html = `
-    <p>A failed login attempt was recorded on <strong>${escHtml(churchName)}</strong>.</p>
+    <p>A failed login attempt was recorded on <strong>${escapeHtml(churchName)}</strong>.</p>
     <table style="font-family:Arial,sans-serif;font-size:14px;border-collapse:collapse">
-      <tr><td style="color:#64748b;padding:6px 16px 6px 0">Account</td><td><strong>${escHtml(attemptedEmail)}</strong></td></tr>
+      <tr><td style="color:#64748b;padding:6px 16px 6px 0">Account</td><td><strong>${escapeHtml(attemptedEmail)}</strong></td></tr>
       <tr><td style="color:#64748b;padding:6px 16px 6px 0">Time</td><td>${now}</td></tr>
     </table>
     <p style="font-size:12px;color:#94a3b8;margin-top:24px">If this was not you, no action is required. The account locks after 5 failed attempts.</p>
@@ -57,10 +54,10 @@ export async function notifyStripeAlert(subject: string, detail: string): Promis
   })
     const fullSubject = `Stripe alert: ${subject} — ${churchName}`
     const html = `
-      <p>A Stripe payment on <strong>${escHtml(churchName)}</strong> needs manual review — a customer was charged but the registration could not be completed. Money is retained (no-refund policy); please resolve it.</p>
+      <p>A Stripe payment on <strong>${escapeHtml(churchName)}</strong> needs manual review — a customer was charged but the registration could not be completed. Money is retained (no-refund policy); please resolve it.</p>
       <table style="font-family:Arial,sans-serif;font-size:14px;border-collapse:collapse">
-        <tr><td style="color:#64748b;padding:6px 16px 6px 0">Issue</td><td><strong>${escHtml(subject)}</strong></td></tr>
-        <tr><td style="color:#64748b;padding:6px 16px 6px 0">Detail</td><td>${escHtml(detail)}</td></tr>
+        <tr><td style="color:#64748b;padding:6px 16px 6px 0">Issue</td><td><strong>${escapeHtml(subject)}</strong></td></tr>
+        <tr><td style="color:#64748b;padding:6px 16px 6px 0">Detail</td><td>${escapeHtml(detail)}</td></tr>
         <tr><td style="color:#64748b;padding:6px 16px 6px 0">Time</td><td>${now}</td></tr>
       </table>
       <p style="font-size:12px;color:#94a3b8;margin-top:24px">Check the Stripe Dashboard and the app's checkout sessions to reconcile.</p>

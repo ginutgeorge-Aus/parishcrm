@@ -3,13 +3,12 @@
 import { revalidatePath } from "next/cache"
 import { compare, hash } from "bcryptjs"
 import QRCode from "qrcode"
-import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { encrypt, decrypt } from "@/lib/crypto"
 import { logAuditTx } from "@/lib/audit"
 import { dbRateLimit } from "@/lib/dbRateLimit"
 import { getChurchSettings } from "@/lib/churchSettings"
-import { actorId } from "@/lib/actor"
+import { sessionUserId } from "@/lib/sessionUserId"
 import { sendEmail } from "@/lib/email"
 import { getChurchName } from "@/lib/emailTemplateStore"
 import { logger } from "@/lib/logger"
@@ -28,15 +27,6 @@ const RATE_LIMITED = { error: "Too many attempts. Try again in 15 minutes." } as
 
 // Every action acts on the session user only — no userId argument, so there is
 // no IDOR surface. Admin reset of someone else lives in user.ts::resetUserTotp.
-async function sessionUserId(): Promise<number | null> {
-  const session = await auth()
-  try {
-    return actorId(session)
-  } catch {
-    return null
-  }
-}
-
 // Security notice after the authenticator is turned on/off. Best-effort: a mail
 // failure must never fail the (already committed) action, and the log carries
 // the user id only — never the address.

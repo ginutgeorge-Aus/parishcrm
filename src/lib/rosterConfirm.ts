@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma"
 import { logAuditTx } from "@/lib/audit"
 import { rateLimit } from "@/lib/rateLimit"
 import { verifyRosterToken, type RosterAction } from "@/lib/rosterToken"
+import { getAuthSecret } from "@/lib/authSecret"
 
 /** Failed token lookups allowed per client per minute before further failures are limited. */
 const FAIL_LIMIT = 30
@@ -31,7 +32,7 @@ export type RosterApplyResult = { ok: true; action: RosterAction; changed: boole
  * Returns "" when AUTH_SECRET is unset, which makes token verification fail closed.
  */
 export function rosterSecret(): string {
-  const base = process.env.AUTH_SECRET ?? process.env.NEXTAUTH_SECRET
+  const base = getAuthSecret()
   if (!base) return ""
   return createHmac("sha256", base).update("roster-confirm:v1").digest("hex")
 }
