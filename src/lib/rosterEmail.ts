@@ -16,7 +16,7 @@ export const ROSTER_REMINDER_DAYS = 3
  * stale, so a permanently bad address is tried about every 6 hours (at most ~12 times over the 3-day
  * window) rather than every sweep. There is no failure counter column, so this lease is the retry bound.
  */
-export const ROSTER_REMINDER_LEASE_MS = 6 * 60 * 60 * 1000
+const ROSTER_REMINDER_LEASE_MS = 6 * 60 * 60 * 1000
 
 /** Concurrent sends per chunk, so a big roster does not serialise SMTP round trips. */
 const SEND_CHUNK_SIZE = 10

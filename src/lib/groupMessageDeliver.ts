@@ -30,7 +30,7 @@ const SWEEP_MESSAGE_LIMIT = 50
 export type DeliverCounts = { sent: number; failed: number; unknown: number; inFlight: number }
 
 /** Consecutive clean failures after which a pass stops (SMTP is down), leaving the rest queued for the next sweep. */
-export const MAX_CONSECUTIVE_FAILURES = 3
+const MAX_CONSECUTIVE_FAILURES = 3
 
 type Status = Exclude<DeliveryStatus, typeof DeliveryStatus.PENDING>
 
@@ -86,7 +86,7 @@ export async function claimGroupRecipient(id: number): Promise<boolean> {
  * @param id GroupMessageRecipient id
  * @param status SENT, FAILED (retryable) or UNKNOWN (terminal)
  */
-export async function resolveGroupRecipient(id: number, status: Status): Promise<void> {
+async function resolveGroupRecipient(id: number, status: Status): Promise<void> {
   await prisma.groupMessageRecipient.update({ where: { id }, data: { status } })
 }
 
@@ -289,7 +289,7 @@ export async function deliverGroupMessage(messageId: number): Promise<DeliverCou
  * @param now current instant
  * @returns number of recipients closed
  */
-export async function closeStaleRecipients(now: Date): Promise<number> {
+async function closeStaleRecipients(now: Date): Promise<number> {
   const oldMessage = { createdAt: { lt: new Date(now.getTime() - RETRY_WINDOW_MS) } }
   const neverSent = await prisma.groupMessageRecipient.updateMany({
     where: { status: DeliveryStatus.PENDING, claimedAt: null, message: oldMessage },
