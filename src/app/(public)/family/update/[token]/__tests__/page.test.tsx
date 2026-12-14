@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma"
 import { renderToStaticMarkup } from "react-dom/server"
 
 jest.mock("@/lib/prisma", () => ({
-  prisma: { familyUpdateInvite: { findUnique: jest.fn() } },
+  prisma: { familyUpdateInvite: { findUnique: jest.fn() }, familyUpdateSubmission: { findFirst: jest.fn() } },
 }))
 jest.mock("@/lib/crypto", () => ({
   safeDecrypt: jest.fn((v: string) => v.replace(/^enc:/, "")),
@@ -101,8 +101,21 @@ describe("FamilyUpdatePage — already submitted", () => {
       family: { people: [] },
     })
     const html = render(await FamilyUpdatePage({ params: params(TOK) }))
-    expect(html).toContain("Thank you")
+    expect(html).toContain("awaiting review")
     expect(mockFormComponent).not.toHaveBeenCalled()
+  })
+
+  it("says the update was approved once staff approve the submission", async () => {
+    mockFindUnique.mockResolvedValue({
+      id: 7,
+      status: "SUBMITTED",
+      expiresAt: new Date(Date.now() + 86_400_000),
+      family: { people: [] },
+    })
+    ;(prisma.familyUpdateSubmission.findFirst as jest.Mock).mockResolvedValue({ status: "APPROVED" })
+    const html = render(await FamilyUpdatePage({ params: params(TOK) }))
+    expect(html).toContain("approved")
+    expect(html).not.toContain("awaiting review")
   })
 })
 

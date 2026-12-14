@@ -26,13 +26,21 @@ export default async function MembershipsInbox({
   const [apps, totalPending] = await Promise.all([
     prisma.membershipApplication.findMany({
       where: { status: active },
-      select: { id: true, applicantName: true, createdAt: true, status: true },
+      select: { id: true, applicantName: true, createdAt: true, status: true, emailHash: true },
       orderBy: { createdAt: "asc" },
       take: 200,
     }),
     // React-cached: shared with the sidebar badge and the dashboard.
     countPendingMemberships(),
   ])
+
+  // Two pending applications with the same email (blind index) are likely one
+  // household applying twice: flag them so staff merge instead of making two families.
+  const hashCounts = new Map<string, number>()
+  if (active === "PENDING") {
+    for (const a of apps) if (a.emailHash) hashCounts.set(a.emailHash, (hashCounts.get(a.emailHash) ?? 0) + 1)
+  }
+  const isDuplicate = (h: string | null) => h !== null && (hashCounts.get(h) ?? 0) > 1
 
   return (
     <div className="max-w-3xl">
@@ -60,6 +68,11 @@ export default async function MembershipsInbox({
               <span>
                 {a.applicantName}{" "}
                 <span className="text-muted-foreground text-sm">· submitted {fmtDateShort(a.createdAt, APP_TIMEZONE)}</span>
+                {isDuplicate(a.emailHash) && (
+                  <span className="ml-2 rounded-md border border-warning/40 bg-warning/10 px-2 py-0.5 text-xs text-foreground">
+                    Same email as another pending application
+                  </span>
+                )}
               </span>
               <Link href={`/memberships/${a.id}`} className="inline-flex min-h-11 items-center text-success underline text-sm font-medium">
                 {active === "PENDING" ? "Review" : "View"}

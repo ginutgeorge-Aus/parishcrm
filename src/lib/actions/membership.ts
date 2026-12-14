@@ -21,7 +21,7 @@ import { encryptFamilyFields } from "@/lib/familyFields"
 import { isP2002, isValidPgId } from "@/lib/validation"
 import { sydneyToday } from "@/lib/dates"
 import { Prisma } from "@/lib/generated/prisma/client"
-import { membershipSubmitSchema, firstIssueMessage, encryptPayload, readPayload, buildNotesBlock, deriveFamilyName, type MembershipPayload } from "@/lib/membership"
+import { membershipSubmitSchema, firstIssueMessage, encryptPayload, readPayload, buildNotesBlock, deriveFamilyName, splitPhoneEmail, type MembershipPayload } from "@/lib/membership"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { getMembershipSettings } from "@/lib/membershipSettings"
 import { getLetterSettings } from "@/lib/letterSettings"
@@ -229,7 +229,7 @@ function personSeeds(p: MembershipPayload): PersonSeed[] {
       profession: null, motherParish: p.spouse.parish, maritalStatus: null,
     })
   }
-  for (const c of p.children) seeds.push({ ...splitName(c.name), role: "CHILD", gender: toGender(c.sex), dateOfBirth: c.dateOfBirth, email: null, mobile: null, homePhone: null, profession: c.occupation ?? null, motherParish: null, maritalStatus: null })
+  for (const c of p.children) seeds.push({ ...splitName(c.name), role: "CHILD", gender: toGender(c.sex), dateOfBirth: c.dateOfBirth, ...splitPhoneEmail(c.phoneEmail), homePhone: null, profession: c.occupation ?? null, motherParish: null, maritalStatus: null })
   for (const d of p.dependents) seeds.push({ ...splitName(d.name), role: "OTHER", gender: toGender(d.sex), dateOfBirth: d.dateOfBirth, email: null, mobile: null, homePhone: null, profession: null, motherParish: null, maritalStatus: null })
   return seeds
 }

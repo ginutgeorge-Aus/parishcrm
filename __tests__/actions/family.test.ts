@@ -37,6 +37,8 @@ jest.mock("@/lib/prisma", () => {
     family: { ...family, delete: jest.fn() },
     person: { ...(prisma.person as object), count: jest.fn() },
     transaction: { count: jest.fn() },
+    dgrReceipt: { count: jest.fn().mockResolvedValue(0) },
+    pettyCashReceipt: { count: jest.fn().mockResolvedValue(0) },
     fundraiserEntry: { findMany: jest.fn().mockResolvedValue([]) },
     sacramentRecord: { count: jest.fn().mockResolvedValue(0) },
     auditLog: { create: jest.fn(), createMany: jest.fn() },

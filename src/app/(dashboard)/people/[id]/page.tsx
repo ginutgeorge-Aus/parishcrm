@@ -5,7 +5,7 @@ import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
 import { NOT_XFER } from "@/lib/xferAccount"
-import { canEdit, canManageRoster, isAdmin, canSeePastoralNotes, canAccessAccounting, canViewPeople, canManageClearances, canViewClearanceStatus, canViewSacraments, canEditSacraments } from "@/lib/roleGuard"
+import { canEdit, canManageRoster, isAdmin, canSeePastoralNotes, canViewAccounting, canViewPeople, canManageClearances, canViewClearanceStatus, canViewSacraments, canEditSacraments } from "@/lib/roleGuard"
 import { logAudit } from "@/lib/audit"
 import { safeDecrypt } from "@/lib/crypto"
 import { sumCents, centsToNumber, fmtAUD } from "@/lib/formatting"
@@ -312,7 +312,8 @@ export default async function PersonDetailPage(props: Readonly<{ params: Promise
   }
   // Off features drop their cards here too; the clearance and giving reads are skipped.
   const features = await getEnabledFeatures()
-  const userCanSeeGiving = canAccessAccounting(session?.user?.role) && features.has("accounting")
+  // Read view: same role check as the family giving card (canViewAccounting).
+  const userCanSeeGiving = canViewAccounting(session?.user?.role) && features.has("accounting")
   // Safeguarding card. Gate BEFORE querying/decrypting: AUDITOR/EVENT_ORGANISER
   // get nothing; VIEWER gets status badges only (buildClearanceCard strips the
   // rest). Never select the `document` blob here.

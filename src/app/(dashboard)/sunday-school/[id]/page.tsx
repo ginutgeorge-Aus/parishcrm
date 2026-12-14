@@ -14,6 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { TeachersPanel } from "@/components/sunday-school/TeachersPanel"
 import { EnrolPanel } from "@/components/sunday-school/EnrolPanel"
 import { RollMarkersPanel } from "@/components/sunday-school/RollMarkersPanel"
+import { enrolCandidateWhere } from "@/lib/sundaySchoolAccess"
 import { rollCounts } from "@/lib/sundaySchoolRollView"
 import { lockedYears } from "@/lib/sundaySchoolYearLock"
 
@@ -66,8 +67,12 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
   const linkPeople = canViewPeople(session.user.role)
   // Children and everyone else are capped separately so a large adult roll can
   // never crowd children out of the picker (the usual "Children only" view).
+  // Same rule as the enrol action (enrolCandidateWhere): a restricted role
+  // (HEADMASTER, no people access) is only ever sent children.
+  const scope = enrolCandidateWhere(session.user.role, cls.year)
+  const adultsAllowed = Object.keys(scope).length === 0
   const enrolQuery = (role: { equals: "CHILD" } | { not: "CHILD" }) => prisma.person.findMany({
-    where: { archivedAt: null, role, sundaySchoolEnrolments: { none: { classId: id } } },
+    where: { archivedAt: null, ...scope, role, sundaySchoolEnrolments: { none: { classId: id } } },
     select: {
       id: true, firstName: true, lastName: true, role: true, family: { select: { name: true } },
       sundaySchoolEnrolments: { where: { year: cls.year, class: { archivedAt: null } }, select: { class: { select: { name: true } } } },
@@ -83,8 +88,8 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
         orderBy: byName,
       }),
       enrolQuery({ equals: "CHILD" }),
-      // HEADMASTER has no people access: never send them adults' names.
-      session.user.role === UserRole.HEADMASTER ? Promise.resolve([]) : enrolQuery({ not: "CHILD" }),
+      // Restricted roles never get adults' names.
+      adultsAllowed ? enrolQuery({ not: "CHILD" }) : Promise.resolve([]),
     ])
     : [[], [], []]
   const [rollMarkers, assignableMarkers, sessions] = await Promise.all([

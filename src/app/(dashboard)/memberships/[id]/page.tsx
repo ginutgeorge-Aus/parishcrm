@@ -67,8 +67,11 @@ export default async function MembershipDetailPage({ params }: Readonly<{ params
   if (app.anonymizedAt) {
     return (
       <div className="max-w-3xl space-y-6">
+        <Link href="/memberships" className="inline-flex min-h-11 items-center text-sm text-primary underline">
+          Back to applications
+        </Link>
         <div className="flex items-center justify-between">
-          <h2 className="text-2xl font-semibold">Application redacted</h2>
+          <h1 className="text-2xl font-semibold">Application redacted</h1>
           <span className="rounded-md border px-2 py-0.5 text-sm text-muted-foreground">{MEMBERSHIP_STATUS_LABELS[app.status]}</span>
         </div>
         <section className="rounded-md border p-4 text-sm text-muted-foreground">
@@ -100,8 +103,11 @@ export default async function MembershipDetailPage({ params }: Readonly<{ params
 
   return (
     <div className="max-w-3xl space-y-6">
+      <Link href="/memberships" className="inline-flex min-h-11 items-center text-sm text-primary underline">
+          Back to applications
+        </Link>
       <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-semibold">{pe.name}</h2>
+        <h1 className="text-2xl font-semibold">{pe.name}</h1>
         <div className="flex items-center gap-3 text-sm">
           <span className="rounded-md border px-2 py-0.5 text-muted-foreground">{MEMBERSHIP_STATUS_LABELS[app.status]}</span>
           <Link href={`/memberships/${id}/print`} target="_blank" className="text-primary underline">

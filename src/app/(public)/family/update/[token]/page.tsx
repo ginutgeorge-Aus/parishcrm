@@ -60,6 +60,21 @@ export default async function FamilyUpdatePage(props: Readonly<Props>) {
     )
   }
   if (invite.status === "SUBMITTED") {
+    // The invite stays SUBMITTED after staff approve, so read the submission to
+    // tell the family their update has been applied.
+    const submission = await prisma.familyUpdateSubmission.findFirst({
+      where: { inviteId: invite.id },
+      orderBy: { id: "desc" },
+      select: { status: true },
+    })
+    if (submission?.status === "APPROVED") {
+      return (
+        <Notice
+          title="Thank you"
+          body="Your update was approved and your family details have been updated."
+        />
+      )
+    }
     return (
       <Notice
         title="Thank you"

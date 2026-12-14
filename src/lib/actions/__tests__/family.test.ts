@@ -91,6 +91,7 @@ const familyDeleteTx = jest.fn()
 // deleteFamily's eligibility counts likewise exist only on the tx client.
 const personCountTx = jest.fn()
 const txCountTx = jest.fn()
+const receiptCountTx = jest.fn()
 const sacramentCountTx = jest.fn()
 // mergeFamilies re-reads the source name under the row lock.
 const familyNameTx = jest.fn()
@@ -99,6 +100,7 @@ beforeEach(() => {
   jest.clearAllMocks()
   familyDeleteTx.mockResolvedValue({})
   sacramentCountTx.mockResolvedValue(0)
+  receiptCountTx.mockResolvedValue(0)
   familyNameTx.mockResolvedValue({ name: "Old" })
   followUpFindManyTx.mockResolvedValue([])
   ;(unlinkFundraiserEntriesTx as jest.Mock).mockResolvedValue(0)
@@ -124,6 +126,8 @@ beforeEach(() => {
         }),
         person: { updateMany: prisma.person.updateMany, count: personCountTx },
         transaction: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), count: txCountTx },
+        dgrReceipt: { count: receiptCountTx },
+        pettyCashReceipt: { count: receiptCountTx },
         membershipApplication: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
         familyUpdateInvite: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
         familyUpdateSubmission: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
@@ -328,6 +332,17 @@ describe("deleteFamily", () => {
     ;txCountTx.mockResolvedValue(2)
     const r = await deleteFamily(3)
     expect(r).toMatchObject({ error: expect.stringContaining("2 transaction(s)") })
+    expect(familyDeleteTx).not.toHaveBeenCalled()
+  })
+
+  it("blocks deletion when a member has linked DGR/petty-cash receipts", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({ id: 3, archivedAt: null })
+    ;txCountTx.mockResolvedValue(0)
+    receiptCountTx.mockResolvedValue(1)
+    const r = await deleteFamily(3)
+    expect(r).toMatchObject({ error: expect.stringContaining("2 receipt record(s)") })
+    expect(receiptCountTx).toHaveBeenCalledWith({ where: { person: { familyId: 3 } } })
     expect(familyDeleteTx).not.toHaveBeenCalled()
   })
 

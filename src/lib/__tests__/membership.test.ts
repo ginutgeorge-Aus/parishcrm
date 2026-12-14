@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { membershipPayloadSchema, membershipSubmitSchema, encryptPayload, readPayload, buildNotesBlock, deriveFamilyName, officeSignatureLabel, overseasFieldLabels } from "@/lib/membership"
+import { membershipPayloadSchema, membershipSubmitSchema, encryptPayload, readPayload, buildNotesBlock, deriveFamilyName, officeSignatureLabel, overseasFieldLabels, splitPhoneEmail } from "@/lib/membership"
 import { encrypt } from "@/lib/crypto"
 
 const base = {
@@ -133,5 +133,20 @@ describe("overseasFieldLabels", () => {
   it("readPayload accepts payloads with and without stored labels", () => {
     expect(membershipPayloadSchema.safeParse(base).success).toBe(true)
     expect(membershipPayloadSchema.safeParse({ ...base, fieldLabels: { homeAddress: "x".repeat(81), arrivalDate: null } }).success).toBe(false)
+  })
+})
+
+describe("splitPhoneEmail", () => {
+  it("splits an email and a phone number from one cell", () => {
+    expect(splitPhoneEmail("0412 345 678, kid@example.com")).toEqual({ email: "kid@example.com", mobile: "0412 345 678" })
+  })
+  it("takes a lone email or a lone phone", () => {
+    expect(splitPhoneEmail("kid@example.com")).toEqual({ email: "kid@example.com", mobile: null })
+    expect(splitPhoneEmail("+61 412 345 678")).toEqual({ email: null, mobile: "+61 412 345 678" })
+  })
+  it("drops empty, junk and invalid values", () => {
+    expect(splitPhoneEmail(null)).toEqual({ email: null, mobile: null })
+    expect(splitPhoneEmail("ask mum")).toEqual({ email: null, mobile: null })
+    expect(splitPhoneEmail("kid@bad")).toEqual({ email: null, mobile: null })
   })
 })

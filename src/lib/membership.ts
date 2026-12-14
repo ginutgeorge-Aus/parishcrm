@@ -83,6 +83,21 @@ export const membershipSubmitSchema = membershipPayloadSchema.superRefine((p, ct
   }
 })
 
+/**
+ * Split the form's free-text "Phone / Email" cell into a person's email and
+ * mobile. Anything that is not a valid email or a phone-shaped number (at least
+ * 6 digits, only digits, spaces and + ( ) -) is left out: it stays in the
+ * application PDF/notes but is not written to a person record.
+ */
+export function splitPhoneEmail(v: string | null | undefined): { email: string | null; mobile: string | null } {
+  const text = v ?? ""
+  const candidate = /[^\s,;<>/]+@[^\s,;<>/]+/.exec(text)?.[0] ?? null
+  const email = candidate && isValidEmail(candidate) ? candidate : null
+  const rest = (candidate ? text.replace(candidate, " ") : text).replace(/[,;/]+/g, " ").replace(/\s+/g, " ").trim()
+  const mobile = /^[\d\s+()-]+$/.test(rest) && (rest.match(/\d/g) ?? []).length >= 6 && rest.length <= 50 ? rest : null
+  return { email, mobile }
+}
+
 const SECTION_LABELS: Record<string, string> = { personal: "Your", spouse: "Spouse", children: "Child", dependents: "Dependent", relativesInAustralia: "Relative" }
 const FIELD_LABELS: Record<string, string> = {
   name: "Name", gender: "Sex", dateOfBirth: "Date of birth", email: "Email", mobile: "Mobile", address: "Address", suburb: "Suburb",

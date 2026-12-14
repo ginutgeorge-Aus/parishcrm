@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
+import { countLinkedGivingTx } from "@/lib/linkedGivingRecords"
 import { canEdit, isAdmin } from "@/lib/roleGuard"
 import { toCents } from "@/lib/formatting"
 import { encryptFamilyFields, FAMILY_ENCRYPTED_KEYS } from "@/lib/familyFields"
@@ -218,9 +219,13 @@ export async function deleteFamily(id: number): Promise<ActionResult> {
       // Transaction.familyId is SetNull on delete — deleting a family with giving
       // history would silently orphan those rows and break annual statements.
       // Block and steer to archive instead, mirroring deleteAccount.
-      const txCount = await tx.transaction.count({ where: { familyId: id } })
-      if (txCount > 0) {
-        return { error: `Cannot delete — ${txCount} transaction(s) linked to this family. Archive it instead.` }
+      // Members' DGR / petty-cash receipt links are SetNull too (same check as deletePerson).
+      const linked = await countLinkedGivingTx(tx, { familyId: id })
+      if (linked.transactions > 0) {
+        return { error: `Cannot delete — ${linked.transactions} transaction(s) linked to this family. Archive it instead.` }
+      }
+      if (linked.receipts > 0) {
+        return { error: `Cannot delete — ${linked.receipts} receipt record(s) linked to members of this family. Archive it instead.` }
       }
 
       // Person.familyId is onDelete: Cascade — deleting a family with members would

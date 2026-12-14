@@ -45,3 +45,15 @@ it("lists pending applications for an ADMIN", async () => {
     expect.objectContaining({ where: { status: "PENDING" } }),
   )
 })
+
+it("flags pending applications that share an email (blind index) and no others", async () => {
+  ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+  ;(prisma.membershipApplication.findMany as jest.Mock).mockResolvedValue([
+    { id: 1, applicantName: "Ann One", createdAt: new Date("2026-07-09"), status: "PENDING", emailHash: "h1" },
+    { id: 2, applicantName: "Bob Two", createdAt: new Date("2026-07-10"), status: "PENDING", emailHash: "h1" },
+    { id: 3, applicantName: "Cy Three", createdAt: new Date("2026-07-11"), status: "PENDING", emailHash: "h2" },
+  ])
+  ;(prisma.membershipApplication.count as jest.Mock).mockResolvedValue(3)
+  const html = renderToStaticMarkup(await MembershipsInbox({ searchParams: sp() }))
+  expect(html.match(/Same email as another pending application/g)).toHaveLength(2)
+})
