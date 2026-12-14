@@ -55,7 +55,7 @@ export default async function WaitlistPage(props: Readonly<Props>) {
   if (!event) notFound()
 
   // Decrypts waitlist contacts for display — audit on access, matching the print and CSV exports.
-  await logAudit(actorId(session), "VIEW_EVENT_WAITLIST", "Event", eventId, { eventTitle: event.title }, auditIpFromHeaders(await headers()))
+  await logAudit(actorId(session), "VIEW_EVENT_WAITLIST", "Event", eventId, undefined, auditIpFromHeaders(await headers()))
 
   const editable = canEdit(session.user.role)
   const rows = event.waitlist.map(w => ({

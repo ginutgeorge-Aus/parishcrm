@@ -83,7 +83,7 @@ export default async function RegistrationsPage(props: Readonly<Props>) {
   if (!event) notFound()
 
   // Decrypts registrant PII for display — audit on access, matching the print and CSV exports.
-  await logAudit(actorId(session), "VIEW_EVENT_REGISTRATIONS", "Event", eventId, { eventTitle: event.title }, auditIpFromHeaders(await headers()))
+  await logAudit(actorId(session), "VIEW_EVENT_REGISTRATIONS", "Event", eventId, undefined, auditIpFromHeaders(await headers()))
 
   const [managers, assignable] = canEdit(session.user.role)
     ? await Promise.all([
