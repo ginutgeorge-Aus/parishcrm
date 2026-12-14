@@ -4,7 +4,7 @@
 // import does pull it in, so stub the module.
 jest.mock("@/lib/crypto", () => ({ currentKeyId: () => "k1" }))
 
-import { collectEnvErrors, collectEnvWarnings, collectTurnstileFeatureWarnings } from "@/lib/envCheck"
+import { collectEnvErrors, collectEnvWarnings, collectTurnstileFeatureWarnings, collectStripeOwnerEmailWarnings } from "@/lib/envCheck"
 import type { FeatureKey } from "@/lib/features"
 
 // AUD-7-14: the flag was removed, so it neither unlocks anything nor needs its own guard.
@@ -270,5 +270,31 @@ describe("collectEnvWarnings — CLIENT_IP_HEADER", () => {
   it("does not warn for an allowlisted CDN header", () => {
     process.env.CLIENT_IP_HEADER = "cf-connecting-ip"
     expect(ipWarnings()).toEqual([])
+  })
+})
+
+describe("collectStripeOwnerEmailWarnings (row 73)", () => {
+  const orig = { key: process.env.STRIPE_SECRET_KEY, demo: process.env.DEMO_MODE }
+  afterEach(() => {
+    for (const [k, v] of [["STRIPE_SECRET_KEY", orig.key], ["DEMO_MODE", orig.demo]] as const) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  })
+
+  it("warns only when Stripe is on and the owner email is empty", () => {
+    delete process.env.DEMO_MODE
+    process.env.STRIPE_SECRET_KEY = "sk_live_x"
+    expect(collectStripeOwnerEmailWarnings(null)).toHaveLength(1)
+    expect(collectStripeOwnerEmailWarnings("  ")).toHaveLength(1)
+    expect(collectStripeOwnerEmailWarnings("a@b.co")).toEqual([])
+    delete process.env.STRIPE_SECRET_KEY
+    expect(collectStripeOwnerEmailWarnings(null)).toEqual([])
+  })
+
+  it("is silent in demo mode", () => {
+    process.env.STRIPE_SECRET_KEY = "sk_test_x"
+    process.env.DEMO_MODE = "true"
+    expect(collectStripeOwnerEmailWarnings(null)).toEqual([])
   })
 })
