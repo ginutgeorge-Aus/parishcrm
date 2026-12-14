@@ -93,7 +93,7 @@ describe("GET /api/events/[slug]/export-csv", () => {
     mockFindUnique.mockResolvedValue({ ...mockEvent, isPublished: false })
     const res = await GET(makeRequest(), makeProps("summer-fair"))
     expect(res.status).toBe(200)
-    expect(res.headers.get("content-type")).toBe("text/csv")
+    expect(res.headers.get("content-type")).toBe("text/csv; charset=utf-8")
     expect(mockLogAudit).toHaveBeenCalledTimes(1)
   })
 
@@ -101,7 +101,7 @@ describe("GET /api/events/[slug]/export-csv", () => {
     mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
     const res = await GET(makeRequest(), makeProps("summer-fair"))
     expect(res.status).toBe(200)
-    expect(res.headers.get("content-type")).toBe("text/csv")
+    expect(res.headers.get("content-type")).toBe("text/csv; charset=utf-8")
     expect(res.headers.get("content-disposition")).toContain("registrations-1.csv")
   })
 

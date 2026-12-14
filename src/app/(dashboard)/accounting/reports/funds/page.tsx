@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma"
 import { canViewAccounting } from "@/lib/roleGuard"
 import { logAudit } from "@/lib/audit"
 import { YearSelector } from "@/components/accounting/YearSelector"
-import { currentFYYear, fyDateRange, fyRangeLabel } from "@/lib/fiscalYear"
+import { currentFYYear, parseFyYearParam, fyDateRange, fyRangeLabel } from "@/lib/fiscalYear"
 import { centsToNumber, fmtAUDAccounting } from "@/lib/formatting"
 import { aggregateByFund } from "@/lib/reports/fundHelpers"
 import { NOT_XFER } from "@/lib/xferAccount"
@@ -27,8 +27,7 @@ export default async function FundReportPage(props: Readonly<Props>) {
   void logAudit(actorId(session), "VIEW_FINANCIAL_REPORT", "Transaction", undefined, { report: "funds" })
 
   const fyNow = currentFYYear()
-  const parsedYear = Number.parseInt(searchParams.year ?? String(fyNow), 10)
-  const year = parsedYear >= 2000 && parsedYear <= 2100 ? parsedYear : fyNow
+  const year = parseFyYearParam(searchParams.year, fyNow) ?? fyNow
 
   // Half-open FY range — `lt`, not `lte` (fyDateRange's `end` is the exclusive
   // start of the next FY), matching every other FY-scoped report query.

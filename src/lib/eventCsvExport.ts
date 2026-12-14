@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { csvResponse } from "@/lib/csvResponse"
 import type { Session } from "next-auth"
 import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
@@ -114,11 +115,5 @@ export async function exportEventCsv(req: NextRequest, session: Session & { user
   // it, and keep decrypted PII out of audit metadata.
   await logAudit(userId, "EXPORT_CSV", "Event", event.id, { rowCount: event.registrations.length }, ip)
 
-  return new NextResponse(csv, {
-    headers: {
-      "content-type": "text/csv",
-      "content-disposition": `attachment; filename="registrations-${event.id}.csv"`,
-      "cache-control": "no-store",
-    },
-  })
+  return csvResponse(csv, `registrations-${event.id}.csv`)
 }

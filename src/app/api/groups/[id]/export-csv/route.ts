@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { csvResponse } from "@/lib/csvResponse"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { isAdmin } from "@/lib/roleGuard"
@@ -38,11 +39,5 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
 
   await logAudit(actorId(session), "GROUP_MEMBERS_EXPORTED", "Group", id, { rowCount: rows.length }, auditIpFromRequest(req))
 
-  return new NextResponse(csv, {
-    headers: {
-      "Content-Type": "text/csv",
-      "Content-Disposition": `attachment; filename="group-${filenameSlug(group.name, "group")}-${sydneyTodayYMD()}.csv"`,
-      "Cache-Control": "no-store",
-    },
-  })
+  return csvResponse(csv, `group-${filenameSlug(group.name, "group")}-${sydneyTodayYMD()}.csv`)
 }
