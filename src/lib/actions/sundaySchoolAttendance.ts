@@ -18,7 +18,8 @@ import { UserRole, type AttendanceStatus } from "@/lib/generated/prisma/enums"
 import { canManageSundaySchool, canMarkSomeSundaySchool } from "@/lib/roleGuard"
 import { canMarkRoll } from "@/lib/sundaySchoolAccess"
 import { CLASS_GONE, lockEnrolled, withAuditedLiveClass } from "@/lib/sundaySchoolYearLock"
-import { parseAttendanceStatus, parseRollDate, ymdToDbDate } from "@/lib/sundaySchoolRollView"
+import { parseAttendanceStatus, parseRollDate } from "@/lib/sundaySchoolRollView"
+import { ymdToUtcDate } from "@/lib/venueUsage"
 import { isValidPgId } from "@/lib/validation"
 import type { ActionResult, ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
@@ -89,7 +90,7 @@ export async function setAttendance(
   if (!isValidPgId(personId)) return { error: "Invalid person" }
   const next = parseAttendanceStatus(status)
   if (next === undefined) return { error: "Invalid status" }
-  const date = ymdToDbDate(g.ymd)
+  const date = ymdToUtcDate(g.ymd)
 
   try {
     const r = await withAuditedLiveClass("setAttendance", classId, async (tx) => {
@@ -139,7 +140,7 @@ export async function setAttendance(
 export async function markUnmarkedPresent(classId: number, ymd: string): Promise<ActionResultWithSuccess> {
   const g = await rollGuard(classId, ymd)
   if ("error" in g) return { error: g.error }
-  const date = ymdToDbDate(g.ymd)
+  const date = ymdToUtcDate(g.ymd)
 
   const r = await withAuditedLiveClass("markUnmarkedPresent", classId, async (tx) => {
     const ids = await lockEnrolled(tx, classId)

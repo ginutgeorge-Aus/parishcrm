@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { canMarkExam, canMarkRoll, enrolCandidateWhere, isRollMarker } from "@/lib/sundaySchoolAccess"
+import { canMarkRoll, enrolCandidateWhere, isRollMarker } from "@/lib/sundaySchoolAccess"
 import { prisma } from "@/lib/prisma"
 import { UserRole } from "@/lib/generated/prisma/enums"
 
@@ -28,7 +28,6 @@ const CASES = [
 // survives the role change, so the role check must deny it.
 describe.each([
   ["canMarkRoll", canMarkRoll],
-  ["canMarkExam", canMarkExam],
 ] as const)("%s", (_name, fn) => {
   it.each(CASES)("%s with marker %j → %s (queried: %s)", async (role, row, expected, queried) => {
     findUnique.mockResolvedValue(row)

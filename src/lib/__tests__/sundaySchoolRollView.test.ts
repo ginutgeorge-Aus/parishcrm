@@ -1,4 +1,4 @@
-import { parseRollDate, rollCounts, parseAttendanceStatus, ymdToDbDate, ATTENDANCE_STATUSES } from "@/lib/sundaySchoolRollView"
+import { parseRollDate, rollCounts, parseAttendanceStatus, ATTENDANCE_STATUSES } from "@/lib/sundaySchoolRollView"
 
 describe("parseRollDate", () => {
   const today = "2026-10-11"
@@ -37,7 +37,4 @@ describe("rollCounts", () => {
   })
 })
 
-it("ymdToDbDate is UTC midnight", () => {
-  expect(ymdToDbDate("2026-10-11").toISOString()).toBe("2026-10-11T00:00:00.000Z")
-})
 it("button order", () => expect(ATTENDANCE_STATUSES).toEqual(["PRESENT", "LATE", "ABSENT"]))

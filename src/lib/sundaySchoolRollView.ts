@@ -46,7 +46,3 @@ export function rollCounts(rows: Pick<RollRow, "status">[]) {
   return c
 }
 
-/** A validated `YYYY-MM-DD` as the UTC-midnight Date stored in `@db.Date` columns. */
-export function ymdToDbDate(ymd: string): Date {
-  return new Date(`${ymd}T00:00:00.000Z`)
-}

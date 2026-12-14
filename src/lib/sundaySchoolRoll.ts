@@ -1,6 +1,7 @@
 import "server-only"
 import { prisma } from "@/lib/prisma"
-import { ymdToDbDate, type RollRow } from "@/lib/sundaySchoolRollView"
+import { type RollRow } from "@/lib/sundaySchoolRollView"
+import { ymdToUtcDate } from "@/lib/venueUsage"
 
 type Named = { id: number; firstName: string; lastName: string }
 
@@ -10,7 +11,7 @@ type Named = { id: number; firstName: string; lastName: string }
  * Returns null when the class does not exist. Callers gate access first.
  */
 export async function loadRoll(classId: number, ymd: string) {
-  const date = ymdToDbDate(ymd)
+  const date = ymdToUtcDate(ymd)
   const named = { select: { id: true, firstName: true, lastName: true } } as const
   const cls = await prisma.sundaySchoolClass.findUnique({
     where: { id: classId },
