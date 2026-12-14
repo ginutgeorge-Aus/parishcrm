@@ -38,22 +38,43 @@ function correlationId(): string | undefined {
 
 const MAX_SCRUB_DEPTH = 4
 
+/**
+ * True for object literals and `Object.create(null)` objects: the only objects whose own keys are safe to clone.
+ * Dates, Prisma Decimals, Maps and class instances are not plain.
+ * @param value value to test
+ */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object") return false
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+
+/**
+ * Scrub one log value. Strings and Errors are scrubbed; plain objects and arrays are recursed (keys and values), bounded by depth.
+ * Non-plain objects (Date, Prisma Decimal, anything with `toJSON`) are serialised via their own `toJSON` (result scrubbed) or
+ * passed through unchanged, never cloned via `Object.entries`, which would log them as `{}`.
+ * @param value value to scrub
+ * @param depth current recursion depth
+ */
 function scrubValue(value: unknown, depth: number): unknown {
   if (typeof value === "string") return scrubContact(value)
   if (value instanceof Error) return scrubContact(value.message)
-  if (depth >= MAX_SCRUB_DEPTH) return Array.isArray(value) || (value && typeof value === "object") ? "[truncated]" : value
-  if (Array.isArray(value)) return value.map((v) => scrubValue(v, depth + 1))
-  if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value)) out[k] = scrubValue(v, depth + 1)
-    return out
+  if (value === null || typeof value !== "object") return value
+  if (!Array.isArray(value) && !isPlainObject(value)) {
+    const toJSON = (value as { toJSON?: unknown }).toJSON
+    return typeof toJSON === "function" ? scrubValue((toJSON as () => unknown).call(value), depth + 1) : value
   }
-  return value
+  if (depth >= MAX_SCRUB_DEPTH) return "[truncated]"
+  if (Array.isArray(value)) return value.map((v) => scrubValue(v, depth + 1))
+  const out: Record<string, unknown> = {}
+  // Keys are scrubbed too: a map keyed by email address would otherwise leak it.
+  for (const [k, v] of Object.entries(value)) out[scrubContact(k)] = scrubValue(v, depth + 1)
+  return out
 }
 
 function scrubFields(fields?: LogFields): LogFields {
   const out: LogFields = {}
-  for (const [k, v] of Object.entries(fields ?? {})) out[k] = scrubValue(v, 0)
+  for (const [k, v] of Object.entries(fields ?? {})) out[scrubContact(k)] = scrubValue(v, 0)
   return out
 }
 
@@ -82,8 +103,9 @@ function emit(level: Level, message: string, fields?: LogFields): void {
     // the runtime and dynamic-imports prisma.
     captureError({
       errorType: typeof fields?.errorType === "string" ? fields.errorType : "LoggedError",
-      message,
-      route: typeof fields?.route === "string" ? fields.route : null,
+      // Scrub both before they reach the error table (captureError also applies scrubMessage to message).
+      message: scrubContact(message),
+      route: typeof fields?.route === "string" ? scrubContact(fields.route) : null,
       correlationId: cid ?? null,
     })
   } else if (level === "warn") console.warn(line)

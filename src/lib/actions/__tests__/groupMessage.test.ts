@@ -6,7 +6,7 @@ jest.mock("@/lib/crypto", () => ({ encrypt: jest.fn((v: string) => `enc:${v}`) }
 jest.mock("@/lib/prisma", () => {
   const m = {
     group: { findFirst: jest.fn() },
-    groupMessage: { create: jest.fn() },
+    groupMessage: { create: jest.fn(), findFirst: jest.fn() },
     groupMessageRecipient: { createMany: jest.fn() },
     groupLeaderAccess: { findUnique: jest.fn() },
     rateLimit: { deleteMany: jest.fn() },
@@ -36,7 +36,7 @@ import { sendGroupMessage } from "@/lib/actions/groupMessage"
 const as = (role: UserRole | undefined) => (auth as jest.Mock).mockResolvedValue(role ? { user: { id: "9", role } } : null)
 const p = prisma as unknown as {
   group: { findFirst: jest.Mock }
-  groupMessage: { create: jest.Mock }
+  groupMessage: { create: jest.Mock; findFirst: jest.Mock }
   groupMessageRecipient: { createMany: jest.Mock }
   groupLeaderAccess: { findUnique: jest.Mock }
   rateLimit: { deleteMany: jest.Mock }
@@ -61,6 +61,7 @@ beforeEach(() => {
   ;(dbRateLimitRefund as jest.Mock).mockResolvedValue(undefined)
   ;(deliverGroupMessage as jest.Mock).mockResolvedValue({})
   p.rateLimit.deleteMany.mockResolvedValue({ count: 1 })
+  p.groupMessage.findFirst.mockResolvedValue(null)
 })
 
 describe("sendGroupMessage", () => {
@@ -90,15 +91,39 @@ describe("sendGroupMessage", () => {
     ;(dbRateLimit as jest.Mock).mockResolvedValueOnce(true).mockResolvedValueOnce(false)
     expect(await run()).toEqual({ error: expect.stringContaining("last hour") })
     expect(dbRateLimit).toHaveBeenCalledWith("group-message-user:9", 10, 60 * 60 * 1000)
-    expect(dbRateLimitRefund).toHaveBeenCalledWith("group-message:4")
+    expect(dbRateLimit).toHaveBeenCalledWith("group-message:4", 1, 5 * 60 * 1000)
+    expect(p.rateLimit.deleteMany).toHaveBeenCalledWith({ where: { key: "group-message:4", resetAt: { lte: expect.any(Date) } } })
+    expect(p.$transaction).not.toHaveBeenCalled()
+  })
+
+  it("per-user limiter throwing does not leave the group slot charged", async () => {
+    ;(dbRateLimit as jest.Mock).mockResolvedValueOnce(true).mockRejectedValueOnce(new Error("limiter down"))
+    await expect(run()).rejects.toThrow("limiter down")
+    expect(p.rateLimit.deleteMany).toHaveBeenCalledWith({ where: { key: "group-message:4", resetAt: { lte: expect.any(Date) } } })
     expect(p.$transaction).not.toHaveBeenCalled()
   })
 
   it("releases the rate-limit slot when the queue transaction fails, and rethrows", async () => {
     p.$transaction.mockRejectedValueOnce(new Error("db down"))
     await expect(run()).rejects.toThrow("db down")
-    expect(p.rateLimit.deleteMany).toHaveBeenCalledWith({ where: { key: "group-message:4" } })
+    expect(p.rateLimit.deleteMany).toHaveBeenCalledWith({ where: { key: "group-message:4", resetAt: { lte: expect.any(Date) } } })
+    expect(dbRateLimitRefund).toHaveBeenCalledWith("group-message-user:9")
     expect(deliverGroupMessage).not.toHaveBeenCalled()
+  })
+
+  it("keeps both slots charged when the failed transaction may have committed (no duplicate send)", async () => {
+    p.$transaction.mockRejectedValueOnce(new Error("commit reply lost"))
+    p.groupMessage.findFirst.mockResolvedValueOnce({ id: 77 })
+    await expect(run()).rejects.toThrow("commit reply lost")
+    expect(p.rateLimit.deleteMany).not.toHaveBeenCalled()
+    expect(dbRateLimitRefund).not.toHaveBeenCalled()
+  })
+
+  it("keeps both slots charged when the committed-check itself fails", async () => {
+    p.$transaction.mockRejectedValueOnce(new Error("db down"))
+    p.groupMessage.findFirst.mockRejectedValueOnce(new Error("still down"))
+    await expect(run()).rejects.toThrow("db down")
+    expect(p.rateLimit.deleteMany).not.toHaveBeenCalled()
   })
 
   it("normalises CRLF line breaks before the length check", async () => {

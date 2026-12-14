@@ -151,13 +151,29 @@ describe("sendBookingRequest", () => {
     expect(await sendBookingRequest([1])).toEqual({ error: "demo" })
   })
 
-  it("per-user throttle: refuses before claiming or sending", async () => {
+  it("per-user throttle: refuses after the claim, releases it, sends nothing", async () => {
     asRole("PASTOR")
     const { dbRateLimit } = jest.requireMock("@/lib/dbRateLimit")
     ;(dbRateLimit as jest.Mock).mockResolvedValueOnce(false)
+    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce(candidateRows)
+    ;(prisma.venueUsage.updateMany as jest.Mock).mockResolvedValue({ count: 2 })
     expect(await sendBookingRequest([1, 2])).toEqual({ error: expect.stringContaining("Too many venue emails") })
-    expect(prisma.venueUsage.updateMany).not.toHaveBeenCalled()
+    expect(dbRateLimit).toHaveBeenCalledWith("venue-mail:7", 10, 10 * 60_000)
+    const calls = (prisma.venueUsage.updateMany as jest.Mock).mock.calls.map((c) => c[0])
+    expect(calls).toHaveLength(2) // claim, then release of our own claim
+    expect(calls[1].data).toEqual({ bookingRequestedAt: null, bookingClaimId: null, bookingClaimedAt: null })
     expect(sendVenueUsageRequestEmail).not.toHaveBeenCalled()
+  })
+
+  it("does not charge the throttle when nothing is askable or the claim is lost", async () => {
+    asRole("PASTOR")
+    const { dbRateLimit } = jest.requireMock("@/lib/dbRateLimit")
+    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce([])
+    expect(await sendBookingRequest([1, 2])).toEqual({ error: expect.stringContaining("already requested") })
+    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce(candidateRows)
+    ;(prisma.venueUsage.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
+    expect(await sendBookingRequest([1, 2])).toEqual({ error: expect.stringContaining("already requested") })
+    expect(dbRateLimit).not.toHaveBeenCalled()
   })
 
   it("claims the rows, sends once with booking CCs, audits", async () => {

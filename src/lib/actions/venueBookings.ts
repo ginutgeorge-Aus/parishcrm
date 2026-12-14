@@ -239,11 +239,6 @@ export async function sendBookingRequest(ids: number[]): Promise<{ success: stri
   if (ids.length > MAX_ROWS_PER_MONTH || !ids.every(isValidPgId)) return { error: "Invalid booking" }
   if (!g.settings.contactEmail) return { error: "Set the venue contact email in Settings first" }
 
-  // Per-user throttle on outbound venue mail (stops an accidental burst of requests to the venue).
-  if (!(await dbRateLimit(`venue-mail:${g.userId}`, VENUE_MAIL_USER_LIMIT, VENUE_MAIL_USER_WINDOW_MS))) {
-    return { error: VENUE_MAIL_THROTTLED_MSG }
-  }
-
   const claimAt = new Date()
   const askable = askableFilter(claimAt)
   const [candidates, actor, church, template] = await Promise.all([
@@ -264,6 +259,19 @@ export async function sendBookingRequest(ids: number[]): Promise<{ success: stri
   if (claim.count !== claimedIds.length) {
     if (claim.count > 0) await releaseClaim(claimedIds, claimId)
     return { error: "Those dates were already requested. Refresh the page." }
+  }
+  // Per-user throttle on outbound venue mail (stops an accidental burst of requests to the venue). Charged only after the
+  // claim succeeds, so "already requested" exits never burn allowance; a throttled request releases its own claim.
+  let throttled: boolean
+  try {
+    throttled = !(await dbRateLimit(`venue-mail:${g.userId}`, VENUE_MAIL_USER_LIMIT, VENUE_MAIL_USER_WINDOW_MS))
+  } catch (e) {
+    await releaseClaim(claimedIds, claimId)
+    throw e
+  }
+  if (throttled) {
+    await releaseClaim(claimedIds, claimId)
+    return { error: VENUE_MAIL_THROTTLED_MSG }
   }
   let leaseLost = false
   try {

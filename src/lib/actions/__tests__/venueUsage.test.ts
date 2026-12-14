@@ -448,6 +448,27 @@ describe("sendVenueUsageRequest", () => {
     expect(prisma.venueUsageRequest.upsert).not.toHaveBeenCalled()
   })
 
+  it("per-user throttle: charges key/limit/window once the send claim is held; refused send is not recorded", async () => {
+    asRole("ADMIN")
+    const { dbRateLimit } = jest.requireMock("@/lib/dbRateLimit")
+    ;(dbRateLimit as jest.Mock).mockResolvedValueOnce(false)
+    expect(await sendVenueUsageRequest("2026-09")).toEqual({ error: expect.stringContaining("Too many venue emails") })
+    expect(dbRateLimit).toHaveBeenCalledWith("venue-mail:7", 10, 10 * 60_000)
+    expect(sendVenueUsageRequestEmail).not.toHaveBeenCalled()
+    // claim stamp written, then cleared; no outcome row
+    const upserts = (prisma.venueUsageRequest.upsert as jest.Mock).mock.calls
+    expect(upserts).toHaveLength(1)
+    expect((prisma.venueUsageRequest.updateMany as jest.Mock).mock.calls[0][0].data).toEqual({ sendingAt: null })
+  })
+
+  it("does not charge the throttle on pre-claim refusals", async () => {
+    asRole("ADMIN")
+    const { dbRateLimit } = jest.requireMock("@/lib/dbRateLimit")
+    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce([])
+    await sendVenueUsageRequest("2026-09")
+    expect(dbRateLimit).not.toHaveBeenCalled()
+  })
+
   it("queries the month (all statuses for completeness) and sends only CONFIRMED rows", async () => {
     asRole("ADMIN")
     await sendVenueUsageRequest("2026-09")
@@ -1084,6 +1105,15 @@ describe("setVenueUsageStatus", () => {
     expect(r).toMatchObject({ success: "Cancelled 1 date", warning: expect.stringContaining("Could not email the venue") })
     expect(prisma.venueUsage.updateMany).toHaveBeenCalled()
     expect(logAudit).toHaveBeenCalledWith(7, "VENUE_CANCELLATION_EMAIL_FAILED", "VenueUsage", undefined, { count: 1 })
+  })
+  it("cancellation email is not throttled by the venue-mail cap", async () => {
+    asRole("PASTOR")
+    const { dbRateLimit } = jest.requireMock("@/lib/dbRateLimit")
+    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValue([rows[0]])
+    ;(dbRateLimit as jest.Mock).mockResolvedValue(false)
+    await setVenueUsageStatus([1], "CANCELLED", { emailVenue: true })
+    expect(dbRateLimit).not.toHaveBeenCalled()
+    expect(sendVenueUsageRequestEmail).toHaveBeenCalled()
   })
   it("reads each warning standalone when a sent month and an email failure combine", async () => {
     asRole("PASTOR")

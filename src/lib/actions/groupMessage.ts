@@ -56,11 +56,25 @@ export async function sendGroupMessage(groupId: number, _prev: ActionResult, for
   const { recipients, skipped } = await selectRecipients(groupId)
   if (recipients.length === 0) return { error: "No members can receive email: every member is opted out or has no address" }
 
+  const attemptedAt = Date.now()
   if (!(await dbRateLimit(`group-message:${groupId}`, 1, GROUP_MESSAGE_WINDOW_MS))) {
     return { error: "A message was already sent to this group in the last 5 minutes. Please wait and try again." }
   }
-  if (!(await dbRateLimit(`group-message-user:${userId}`, GROUP_MESSAGE_USER_LIMIT, GROUP_MESSAGE_USER_WINDOW_MS))) {
-    await dbRateLimitRefund(`group-message:${groupId}`).catch(() => {})
+  // Give the group slot back. Fenced on resetAt so a replacement window (opened after ours expired) is never deleted:
+  // ours ends at about attemptedAt + window, a replacement's strictly later than attemptedAt + 2 x window.
+  const releaseGroupSlot = () => prisma.rateLimit.deleteMany({
+    where: { key: `group-message:${groupId}`, resetAt: { lte: new Date(attemptedAt + GROUP_MESSAGE_WINDOW_MS + 60_000) } },
+  }).catch(() => {})
+  let userOk: boolean
+  try {
+    userOk = await dbRateLimit(`group-message-user:${userId}`, GROUP_MESSAGE_USER_LIMIT, GROUP_MESSAGE_USER_WINDOW_MS)
+  } catch (err) {
+    // The limiter itself failed: nothing was sent, so the group must not stay charged.
+    await releaseGroupSlot()
+    throw err
+  }
+  if (!userOk) {
+    await releaseGroupSlot()
     return { error: "You have sent several group messages in the last hour. Please wait and try again." }
   }
 
@@ -78,9 +92,16 @@ export async function sendGroupMessage(groupId: number, _prev: ActionResult, for
       return msg.id
     })
   } catch (err) {
-    // Nothing was queued: give the group its send slot back so a transient DB error does not block it for 5 minutes.
-    await prisma.rateLimit.deleteMany({ where: { key: `group-message:${groupId}` } }).catch(() => {})
-    await dbRateLimitRefund(`group-message-user:${userId}`).catch(() => {})
+    // A commit error can be ambiguous (the commit landed but the reply was lost). Refunding then would let a duplicate
+    // send through, so refund only when no message from this sender exists since the attempt began. If that check itself
+    // fails, keep the slots charged (fail closed): a 5-minute wait beats a duplicate email.
+    const committed = await prisma.groupMessage
+      .findFirst({ where: { groupId, sentById: userId, createdAt: { gte: new Date(attemptedAt - 60_000) } }, select: { id: true } })
+      .then((m) => m !== null, () => true)
+    if (!committed) {
+      await releaseGroupSlot()
+      await dbRateLimitRefund(`group-message-user:${userId}`).catch(() => {})
+    }
     throw err
   }
 

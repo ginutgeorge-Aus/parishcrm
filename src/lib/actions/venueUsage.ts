@@ -480,6 +480,8 @@ async function auditCancellationEmail(userId: number, action: string, count: num
  * Lookups, email build and send all sit inside one guard; audit logging has its own guard so it cannot change the outcome.
  * @param settings venue settings
  * @param rows the rows that were just cancelled
+ * Deliberately does NOT count against the per-user `venue-mail` cap (ruling): a cancellation notice must always reach the
+ * venue, and the cancel itself is already gated by role and the claim on the rows.
  * @param userId acting user id
  */
 async function emailCancellation(settings: VenueUsageSettings, rows: VenueUsageLine[], userId: number): Promise<{ warning?: string }> {
@@ -631,12 +633,12 @@ export async function sendVenueUsageRequest(month: string, resend = false): Prom
   if ((p.last?.status === SendOutcome.SUCCESS || p.last?.sentUnrecordedAt) && !resend) {
     return { error: "A request for this month was already sent. Confirm to send it again." }
   }
-  // Per-user throttle on outbound venue mail (stops an accidental burst of resends).
-  if (!(await dbRateLimit(`venue-mail:${userId}`, VENUE_MAIL_USER_LIMIT, VENUE_MAIL_USER_WINDOW_MS))) {
-    return { error: VENUE_MAIL_THROTTLED_MSG }
-  }
-
-  const { status, errorMessage, recorded, stale } = await deliverInvoiceRequest(p, { month, userId, autoSent: false, resend })
+  // Per-user throttle on outbound venue mail (stops an accidental burst of resends). Charged only once the send claim is
+  // held (beforeSend), so BUSY/stale/no-op exits never burn allowance.
+  const { status, errorMessage, recorded, stale } = await deliverInvoiceRequest(p, {
+    month, userId, autoSent: false, resend,
+    beforeSend: async () => (await dbRateLimit(`venue-mail:${userId}`, VENUE_MAIL_USER_LIMIT, VENUE_MAIL_USER_WINDOW_MS)) ? null : VENUE_MAIL_THROTTLED_MSG,
+  })
   revalidatePath("/venue-usage")
   // Refused before sending (another send in flight or just done, or the bookings changed): nothing was sent (#528).
   if (status === "BUSY") return { error: errorMessage ?? "Nothing was sent; try again." }

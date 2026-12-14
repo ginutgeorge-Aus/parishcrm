@@ -384,7 +384,7 @@ export async function prepareInvoiceRequest(month: string, actor: ActorInfo | nu
  */
 export async function deliverInvoiceRequest(
   p: InvoicePrep,
-  ctx: { month: string; userId: number | null; autoSent: boolean; resend: boolean },
+  ctx: { month: string; userId: number | null; autoSent: boolean; resend: boolean; beforeSend?: () => Promise<string | null> },
 ): Promise<{
   status: typeof SendOutcome.SUCCESS | typeof SendOutcome.FAILED | "BUSY"; errorMessage: string | null; recorded: boolean; stale: boolean; snapshot: { rowCount: number; hours: number }
 }> {
@@ -393,6 +393,21 @@ export async function deliverInvoiceRequest(
   if (claim.refused !== null) {
     logger.warn("[venueInvoice] invoice request refused before sending", { month: ctx.month, reason: claim.refused })
     return { status: "BUSY", errorMessage: claim.refused, recorded: false, stale: false, snapshot }
+  }
+  // Caller hook run once the send claim is held (e.g. to charge a rate-limit slot), so a refused or no-op request never
+  // spends allowance. A returned string refuses the send: release our claim, nothing is sent or recorded.
+  if (ctx.beforeSend) {
+    let refusal: string | null
+    try {
+      refusal = await ctx.beforeSend()
+    } catch (e) {
+      await clearSending(ctx.month, claim.stamp)
+      throw e
+    }
+    if (refusal !== null) {
+      await clearSending(ctx.month, claim.stamp)
+      return { status: "BUSY", errorMessage: refusal, recorded: false, stale: false, snapshot }
+    }
   }
   let status: typeof SendOutcome.SUCCESS | typeof SendOutcome.FAILED = SendOutcome.SUCCESS
   let errorMessage: string | null = null
