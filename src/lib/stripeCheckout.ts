@@ -407,19 +407,26 @@ export async function handleStripeWebhook(
   // #68: claim the event id (insert) before the handler runs so two simultaneous deliveries of one
   // event cannot both process it. A failed attempt (throw or non-2xx) releases the claim so
   // Stripe's retry is processed.
-  if (!(await claimStripeEvent(event.id))) {
-    logger.info("[stripe-webhook] ignoring already-claimed event", { type: event.type, id: event.id })
+  const claim = await claimStripeEvent(event.id)
+  if (claim.kind === "completed") {
+    logger.info("[stripe-webhook] ignoring already-processed event", { type: event.type, id: event.id })
     return { status: 200 }
+  }
+  // Another delivery holds an unfinished claim (or its state is unreadable): never acknowledge work
+  // that may not complete. 503 keeps Stripe's retry schedule alive.
+  if (claim.kind === "busy") {
+    logger.info("[stripe-webhook] event claim in flight; asking Stripe to retry", { type: event.type, id: event.id })
+    return { status: 503 }
   }
   let result: { status: number }
   try {
     result = await dispatchStripeEvent(event)
   } catch (e) {
-    await releaseStripeEvent(event.id)
+    await releaseStripeEvent(event.id, claim.token)
     throw e
   }
-  if (result.status < 200 || result.status >= 300) await releaseStripeEvent(event.id)
-  else await completeStripeEvent(event.id)
+  if (result.status < 200 || result.status >= 300) await releaseStripeEvent(event.id, claim.token)
+  else await completeStripeEvent(event.id, claim.token)
   return result
 }
 

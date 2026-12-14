@@ -556,11 +556,13 @@ export async function updateVenueUsageSettings(
   // One transaction: a failure part-way must not leave e.g. enabled=true with the old contact email (AUD-4-34).
   // The audit row commits in the same transaction (keys only: values hold email addresses).
   const saveFailed = await runAuditedWrite("updateVenueUsageSettings", () => prisma.$transaction(async (tx) => {
+    const wasEnabled = (await tx.appSetting.findUnique({ where: { key: "venueUsage.enabled" }, select: { value: true } }))?.value === "true"
     for (const e of entries) {
       await tx.appSetting.upsert({ where: { key: e.key }, create: e, update: { value: e.value } })
     }
-    // #78: switching the feature off also drops the public calendar link, so turning it back on never revives an old URL.
-    if (!v.enabled) await tx.appSetting.deleteMany({ where: { key: VENUE_CALENDAR_TOKEN_KEY } })
+    // #78: the public calendar link dies when the feature is switched off, and also on the off-to-on flip
+    // (clears a link left by a site disabled before this rule existed), so turning it on never revives an old URL.
+    if (!v.enabled || !wasEnabled) await tx.appSetting.deleteMany({ where: { key: VENUE_CALENDAR_TOKEN_KEY } })
     await logAuditGuardedTx(tx, gate.actor, "SETTING_UPDATED", "AppSetting", undefined, { keys: entries.map((e) => e.key) })
   }))
   if (saveFailed) return saveFailed

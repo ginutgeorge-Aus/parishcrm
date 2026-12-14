@@ -292,10 +292,15 @@ describe("upsertSetting — venueUsage.enabled off clears the calendar token (#7
     expect(await upsertSetting(undefined, fd("venueUsage.enabled", "false"))).toEqual({ success: "Settings saved" })
     expect(mockDelete).toHaveBeenCalledWith({ where: { key: "venueUsage.calendarToken" } })
   })
-  it("keeps it when switched on", async () => {
-    ;(prisma.appSetting.findUnique as jest.Mock).mockResolvedValue({ value: "venue@example.com" })
-    await upsertSetting(undefined, fd("venueUsage.enabled", "true"))
+  it("keeps it when saved as on while already on", async () => {
+    ;(prisma.appSetting.findUnique as jest.Mock).mockResolvedValue({ value: "true" })
+    expect(await upsertSetting(undefined, fd("venueUsage.enabled", "true"))).toEqual({ success: "Settings saved" })
     expect(mockDelete).not.toHaveBeenCalled()
+  })
+  it("clears a legacy token on the off-to-on flip", async () => {
+    ;(prisma.appSetting.findUnique as jest.Mock).mockResolvedValue({ value: "false" })
+    expect(await upsertSetting(undefined, fd("venueUsage.enabled", "true"))).toEqual({ success: "Settings saved" })
+    expect(mockDelete).toHaveBeenCalledWith({ where: { key: "venueUsage.calendarToken" } })
   })
 })
 

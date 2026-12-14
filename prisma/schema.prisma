@@ -254,10 +254,12 @@ model FormNonce {
   @@index([expiresAt])
 }
 
-// Stripe webhook event ids that finished processing (#68, audit StMarkCRM#3320). A replayed
-// signed event whose id is here is acked without re-running its handler. Recorded only after
-// a 2xx result, so a failed delivery stays retryable. Rows older than the retention window
-// are purged opportunistically.
+// Stripe webhook event ids (#68, audit StMarkCRM#3320). The row is inserted (claimed) before the
+// handler runs, so of two simultaneous deliveries only one processes. completedAt is null while the
+// handler is in flight; processedAt is then the claim time: a 5-minute lease and the owner token
+// (completion and release must match it). A 2xx result sets completedAt and later replays are acked
+// without re-running; a failed attempt deletes the row so Stripe's retry runs. A lease that expired
+// uncompleted may be taken over. Rows past the retention window are purged opportunistically.
 model StripeEvent {
   id          String    @id
   processedAt DateTime  @default(now())

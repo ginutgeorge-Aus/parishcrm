@@ -256,13 +256,17 @@ export async function upsertSetting(_prev: ActionResultWithSuccess, formData: Fo
   const userId = gate.actor
   // Log the key only — raw values can hold PII (emails) or 5000-char HTML. The audit row commits with the upsert.
   const saveFailed = await runAuditedWrite("upsertSetting", () => prisma.$transaction(async (tx) => {
+    const wasEnabled = key === "venueUsage.enabled"
+      ? (await tx.appSetting.findUnique({ where: { key }, select: { value: true } }))?.value === "true"
+      : false
     await tx.appSetting.upsert({
       where: { key },
       create: { key, value },
       update: { value },
     })
-    // #78: switching venue usage off also drops the public calendar link, so turning it back on never revives an old URL.
-    if (key === "venueUsage.enabled" && value !== "true") {
+    // #78: the public calendar link dies when venue usage is switched off, and also on the off-to-on flip
+    // (clears a link left by a site disabled before this rule existed), so turning it on never revives an old URL.
+    if (key === "venueUsage.enabled" && (value !== "true" || !wasEnabled)) {
       await tx.appSetting.deleteMany({ where: { key: VENUE_CALENDAR_TOKEN_KEY } })
     }
     // Card-fee numbers are not PII: record a confirmed over-cost value so a compliance review can see it.

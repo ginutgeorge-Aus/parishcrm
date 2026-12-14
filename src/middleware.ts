@@ -32,6 +32,18 @@ const middlewareJwt: typeof jwtCallback = async (params) => {
 }
 const { auth } = NextAuth({ ...authConfig, callbacks: { ...authConfig.callbacks, jwt: middlewareJwt } })
 
+/** True when the path is /venue/<segment> whose percent-decoded segment (what the page receives) is a well-formed calendar token. A malformed escape or token is not counted: the page 404s it before any lookup. */
+function isVenueCalendarRequest(pathname: string): boolean {
+  if (!/^\/venue\/[^/]+$/.test(pathname)) return false
+  let segment: string
+  try {
+    segment = decodeURIComponent(pathname.slice("/venue/".length))
+  } catch {
+    return false
+  }
+  return PUBLIC_VENUE_CALENDAR.test(`/venue/${segment}`) && isPublicToken("venueCalendar", segment)
+}
+
 // Every response — allow, redirect, or block — carries the per-request CSP
 // (nonce-scoped) and the static SECURITY_HEADERS. Centralised so each call
 // site in the middleware is a one-liner instead of a repeated set+loop.
@@ -92,7 +104,9 @@ async function handle(req: MiddlewareRequest) {
 
   // #77: the public venue calendar is throttled per IP here (not in the page) so an over-limit
   // request is a real 429. Malformed tokens are not counted: the page 404s them before any lookup.
-  if ((req.method === "GET" || req.method === "HEAD") && PUBLIC_VENUE_CALENDAR.test(pathname) && isPublicToken("venueCalendar", pathname.slice("/venue/".length))) {
+  // Every method counts (a POST reaches the page too), and the segment is decoded first so a percent-encoded
+  // token, which the page receives decoded, cannot dodge the budget.
+  if (isVenueCalendarRequest(pathname)) {
     const t = venueCalendarThrottle(rateKeyFromHeaders(req.headers))
     if (!t.ok) {
       return withSecurityHeaders(

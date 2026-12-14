@@ -7,7 +7,7 @@ jest.mock("@/lib/prisma", () => ({
     venueUsageRequest: { findUnique: jest.fn(), findMany: jest.fn(), upsert: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
     emailTemplate: { findUnique: jest.fn() },
     user: { findUnique: jest.fn() },
-    appSetting: { upsert: jest.fn(), deleteMany: jest.fn() },
+    appSetting: { upsert: jest.fn(), deleteMany: jest.fn(), findUnique: jest.fn() },
   },
 }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn(), logAuditManyTx: jest.fn() }))
@@ -661,8 +661,15 @@ describe("updateVenueUsageSettings calendar token (#78)", () => {
     expect(await updateVenueUsageSettings(undefined, form(false))).toEqual({ success: "Venue usage settings saved" })
     expect(prisma.appSetting.deleteMany).toHaveBeenCalledWith({ where: { key: "venueUsage.calendarToken" } })
   })
+  it("clears a legacy token on the off-to-on flip", async () => {
+    asRole("ADMIN")
+    ;(prisma.appSetting.findUnique as jest.Mock).mockResolvedValue({ value: "false" })
+    expect(await updateVenueUsageSettings(undefined, form(true))).toEqual({ success: "Venue usage settings saved" })
+    expect(prisma.appSetting.deleteMany).toHaveBeenCalledWith({ where: { key: "venueUsage.calendarToken" } })
+  })
   it("keeps the token while the feature stays on", async () => {
     asRole("ADMIN")
+    ;(prisma.appSetting.findUnique as jest.Mock).mockResolvedValue({ value: "true" })
     expect(await updateVenueUsageSettings(undefined, form(true))).toEqual({ success: "Venue usage settings saved" })
     expect(prisma.appSetting.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { key: "venueUsage.enabled" } }))
     expect(prisma.appSetting.deleteMany).not.toHaveBeenCalled()
