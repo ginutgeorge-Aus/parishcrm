@@ -89,6 +89,43 @@ many results were not counted. Children are listed by name, never ranked.
 ADMIN, PASTOR, OFFICE_ADMIN, Headmaster and VIEWER can open progress pages. Teacher logins
 cannot yet.
 
+### Parent registration (optional)
+
+Turn on **Settings → Features → Sunday School parent registration** (off by default) to publish a
+public form at `/sundayschoolform`. A parent enters their own details, one to six children (name,
+date of birth, school grade, optional allergies or medical needs), an emergency contact, a photo
+consent tick and a privacy-notice tick. Link to it from your parish website; it needs no login and is
+protected by the same spam checks as the membership form (hidden honeypot field, Cloudflare Turnstile
+when configured, and per-address rate limits).
+
+Submitting creates a **pending request only**: no person, family or enrolment exists yet. Editors
+(ADMIN, PASTOR, OFFICE_ADMIN) review requests under **Sunday School → Registrations**
+(`/sunday-school/registrations`; Headmasters and Teachers cannot, because it shows parent contact
+details). For each request choose a family (create a new one, or add to a matching existing family
+found by email, mobile or surname) and, per child, a class for the current school year or "Don't
+enrol yet", then **Approve**. Approval creates the parent (classified Visitor) and children
+(classified Student) unless they are already in that family, and enrols the children you gave a
+class. For a **new** child, the school grade and photo consent go in the child's encrypted notes and
+the allergies in their pastoral notes (visible to the same roles as other pastoral notes, not to
+read-only viewers); the parent's note goes on the parent. A child who is **already in the family** is
+matched by name: the same grade, photo consent and allergy lines are **added below** their existing
+notes and pastoral notes (nothing is overwritten), a missing date of birth or emergency contact is
+filled in, and the class you pick adds or moves their enrolment as usual. If the parent is already
+in the family, their note is added below their existing notes. Two people in one request cannot share
+a name. Approval stops with a message, and nothing is saved, when: an adult in the family has a
+child's name (or a child has the parent's name); an archived person holds a submitted name (restore
+them first); a same-named child has a different date of birth (a different child, so check the
+family or create a new one); or the added lines would make an existing person's notes longer than
+the person form allows (shorten them first). If the check for matching families fails, the request
+says so and **Approve** stays off until you reload the page. The parent is not opted in to email.
+**Reject** discards the request,
+with an optional private note; a request that cannot be read can only be rejected. Allergies and medical notes show to admins and pastors only (they become pastoral notes on approval); office admins see that notes were provided. Decided requests
+are scrubbed 12 months after the decision, and requests nobody decided 12 months after submission (payload, email, mobile and review note are blanked and
+the parent name is replaced with "Redacted"; the decision, reviewer and linked family stay) by the
+same monthly purge as membership applications (with `IN_APP_CRON=false`, run `scripts/purge-sunday-school-registration-pii.ts` monthly instead; see [Scheduled Jobs](/parishcrm/docs/scheduled-jobs/)). The page is unavailable, and the form returns "no longer
+available", while the feature is off. The queue shows the 50 oldest pending requests and says so
+when more are waiting.
+
 ### Who sees what
 
 | Role | Sunday School access |
@@ -104,7 +141,13 @@ under Users; only ADMIN can assign ADMIN or PASTOR.
 ## How it works
 
 Classes, teacher links and enrolments are three tables keyed to People; nothing here is
-encrypted because it holds only names you already see in People, class names and levels.
+encrypted because it holds only names you already see in People, class names and levels. The one
+exception is parent registration requests, which hold contact details and children's health notes:
+the request details (parent, children, allergies, emergency contact), the parent's email and mobile,
+and any review note are encrypted at rest (AES-256-GCM, with blind indexes for the family match).
+The parent's name is kept in plain text on the pending row so staff can match by surname; it is
+replaced with "Redacted" when the request is purged. The allergies move into the child's encrypted
+pastoral notes only on approval.
 One-class-per-child-per-year is enforced by the database. Every change made through Sunday School is written to the audit log.
 
 A roll (one per class and date) is created on the first mark; a child with no mark has no row.
