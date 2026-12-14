@@ -23,7 +23,7 @@ jest.setTimeout(60_000)
   let approve: typeof import("@/lib/actions/sundaySchoolRegistration").approveSundaySchoolRegistration
   const tag = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
   const surname = `Rollback${tag}`
-  let regId: number
+  let regId: number | undefined
 
   beforeAll(async () => {
     ;({ prisma } = await import("@/lib/prisma"))
@@ -53,18 +53,19 @@ jest.setTimeout(60_000)
 
   afterAll(async () => {
     if (!prisma) return
-    await prisma.sundaySchoolRegistration.deleteMany({ where: { id: regId } })
+    // Prisma drops an undefined filter, so an unguarded delete would wipe every registration.
+    if (regId !== undefined) await prisma.sundaySchoolRegistration.deleteMany({ where: { id: regId } })
     await prisma.person.deleteMany({ where: { lastName: surname } })
     await prisma.family.deleteMany({ where: { name: surname } })
     await prisma.$disconnect()
   })
 
   it("a failed approval leaves no family, person or claimed status", async () => {
-    const res = await approve(regId, { mode: "create" }, [{ childIndex: 0, classId: 2_000_000_000 }])
+    const res = await approve(regId as number, { mode: "create" }, [{ childIndex: 0, classId: 2_000_000_000 }])
     expect(res).toMatchObject({ error: expect.stringContaining("no longer available") })
     expect(await prisma.family.count({ where: { name: surname } })).toBe(0)
     expect(await prisma.person.count({ where: { lastName: surname } })).toBe(0)
-    const reg = await prisma.sundaySchoolRegistration.findUniqueOrThrow({ where: { id: regId } })
+    const reg = await prisma.sundaySchoolRegistration.findUniqueOrThrow({ where: { id: regId as number } })
     expect(reg.status).toBe("PENDING")
     expect(reg.linkedFamilyId).toBeNull()
     expect(reg.reviewedById).toBeNull()

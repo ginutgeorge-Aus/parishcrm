@@ -121,7 +121,7 @@ function ReadableRegistration({ reg, classes, yearLocked }: Readonly<{ reg: Reg;
                 disabled={yearLocked}
                 className="h-9 rounded-md border bg-background px-2 text-sm"
                 aria-label={`Class for ${c.name}`}
-                value={classFor[i] ?? ""}
+                value={yearLocked ? "" : (classFor[i] ?? "")}
                 onChange={(e) => setClassFor((cur) => cur.map((v, j) => (j === i ? (e.target.value ? Number(e.target.value) : null) : v)))}
               >
                 <option value="">Don&apos;t enrol yet</option>
@@ -169,7 +169,8 @@ function ReadableRegistration({ reg, classes, yearLocked }: Readonly<{ reg: Reg;
           onClick={() => run(() => approveSundaySchoolRegistration(
             reg.id,
             familyId === null ? { mode: "create" } : { mode: "merge", familyId },
-            classFor.map((classId, childIndex) => ({ childIndex, classId })),
+            // A year locked after a class was picked: that placement would be rejected, so submit none.
+            classFor.map((classId, childIndex) => ({ childIndex, classId: yearLocked ? null : classId })),
           ))}
         >
           Approve

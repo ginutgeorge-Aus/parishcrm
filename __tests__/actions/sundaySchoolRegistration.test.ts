@@ -297,6 +297,18 @@ describe("approveSundaySchoolRegistration", () => {
     expect(tx.person.create).not.toHaveBeenCalled()
   })
 
+  it("stops instead of picking one adult when two share the parent's name and a note must be filed", async () => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([
+      { id: 100, firstName: "Pat", lastName: "Example", archivedAt: null, role: "HEAD", notes: null, pastoralNotes: null, dateOfBirth: null, emergencyContactName: null, emergencyContactPhone: null },
+      { id: 106, firstName: "PAT", lastName: "Example", archivedAt: null, role: "OTHER", notes: null, pastoralNotes: null, dateOfBirth: null, emergencyContactName: null, emergencyContactPhone: null },
+    ])
+    regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: encryptRegistrationPayload(sundaySchoolRegistrationSchema.parse({ ...payload, notes: "Picks up at 11" })), linkedFamilyId: null })
+    expect(await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])).toMatchObject({ error: expect.stringContaining("share the parent's name") })
+    expect(tx.person.updateMany).not.toHaveBeenCalled()
+    expect(tx.person.create).not.toHaveBeenCalled()
+  })
+
   it("tells the reviewer when the target family no longer exists", async () => {
     tx.family.findUnique.mockResolvedValue(null)
     expect(await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])).toMatchObject({ error: expect.stringContaining("no longer exists") })

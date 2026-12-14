@@ -54,6 +54,8 @@ class ChildIdentityError extends Error {}
 class UnreadableRecordError extends Error {}
 /** Thrown when several existing children share a submitted child's name and their data does not pick one. */
 class AmbiguousChildError extends Error {}
+/** Thrown when several active adults in the family share the parent's name and a note would have to go to one of them. */
+class AmbiguousParentError extends Error {}
 /** Thrown when a matched person was edited after approval read them (the guarded write matched 0 rows). */
 class ConcurrentEditError extends Error {}
 /** Thrown when appending the registration details would push a matched person's notes past the edit-form limit. */
@@ -406,13 +408,20 @@ async function runApproval(
     const k = personKey(e.firstName, e.lastName)
     childrenByKey.set(k, [...(childrenByKey.get(k) ?? []), e])
   }
-  const adultByKey = new Map(active.filter((e) => e.role !== "CHILD").map((e) => [personKey(e.firstName, e.lastName), e]))
+  // The Person index is case-sensitive, so "Pat Example" and "PAT Example" can both be active adults: keep all.
+  const adultsByKey = new Map<string, ExistingPerson[]>()
+  for (const e of active.filter((x) => x.role !== "CHILD")) {
+    const k = personKey(e.firstName, e.lastName)
+    adultsByKey.set(k, [...(adultsByKey.get(k) ?? []), e])
+  }
   const archivedKeys = new Set(existing.filter((e) => e.archivedAt !== null).map((e) => personKey(e.firstName, e.lastName)))
 
   const parentKey = personKey(p.parent.firstName, p.parent.lastName)
   if (childrenByKey.has(parentKey)) throw new NameClashError()
   if (archivedKeys.has(parentKey)) throw new ArchivedNameError()
-  const existingParent = adultByKey.get(parentKey)
+  const parentMatches = adultsByKey.get(parentKey) ?? []
+  if (parentMatches.length > 1 && p.notes) throw new AmbiguousParentError()
+  const existingParent = parentMatches[0]
   if (!existingParent) {
     const role = resolveMergedRole("HEAD", activeRoles)
     await tx.person.create({ data: parentData(familyId, p, role) as never })
@@ -429,7 +438,7 @@ async function runApproval(
     const key = personKey(c.firstName, c.lastName)
     const candidates = childrenByKey.get(key)
     const match = candidates ? pickChild(candidates, c.dateOfBirth) : undefined
-    if (!match && adultByKey.has(key)) throw new NameClashError()
+    if (!match && adultsByKey.has(key)) throw new NameClashError()
     if (!match && archivedKeys.has(key)) throw new ArchivedNameError()
     if (match) {
       await updateExistingPerson(tx, match, matchedChildData(match, p, c))
@@ -490,6 +499,7 @@ function approvalError(e: unknown, attempt: number): ActionResultWithSuccess | n
   if (e instanceof ArchivedNameError) return { error: "An archived person in that family already has the same name as the parent or a child. Restore them first, or create a new family." }
   if (e instanceof ChildIdentityError) return { error: "A child already in that family has the same name but a different date of birth. Check the family, or create a new one." }
   if (e instanceof AmbiguousChildError) return { error: "Several children in that family match one submitted child by name and the stored dates of birth do not tell them apart. Check the family's records, or create a new family." }
+  if (e instanceof AmbiguousParentError) return { error: "Several adults in that family share the parent's name, so the registration note cannot be filed on one of them. Check the family's records, or create a new family." }
   if (e instanceof UnreadableRecordError) return { error: "An existing person's stored notes or date of birth could not be read, so approval would overwrite them. Ask an administrator to check that record first." }
   if (e instanceof ConcurrentEditError) return { error: "A person in that family was edited while approving. Please try again." }
   if (e instanceof NotesTooLongError) return { error: "An existing person's notes are too long to add this registration's details. Shorten their notes first, then approve." }
