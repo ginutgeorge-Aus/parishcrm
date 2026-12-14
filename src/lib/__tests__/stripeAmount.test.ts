@@ -1,4 +1,4 @@
-import { toStripeAmount, roundCentsForCurrency, cardOnlyWhenSurcharged, CurrencyPrecisionError } from "@/lib/stripeAmount"
+import { sessionChargeMatches, STRIPE_CURRENCY, toStripeAmount, roundCentsForCurrency, cardOnlyWhenSurcharged, CurrencyPrecisionError } from "@/lib/stripeAmount"
 
 describe("toStripeAmount", () => {
   it("passes two-decimal currencies through as cents", () => {
@@ -39,5 +39,19 @@ describe("cardOnlyWhenSurcharged", () => {
   })
   it("adds nothing without a surcharge", () => {
     expect(cardOnlyWhenSurcharged(0)).toEqual({})
+  })
+})
+
+describe("sessionChargeMatches (#69)", () => {
+  it("matches the amount in the app currency (case-insensitive)", () => {
+    expect(sessionChargeMatches({ amount_total: 2000, currency: STRIPE_CURRENCY }, 2000)).toBe(true)
+    expect(sessionChargeMatches({ amount_total: 2000, currency: STRIPE_CURRENCY.toUpperCase() }, 2000)).toBe(true)
+  })
+  it("rejects a right amount in another currency", () => {
+    const other = STRIPE_CURRENCY === "usd" ? "eur" : "usd"
+    expect(sessionChargeMatches({ amount_total: 2000, currency: other }, 2000)).toBe(false)
+  })
+  it("rejects a wrong amount", () => {
+    expect(sessionChargeMatches({ amount_total: 1999, currency: STRIPE_CURRENCY }, 2000)).toBe(false)
   })
 })

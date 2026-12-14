@@ -21,6 +21,7 @@ import { buildCancellationEmail, defaultStatusForDate, describeIncomplete, forma
 import type { VenueUsageLine } from "@/lib/venueUsage"
 import type { Prisma } from "@/lib/generated/prisma/client"
 import { readVenueUsageSettings } from "@/lib/venueUsageSettings"
+import { VENUE_CALENDAR_TOKEN_KEY } from "@/lib/venueCalendar"
 import { logger } from "@/lib/logger"
 import { serializableWrite as sharedSerializableWrite } from "@/lib/serializableWrite"
 import {
@@ -558,6 +559,8 @@ export async function updateVenueUsageSettings(
     for (const e of entries) {
       await tx.appSetting.upsert({ where: { key: e.key }, create: e, update: { value: e.value } })
     }
+    // #78: switching the feature off also drops the public calendar link, so turning it back on never revives an old URL.
+    if (!v.enabled) await tx.appSetting.deleteMany({ where: { key: VENUE_CALENDAR_TOKEN_KEY } })
     await logAuditGuardedTx(tx, gate.actor, "SETTING_UPDATED", "AppSetting", undefined, { keys: entries.map((e) => e.key) })
   }))
   if (saveFailed) return saveFailed

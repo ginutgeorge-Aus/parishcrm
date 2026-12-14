@@ -27,6 +27,7 @@ jest.mock("@/lib/prisma", () => ({ prisma: {
   checkoutSession: { findUnique: jest.fn(), updateMany: jest.fn(), update: jest.fn(), count: jest.fn() },
   fundraiserPayment: { findUnique: jest.fn().mockResolvedValue(null) },
   event: { findUnique: jest.fn() },
+  stripeEvent: { findUnique: jest.fn(), create: jest.fn(), deleteMany: jest.fn() },
   registration: { findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
   // Callback-form $transaction: the tx handle exposes the same registration mock.
   $transaction: jest.fn(),
@@ -47,6 +48,8 @@ const sessionsList = getStripe().checkout.sessions.list
 
 beforeEach(() => {
   jest.clearAllMocks()
+  prisma.stripeEvent.findUnique.mockResolvedValue(null)
+  prisma.stripeEvent.create.mockResolvedValue({})
   process.env.STRIPE_WEBHOOK_SECRET = "whsec_x"
   // Default: this delivery wins the atomic OPEN→COMPLETED claim.
   prisma.checkoutSession.updateMany.mockResolvedValue({ count: 1 })
@@ -1211,6 +1214,56 @@ describe("existing-registration pay-now (staging.registrationId set)", () => {
     expect(prisma.checkoutSession.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 7 }, data: { status: "UNFULFILLED" },
     }))
+    expect(notifyStripeAlert).toHaveBeenCalled()
+    errSpy.mockRestore()
+  })
+})
+
+describe("#68 replayed event ids", () => {
+  const stagedOpen = () => prisma.checkoutSession.findUnique.mockResolvedValue({
+    id: 5, eventId: 7, status: "OPEN", surchargeCents: 0,
+    payload: "enc:" + JSON.stringify({ firstName: "A", totalAmount: 20, items: [], capacityChecks: [] }),
+  })
+
+  it("acks and skips the handler when the event id was already processed", async () => {
+    constructEvent.mockReturnValue({ ...completedEvent(), id: "evt_dup" })
+    prisma.stripeEvent.findUnique.mockResolvedValue({ id: "evt_dup" })
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+    expect(prisma.checkoutSession.findUnique).not.toHaveBeenCalled()
+    expect(persistRegistration).not.toHaveBeenCalled()
+    expect(prisma.stripeEvent.create).not.toHaveBeenCalled()
+  })
+
+  it("records the id after a 2xx result", async () => {
+    constructEvent.mockReturnValue({ ...completedEvent(), id: "evt_new" })
+    stagedOpen()
+    prisma.event.findUnique.mockResolvedValue({ id: 7, ticketTypes: [] })
+    persistRegistration.mockResolvedValue({ ok: true, ref: "REG-XYZ" })
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+    expect(prisma.stripeEvent.create).toHaveBeenCalledWith({ data: { id: "evt_new" } })
+  })
+
+  it("does not record the id when the handler asks Stripe to retry (5xx)", async () => {
+    constructEvent.mockReturnValue({ ...completedEvent(), id: "evt_fail" })
+    prisma.checkoutSession.findUnique.mockRejectedValue(new Error("db down"))
+    await expect(handleStripeWebhook("{}", "sig")).rejects.toThrow("db down")
+    expect(prisma.stripeEvent.create).not.toHaveBeenCalled()
+  })
+})
+
+describe("#69 currency check", () => {
+  it("does not mark PAID when the amount matches but the currency differs", async () => {
+    const ev = completedEvent("cs_c", "pi_c", 2000)
+    ;(ev.data.object as Record<string, unknown>).currency = "usd"
+    constructEvent.mockReturnValue(ev)
+    prisma.checkoutSession.findUnique.mockResolvedValue({
+      id: 5, eventId: 7, status: "OPEN", surchargeCents: 0,
+      payload: "enc:" + JSON.stringify({ firstName: "A", totalAmount: 20, items: [], capacityChecks: [] }),
+    })
+    prisma.event.findUnique.mockResolvedValue({ id: 7, ticketTypes: [] })
+    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+    expect(persistRegistration).not.toHaveBeenCalled()
     expect(notifyStripeAlert).toHaveBeenCalled()
     errSpy.mockRestore()
   })

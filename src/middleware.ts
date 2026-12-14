@@ -3,7 +3,11 @@ import { NextResponse } from "next/server"
 import { authConfig } from "@/auth.config"
 import { jwtCallback } from "@/lib/sessionJwt"
 import { buildCsp, isPublicPath, SECURITY_HEADERS, EVENT_IMAGE_PATH } from "@/lib/csp"
+import { isPublicToken } from "@/lib/publicToken"
 import { loginRedirectPath } from "@/lib/safeNext"
+import { PUBLIC_VENUE_CALENDAR } from "@/lib/csp"
+import { rateKeyFromHeaders } from "@/lib/clientIp"
+import { venueCalendarThrottle } from "@/lib/venueCalendarThrottle"
 import { publicBodyTooLarge } from "@/lib/bodyLimit"
 import { isHeadmasterAllowedPath, isOrganiserAllowedPath, isTeacherAllowedPath } from "@/lib/organiserAccess"
 import { FEATURE_OFF_REWRITE_PATH, featureOffRedirect, isFeatureRouteOff } from "@/lib/featureRoutes"
@@ -84,6 +88,18 @@ async function handle(req: MiddlewareRequest) {
   // pre-buffer, mirroring the route-handler exceedsBodyLimit checks.
   if (publicBodyTooLarge(req.method, isPublic, req)) {
     return withSecurityHeaders(new NextResponse("Payload too large", { status: 413 }), csp)
+  }
+
+  // #77: the public venue calendar is throttled per IP here (not in the page) so an over-limit
+  // request is a real 429. Malformed tokens are not counted: the page 404s them before any lookup.
+  if ((req.method === "GET" || req.method === "HEAD") && PUBLIC_VENUE_CALENDAR.test(pathname) && isPublicToken("venueCalendar", pathname.slice("/venue/".length))) {
+    const t = venueCalendarThrottle(rateKeyFromHeaders(req.headers))
+    if (!t.ok) {
+      return withSecurityHeaders(
+        new NextResponse("Too many requests. Please try again in a minute.", { status: 429, headers: { "Retry-After": String(t.retryAfter) } }),
+        csp,
+      )
+    }
   }
 
   // Match the original authorized() gate exactly: logged in === a user on the

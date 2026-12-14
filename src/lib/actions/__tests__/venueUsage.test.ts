@@ -7,7 +7,7 @@ jest.mock("@/lib/prisma", () => ({
     venueUsageRequest: { findUnique: jest.fn(), findMany: jest.fn(), upsert: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
     emailTemplate: { findUnique: jest.fn() },
     user: { findUnique: jest.fn() },
-    appSetting: { upsert: jest.fn() },
+    appSetting: { upsert: jest.fn(), deleteMany: jest.fn() },
   },
 }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn(), logAuditManyTx: jest.fn() }))
@@ -646,6 +646,25 @@ describe("updateVenueUsageSettings", () => {
       "venueUsage.contactEmail", "venueUsage.ccEmail", "venueUsage.replyToEmail", "venueUsage.bookingCcEmails",
     ])
     expect((prisma.appSetting.upsert as jest.Mock).mock.calls[0][0].update.value).toBe("true")
+  })
+})
+
+describe("updateVenueUsageSettings calendar token (#78)", () => {
+  const form = (enabled: boolean) => {
+    const f = new FormData()
+    for (const [k, v] of Object.entries({ venueName: "Example Hall", contactName: "Pat", contactEmail: "venue@example.com", ccEmail: "", replyToEmail: "" })) f.set(k, v)
+    if (enabled) f.set("enabled", "on")
+    return f
+  }
+  it("clears the stored calendar token when the feature is switched off", async () => {
+    asRole("ADMIN")
+    expect(await updateVenueUsageSettings(undefined, form(false))).toEqual({ success: "Venue usage settings saved" })
+    expect(prisma.appSetting.deleteMany).toHaveBeenCalledWith({ where: { key: "venueUsage.calendarToken" } })
+  })
+  it("keeps the token while the feature stays on", async () => {
+    asRole("ADMIN")
+    await updateVenueUsageSettings(undefined, form(true))
+    expect(prisma.appSetting.deleteMany).not.toHaveBeenCalled()
   })
 })
 

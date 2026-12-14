@@ -254,6 +254,17 @@ model FormNonce {
   @@index([expiresAt])
 }
 
+// Stripe webhook event ids that finished processing (#68, audit StMarkCRM#3320). A replayed
+// signed event whose id is here is acked without re-running its handler. Recorded only after
+// a 2xx result, so a failed delivery stays retryable. Rows older than the retention window
+// are purged opportunistically.
+model StripeEvent {
+  id          String   @id
+  processedAt DateTime @default(now())
+
+  @@index([processedAt])
+}
+
 // In-app feedback (bug / feature / suggestion) mirrored from the GitHub issue it
 // files, so a reporter can see their own submissions and their resolution status
 // without GitHub access. Status is synced lazily on the /reports page load.

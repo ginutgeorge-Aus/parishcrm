@@ -97,6 +97,8 @@ function loadBooked() {
 export async function getBookingRequestPreview(ids?: number[]): Promise<BookingRequestPreview | { error: string }> {
   const g = await gate()
   if (g.error !== undefined) return { error: g.error }
+  // #80: same bound as sendBookingRequest, so a client cannot push an unbounded id list through the filter.
+  if (ids && (ids.length > MAX_ROWS_PER_MONTH || !ids.every(isValidPgId))) return { error: "Invalid booking" }
   const now = new Date() // one clock for every lease boundary below, so a row falls in exactly one bucket
   const [candidates, asked, inProgress, booked, actor, church, template] = await Promise.all([
     loadCandidates(now),

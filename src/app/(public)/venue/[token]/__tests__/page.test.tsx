@@ -1,18 +1,13 @@
 /** @jest-environment node */
 import VenueCalendarPage, { metadata } from "../page"
 import { prisma } from "@/lib/prisma"
-import { rateLimit } from "@/lib/rateLimit"
 import { readVenueUsageSettings } from "@/lib/venueUsageSettings"
 import { notFound } from "next/navigation"
 import { readCalendarToken } from "@/lib/venueCalendarToken"
 import { hashToken } from "@/lib/tokenHash"
 
 jest.mock("next/navigation", () => ({ notFound: jest.fn() }))
-jest.mock("next/headers", () => ({
-  headers: async () => new Headers({ "x-forwarded-for": "9.9.9.9" }),
-}))
 jest.mock("@/lib/prisma", () => ({ prisma: { venueUsage: { findMany: jest.fn() } } }))
-jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn() }))
 jest.mock("@/lib/venueUsageSettings", () => ({ readVenueUsageSettings: jest.fn() }))
 jest.mock("@/lib/venueCalendarToken", () => ({
   ...jest.requireActual("@/lib/venueCalendarToken"),
@@ -37,7 +32,6 @@ beforeEach(() => {
   ;(notFound as unknown as jest.Mock).mockImplementation(() => {
     throw new Error("NEXT_NOT_FOUND")
   })
-  ;(rateLimit as jest.Mock).mockReturnValue(true)
   ;(readVenueUsageSettings as jest.Mock).mockResolvedValue({ enabled: true, venueName: "Example Hall" })
   ;(readCalendarToken as jest.Mock).mockResolvedValue(hashToken(GOOD))
   ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValue([])
@@ -51,11 +45,10 @@ it("404s an unknown token without touching the database", async () => {
   await expect(run("B".repeat(32))).rejects.toThrow("NEXT_NOT_FOUND")
   expect(prisma.venueUsage.findMany).not.toHaveBeenCalled()
 })
-it("404s a malformed token before the throttle, settings read or any DB query", async () => {
+it("404s a malformed token before any settings read or DB query", async () => {
   for (const bad of ["bad-token", "", "A".repeat(31), "A".repeat(33), "../etc", "A".repeat(31) + "+"]) {
     await expect(run(bad)).rejects.toThrow("NEXT_NOT_FOUND")
   }
-  expect(rateLimit).not.toHaveBeenCalled()
   expect(readVenueUsageSettings).not.toHaveBeenCalled()
   expect(readCalendarToken).not.toHaveBeenCalled()
   expect(prisma.venueUsage.findMany).not.toHaveBeenCalled()
@@ -88,11 +81,4 @@ it("clamps the month and maps dates to YYYY-MM-DD", async () => {
   expect(propsOf(el).month).toBe("2025-10")
   const el2 = await run(GOOD, "2026-11")
   expect(propsOf(el2).entries[0].date).toBe("2026-11-01")
-})
-it("rate-limits by IP before any lookup", async () => {
-  ;(rateLimit as jest.Mock).mockReturnValue(false)
-  const el = await run(GOOD)
-  expect(rateLimit).toHaveBeenCalledWith("venueCal:9.9.9.9", 60, 60_000)
-  expect(readCalendarToken).not.toHaveBeenCalled()
-  expect(JSON.stringify(el)).toContain("Too many requests")
 })

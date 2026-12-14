@@ -17,7 +17,7 @@ jest.mock("next/cache", () => ({
 }))
 jest.mock("@/lib/prisma", () => ({
   prisma: {
-    appSetting: { upsert: jest.fn(), findUnique: jest.fn() },
+    appSetting: { upsert: jest.fn(), findUnique: jest.fn(), deleteMany: jest.fn() },
     $transaction: jest.fn((ops: unknown[]) => Promise.all(ops)),
   },
 }))
@@ -282,6 +282,20 @@ describe("upsertSetting — venueUsage.enabled needs a contact email (AUD-4-34)"
     expect(await upsertSetting(undefined, fd("venueUsage.enabled", "true"))).toEqual({ success: "Settings saved" })
     mockFind.mockResolvedValue(null)
     expect(await upsertSetting(undefined, fd("venueUsage.enabled", "false"))).toEqual({ success: "Settings saved" })
+  })
+})
+
+describe("upsertSetting — venueUsage.enabled off clears the calendar token (#78)", () => {
+  const mockDelete = prisma.appSetting.deleteMany as jest.Mock
+  beforeEach(() => mockDelete.mockClear())
+  it("deletes the stored token when switched off", async () => {
+    expect(await upsertSetting(undefined, fd("venueUsage.enabled", "false"))).toEqual({ success: "Settings saved" })
+    expect(mockDelete).toHaveBeenCalledWith({ where: { key: "venueUsage.calendarToken" } })
+  })
+  it("keeps it when switched on", async () => {
+    ;(prisma.appSetting.findUnique as jest.Mock).mockResolvedValue({ value: "venue@example.com" })
+    await upsertSetting(undefined, fd("venueUsage.enabled", "true"))
+    expect(mockDelete).not.toHaveBeenCalled()
   })
 })
 
