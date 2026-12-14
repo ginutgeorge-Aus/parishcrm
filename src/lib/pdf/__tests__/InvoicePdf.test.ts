@@ -27,7 +27,7 @@ describe("renderInvoicePdf", () => {
 })
 
 describe("renderInvoicePdf recipient ABN", () => {
-  const drawnText = async (m: typeof model) => {
+  const drawnText = async (m: Parameters<typeof renderInvoicePdf>[0]) => {
     const PDFDocument = require("pdfkit") as { prototype: Record<string, (...a: unknown[]) => unknown> }
     const orig = PDFDocument.prototype._fragment
     const drawn: string[] = []
