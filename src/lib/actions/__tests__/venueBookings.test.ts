@@ -9,6 +9,7 @@ jest.mock("@/lib/prisma", () => ({
   },
 }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn() }))
+jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn(async () => true) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
 jest.mock("@/lib/email", () => ({ sendVenueUsageRequestEmail: jest.fn(), isAmbiguousDeliveryError: jest.fn() }))
@@ -53,6 +54,7 @@ function mockPreviewRows(): void {
 
 beforeEach(() => {
   jest.resetAllMocks()
+  ;(jest.requireMock("@/lib/dbRateLimit").dbRateLimit as jest.Mock).mockResolvedValue(true)
   jest.useFakeTimers().setSystemTime(new Date("2026-10-25T02:00:00Z"))
   const { assertNotDemo } = jest.requireMock("@/lib/demoMode")
   ;(assertNotDemo as jest.Mock).mockReturnValue(null)
@@ -147,6 +149,15 @@ describe("sendBookingRequest", () => {
     const { assertNotDemo } = jest.requireMock("@/lib/demoMode")
     ;(assertNotDemo as jest.Mock).mockReturnValue({ error: "demo" })
     expect(await sendBookingRequest([1])).toEqual({ error: "demo" })
+  })
+
+  it("per-user throttle: refuses before claiming or sending", async () => {
+    asRole("PASTOR")
+    const { dbRateLimit } = jest.requireMock("@/lib/dbRateLimit")
+    ;(dbRateLimit as jest.Mock).mockResolvedValueOnce(false)
+    expect(await sendBookingRequest([1, 2])).toEqual({ error: expect.stringContaining("Too many venue emails") })
+    expect(prisma.venueUsage.updateMany).not.toHaveBeenCalled()
+    expect(sendVenueUsageRequestEmail).not.toHaveBeenCalled()
   })
 
   it("claims the rows, sends once with booking CCs, audits", async () => {

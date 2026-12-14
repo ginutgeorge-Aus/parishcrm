@@ -13,14 +13,14 @@ import { encrypt } from "@/lib/crypto"
 import { requireRole } from "@/lib/requireRole"
 import { logAuditTx } from "@/lib/audit"
 import { assertNotDemo } from "@/lib/demoMode"
-import { dbRateLimit } from "@/lib/dbRateLimit"
+import { dbRateLimit, dbRateLimitRefund } from "@/lib/dbRateLimit"
 import { logger } from "@/lib/logger"
 import { prisma } from "@/lib/prisma"
 import { canEditOrOrganise, canManageGroups } from "@/lib/roleGuard"
 import { canManageGroupMembers } from "@/lib/groupAccess"
 import { selectRecipients } from "@/lib/groupRecipients"
 import { deliverGroupMessage } from "@/lib/groupMessageDeliver"
-import { GROUP_MESSAGE_WINDOW_MS, GroupMessageSchema } from "@/lib/groups"
+import { GROUP_MESSAGE_USER_LIMIT, GROUP_MESSAGE_USER_WINDOW_MS, GROUP_MESSAGE_WINDOW_MS, GroupMessageSchema } from "@/lib/groups"
 import { isValidPgId } from "@/lib/validation"
 import type { ActionResult } from "./types"
 
@@ -59,6 +59,10 @@ export async function sendGroupMessage(groupId: number, _prev: ActionResult, for
   if (!(await dbRateLimit(`group-message:${groupId}`, 1, GROUP_MESSAGE_WINDOW_MS))) {
     return { error: "A message was already sent to this group in the last 5 minutes. Please wait and try again." }
   }
+  if (!(await dbRateLimit(`group-message-user:${userId}`, GROUP_MESSAGE_USER_LIMIT, GROUP_MESSAGE_USER_WINDOW_MS))) {
+    await dbRateLimitRefund(`group-message:${groupId}`).catch(() => {})
+    return { error: "You have sent several group messages in the last hour. Please wait and try again." }
+  }
 
   let messageId: number
   try {
@@ -76,6 +80,7 @@ export async function sendGroupMessage(groupId: number, _prev: ActionResult, for
   } catch (err) {
     // Nothing was queued: give the group its send slot back so a transient DB error does not block it for 5 minutes.
     await prisma.rateLimit.deleteMany({ where: { key: `group-message:${groupId}` } }).catch(() => {})
+    await dbRateLimitRefund(`group-message-user:${userId}`).catch(() => {})
     throw err
   }
 

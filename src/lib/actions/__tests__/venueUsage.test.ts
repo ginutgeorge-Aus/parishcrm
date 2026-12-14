@@ -11,6 +11,7 @@ jest.mock("@/lib/prisma", () => ({
   },
 }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn(), logAuditManyTx: jest.fn() }))
+jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn(async () => true) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("@/lib/crypto", () => ({
   encrypt: jest.fn((v: string) => `enc:${v}`),
@@ -60,6 +61,7 @@ const confirmedRows = [
 
 beforeEach(() => {
   jest.resetAllMocks()
+  ;(jest.requireMock("@/lib/dbRateLimit").dbRateLimit as jest.Mock).mockResolvedValue(true)
   ;(assertNotDemo as jest.Mock).mockReturnValue(null)
   ;(prisma.$transaction as jest.Mock).mockImplementation(async (cb) => (Array.isArray(cb) ? Promise.all(cb) : cb(prisma)))
   ;(prisma.venueUsageRequest.findMany as jest.Mock).mockResolvedValue([])

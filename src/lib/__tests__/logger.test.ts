@@ -30,4 +30,19 @@ describe("logger scrubbing", () => {
     logger.warn("x", { error: 42 })
     expect(JSON.parse(spy.mock.calls[0][0] as string).error).toBe(42)
   })
+
+  it("scrubs emails and phones in any string field, nested objects, arrays and Error values", () => {
+    const spy = jest.spyOn(console, "warn").mockImplementation(() => {})
+    logger.warn("x", {
+      to: "a@example.com",
+      detail: { phone: "0412 345 678", list: ["b@example.com", 7] },
+      cause: new Error("550 c@example.com"),
+    })
+    const raw = spy.mock.calls[0][0] as string
+    expect(raw).not.toMatch(/@example\.com|0412/)
+    const line = JSON.parse(raw)
+    expect(line.to).toBe("[email]")
+    expect(line.detail.list[1]).toBe(7)
+    expect(line.cause).toContain("[email]")
+  })
 })

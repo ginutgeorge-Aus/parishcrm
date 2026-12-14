@@ -9,6 +9,7 @@ import { serializableWrite } from "@/lib/serializableWrite"
 import { canEdit } from "@/lib/roleGuard"
 import { logAudit, logAuditTx } from "@/lib/audit"
 import { assertNotDemo } from "@/lib/demoMode"
+import { dbRateLimit } from "@/lib/dbRateLimit"
 import { isValidPgId } from "@/lib/validation"
 import { sendVenueUsageRequestEmail } from "@/lib/email"
 import { getChurchSettings } from "@/lib/churchSettings"
@@ -20,7 +21,7 @@ import { UNSENT_FILTER } from "@/lib/venueApproval"
 import { autoSendLabel } from "@/lib/venueSchedule"
 import {
   buildBookingRequestEmail, formatUsageLine, isValidMonth, monthCompleteness, monthRange, utcDateToYmd,
-  BOOKING_CLAIM_LEASE_MS,
+  BOOKING_CLAIM_LEASE_MS, VENUE_MAIL_THROTTLED_MSG, VENUE_MAIL_USER_LIMIT, VENUE_MAIL_USER_WINDOW_MS,
 } from "@/lib/venueUsage"
 
 /** One not-yet-asked REQUESTED date the secretary can tick for the booking request. */
@@ -237,6 +238,11 @@ export async function sendBookingRequest(ids: number[]): Promise<{ success: stri
   if (ids.length === 0) return { error: "Tick at least one date" }
   if (ids.length > MAX_ROWS_PER_MONTH || !ids.every(isValidPgId)) return { error: "Invalid booking" }
   if (!g.settings.contactEmail) return { error: "Set the venue contact email in Settings first" }
+
+  // Per-user throttle on outbound venue mail (stops an accidental burst of requests to the venue).
+  if (!(await dbRateLimit(`venue-mail:${g.userId}`, VENUE_MAIL_USER_LIMIT, VENUE_MAIL_USER_WINDOW_MS))) {
+    return { error: VENUE_MAIL_THROTTLED_MSG }
+  }
 
   const claimAt = new Date()
   const askable = askableFilter(claimAt)

@@ -17,7 +17,7 @@ jest.mock("@/lib/prisma", () => {
 })
 jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn() }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
-jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn() }))
+jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn(), dbRateLimitRefund: jest.fn() }))
 jest.mock("@/lib/groupRecipients", () => ({ selectRecipients: jest.fn() }))
 jest.mock("@/lib/groupMessageDeliver", () => ({ deliverGroupMessage: jest.fn() }))
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() } }))
@@ -28,7 +28,7 @@ jest.mock("next/navigation", () => ({ redirect: jest.fn((url: string) => { throw
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { logAuditTx } from "@/lib/audit"
-import { dbRateLimit } from "@/lib/dbRateLimit"
+import { dbRateLimit, dbRateLimitRefund } from "@/lib/dbRateLimit"
 import { selectRecipients } from "@/lib/groupRecipients"
 import { deliverGroupMessage } from "@/lib/groupMessageDeliver"
 import { sendGroupMessage } from "@/lib/actions/groupMessage"
@@ -58,6 +58,7 @@ beforeEach(() => {
   p.groupLeaderAccess.findUnique.mockResolvedValue({ id: 1 })
   ;(selectRecipients as jest.Mock).mockResolvedValue({ recipients: [{ personId: 1, name: "A" }, { personId: 2, name: "B" }], skipped: [{ personId: 3, name: "C", reason: "NO_CONSENT" }] })
   ;(dbRateLimit as jest.Mock).mockResolvedValue(true)
+  ;(dbRateLimitRefund as jest.Mock).mockResolvedValue(undefined)
   ;(deliverGroupMessage as jest.Mock).mockResolvedValue({})
   p.rateLimit.deleteMany.mockResolvedValue({ count: 1 })
 })
@@ -82,6 +83,14 @@ describe("sendGroupMessage", () => {
     ;(dbRateLimit as jest.Mock).mockResolvedValue(false)
     expect(await run()).toEqual({ error: expect.stringContaining("5 minutes") })
     expect(dbRateLimit).toHaveBeenCalledWith("group-message:4", 1, 5 * 60 * 1000)
+    expect(p.$transaction).not.toHaveBeenCalled()
+  })
+
+  it("per-user cap: refused across groups, gives the group slot back, writes nothing", async () => {
+    ;(dbRateLimit as jest.Mock).mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    expect(await run()).toEqual({ error: expect.stringContaining("last hour") })
+    expect(dbRateLimit).toHaveBeenCalledWith("group-message-user:9", 10, 60 * 60 * 1000)
+    expect(dbRateLimitRefund).toHaveBeenCalledWith("group-message:4")
     expect(p.$transaction).not.toHaveBeenCalled()
   })
 

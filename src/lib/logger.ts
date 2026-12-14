@@ -36,17 +36,36 @@ function correlationId(): string | undefined {
   return traceId
 }
 
+const MAX_SCRUB_DEPTH = 4
+
+function scrubValue(value: unknown, depth: number): unknown {
+  if (typeof value === "string") return scrubContact(value)
+  if (value instanceof Error) return scrubContact(value.message)
+  if (depth >= MAX_SCRUB_DEPTH) return Array.isArray(value) || (value && typeof value === "object") ? "[truncated]" : value
+  if (Array.isArray(value)) return value.map((v) => scrubValue(v, depth + 1))
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value)) out[k] = scrubValue(v, depth + 1)
+    return out
+  }
+  return value
+}
+
+function scrubFields(fields?: LogFields): LogFields {
+  const out: LogFields = {}
+  for (const [k, v] of Object.entries(fields ?? {})) out[k] = scrubValue(v, 0)
+  return out
+}
+
 function emit(level: Level, message: string, fields?: LogFields): void {
   const cid = correlationId()
   // Spread caller fields FIRST so the core metadata below always wins — a stray
   // `level`/`message`/`time`/`correlationId` key in `fields` must never clobber
   // the real values a log parser keys off.
-  // Scrub emails/phones from free-form string fields (e.g. an SMTP error that
-  // echoes the recipient) so call sites cannot forget.
-  const safe: LogFields = { ...fields }
-  for (const key of ["error", "message"]) {
-    if (typeof safe[key] === "string") safe[key] = scrubContact(safe[key])
-  }
+  // Scrub emails/phones from EVERY string field, including nested objects and arrays
+  // (e.g. an SMTP error that echoes the recipient, a `to` or `detail` field) so call
+  // sites cannot forget.
+  const safe = scrubFields(fields)
   const line = JSON.stringify({
     ...safe,
     level,

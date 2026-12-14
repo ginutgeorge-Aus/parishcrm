@@ -12,12 +12,13 @@ import { clearApprovalTx, monthOfDate, sentOrSendingMonthsTx, type SentMonths } 
 import { getChurchSettings } from "@/lib/churchSettings"
 import { sendVenueUsageRequestEmail } from "@/lib/email"
 import type { VenueUsageSettings } from "@/lib/venueUsageSettings"
+import { dbRateLimit } from "@/lib/dbRateLimit"
 import { assertNotDemo } from "@/lib/demoMode"
 import { isP2025, isValidEmail, isValidPgId } from "@/lib/validation"
 import { bookingRecipients, deliverInvoiceRequest, loadActor, MAX_ROWS_PER_MONTH, MONTH_FULL_ERROR, prepareInvoiceRequest } from "@/lib/venueInvoice"
 import { autoSendLabel, autoSendMissed } from "@/lib/venueSchedule"
 import { sydneyTodayYMD } from "@/lib/dates"
-import { buildCancellationEmail, defaultStatusForDate, describeIncomplete, formatMonthLabel, isPastDay, monthRange, normaliseCcList, sundaysInMonth, utcDateToYmd } from "@/lib/venueUsage"
+import { VENUE_MAIL_THROTTLED_MSG, VENUE_MAIL_USER_LIMIT, VENUE_MAIL_USER_WINDOW_MS, buildCancellationEmail, defaultStatusForDate, describeIncomplete, formatMonthLabel, isPastDay, monthRange, normaliseCcList, sundaysInMonth, utcDateToYmd } from "@/lib/venueUsage"
 import type { VenueUsageLine } from "@/lib/venueUsage"
 import type { Prisma } from "@/lib/generated/prisma/client"
 import { readVenueUsageSettings } from "@/lib/venueUsageSettings"
@@ -629,6 +630,10 @@ export async function sendVenueUsageRequest(month: string, resend = false): Prom
   if (p.rows.length === 0) return { error: "No confirmed bookings in this month" }
   if ((p.last?.status === SendOutcome.SUCCESS || p.last?.sentUnrecordedAt) && !resend) {
     return { error: "A request for this month was already sent. Confirm to send it again." }
+  }
+  // Per-user throttle on outbound venue mail (stops an accidental burst of resends).
+  if (!(await dbRateLimit(`venue-mail:${userId}`, VENUE_MAIL_USER_LIMIT, VENUE_MAIL_USER_WINDOW_MS))) {
+    return { error: VENUE_MAIL_THROTTLED_MSG }
   }
 
   const { status, errorMessage, recorded, stale } = await deliverInvoiceRequest(p, { month, userId, autoSent: false, resend })
