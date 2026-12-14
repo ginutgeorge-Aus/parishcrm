@@ -19,7 +19,7 @@ import { recordWebhookVerificationFailure } from "@/lib/stripeWebhookAlert"
 import { logger } from "@/lib/logger"
 import { isDemoMode } from "@/lib/demoMode"
 import { logAuditTx } from "@/lib/audit"
-import { claimStripeEvent, releaseStripeEvent } from "@/lib/stripeEventDedupe"
+import { claimStripeEvent, completeStripeEvent, releaseStripeEvent } from "@/lib/stripeEventDedupe"
 import {
   isLateClaimable,
   isPayNowLateClaimable,
@@ -419,6 +419,7 @@ export async function handleStripeWebhook(
     throw e
   }
   if (result.status < 200 || result.status >= 300) await releaseStripeEvent(event.id)
+  else await completeStripeEvent(event.id)
   return result
 }
 

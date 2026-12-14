@@ -27,7 +27,7 @@ jest.mock("@/lib/prisma", () => ({ prisma: {
   checkoutSession: { findUnique: jest.fn(), updateMany: jest.fn(), update: jest.fn(), count: jest.fn() },
   fundraiserPayment: { findUnique: jest.fn().mockResolvedValue(null) },
   event: { findUnique: jest.fn() },
-  stripeEvent: { create: jest.fn(), deleteMany: jest.fn() },
+  stripeEvent: { create: jest.fn(), deleteMany: jest.fn(), updateMany: jest.fn() },
   registration: { findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
   // Callback-form $transaction: the tx handle exposes the same registration mock.
   $transaction: jest.fn(),
@@ -50,6 +50,7 @@ beforeEach(() => {
   jest.clearAllMocks()
   prisma.stripeEvent.create.mockResolvedValue({})
   prisma.stripeEvent.deleteMany.mockResolvedValue({ count: 1 })
+  prisma.stripeEvent.updateMany.mockResolvedValue({ count: 0 })
   process.env.STRIPE_WEBHOOK_SECRET = "whsec_x"
   // Default: this delivery wins the atomic OPEN→COMPLETED claim.
   prisma.checkoutSession.updateMany.mockResolvedValue({ count: 1 })
@@ -1268,6 +1269,7 @@ describe("#68 replayed event ids", () => {
     persistRegistration.mockResolvedValue({ ok: true, ref: "REG-XYZ" })
     expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
     expect(prisma.stripeEvent.deleteMany).not.toHaveBeenCalled()
+    expect(prisma.stripeEvent.updateMany).toHaveBeenCalledWith({ where: { id: "evt_ok" }, data: { completedAt: expect.any(Date) } })
   })
 })
 

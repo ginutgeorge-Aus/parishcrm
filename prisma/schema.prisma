@@ -259,8 +259,10 @@ model FormNonce {
 // a 2xx result, so a failed delivery stays retryable. Rows older than the retention window
 // are purged opportunistically.
 model StripeEvent {
-  id          String   @id
-  processedAt DateTime @default(now())
+  id          String    @id
+  processedAt DateTime  @default(now())
+  // Null while the handler is in flight (a lease: processedAt is the claim time); set on a 2xx result.
+  completedAt DateTime?
 
   @@index([processedAt])
 }
