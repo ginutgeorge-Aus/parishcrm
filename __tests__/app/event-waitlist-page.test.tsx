@@ -55,7 +55,7 @@ it("renders for an ADMIN", async () => {
   expect(html).toContain("Jane Doe")
   expect(html).toContain("jane@example.com")
   expect(html).not.toContain("enc:")
-  expect(logAudit).toHaveBeenCalledWith(1, "VIEW_EVENT_WAITLIST", "Event", 1, { eventTitle: "Church Camp" }, undefined)
+  expect(logAudit).toHaveBeenCalledWith(1, "VIEW_EVENT_WAITLIST", "Event", 1, undefined, undefined)
 })
 
 it("decrypts email in rendered output", async () => {

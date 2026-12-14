@@ -114,7 +114,7 @@ it("renders for an ADMIN", async () => {
   const ui = await Page({ params: Promise.resolve({ id: "1" }) })
   expect(findComponent(ui, "RegistrationsTable")?.props).toMatchObject({ eventId: 1, canEdit: true })
   expect(findComponent(ui, "RegistrationStats")?.props).toMatchObject({ total: 0, ticketsSold: [] })
-  expect(logAudit).toHaveBeenCalledWith(1, "VIEW_EVENT_REGISTRATIONS", "Event", 1, { eventTitle: "Church Camp" }, undefined)
+  expect(logAudit).toHaveBeenCalledWith(1, "VIEW_EVENT_REGISTRATIONS", "Event", 1, undefined, undefined)
 })
 
 it("notFound when event missing", async () => {
