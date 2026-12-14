@@ -21,4 +21,10 @@ describe("SignedMoney", () => {
     render(<SignedMoney type="EXPENSE" amount={-5} />)
     expect(screen.getByText("-$5.00")).toBeInTheDocument()
   })
+
+  it("shows a negative INCOME (refund) as money out", () => {
+    render(<SignedMoney type="INCOME" amount={-5} />)
+    const el = screen.getByText("-$5.00")
+    expect(el).toHaveAttribute("data-tone", "expense")
+  })
 })

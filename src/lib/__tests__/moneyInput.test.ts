@@ -6,6 +6,9 @@ describe("cleanMoneyInput", () => {
     ["$1,234", "1234"],
     [" 12 345.6 ", "12345.6"],
     ["abc", "abc"],
+    ["1,00", "1,00"],
+    ["12,50", "12,50"],
+    ["1,234,567.8", "1234567.8"],
   ])("%p -> %p", (raw, out) => expect(cleanMoneyInput(raw)).toBe(out))
 })
 
@@ -33,6 +36,6 @@ describe("parseMoneyInput", () => {
   })
 
   it("keeps the cleaned text on a bad value so the server still rejects it", () => {
-    expect(parseMoneyInput("1,2x").normalized).toBe("12x")
+    expect(parseMoneyInput("1,2x").normalized).toBe("1,2x")
   })
 })

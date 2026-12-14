@@ -1,6 +1,7 @@
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { EventStatusBadge } from "@/components/events/EventStatusBadge"
+import { isRegistrationClosed } from "@/lib/eventClose"
 import { redirect } from "next/navigation"
 import Link from "next/link"
 import { formatSydneyDate } from "@/lib/dates"
@@ -158,7 +159,7 @@ export default async function EventsPage(
             <li key={event.id} className="rounded-lg border bg-card p-4">
               <div className="flex items-start justify-between gap-2">
                 <span className="truncate font-semibold text-foreground" title={event.title}>{event.title}</span>
-                <EventStatusBadge isPublished={event.isPublished} registrationClosed={event.registrationClosed} className="shrink-0" />
+                <EventStatusBadge isPublished={event.isPublished} registrationClosed={isRegistrationClosed(event)} className="shrink-0" />
               </div>
               <div className="mt-1 text-sm text-muted-foreground">
                 {event.date ? formatSydneyDate(event.date) : (event.recursLabel || "Recurring")}
@@ -219,7 +220,7 @@ export default async function EventsPage(
                     {event.date ? formatSydneyDate(event.date) : (event.recursLabel || "Recurring")}
                   </TableCell>
                   <TableCell>
-                    <EventStatusBadge isPublished={event.isPublished} registrationClosed={event.registrationClosed} />
+                    <EventStatusBadge isPublished={event.isPublished} registrationClosed={isRegistrationClosed(event)} />
                   </TableCell>
                   <TableCell className="text-muted-foreground">{ticketsSold}</TableCell>
                   <TableCell className="tabular font-semibold text-foreground">{fmtAUD(revenue)}</TableCell>

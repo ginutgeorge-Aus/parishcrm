@@ -1,6 +1,7 @@
 import { auth } from "@/auth"
 import { redirect, notFound } from "next/navigation"
 import { EventStatusBadge } from "@/components/events/EventStatusBadge"
+import { isRegistrationClosed } from "@/lib/eventClose"
 import { prisma } from "@/lib/prisma"
 import { canEdit, canViewPeople, isAdmin } from "@/lib/roleGuard"
 import { resetEventRegistrations, lastRemindedAtByRegistration } from "@/lib/actions/registration"
@@ -160,7 +161,7 @@ export default async function RegistrationsPage(props: Readonly<Props>) {
           ) : (
             <p className="text-sm text-muted-foreground">Exporting requires an editor role.</p>
           )}
-          <EventStatusBadge isPublished={event.isPublished} registrationClosed={event.registrationClosed} />
+          <EventStatusBadge isPublished={event.isPublished} registrationClosed={isRegistrationClosed(event)} />
           </>
         }
       />

@@ -87,6 +87,8 @@ export function EventForm({ action, defaultValues = {} }: Readonly<Props>) {
   const [bankAccount, setBankAccount] = useState(defaultValues.bankAccount ?? "")
   const recurring = kind === "recurring"
   // Link name follows the title until someone edits it by hand; a saved link never changes on its own.
+  // Create passes no slug key; edit passes the saved value (null for a legacy event with none).
+  const isNew = defaultValues.slug === undefined
   const [slug, setSlug] = useState(defaultValues.slug ?? "")
   const [slugTouched, setSlugTouched] = useState(false)
   const [editingSlug, setEditingSlug] = useState(false)
@@ -148,7 +150,7 @@ export function EventForm({ action, defaultValues = {} }: Readonly<Props>) {
               defaultValue={defaultValues.title}
               maxLength={200}
               required
-              onChange={(e) => { if (!slugTouched && !defaultValues.slug) setSlug(slugFromTitle(e.target.value)) }}
+              onChange={(e) => { if (isNew && !slugTouched) setSlug(slugFromTitle(e.target.value)) }}
             />
           </div>
           <div className="grid gap-1.5">

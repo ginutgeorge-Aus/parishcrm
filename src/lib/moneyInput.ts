@@ -2,12 +2,15 @@ import { toCents } from "@/lib/formatting"
 
 /**
  * Strip what people type into a money box besides the number: thousands commas,
- * spaces and a leading `$`. Does not validate.
+ * spaces and a leading `$`. Commas go only when they sit in proper thousands
+ * groups (`1,234`), so a decimal-comma typo like `12,50` or `1,00` is left intact
+ * and later rejected instead of silently becoming 1250 or 100. Does not validate.
  * @param raw text as typed, e.g. `$1,234.5`
  * @returns the text without those characters, e.g. `1234.5`
  */
 export function cleanMoneyInput(raw: string): string {
-  return raw.replace(/[,\s]/g, "").replace(/^\$/, "")
+  const noSpace = raw.replace(/\s/g, "").replace(/^\$/, "")
+  return /^\d{1,3}(,\d{3})+(\.\d*)?$/.test(noSpace) ? noSpace.replace(/,/g, "") : noSpace
 }
 
 /**
