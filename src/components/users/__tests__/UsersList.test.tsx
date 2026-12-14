@@ -1,0 +1,48 @@
+import { render, screen, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { UsersList, type UserRow } from "../UsersList"
+
+const rows: UserRow[] = [
+  { id: 1, name: "Alice Admin", email: "alice@x.org", role: "ADMIN", isLocked: false, lastLogin: "1 Dec 2026", actions: <button>act-1</button> },
+  { id: 2, name: "Bob Pastor", email: "bob@x.org", role: "PASTOR", isLocked: true, lastLogin: "Never", actions: null },
+  { id: 3, name: "Cara Viewer", email: "cara@y.org", role: "VIEWER", isLocked: false, lastLogin: "Never", actions: null },
+]
+
+describe("UsersList", () => {
+  it("shows all users and a plain count by default", () => {
+    render(<UsersList rows={rows} />)
+    expect(screen.getByRole("status")).toHaveTextContent("3 users")
+    expect(screen.getAllByText("Alice Admin").length).toBeGreaterThan(0)
+  })
+
+  it("filters by name or email search and shows n of N", async () => {
+    render(<UsersList rows={rows} />)
+    await userEvent.type(screen.getByRole("searchbox", { name: /search users/i }), "y.org")
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 3 users")
+    expect(screen.queryByText("Alice Admin")).toBeNull()
+  })
+
+  it("filters by role", async () => {
+    render(<UsersList rows={rows} />)
+    await userEvent.selectOptions(screen.getByLabelText(/role/i), "PASTOR")
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 3 users")
+  })
+
+  it("marks locked users with a Locked pill and unlocked with Active", () => {
+    render(<UsersList rows={rows} />)
+    const table = screen.getByRole("table", { name: "Users" })
+    expect(within(table).getAllByText("Locked")).toHaveLength(1)
+    expect(within(table).getAllByText("Active")).toHaveLength(2)
+  })
+
+  it("shows an empty message when nothing matches", async () => {
+    render(<UsersList rows={rows} />)
+    await userEvent.type(screen.getByRole("searchbox", { name: /search users/i }), "zzz")
+    expect(screen.getAllByText("No users found").length).toBeGreaterThan(0)
+  })
+
+  it("renders pre-built row actions", () => {
+    render(<UsersList rows={rows} />)
+    expect(screen.getAllByText("act-1").length).toBeGreaterThan(0)
+  })
+})
