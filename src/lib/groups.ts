@@ -24,6 +24,8 @@ export const MAX_GROUP_DESCRIPTION = 1000
 export const MAX_MEMBER_TITLE = 60
 /** Shortest person-search query (avoids listing the whole roll to an organiser). */
 export const MIN_PERSON_SEARCH = 2
+/** Shortest query for a group leader (organiser), whose add is only a request. */
+export const MIN_ORGANISER_PERSON_SEARCH = 3
 /** People returned per person-search call. */
 export const PERSON_SEARCH_LIMIT = 20
 /** Members shown on a group page / print view / CSV, as a defensive cap. */

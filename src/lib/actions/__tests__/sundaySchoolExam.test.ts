@@ -14,7 +14,7 @@ jest.mock("@/lib/prisma", () => {
   m.$transaction.mockImplementation((fn: (tx: typeof m) => unknown) => fn(m))
   return { prisma: m }
 })
-jest.mock("@/lib/sundaySchoolAccess", () => ({ canMarkExam: jest.fn() }))
+jest.mock("@/lib/sundaySchoolAccess", () => ({ canMarkRoll: jest.fn() }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
@@ -24,7 +24,7 @@ import { prisma } from "@/lib/prisma"
 import { logAuditTx } from "@/lib/audit"
 import { AUDIT_FAILED_ERROR } from "@/lib/auditGuard"
 import { revalidatePath } from "next/cache"
-import { canMarkExam } from "@/lib/sundaySchoolAccess"
+import { canMarkRoll } from "@/lib/sundaySchoolAccess"
 import { createExam, updateExam, archiveExam, setExamScore } from "@/lib/actions/sundaySchoolExam"
 
 const as = (role: UserRole) => (auth as jest.Mock).mockResolvedValue({ user: { id: "1", role } })
@@ -53,7 +53,7 @@ const form = (o: Record<string, string> = {}) => {
 beforeEach(() => {
   jest.clearAllMocks()
   as(UserRole.ADMIN)
-  ;(canMarkExam as jest.Mock).mockResolvedValue(true)
+  ;(canMarkRoll as jest.Mock).mockResolvedValue(true)
   p.sundaySchoolClass.findFirst.mockResolvedValue({ id: 4, year: 2026 })
   p.sundaySchoolExam.findFirst.mockResolvedValue({ id: 9, classId: 4, totalMarks: { toString: () => "100.00" } })
   p.sundaySchoolExam.create.mockResolvedValue({ id: 9 })
@@ -155,9 +155,9 @@ describe("setExamScore", () => {
   })
   it("rejects a teacher of another class", async () => {
     as(UserRole.TEACHER)
-    ;(canMarkExam as jest.Mock).mockResolvedValue(false)
+    ;(canMarkRoll as jest.Mock).mockResolvedValue(false)
     expect(await setExamScore(9, 3, "5")).toEqual({ error: "Unauthorized" })
-    expect(canMarkExam).toHaveBeenCalledWith(1, 4, UserRole.TEACHER)
+    expect(canMarkRoll).toHaveBeenCalledWith(1, 4, UserRole.TEACHER)
     expect(p.sundaySchoolExamResult.upsert).not.toHaveBeenCalled()
   })
   it("rejects VIEWER and unknown exam", async () => {
@@ -172,7 +172,7 @@ describe("setExamScore", () => {
     p.sundaySchoolExam.findFirst.mockResolvedValue(null)
     expect(await setExamScore(9, 3, "5")).toEqual({ error: "Unauthorized" })
     p.sundaySchoolExam.findFirst.mockResolvedValue({ id: 9, classId: 4, totalMarks: { toString: () => "100.00" } })
-    ;(canMarkExam as jest.Mock).mockResolvedValue(false)
+    ;(canMarkRoll as jest.Mock).mockResolvedValue(false)
     expect(await setExamScore(9, 3, "5")).toEqual({ error: "Unauthorized" })
   })
 })
@@ -221,7 +221,7 @@ describe("createExam / updateExam / archiveExam", () => {
     locks([3], true)
     expect(await createExam(4, undefined, form())).toEqual({ error: LOCKED })
     as(UserRole.TEACHER)
-    ;(canMarkExam as jest.Mock).mockResolvedValue(false)
+    ;(canMarkRoll as jest.Mock).mockResolvedValue(false)
     expect(await createExam(4, undefined, form())).toEqual({ error: "Unauthorized" })
     expect(p.sundaySchoolExam.create).not.toHaveBeenCalled()
   })

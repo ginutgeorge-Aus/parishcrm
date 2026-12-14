@@ -26,6 +26,7 @@ import { CATEGORIES, RECURS_OPTIONS } from "@/lib/eventConstants"
 import type { CustomQuestionType } from "@/lib/eventQuestions"
 import { FormError } from "@/components/shared/FormError"
 import { useRetainedForm } from "@/components/shared/useRetainedForm"
+import { slugFromTitle } from "@/lib/eventStatus"
 
 type QuestionRow = { id?: string; label: string; type: CustomQuestionType; required: boolean; options: string; body: string; ticketTypeNames: string; scope: "order" | "attendee"; allowOther: boolean }
 
@@ -85,6 +86,12 @@ export function EventForm({ action, defaultValues = {} }: Readonly<Props>) {
   const [bankBsb, setBankBsb] = useState(defaultValues.bankBsb ?? "")
   const [bankAccount, setBankAccount] = useState(defaultValues.bankAccount ?? "")
   const recurring = kind === "recurring"
+  // Link name follows the title until someone edits it by hand; a saved link never changes on its own.
+  // Create passes no slug key; edit passes the saved value (null for a legacy event with none).
+  const isNew = defaultValues.slug === undefined
+  const [slug, setSlug] = useState(defaultValues.slug ?? "")
+  const [slugTouched, setSlugTouched] = useState(false)
+  const [editingSlug, setEditingSlug] = useState(false)
 
   const keySeq = useRef(0)
   const [ticketRows, setTicketRows] = useState<TicketRow[]>(
@@ -137,22 +144,36 @@ export function EventForm({ action, defaultValues = {} }: Readonly<Props>) {
         <div className="flex flex-col gap-4">
           <div className="grid gap-1.5">
             <Label htmlFor="title">Title *</Label>
-            <Input id="title" name="title" defaultValue={defaultValues.title} maxLength={200} required />
+            <Input
+              id="title"
+              name="title"
+              defaultValue={defaultValues.title}
+              maxLength={200}
+              required
+              onChange={(e) => { if (isNew && !slugTouched) setSlug(slugFromTitle(e.target.value)) }}
+            />
           </div>
           <div className="grid gap-1.5">
-            <Label htmlFor="slug">
-              Slug <span className="text-xs text-muted-foreground font-normal">(optional; used in public URL: /e/[slug])</span>
-            </Label>
-            <Input
-              id="slug"
-              name="slug"
-              defaultValue={defaultValues.slug ?? ""}
-              pattern="[a-z0-9\-]+"
-              maxLength={200}
-              className="font-mono"
-            />
+            <Label htmlFor="slug">Public link</Label>
+            {editingSlug ? (
+              <Input
+                id="slug"
+                name="slug"
+                value={slug}
+                onChange={(e) => { setSlugTouched(true); setSlug(e.target.value) }}
+                pattern="[a-z0-9\-]+"
+                maxLength={200}
+                className="font-mono"
+              />
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <input type="hidden" name="slug" value={slug} />
+                <code className="min-w-0 break-all text-sm text-muted-foreground">{slug ? `/e/${slug}` : "No public page yet"}</code>
+                <Button type="button" variant="outline" size="sm" onClick={() => setEditingSlug(true)}>Edit link</Button>
+              </div>
+            )}
             <p className="text-xs text-muted-foreground">
-              Leave blank for staff-only events with no public page. Required to publish.
+              Made from the title. Lowercase letters, numbers and hyphens only. Clear it for a staff-only event with no public page; a link is required to publish.
             </p>
           </div>
           <div className="grid gap-1.5">

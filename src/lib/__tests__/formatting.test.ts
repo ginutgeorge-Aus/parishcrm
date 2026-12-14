@@ -1,4 +1,18 @@
-import { maskEmail, safeDobDate, sessionDateFromTitle, contactUsSentence, fmtAmountString } from "@/lib/formatting"
+import { maskEmail, safeDobDate, sessionDateFromTitle, contactUsSentence, fmtAmountString, fmtDateShort, formatLongDate } from "@/lib/formatting"
+
+describe("date helpers: one short style, one long style", () => {
+  it("fmtDateShort reads a UTC-midnight date without shifting the day", () => {
+    expect(fmtDateShort(new Date("2024-07-01T00:00:00.000Z"))).toBe("01/07/2024")
+  })
+  it("fmtDateShort can read an instant in the church timezone", () => {
+    // 23:30 UTC on 30 June is already 1 July in Sydney.
+    expect(fmtDateShort(new Date("2024-06-30T23:30:00.000Z"), "Australia/Sydney")).toBe("01/07/2024")
+    expect(fmtDateShort(new Date("2024-06-30T23:30:00.000Z"))).toBe("30/06/2024")
+  })
+  it("formatLongDate is the long style", () => {
+    expect(formatLongDate(new Date("2024-07-01T00:00:00.000Z"))).toBe("1 July 2024")
+  })
+})
 
 describe("contactUsSentence (AUD-8-60)", () => {
   it("returns the sentence with the email", () => {

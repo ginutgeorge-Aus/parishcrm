@@ -23,6 +23,18 @@ export function formatLongDate(d: Date): string {
 }
 
 /**
+ * The one short date style: `01/07/2024`. Defaults to UTC parts, right for
+ * stored date-only values (anchored at UTC midnight). Pass `APP_TIMEZONE` for a
+ * real instant such as `createdAt`. Pair with `formatLongDate` for the one long style.
+ * @param d the date
+ * @param timeZone IANA zone to read the date in (default `"UTC"`)
+ * @returns day/month/year with two-digit day and month
+ */
+export function fmtDateShort(d: Date, timeZone: string = "UTC"): string {
+  return new Intl.DateTimeFormat(APP_LOCALE, { day: "2-digit", month: "2-digit", year: "numeric", timeZone }).format(d)
+}
+
+/**
  * Accounting-style currency with locale-aware negative formatting, e.g.
  * `$1,234.56` / `($1,234.56)`. The convention on the P&L and budget-vs-actual
  * reports. Currency and locale come from the runtime application config.

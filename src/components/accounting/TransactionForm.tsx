@@ -5,6 +5,7 @@ import Link from "next/link"
 import { transactionListHref } from "@/lib/transactionFilters"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { MoneyInput } from "@/components/ui/MoneyInput"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import {
@@ -172,14 +173,10 @@ export function TransactionForm({
         </div>
         <div className="space-y-1">
           <Label htmlFor="amount">Amount ({APP_CURRENCY})</Label>
-          <Input
+          <MoneyInput
             id="amount"
             name="amount"
-            type="number"
-            step="0.01"
-            min="0.01"
             defaultValue={transaction ? Number(transaction.amount).toFixed(2) : ""}
-            placeholder="0.00"
             required
           />
         </div>

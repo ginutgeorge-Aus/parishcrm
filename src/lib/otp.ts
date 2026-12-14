@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto"
 import { sendEmail } from "@/lib/email"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { PRIMARY_HEX } from "@/lib/theme/palette"
+import { getAuthSecret } from "@/lib/authSecret"
 
 // 6-digit code in [100000, 999999]. Rejection sampling removes the modulo bias
 // of a bare `% 900000`: 2^32 is not a multiple of 900000, so the top partial
@@ -26,7 +27,7 @@ export function generateOtp(): string {
 export function hashOtp(code: string): string {
   // NEXTAUTH_SECRET fallback: a half-renamed prod env must never take
   // logins down again (2026-06-06 incident). Matches website-sync.ts pattern.
-  const secret = process.env.AUTH_SECRET ?? process.env.NEXTAUTH_SECRET
+  const secret = getAuthSecret()
   if (!secret) throw new Error("AUTH_SECRET is required to hash OTP codes")
   return createHmac("sha256", secret).update(code).digest("hex")
 }

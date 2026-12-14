@@ -13,7 +13,7 @@ import { prisma as fakePrisma } from "@/lib/prisma"
 
 // 2026-07-31T14:30Z = 1 Aug 00:30 AEST: the Sydney month, not the UTC one.
 const NOW = new Date("2026-07-31T14:30:00Z")
-const OUT = { registrations: { pastEvents: 0, registrations: 0, attendees: 0, orphanReminders: 0, waitlist: 0, checkouts: 0 }, membershipApplications: { applications: 0 }, venueUsage: { rows: 0 } }
+const OUT = { registrations: { pastEvents: 0, registrations: 0, attendees: 0, orphanReminders: 0, waitlist: 0, checkouts: 0 }, membershipApplications: { applications: 0 }, sundaySchoolRegistrations: { registrations: 0 }, venueUsage: { rows: 0 } }
 
 beforeEach(() => {
   runPiiPurgeJob.mockReset().mockResolvedValue(OUT)
@@ -29,7 +29,7 @@ describe("runPiiPurgeOncePerMonth", () => {
 
   it("returns empty counts without purging when this month is already done (restart re-run)", async () => {
     runOncePerPeriodLocked.mockResolvedValue("done")
-    expect(await runPiiPurgeOncePerMonth(NOW)).toEqual({ registrations: null, membershipApplications: null, venueUsage: null })
+    expect(await runPiiPurgeOncePerMonth(NOW)).toEqual({ registrations: null, membershipApplications: null, sundaySchoolRegistrations: null, venueUsage: null })
     expect(runPiiPurgeJob).not.toHaveBeenCalled()
   })
 

@@ -18,6 +18,7 @@ import { canManageSundaySchool, isAdmin } from "@/lib/roleGuard"
 import { isP2002, isP2034, isValidPgId, MIN_YEAR, MAX_YEAR } from "@/lib/validation"
 import { ClassFormSchema, currentSchoolYear, planRollover } from "@/lib/sundaySchool"
 import { enrolCandidateWhere } from "@/lib/sundaySchoolAccess"
+import { enrolmentLockKey } from "@/lib/sundaySchoolEnrolmentLock"
 import { holdYear, isYearLockedTx, lockLiveClass, lockStateError, withAuditedLiveClass, YEAR_LOCKED } from "@/lib/sundaySchoolYearLock"
 import type { ActionResult, ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
@@ -202,18 +203,6 @@ export async function removeTeacher(classId: number, personId: number): Promise<
   if ("error" in r) return { error: r.error }
   revalidatePath(`/sunday-school/${classId}`)
   revalidatePath("/sunday-school")
-}
-
-/**
- * Single-bigint advisory-lock key for one child's enrolment in one year
- * (`year * 2^31 + personId`; personId is an int4, so keys never collide).
- * Postgres keeps single-bigint keys apart from the two-int4 keys used by
- * accountingLock/sundaySchoolYearLock, so those namespaces can't clash.
- * @param personId int4 person id
- * @param year class year
- */
-function enrolmentLockKey(personId: number, year: number): string {
-  return String(year * 2147483648 + personId)
 }
 
 /**

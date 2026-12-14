@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { MoneyInput } from "@/components/ui/MoneyInput"
 import { Label } from "@/components/ui/label"
 import {
   Select,
@@ -88,16 +89,7 @@ export function ExpenseForm({
       {/* Date is not collected — server sets it to the session date */}
       <div className="space-y-1">
         <Label htmlFor="amount">Amount ({APP_CURRENCY})</Label>
-        <Input
-          id="amount"
-          name="amount"
-          type="number"
-          step="0.01"
-          min="0.01"
-          placeholder="0.00"
-          defaultValue={expense?.amount}
-          required
-        />
+        <MoneyInput id="amount" name="amount" defaultValue={expense?.amount} required />
       </div>
 
       <div className="space-y-1">

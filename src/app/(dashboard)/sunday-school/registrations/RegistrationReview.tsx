@@ -1,0 +1,188 @@
+"use client"
+
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
+import Link from "next/link"
+import { approveSundaySchoolRegistration, rejectSundaySchoolRegistration, type RegistrationMatch } from "@/lib/actions/sundaySchoolRegistration"
+import { Button } from "@/components/ui/button"
+import { FormFeedback } from "@/components/ui/FormFeedback"
+import { Textarea } from "@/components/ui/textarea"
+import { toastResult } from "@/lib/toastResult"
+
+type Reg = {
+  id: number
+  submitted: string
+  /** Payload could not be decrypted or validated: no details, reject only. */
+  unreadable?: false
+  parent: { name: string; email: string; mobile: string }
+  emergency: { name: string; phone: string }
+  photoConsent: boolean
+  notes: string | null
+  children: { name: string; dateOfBirth: string; grade: string; medicalNotes: string | null; medicalWithheld?: boolean }[]
+  /** null = the family-match lookup failed (distinct from "no matches"): approval waits for a reload. */
+  matches: RegistrationMatch[] | null
+}
+type UnreadableReg = { id: number; submitted: string; unreadable: true }
+type ClassOpt = { id: number; name: string; location: string }
+
+const REASON: Record<RegistrationMatch["reason"], string> = { email: "same email", mobile: "same mobile", surname: "same surname" }
+
+/** One pending registration: details, a family choice (new or existing), a class per child, approve or reject. */
+export function RegistrationReview({ reg, classes, yearLocked = false }: Readonly<{ reg: Reg | UnreadableReg; classes: ClassOpt[]; yearLocked?: boolean }>) {
+  if (reg.unreadable) return <UnreadableRegistration reg={reg} />
+  return <ReadableRegistration reg={reg} classes={classes} yearLocked={yearLocked} />
+}
+
+/** A pending row whose stored payload cannot be read. Staff can only reject it. */
+function UnreadableRegistration({ reg }: Readonly<{ reg: UnreadableReg }>) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+  function reject() {
+    setError(null)
+    startTransition(async () => {
+      try {
+        const res = await rejectSundaySchoolRegistration(reg.id, "Unreadable submission")
+        if (res && "error" in res) setError(res.error)
+        else {
+          // The card leaves the list on refresh, so the result (e.g. which existing child was updated) goes to a toast.
+          if (res) toastResult(res)
+          router.refresh()
+        }
+      } catch {
+        setError("Something went wrong. Please try again.")
+      }
+    })
+  }
+  return (
+    <section className="space-y-3 rounded-lg border border-destructive/40 bg-card p-4">
+      <h3 className="font-semibold">Unreadable registration (submitted {reg.submitted})</h3>
+      <p className="text-sm text-muted-foreground">This request could not be decrypted or read, so it cannot be approved. Reject it; the parent can submit the form again.</p>
+      <FormFeedback state={{ error }} />
+      <Button variant="destructive" disabled={pending} onClick={reject}>Reject</Button>
+    </section>
+  )
+}
+
+function ReadableRegistration({ reg, classes, yearLocked }: Readonly<{ reg: Reg; classes: ClassOpt[]; yearLocked: boolean }>) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+  const [familyId, setFamilyId] = useState<number | null>(null) // null = create new family
+  const [classFor, setClassFor] = useState<(number | null)[]>(reg.children.map(() => null))
+  const [rejecting, setRejecting] = useState(false)
+  const [note, setNote] = useState("")
+
+  /**
+   * Run an approve/reject action: show its error inline, or toast its result and refresh the list.
+   * @param action the Server Action call to run
+   */
+  function run(action: () => Promise<{ error: string } | { success: string } | undefined>) {
+    setError(null)
+    startTransition(async () => {
+      try {
+        const res = await action()
+        if (res && "error" in res) setError(res.error)
+        else {
+          // The card leaves the list on refresh, so the result (e.g. which existing child was updated) goes to a toast.
+          if (res) toastResult(res)
+          router.refresh()
+        }
+      } catch {
+        // Transport failure: the server action never answered, so show a retry message instead of an unhandled rejection.
+        setError("Something went wrong. Please try again.")
+      }
+    })
+  }
+
+  return (
+    <section className="space-y-4 rounded-lg border bg-card p-4">
+      <div>
+        <h3 className="font-semibold">{reg.parent.name}</h3>
+        <p className="text-sm text-muted-foreground">{reg.parent.email} · {reg.parent.mobile} · submitted {reg.submitted}</p>
+        <p className="text-sm text-muted-foreground">Emergency contact: {reg.emergency.name}, {reg.emergency.phone} · Photo consent: {reg.photoConsent ? "yes" : "no"}</p>
+        {reg.notes && <p className="mt-1 text-sm">Note: {reg.notes}</p>}
+      </div>
+
+      {yearLocked && (
+        <p role="status" className="text-sm text-muted-foreground">
+          This school year is locked by rollover, so children cannot be placed in a class now. Approve without a class and enrol them later.
+        </p>
+      )}
+      <ul className="divide-y rounded-md border">
+        {reg.children.map((c, i) => (
+          <li key={i} className="space-y-1 px-3 py-2 text-sm">
+            <p className="font-medium">{c.name} <span className="font-normal text-muted-foreground">· born {c.dateOfBirth} · school grade {c.grade}</span></p>
+            {c.medicalNotes && <p className="text-muted-foreground">Allergies / medical: {c.medicalNotes}</p>}
+            {c.medicalWithheld && <p className="text-muted-foreground">Allergies / medical notes provided (visible to pastors and admins only).</p>}
+            <label className="flex items-center gap-2">
+              <span className="text-muted-foreground">Class</span>
+              <select
+                disabled={yearLocked}
+                className="h-9 rounded-md border bg-background px-2 text-sm"
+                aria-label={`Class for ${c.name}`}
+                value={yearLocked ? "" : (classFor[i] ?? "")}
+                onChange={(e) => setClassFor((cur) => cur.map((v, j) => (j === i ? (e.target.value ? Number(e.target.value) : null) : v)))}
+              >
+                <option value="">Don&apos;t enrol yet</option>
+                {classes.map((k) => (
+                  <option key={k.id} value={k.id}>{k.name}{k.location ? ` (${k.location})` : ""}</option>
+                ))}
+              </select>
+            </label>
+          </li>
+        ))}
+      </ul>
+
+      <div className="space-y-2">
+        <p className="text-sm font-medium">Family</p>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="radio" name={`fam-${reg.id}`} checked={familyId === null} onChange={() => setFamilyId(null)} />
+          Create a new family
+        </label>
+        {reg.matches === null && (
+          <p role="alert" className="text-sm text-destructive">
+            Could not check for existing families, so approving now might duplicate one. Reload the page to try again.
+          </p>
+        )}
+        {familyId !== null && reg.matches !== null && !reg.matches.some((m) => m.familyId === familyId) && (
+          <p role="alert" className="text-sm text-destructive">
+            The family you picked is no longer a match. Choose a current match or create a new family.
+          </p>
+        )}
+        {(reg.matches ?? []).map((m) => (
+          <label key={`${m.familyId}-${m.reason}`} className="flex items-center gap-2 text-sm">
+            <input type="radio" name={`fam-${reg.id}`} checked={familyId === m.familyId} onChange={() => setFamilyId(m.familyId)} />
+            <span>
+              Add to{" "}
+              <Link href={`/families/${m.familyId}`} target="_blank" rel="noopener noreferrer" className="text-primary underline">{m.familyName}</Link>{" "}
+              <span className="text-muted-foreground">({REASON[m.reason]}, {m.memberCount} {m.memberCount === 1 ? "member" : "members"})</span>
+            </span>
+          </label>
+        ))}
+      </div>
+
+      <FormFeedback state={{ error }} />
+      <div className="flex flex-wrap gap-3">
+        <Button
+          disabled={pending || reg.matches === null || (familyId !== null && !(reg.matches ?? []).some((m) => m.familyId === familyId))}
+          onClick={() => run(() => approveSundaySchoolRegistration(
+            reg.id,
+            familyId === null ? { mode: "create" } : { mode: "merge", familyId },
+            // A year locked after a class was picked: that placement would be rejected, so submit none.
+            classFor.map((classId, childIndex) => ({ childIndex, classId: yearLocked ? null : classId })),
+          ))}
+        >
+          Approve
+        </Button>
+        <Button variant="outline" disabled={pending} onClick={() => setRejecting((v) => !v)}>Reject</Button>
+      </div>
+      {rejecting && (
+        <div className="space-y-2">
+          <Textarea aria-label="Reason (optional, not sent to the parent)" placeholder="Reason (optional, not sent to the parent)" maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} />
+          <Button variant="destructive" disabled={pending} onClick={() => run(() => rejectSundaySchoolRegistration(reg.id, note))}>Confirm reject</Button>
+        </div>
+      )}
+    </section>
+  )
+}

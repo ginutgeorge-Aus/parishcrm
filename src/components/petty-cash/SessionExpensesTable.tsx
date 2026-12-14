@@ -2,11 +2,10 @@ import Link from "next/link"
 import { RetentionGate } from "@/components/shared/RetentionGate"
 import { Button } from "@/components/ui/button"
 import { DeleteExpenseButton } from "@/components/petty-cash/DeleteExpenseButton"
-import { fmtAUD as fmt } from "@/lib/formatting"
+import { fmtAUD as fmt, fmtDateShort } from "@/lib/formatting"
 import { isDateLocked } from "@/lib/accountingLock"
 import { safeDecrypt } from "@/lib/crypto"
 import type { SessionExpense } from "@/app/(dashboard)/accounting/petty-cash/sessions/[id]/page.data"
-import { APP_LOCALE } from "@/lib/appConfig"
 
 interface Props {
   sessionId: number
@@ -50,7 +49,7 @@ export function SessionExpensesTable({
                 <div className="min-w-0">
                   <p className="font-medium">{safeDecrypt(e.payee)}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    {e.date.toLocaleDateString(APP_LOCALE, { timeZone: "UTC" })} · {e.account.code} {e.account.name}
+                    {fmtDateShort(e.date)} · {e.account.code} {e.account.name}
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">{safeDecrypt(e.description)}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">Receipt ref: {e.receiptRef ?? "—"}</p>
@@ -111,7 +110,7 @@ export function SessionExpensesTable({
             return (
             <tr key={e.id} className="border-b last:border-0 hover:bg-muted/30">
               <td className="py-2 pr-4 whitespace-nowrap">
-                {e.date.toLocaleDateString(APP_LOCALE, { timeZone: "UTC" })}
+                {fmtDateShort(e.date)}
               </td>
               <td className="py-2 pr-4">{safeDecrypt(e.payee)}</td>
               <td className="py-2 pr-4">

@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { MembersPanel } from "@/components/groups/MembersPanel"
 import { LeaderAccessPanel } from "@/components/groups/LeaderAccessPanel"
+import { PendingRequestsPanel } from "@/components/groups/PendingRequestsPanel"
 import { RestoreGroupButton } from "@/components/groups/ArchiveGroupButton"
 
 /**
@@ -34,7 +35,7 @@ export default async function GroupPage(props: Readonly<{ params: Promise<{ id: 
 
   const manager = canManageGroups(session.user.role)
   const editor = manager && !group.archivedAt
-  const [members, linked, assignable] = await Promise.all([
+  const [members, linked, assignable, requests] = await Promise.all([
     loadMemberRows(id),
     manager
       ? prisma.groupLeaderAccess.findMany({
@@ -44,6 +45,13 @@ export default async function GroupPage(props: Readonly<{ params: Promise<{ id: 
       })
       : [],
     editor ? listAssignableOrganisers() : [],
+    editor
+      ? prisma.groupMemberRequest.findMany({
+        where: { groupId: id },
+        select: { id: true, person: { select: { firstName: true, lastName: true, archivedAt: true, family: { select: { name: true } } } }, requestedBy: { select: { name: true } } },
+        orderBy: { createdAt: "asc" },
+      })
+      : [],
   ])
 
   return (
@@ -93,6 +101,22 @@ export default async function GroupPage(props: Readonly<{ params: Promise<{ id: 
       </div>
 
       {manager && group.archivedAt && <RestoreGroupButton groupId={group.id} />}
+
+      {requests.length > 0 && (
+        <Card>
+          <CardHeader><CardTitle>Pending add requests ({requests.length})</CardTitle></CardHeader>
+          <CardContent>
+            <PendingRequestsPanel
+              requests={requests.map((r) => ({
+                id: r.id,
+                personName: `${r.person.firstName} ${r.person.lastName}${r.person.archivedAt ? " (archived)" : ""}`,
+                familyName: r.person.family.name,
+                requestedBy: r.requestedBy?.name ?? "a removed login",
+              }))}
+            />
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader><CardTitle>Members ({members.length})</CardTitle></CardHeader>

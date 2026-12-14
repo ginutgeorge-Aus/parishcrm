@@ -133,7 +133,8 @@ function MarkPaidDialog({ id, bankAccounts, hasEmail, onDone }: Readonly<{
  * Payment actions for a SENT (Mark paid) or PAID (Unmark paid) invoice. Rendered in one place for both statuses so
  * the result message survives the refresh that flips the status.
  */
-export function InvoicePaymentActions({ id, status, bankAccounts, hasEmail }: Readonly<{
+export function InvoicePaymentActions({ id, name, status, bankAccounts, hasEmail }: Readonly<{
+  name: string;
   id: number; status: "SENT" | "PAID"; bankAccounts: { id: number; name: string }[]; hasEmail: boolean
 }>) {
   const router = useRouter()
@@ -142,7 +143,7 @@ export function InvoicePaymentActions({ id, status, bankAccounts, hasEmail }: Re
   const { confirm, dialog } = useConfirm()
 
   async function unmark() {
-    if (!(await confirm({ title: "Unmark this invoice as paid?", description: "A payment the invoice created is kept and cancelled by a negative entry dated today. Locked periods block this.", confirmLabel: "Unmark paid" }))) return
+    if (!(await confirm({ title: `Unmark ${name} as paid?`, description: "A payment the invoice created is kept and cancelled by a negative entry dated today. Locked periods block this.", confirmLabel: "Unmark paid" }))) return
     setMsg(null)
     start(async () => {
       const r = await unmarkInvoicePaid(id)

@@ -55,6 +55,7 @@ const ARGS: Record<string, unknown[]> = {
   "emailTemplates.ts:sendTestEmail": ["receipt", {}],
   // Public forms: honeypot/rate limit run first, so pass a clean input.
   "membership.ts:submitMembershipApplication": [{ payload: {}, signature: "" }],
+  "sundaySchoolRegistration.ts:submitSundaySchoolRegistration": [{ payload: {} }],
   "familyUpdate.ts:submitFamilyUpdate": [{ token: "I".repeat(43), payload: {} }],
   // Argument checks run before the feature read, so pass well-formed args.
   "familyUpdate.ts:sendFamilyUpdateInvite": [1, "a@example.com"],
@@ -63,7 +64,7 @@ const ARGS: Record<string, unknown[]> = {
   "eventCheckout.ts:startFundraiserCheckout": ["tok"],
 }
 // Public actions answer anonymous callers without the admin wording.
-const PUBLIC_OFF = new Set(["membership.ts:submitMembershipApplication", "familyUpdate.ts:submitFamilyUpdate"])
+const PUBLIC_OFF = new Set(["membership.ts:submitMembershipApplication", "familyUpdate.ts:submitFamilyUpdate", "sundaySchoolRegistration.ts:submitSundaySchoolRegistration"])
 // Public actions (no sign-in): throttle → feature, so the anonymous test skips them.
 const PUBLIC = new Set([...PUBLIC_OFF, "eventCheckout.ts:startEventCheckout", "eventCheckout.ts:startExistingRegistrationCheckout", "eventCheckout.ts:startFundraiserCheckout"])
 // Feature checks run after auth, so the off test signs in as an ADMIN.

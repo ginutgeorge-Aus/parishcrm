@@ -11,11 +11,10 @@ import {
   type PublicKeyCredentialRequestOptionsJSON,
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server"
-import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { logAuditGuardedTx } from "@/lib/auditGuard"
 import { dbRateLimit } from "@/lib/dbRateLimit"
-import { actorId } from "@/lib/actor"
+import { sessionUserId } from "@/lib/sessionUserId"
 import { sendEmail } from "@/lib/email"
 import { getChurchName } from "@/lib/emailTemplateStore"
 import { logger } from "@/lib/logger"
@@ -45,15 +44,6 @@ const PASSKEY_ALGORITHM_IDS = [-8, -7, -257]
 
 // Every management action acts on the session user only — no userId argument,
 // so there is no IDOR surface. Admin revoke lives in user.ts::revokeUserPasskeys.
-async function sessionUserId(): Promise<number | null> {
-  const session = await auth()
-  try {
-    return actorId(session)
-  } catch {
-    return null
-  }
-}
-
 // Security notice after a passkey is added/removed. Best-effort: a mail failure
 // must never fail the (already committed) action; log the user id, never the address.
 async function notifyPasskeyChange(userId: number, to: string | null | undefined, added: boolean, name: string): Promise<void> {

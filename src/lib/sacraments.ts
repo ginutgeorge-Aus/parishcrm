@@ -33,11 +33,6 @@ export function formatRegisterNo(type: SacramentType, year: number, seq: number)
   return `${SACRAMENT_PREFIX[type]}-${year}-${String(seq).padStart(3, "0")}`
 }
 
-/** `YYYY-MM-DD` -> Date at UTC midnight (the app's date-only storage convention). */
-export function ymdToUtcDate(ymd: string): Date {
-  return new Date(`${ymd}T00:00:00.000Z`)
-}
-
 /** Optional trimmed text: blank -> null, else capped at `max` characters. */
 function optionalText(max: number, label: string) {
   return z

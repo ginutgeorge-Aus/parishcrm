@@ -5,6 +5,8 @@ describe("bookingStatus", () => {
   it("PAID → paid", () => expect(bookingStatus("PAID", 50)).toBe("paid"))
   it("PENDING with amount owed → unpaid", () => expect(bookingStatus("PENDING", 50)).toBe("unpaid"))
   it("PENDING free → registered", () => expect(bookingStatus("PENDING", 0)).toBe("registered"))
+  it("uses the shared owesPayment rule: a non-PENDING unpaid-looking row is not unpaid", () =>
+    expect(bookingStatus("CANCELLED", 50)).toBe("registered"))
 })
 
 describe("ticketChips", () => {

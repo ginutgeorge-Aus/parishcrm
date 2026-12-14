@@ -1,5 +1,6 @@
 "use client"
 
+import { useState } from "react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -14,7 +15,7 @@ import {
 import { ActionResult } from "@/lib/actions/types"
 import { UserRole } from "@/lib/generated/prisma/enums"
 import { canAssignRole } from "@/lib/roleGuard"
-import { ROLE_LABELS } from "@/lib/roleLabels"
+import { ROLE_HELP, ROLE_LABELS } from "@/lib/roleLabels"
 import { FormError } from "@/components/shared/FormError"
 import { useRetainedForm } from "@/components/shared/useRetainedForm"
 import { PASSWORD_HINT, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "@/lib/passwordPolicy"
@@ -45,6 +46,7 @@ export function UserForm({
   // grant ADMIN, PASTOR or its own role.
   const roleOptions = Object.values(UserRole).filter((r) => canAssignRole(currentUserRole, r))
   const selfEdit = isSelf && !!user
+  const [role, setRole] = useState<UserRole>(user?.role ?? UserRole.VIEWER)
 
   return (
     <form onSubmit={onSubmit} className="max-w-md space-y-4">
@@ -91,8 +93,8 @@ export function UserForm({
       ) : (
         <div className="space-y-1">
           <Label htmlFor="role">Role</Label>
-          <Select name="role" defaultValue={user?.role ?? "VIEWER"}>
-            <SelectTrigger id="role">
+          <Select name="role" value={role} onValueChange={(v) => setRole(v as UserRole)}>
+            <SelectTrigger id="role" aria-describedby="role-help">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -101,6 +103,7 @@ export function UserForm({
               ))}
             </SelectContent>
           </Select>
+          <p id="role-help" className="text-xs text-muted-foreground">{ROLE_HELP[role]}</p>
         </div>
       )}
 
