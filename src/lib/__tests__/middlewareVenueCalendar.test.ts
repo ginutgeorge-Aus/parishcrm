@@ -46,6 +46,10 @@ it("counts non-GET methods and percent-encoded tokens against the same per-IP bu
   expect((await run(req(encoded, "5.5.5.5"))).status).toBe(429)
 })
 
+it("serves a percent-encoded calendar token to an anonymous visitor (public, not a login redirect)", async () => {
+  expect((await run(req(`/venue/%54${"T".repeat(31)}`, "3.3.3.3"))).status).toBe(200)
+})
+
 it("does not count a malformed escape or wrong-length token", async () => {
   for (let i = 0; i < VENUE_CALENDAR_LIMIT + 5; i++) {
     expect((await run(req("/venue/%E0%A4%A", "4.4.4.4"))).status).not.toBe(429)

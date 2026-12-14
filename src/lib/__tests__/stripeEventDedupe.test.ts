@@ -52,9 +52,9 @@ describe("claimStripeEvent", () => {
     expect(await claimStripeEvent("evt_1", 0.5)).toEqual({ kind: "busy" })
     expect(logger.warn).toHaveBeenCalled()
   })
-  it("fails open with no owned claim (null token, warned) on any other DB error", async () => {
+  it("fails open on any other DB error but keeps the token, as the insert may have committed", async () => {
     prisma.stripeEvent.create.mockRejectedValue(new Error("down"))
-    expect(await claimStripeEvent("evt_1", 0.5)).toEqual({ kind: "claimed", token: null })
+    expect(await claimStripeEvent("evt_1", 0.5)).toEqual({ kind: "claimed", token: expect.any(Date) })
     expect(logger.warn).toHaveBeenCalled()
   })
   it("processes without touching the DB for a missing id", async () => {

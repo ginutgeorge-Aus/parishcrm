@@ -13,7 +13,7 @@ const PRUNE_SAMPLE = 0.02
 /**
  * Outcome of claiming a Stripe event id.
  * - `claimed`: the caller owns the claim and must process the event. `token` is the claim's `processedAt`
- *   (null when the claim insert failed open and no row is owned): completion and release are keyed on it,
+ *   (null only for a missing event id; after an insert error it is kept, as the row may exist): completion and release are keyed on it,
  *   so a superseded handler can never complete or release a newer owner's claim.
  * - `completed`: a handler already finished this event; acknowledge it (200).
  * - `busy`: another delivery holds an unfinished claim, or its state could not be read; answer with a
@@ -25,7 +25,7 @@ export type StripeClaim = { kind: "claimed"; token: Date | null } | { kind: "com
  * Atomically claim a Stripe event id before its handler runs. The insert is the lock: of two
  * simultaneous deliveries only one creates the row; the other hits the unique index (P2002) and must
  * not process. Fails open on a non-P2002 insert error: it is logged and the event is processed anyway
- * (no owned claim), which is safe because every handler is idempotent (this table is defence in depth,
+ * (token kept: the insert may have committed), which is safe because every handler is idempotent (this table is defence in depth,
  * never the only guard).
  * @param eventId the signed event's `id`
  * @param random injectable for tests; a value below the prune sample also purges expired ids
@@ -38,8 +38,10 @@ export async function claimStripeEvent(eventId: unknown, random: number = random
     await prisma.stripeEvent.create({ data: { id: eventId, processedAt: token } })
   } catch (e) {
     if (isP2002(e)) return resolveExistingClaim(eventId)
+    // The insert may have committed before the error surfaced, so keep the token: complete/release are
+    // keyed on it and are no-ops when no row carries it.
     logger.warn("[stripe-webhook] event claim failed; processing the event")
-    return { kind: "claimed", token: null }
+    return { kind: "claimed", token }
   }
   if (random < PRUNE_SAMPLE) {
     try {

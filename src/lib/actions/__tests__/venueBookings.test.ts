@@ -82,6 +82,7 @@ describe("getBookingRequestPreview", () => {
     asRole("PASTOR")
     expect(await getBookingRequestPreview(Array.from({ length: 201 }, (_, i) => i + 1))).toEqual({ error: "Invalid booking" })
     expect(await getBookingRequestPreview([1, -2])).toEqual({ error: "Invalid booking" })
+    expect(await getBookingRequestPreview("7" as never)).toEqual({ error: "Invalid booking" })
     expect(prisma.venueUsage.findMany).not.toHaveBeenCalled()
   })
 
@@ -149,6 +150,7 @@ describe("sendBookingRequest", () => {
     asRole("PASTOR")
     expect(await sendBookingRequest([])).toEqual({ error: "Tick at least one date" })
     expect(await sendBookingRequest([0])).toEqual({ error: "Invalid booking" })
+    expect(await sendBookingRequest("7" as never)).toEqual({ error: "Invalid booking" })
     ;(readVenueUsageSettings as jest.Mock).mockResolvedValue({ ...settings, contactEmail: "" })
     expect(await sendBookingRequest([1])).toEqual({ error: "Set the venue contact email in Settings first" })
     const { assertNotDemo } = jest.requireMock("@/lib/demoMode")

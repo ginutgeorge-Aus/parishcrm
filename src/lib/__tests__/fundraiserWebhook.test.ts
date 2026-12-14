@@ -39,7 +39,7 @@ type Staging = { id: number; status: string; fundraiserEntryId: number | null; t
 const staging = (over: Partial<Staging> = {}): Staging =>
   ({ id: 11, status: "OPEN", fundraiserEntryId: 7, totalAmount: "30.00", surchargeCents: 0, ...over })
 const session = (over: Record<string, unknown> = {}) =>
-  ({ id: "cs_f", payment_intent: "pi_f", amount_total: 3000, metadata: { fundraiserEntryId: "7", eventId: "3" }, ...over }) as never
+  ({ id: "cs_f", payment_intent: "pi_f", currency: "aud", amount_total: 3000, metadata: { fundraiserEntryId: "7", eventId: "3" }, ...over }) as never
 
 // Stateful staging row so a redelivery sees what the first delivery wrote.
 let rowStatus = "OPEN"

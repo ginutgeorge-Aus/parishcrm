@@ -98,7 +98,7 @@ export async function getBookingRequestPreview(ids?: number[]): Promise<BookingR
   const g = await gate()
   if (g.error !== undefined) return { error: g.error }
   // #80: same bound as sendBookingRequest, so a client cannot push an unbounded id list through the filter.
-  if (ids && (ids.length > MAX_ROWS_PER_MONTH || !ids.every(isValidPgId))) return { error: "Invalid booking" }
+  if (ids && (!Array.isArray(ids) || ids.length > MAX_ROWS_PER_MONTH || !ids.every(isValidPgId))) return { error: "Invalid booking" }
   const now = new Date() // one clock for every lease boundary below, so a row falls in exactly one bucket
   const [candidates, asked, inProgress, booked, actor, church, template] = await Promise.all([
     loadCandidates(now),
@@ -236,6 +236,7 @@ export async function sendBookingRequest(ids: number[]): Promise<{ success: stri
   if (demo) return demo
   const g = await gate()
   if (g.error !== undefined) return { error: g.error }
+  if (!Array.isArray(ids)) return { error: "Invalid booking" }
   if (ids.length === 0) return { error: "Tick at least one date" }
   if (ids.length > MAX_ROWS_PER_MONTH || !ids.every(isValidPgId)) return { error: "Invalid booking" }
   if (!g.settings.contactEmail) return { error: "Set the venue contact email in Settings first" }

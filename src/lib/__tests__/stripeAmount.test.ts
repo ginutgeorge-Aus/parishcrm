@@ -51,6 +51,10 @@ describe("sessionChargeMatches (#69)", () => {
     const other = STRIPE_CURRENCY === "usd" ? "eur" : "usd"
     expect(sessionChargeMatches({ amount_total: 2000, currency: other }, 2000)).toBe(false)
   })
+  it("fails closed when the session carries no currency", () => {
+    expect(sessionChargeMatches({ amount_total: 2000 }, 2000)).toBe(false)
+    expect(sessionChargeMatches({ amount_total: 2000, currency: null }, 2000)).toBe(false)
+  })
   it("rejects a wrong amount", () => {
     expect(sessionChargeMatches({ amount_total: 1999, currency: STRIPE_CURRENCY }, 2000)).toBe(false)
   })

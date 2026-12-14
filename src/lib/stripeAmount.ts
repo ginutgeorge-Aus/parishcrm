@@ -44,8 +44,7 @@ export function cardOnlyWhenSurcharged(surchargeCents: number): { allowed_paymen
 
 /**
  * True when a paid Checkout Session is for the amount we staged AND in the app currency (#69).
- * A session always carries its currency; one without is only tolerated so that bare test doubles
- * keep working, and Stripe never sends such a session.
+ * Fails closed: a session without a currency never matches, so it cannot be recorded as paid.
  * @param session the session's `amount_total` and `currency`
  * @param expectedCents staged total in app cents, before `toStripeAmount`
  */
@@ -54,5 +53,5 @@ export function sessionChargeMatches(
   expectedCents: number,
 ): boolean {
   if (session.amount_total !== toStripeAmount(expectedCents)) return false
-  return session.currency == null || session.currency.toLowerCase() === STRIPE_CURRENCY
+  return session.currency != null && session.currency.toLowerCase() === STRIPE_CURRENCY
 }

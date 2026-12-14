@@ -63,7 +63,7 @@ beforeEach(() => {
 // amountTotal defaults to 2000 cents = the toCents() of the staged totalAmount:20
 // used in every payload below, so the server-side amount assertion passes.
 function completedEvent(sessionId = "cs_1", pi = "pi_1", amountTotal = 2000) {
-  return { type: "checkout.session.completed", data: { object: { id: sessionId, payment_intent: pi, amount_total: amountTotal, payment_status: "paid" } } }
+  return { type: "checkout.session.completed", data: { object: { id: sessionId, payment_intent: pi, currency: "aud", amount_total: amountTotal, payment_status: "paid" } } }
 }
 
 it("rejects a bad signature with 400", async () => {
@@ -617,7 +617,7 @@ describe.each(["checkout.session.completed", "checkout.session.async_payment_suc
       const infoSpy = jest.spyOn(console, "info").mockImplementation(() => {})
       constructEvent.mockReturnValue({
         type,
-        data: { object: { id: "cs_link", payment_intent: "pi_link", amount_total: 5000, payment_status: "paid", payment_link: "plink_1", metadata: {} } },
+        data: { object: { id: "cs_link", payment_intent: "pi_link", currency: "aud", amount_total: 5000, payment_status: "paid", payment_link: "plink_1", metadata: {} } },
       })
       expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
       expect(prisma.checkoutSession.findUnique).not.toHaveBeenCalled()
@@ -633,7 +633,7 @@ it("still alerts for an unstaged paid session with no metadata and no payment_li
   const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
   constructEvent.mockReturnValue({
     type: "checkout.session.completed",
-    data: { object: { id: "cs_nometa", payment_intent: "pi_x", amount_total: 2000, payment_status: "paid" } },
+    data: { object: { id: "cs_nometa", payment_intent: "pi_x", currency: "aud", amount_total: 2000, payment_status: "paid" } },
   })
   prisma.checkoutSession.findUnique.mockResolvedValue(null)
   expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
@@ -823,7 +823,7 @@ it("keeps money + never registers when charged amount â‰  server-priced total â€
 
 it("does NOT create a registration when payment_status is not 'paid' (async method not settled), but extends expiresAt to protect the row from the sweep", async () => {
   constructEvent.mockReturnValue({ type: "checkout.session.completed",
-    data: { object: { id: "cs_async", payment_intent: "pi_a", amount_total: 2000, payment_status: "unpaid" } } })
+    data: { object: { id: "cs_async", payment_intent: "pi_a", currency: "aud", amount_total: 2000, payment_status: "unpaid" } } })
   expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
   expect(persistRegistration).not.toHaveBeenCalled()
   expect(prisma.checkoutSession.findUnique).not.toHaveBeenCalled()
@@ -856,7 +856,7 @@ it("does NOT create a registration when payment_status is not 'paid' (async meth
 
 it("persists on checkout.session.async_payment_succeeded", async () => {
   constructEvent.mockReturnValue({ type: "checkout.session.async_payment_succeeded",
-    data: { object: { id: "cs_1", payment_intent: "pi_1", amount_total: 2000, payment_status: "paid" } } })
+    data: { object: { id: "cs_1", payment_intent: "pi_1", currency: "aud", amount_total: 2000, payment_status: "paid" } } })
   prisma.checkoutSession.findUnique.mockResolvedValue({
     id: 5, eventId: 7, status: "OPEN", surchargeCents: 0,
     payload: "enc:" + JSON.stringify({ firstName: "A", totalAmount: 20, items: [], capacityChecks: [] }),

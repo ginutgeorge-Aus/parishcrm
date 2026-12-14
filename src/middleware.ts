@@ -91,7 +91,8 @@ async function handle(req: MiddlewareRequest) {
     }
   }
 
-  const isPublic = isPublicPath(pathname)
+  // A percent-encoded calendar token reaches the page decoded, so it is public too.
+  const isPublic = isPublicPath(pathname) || isVenueCalendarRequest(pathname)
 
   // Cap the body of every public (unauthenticated) POST before Next buffers it.
   // Public server actions share Next's global serverActions.bodySizeLimit (5mb,
@@ -196,7 +197,7 @@ const authed = auth(handle)
  * @returns The middleware response.
  */
 export default function middleware(req: MiddlewareRequest, ctx: Parameters<typeof authed>[1]) {
-  if (isPublicPath(req.nextUrl.pathname)) {
+  if (isPublicPath(req.nextUrl.pathname) || isVenueCalendarRequest(req.nextUrl.pathname)) {
     ;(req as { auth: unknown }).auth = null
     return handle(req)
   }

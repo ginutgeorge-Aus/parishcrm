@@ -70,7 +70,7 @@ jest.setTimeout(60_000)
       object: "event",
       api_version: apiVersion,
       type: "checkout.session.completed",
-      data: { object: { id: sessionId, object: "checkout.session", payment_status: "paid", payment_intent: paymentIntent, amount_total: 1000, payment_link: null, metadata: {} } },
+      data: { object: { id: sessionId, object: "checkout.session", payment_status: "paid", payment_intent: paymentIntent, currency: "aud", amount_total: 1000, payment_link: null, metadata: {} } },
     })
     const header = getStripe().webhooks.generateTestHeaderString({ payload, secret })
     return { eventId: event.id, sessionId, paymentIntent, payload, header }
