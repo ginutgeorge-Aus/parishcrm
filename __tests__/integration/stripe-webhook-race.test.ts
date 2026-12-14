@@ -99,8 +99,8 @@ jest.setTimeout(60_000)
   it("the same signed event delivered 6x in parallel books exactly one paid registration", async () => {
     const staged = await stageCheckout(5)
     const results = await Promise.all(Array.from({ length: 6 }, () => handleStripeWebhook(staged.payload, staged.header)))
-    // Every delivery is acknowledged (a 5xx would make Stripe redeliver forever).
-    for (const r of results) expect([200, 500]).toContain(r.status)
+    // A delivery that loses the claim answers a retryable 503 (Stripe redelivers it); none may be a hard 500.
+    for (const r of results) expect([200, 503]).toContain(r.status)
     expect(results.some((r) => r.status === 200)).toBe(true)
     const regs = await prisma.registration.findMany({ where: { eventId: staged.eventId } })
     expect(regs).toHaveLength(1)
