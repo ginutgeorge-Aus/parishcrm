@@ -26,6 +26,31 @@ describe("renderInvoicePdf", () => {
   })
 })
 
+describe("renderInvoicePdf recipient ABN", () => {
+  const drawnText = async (m: typeof model) => {
+    const PDFDocument = require("pdfkit") as { prototype: Record<string, (...a: unknown[]) => unknown> }
+    const orig = PDFDocument.prototype._fragment
+    const drawn: string[] = []
+    const spy = jest.spyOn(PDFDocument.prototype, "_fragment").mockImplementation(function (this: unknown, ...a: unknown[]) {
+      drawn.push(String(a[0]))
+      return orig.apply(this, a)
+    })
+    try { await renderInvoicePdf(m) } finally { spy.mockRestore() }
+    return drawn.join("\n")
+  }
+  it("prints the recipient ABN on a tax invoice", async () => {
+    expect(await drawnText(model)).toContain("ABN 12345678901")
+  })
+  it("prints no empty ABN line when the customer has none", async () => {
+    const text = await drawnText({ ...model, recipient: { ...model.recipient, abn: "" } })
+    expect(text).not.toContain("12345678901")
+    expect([...new Set(text.match(/ABN\s*\S*/g))]).toEqual(["ABN 51824753556"]) // the church ABN only, no bare "ABN"
+  })
+  it("omits the recipient ABN on a non-GST invoice", async () => {
+    expect(await drawnText({ ...model, title: "Invoice" as const, showGst: false })).not.toContain("12345678901")
+  })
+})
+
 describe("renderInvoicePdf footer space", () => {
   it("keeps long wrapping notes and payment details out of the footer band", async () => {
     const PDFDocument = require("pdfkit") as { prototype: Record<string, (...a: unknown[]) => unknown> }

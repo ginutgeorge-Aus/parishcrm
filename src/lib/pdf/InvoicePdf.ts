@@ -35,7 +35,7 @@ function drawParties(doc: PDFKit.PDFDocument, m: InvoicePdfModel, y: number, con
   const half = contentW / 2
   doc.font("Helvetica-Bold").fontSize(9).fillColor(SLATE_500).text("BILL TO", MARGIN, y)
   doc.font("Helvetica").fontSize(11).fillColor(SLATE_700)
-    .text([m.recipient.name, m.recipient.abn ? `ABN ${m.recipient.abn}` : "", m.recipient.address, m.recipient.email].filter(Boolean).join("\n"), MARGIN, y + 13, { width: half - 10 })
+    .text([m.recipient.name, m.showGst && m.recipient.abn ? `ABN ${m.recipient.abn}` : "", m.recipient.address, m.recipient.email].filter(Boolean).join("\n"), MARGIN, y + 13, { width: half - 10 })
   const leftBottom = doc.y
   const meta: [string, string][] = [
     ["Invoice number", m.invoiceNo ?? "DRAFT"], ["Issue date", m.issueDate], ["Due date", m.dueDate],
