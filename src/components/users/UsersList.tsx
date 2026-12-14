@@ -32,7 +32,7 @@ export function UsersList({ rows }: Readonly<{ rows: UserRow[] }>) {
   const [query, setQuery] = useState("")
   const [role, setRole] = useState("")
 
-  const roles = useMemo(() => [...new Set(rows.map((r) => r.role))].sort(), [rows])
+  const roles = useMemo(() => [...new Set(rows.map((r) => r.role))].sort((a, b) => a.localeCompare(b)), [rows])
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
     return rows.filter(
