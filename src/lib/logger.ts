@@ -60,22 +60,33 @@ function scrubValue(value: unknown, depth: number): unknown {
   if (typeof value === "string") return scrubContact(value)
   if (value instanceof Error) return scrubContact(value.message)
   if (value === null || typeof value !== "object") return value
+  // Depth guard FIRST: a toJSON that returns itself (or another non-plain object) would otherwise recurse unbounded.
+  if (depth >= MAX_SCRUB_DEPTH) return "[truncated]"
   if (!Array.isArray(value) && !isPlainObject(value)) {
     const toJSON = (value as { toJSON?: unknown }).toJSON
     return typeof toJSON === "function" ? scrubValue((toJSON as () => unknown).call(value), depth + 1) : value
   }
-  if (depth >= MAX_SCRUB_DEPTH) return "[truncated]"
   if (Array.isArray(value)) return value.map((v) => scrubValue(v, depth + 1))
+  return scrubEntries(value, depth + 1)
+}
+
+/**
+ * Clone an object with scrubbed keys and values. Two keys that scrub to the same text (e.g. two email addresses, both
+ * "[email]") keep distinct entries by suffixing the later ones with `#2`, `#3`, so no diagnostic value is overwritten.
+ */
+function scrubEntries(obj: Record<string, unknown>, depth: number): Record<string, unknown> {
   const out: Record<string, unknown> = {}
-  // Keys are scrubbed too: a map keyed by email address would otherwise leak it.
-  for (const [k, v] of Object.entries(value)) out[scrubContact(k)] = scrubValue(v, depth + 1)
+  for (const [k, v] of Object.entries(obj)) {
+    const base = scrubContact(k)
+    let key = base
+    for (let n = 2; Object.hasOwn(out, key); n++) key = `${base}#${n}`
+    out[key] = scrubValue(v, depth)
+  }
   return out
 }
 
 function scrubFields(fields?: LogFields): LogFields {
-  const out: LogFields = {}
-  for (const [k, v] of Object.entries(fields ?? {})) out[scrubContact(k)] = scrubValue(v, 0)
-  return out
+  return scrubEntries(fields ?? {}, 0)
 }
 
 function emit(level: Level, message: string, fields?: LogFields): void {

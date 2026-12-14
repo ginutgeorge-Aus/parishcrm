@@ -159,6 +159,26 @@ describe("deliverInvoiceRequest", () => {
   })
 })
 
+describe("deliverInvoiceRequest beforeSend hook", () => {
+  it("a throwing hook clears our in-flight stamp, rethrows and sends nothing", async () => {
+    const boom = new Error("rate limit store down")
+    await expect(
+      deliverInvoiceRequest(await prepare(), { month: "2026-09", userId: 7, autoSent: false, resend: false, beforeSend: async () => { throw boom } }),
+    ).rejects.toBe(boom)
+    expect(sendVenueUsageRequestEmail).not.toHaveBeenCalled()
+    const upsert = (prisma.venueUsageRequest.upsert as jest.Mock).mock.calls[0][0]
+    const clear = (prisma.venueUsageRequest.updateMany as jest.Mock).mock.calls.find((c) => c[0].data?.sendingAt === null)?.[0]
+    expect(clear).toEqual({ where: { month: "2026-09", sendingAt: upsert.update.sendingAt ?? upsert.create.sendingAt }, data: { sendingAt: null } })
+  })
+
+  it("a refusing hook clears the stamp and returns BUSY without sending", async () => {
+    const r = await deliverInvoiceRequest(await prepare(), { month: "2026-09", userId: 7, autoSent: false, resend: false, beforeSend: async () => "slow down" })
+    expect(r).toMatchObject({ status: "BUSY", errorMessage: "slow down", recorded: false })
+    expect(sendVenueUsageRequestEmail).not.toHaveBeenCalled()
+    expect(prisma.venueUsageRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { sendingAt: null } }))
+  })
+})
+
 describe("deliverInvoiceRequest after the email has gone", () => {
   const upsert = () => prisma.venueUsageRequest.upsert as jest.Mock
   const ctx = { month: "2026-09", userId: null, autoSent: true, resend: false }

@@ -68,6 +68,22 @@ describe("logger scrubbing", () => {
     expect(line.bad).toBeNull()
   })
 
+  it("caps depth for a toJSON that returns itself instead of overflowing the stack", () => {
+    const spy = jest.spyOn(console, "warn").mockImplementation(() => {})
+    class SelfJSON { n = 3; toJSON() { return this } }
+    expect(() => logger.warn("x", { v: new SelfJSON() })).not.toThrow()
+    expect(JSON.parse(spy.mock.calls[0][0] as string).v).toBe("[truncated]")
+  })
+
+  it("keeps distinct entries when scrubbed keys collide", () => {
+    const spy = jest.spyOn(console, "warn").mockImplementation(() => {})
+    logger.warn("x", { "a@example.com": 1, "b@example.com": 2, nested: { "c@example.com": "x", "d@example.com": "y" } })
+    const line = JSON.parse(spy.mock.calls[0][0] as string)
+    expect(line["[email]"]).toBe(1)
+    expect(line["[email]#2"]).toBe(2)
+    expect(line.nested).toEqual({ "[email]": "x", "[email]#2": "y" })
+  })
+
   it("scrubs a phone number value", () => {
     const spy = jest.spyOn(console, "warn").mockImplementation(() => {})
     logger.warn("call 0412 345 678", { phone: "0412345678", nested: { p: "+61 412 345 678" } })
