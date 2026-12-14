@@ -186,7 +186,7 @@ export async function completeFundraiserPayment(
       console.error(`Stripe webhook: fundraiser amount mismatch (charged ${session.amount_total} ${session.currency ?? "?"}, expected ${toStripeAmount(expectedCents)}) for PI ${pi ?? "?"}; no payment recorded`)
       await notifyStripeAlert(
         "fundraiser card payment: amount mismatch — money retained",
-        `Charged ${session.amount_total}, expected ${toStripeAmount(expectedCents)} (session ${session.id}). No fundraiser payment recorded; resolve manually.`,
+        `Charged ${session.amount_total} ${session.currency ?? "?"}, expected ${toStripeAmount(expectedCents)} (session ${session.id}). No fundraiser payment recorded; resolve manually.`,
       )
     }
     return { status: 200 }

@@ -663,7 +663,8 @@ describe("updateVenueUsageSettings calendar token (#78)", () => {
   })
   it("keeps the token while the feature stays on", async () => {
     asRole("ADMIN")
-    await updateVenueUsageSettings(undefined, form(true))
+    expect(await updateVenueUsageSettings(undefined, form(true))).toEqual({ success: "Venue usage settings saved" })
+    expect(prisma.appSetting.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { key: "venueUsage.enabled" } }))
     expect(prisma.appSetting.deleteMany).not.toHaveBeenCalled()
   })
 })

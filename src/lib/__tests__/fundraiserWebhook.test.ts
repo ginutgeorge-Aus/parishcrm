@@ -127,9 +127,9 @@ it("unique violation on the payment ref is a benign redelivery → 200, no alert
 })
 
 it("amount mismatch → alert, zero payments, row terminal", async () => {
-  expect(await completeFundraiserPayment(session({ amount_total: 2500 }), staging())).toEqual({ status: 200 })
+  expect(await completeFundraiserPayment(session({ amount_total: 2500, currency: "aud" }), staging())).toEqual({ status: 200 })
   expect(prisma.fundraiserPayment.create).not.toHaveBeenCalled()
-  expect(notifyStripeAlert).toHaveBeenCalledWith(expect.stringMatching(/amount mismatch/), expect.any(String))
+  expect(notifyStripeAlert).toHaveBeenCalledWith(expect.stringMatching(/amount mismatch/), expect.stringMatching(/Charged 2500 aud,/))
   expect(rowStatus).toBe("UNFULFILLED")
 })
 
