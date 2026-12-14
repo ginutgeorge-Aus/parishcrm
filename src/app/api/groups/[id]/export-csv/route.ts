@@ -12,7 +12,7 @@ import { filenameSlug } from "@/lib/filenameSlug"
 import { parseRouteId } from "@/lib/validation"
 import { prisma } from "@/lib/prisma"
 import { groupCsvCells } from "@/lib/groups"
-import { loadMemberExportRows } from "@/lib/groupMembers"
+import { loadMemberExportRowsCapped } from "@/lib/groupMembers"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -34,10 +34,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
 
   const group = await prisma.group.findUnique({ where: { id }, select: { name: true } })
   if (!group) return NextResponse.json({ error: "Not found" }, { status: 404 })
-  const rows = await loadMemberExportRows(id)
+  const { rows, truncated } = await loadMemberExportRowsCapped(id)
   const csv = groupCsvCells(rows).map((line) => line.map(escapeCsv).join(",")).join("\n")
 
-  await logAudit(actorId(session), "GROUP_MEMBERS_EXPORTED", "Group", id, { rowCount: rows.length }, auditIpFromRequest(req))
+  await logAudit(actorId(session), "GROUP_MEMBERS_EXPORTED", "Group", id, { rowCount: rows.length, truncated }, auditIpFromRequest(req))
 
-  return csvResponse(csv, `group-${filenameSlug(group.name, "group")}-${sydneyTodayYMD()}.csv`)
+  return csvResponse(csv, `group-${filenameSlug(group.name, "group")}-${sydneyTodayYMD()}.csv`, { truncated })
 }

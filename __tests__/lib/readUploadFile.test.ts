@@ -36,10 +36,17 @@ describe("readUploadFile", () => {
     expect("formData" in res && res.formData.get("source")).toBe("anz")
   })
 
-  it("rejects a file over maxBytes with 413", async () => {
+  it("reports an exact MiB limit in MB", async () => {
+    const fd = new FormData()
+    fd.set("file", new File([new Uint8Array(2 * 1024 * 1024 + 1)], "x.bin"))
+    const res = await readUploadFile(new Request("http://localhost/x", { method: "POST", body: fd }), { maxBytes: 2 * 1024 * 1024 })
+    expect(res).toEqual({ error: "File too large (max 2MB)", status: 413 })
+  })
+
+  it("rejects a file over maxBytes with 413, reporting a non-MiB limit in bytes", async () => {
     const fd = new FormData()
     fd.set("file", new File(["abcdef"], "x.csv"))
     const res = await readUploadFile(new Request("http://localhost/x", { method: "POST", body: fd }), { maxBytes: 3 })
-    expect(res).toEqual({ error: "File too large (max 0MB)", status: 413 })
+    expect(res).toEqual({ error: "File too large (max 3 bytes)", status: 413 })
   })
 })

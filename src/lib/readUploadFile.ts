@@ -20,7 +20,9 @@ export async function readUploadFile(
   const file = formData.get("file")
   if (!(file instanceof File)) return { error: "No file provided", status: 400 }
   if (opts.maxBytes !== undefined && file.size > opts.maxBytes) {
-    return { error: `File too large (max ${Math.floor(opts.maxBytes / (1024 * 1024))}MB)`, status: 413 }
+    const MIB = 1024 * 1024
+    const limit = opts.maxBytes % MIB === 0 ? `${opts.maxBytes / MIB}MB` : `${opts.maxBytes} bytes`
+    return { error: `File too large (max ${limit})`, status: 413 }
   }
   return { file, formData }
 }

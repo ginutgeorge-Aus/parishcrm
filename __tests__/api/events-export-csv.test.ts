@@ -122,9 +122,26 @@ describe("GET /api/events/[slug]/export-csv", () => {
       "EXPORT_CSV",
       "Event",
       1,
-      { rowCount: 0 },
+      { rowCount: 0, truncated: false },
       undefined
     )
+  })
+
+  it("fetches one extra row, drops it, and flags truncation past the 10,000-row cap", async () => {
+    mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "71" } })
+    mockFindUnique.mockResolvedValue({ ...mockEvent, registrations: Array.from({ length: 10001 }, () => regWith(null)) })
+    const res = await GET(makeRequest(), makeProps("summer-fair"))
+    expect(mockFindUnique).toHaveBeenLastCalledWith(
+      expect.objectContaining({ include: expect.objectContaining({ registrations: expect.objectContaining({ take: 10001 }) }) }),
+    )
+    expect(res.headers.get("x-export-truncated")).toBe("true")
+    expect(mockLogAudit).toHaveBeenCalledWith(71, "EXPORT_CSV", "Event", 1, { rowCount: 10000, truncated: true }, undefined)
+  })
+
+  it("omits the truncation header under the cap", async () => {
+    mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "72" } })
+    const res = await GET(makeRequest(), makeProps("summer-fair"))
+    expect(res.headers.get("x-export-truncated")).toBeNull()
   })
 
   it("CSV body contains the per-attendee column headers", async () => {

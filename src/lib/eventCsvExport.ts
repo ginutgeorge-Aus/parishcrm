@@ -51,6 +51,9 @@ export function parseExportQuestions(raw: unknown): { id: string; label: string;
  * @param session the already-authenticated session (role already checked by the route)
  * @param key resolved event key; null means the route param was invalid (400)
  */
+/** Row cap for one event export; one extra row is fetched to detect truncation. */
+const EVENT_EXPORT_MAX_ROWS = 10_000
+
 export async function exportEventCsv(req: NextRequest, session: Session & { user: NonNullable<Session["user"]> }, key: EventKey | null): Promise<Response> {
   const isEditor = canEdit(session.user.role)
 
@@ -80,7 +83,7 @@ export async function exportEventCsv(req: NextRequest, session: Session & { user
       registrations: {
         include: { items: { include: { attendees: true, ticketType: { select: { name: true } } } } },
         orderBy: { createdAt: "desc" },
-        take: 10000,
+        take: EVENT_EXPORT_MAX_ROWS + 1,
       },
     },
   })
@@ -89,10 +92,12 @@ export async function exportEventCsv(req: NextRequest, session: Session & { user
   // customQuestions/customAnswers are Prisma Json — a bare cast (/AUDIT-068)
   // trusts the column shape; a malformed value (object instead of array, missing
   // fields) crashes `.map` or emits garbage. Validate the shape at the boundary.
+  const truncated = event.registrations.length > EVENT_EXPORT_MAX_ROWS
+  const registrations = truncated ? event.registrations.slice(0, EVENT_EXPORT_MAX_ROWS) : event.registrations
   const questions = parseExportQuestions(event.customQuestions)
 
   const csv = generateCsv(
-    event.registrations.map(r => ({
+    registrations.map(r => ({
       ...r,
       email: r.email ? safeDecrypt(r.email) : "",
       phone: r.phone ? safeDecrypt(r.phone) : null,
@@ -113,7 +118,7 @@ export async function exportEventCsv(req: NextRequest, session: Session & { user
   const ip = auditIpFromRequest(req)
   // event.id is already the resourceId — log the row count instead of repeating
   // it, and keep decrypted PII out of audit metadata.
-  await logAudit(userId, "EXPORT_CSV", "Event", event.id, { rowCount: event.registrations.length }, ip)
+  await logAudit(userId, "EXPORT_CSV", "Event", event.id, { rowCount: registrations.length, truncated }, ip)
 
-  return csvResponse(csv, `registrations-${event.id}.csv`)
+  return csvResponse(csv, `registrations-${event.id}.csv`, { truncated })
 }
