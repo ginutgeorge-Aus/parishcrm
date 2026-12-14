@@ -196,6 +196,18 @@ export function collectTurnstileFeatureWarnings(enabled: ReadonlySet<FeatureKey>
   return [`TURNSTILE_SECRET_KEY is not set — ${forms.join(" and ")} ${forms.length > 1 ? "have" : "has"} no CAPTCHA; set it (and TURNSTILE_SITE_KEY) to stop bots using the form${forms.length > 1 ? "s" : ""} to send mail and spam`]
 }
 
+/**
+ * Stripe alerts (duplicate charge, amount mismatch, persist failure) are emailed to the
+ * `ownerNotificationEmail` AppSetting and silently dropped when it is empty. The value lives in the
+ * DB, so instrumentation.ts reads it at boot and passes it here. Warning only; non-demo only.
+ * @param ownerEmail the stored ownerNotificationEmail value, if any
+ * @returns at most one warning; never contains the address
+ */
+export function collectStripeOwnerEmailWarnings(ownerEmail: string | null | undefined): string[] {
+  if (isDemoMode() || !process.env.STRIPE_SECRET_KEY?.trim() || ownerEmail?.trim()) return []
+  return ["STRIPE_SECRET_KEY is set but the owner notification email is empty — Stripe payment alerts (duplicate charge, amount mismatch, failed registration) are silently dropped; set it in Settings"]
+}
+
 // Non-fatal misconfiguration signals — logged once at boot (instrumentation.ts)
 // but never crash the container. Use for values that have a safe runtime
 // fallback yet usually indicate a deploy mistake.
