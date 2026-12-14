@@ -82,7 +82,11 @@ export default async function PettyCashPage(
   const unadopted = userCanEdit ? await listImportedTransferCandidates() : null
   const unadoptedCount = unadopted?.options.length ?? 0
   const unadoptedTotal = unadopted ? centsToNumber(sumCents(unadopted.options.map((o) => o.amount))) : 0
-  const openSessionId = sessionsWithBalance.find((s) => s.status === "OPEN")?.id
+  const unadoptedTruncated = unadopted?.truncated === true
+  // The target session must not depend on the list filters (status/date/custodian can hide the open one).
+  const openSessionId = unadoptedCount > 0 || unadoptedTruncated
+    ? (await prisma.pettyCashSession.findFirst({ where: { status: "OPEN" }, orderBy: { openedAt: "desc" }, select: { id: true } }))?.id
+    : undefined
 
   return (
     <div className="space-y-4">
@@ -104,11 +108,13 @@ export default async function PettyCashPage(
           figure into this week&rsquo;s opening balance.
         </div>
       )}
-      {unadoptedCount > 0 && (
+      {(unadoptedCount > 0 || unadoptedTruncated) && (
         <div className="rounded-md border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning">
-          {unadoptedCount}
-          {unadopted?.truncated ? "+" : ""} imported cash-out{unadoptedCount === 1 ? "" : "s"} ({fmt(unadoptedTotal)}) not yet
-          recorded as a session transfer, so the sessions and the ledger disagree.{" "}
+          {unadoptedCount > 0
+            ? unadoptedTruncated
+              ? `At least ${unadoptedCount} imported cash-outs (the newest ${unadoptedCount} total ${fmt(unadoptedTotal)}; older ones may exist) are not yet recorded as a session transfer, so the sessions and the ledger disagree.`
+              : `${unadoptedCount} imported cash-out${unadoptedCount === 1 ? "" : "s"} (${fmt(unadoptedTotal)}) not yet recorded as a session transfer, so the sessions and the ledger disagree.`
+            : "The imported cash-out scan hit its limit, so some may not be recorded as session transfers yet and the sessions and the ledger may disagree."}{" "}
           {openSessionId !== undefined ? (
             <Link href={`/accounting/petty-cash/sessions/${openSessionId}/transfer/new`} className="font-medium underline">
               Record them in the open session

@@ -5,7 +5,7 @@ jest.mock("next/link", () => ({ __esModule: true, default: ({ children, href }: 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({
   prisma: {
-    pettyCashSession: { findMany: jest.fn() },
+    pettyCashSession: { findMany: jest.fn(), findFirst: jest.fn() },
     person: { findMany: jest.fn().mockResolvedValue([]) },
   },
 }))
@@ -31,6 +31,7 @@ async function render() {
 beforeEach(() => {
   jest.clearAllMocks()
   ;(prisma.pettyCashSession.findMany as jest.Mock).mockResolvedValue([openSession])
+  ;(prisma.pettyCashSession.findFirst as jest.Mock).mockResolvedValue({ id: 7 })
   ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
 })
 
@@ -44,6 +45,41 @@ it("warns editors about imported cash-outs not yet adopted, linking to the open 
   expect(html).toContain("2 imported cash-outs")
   expect(html).toContain("$150.50")
   expect(html).toContain('href="/accounting/petty-cash/sessions/7/transfer/new"')
+})
+
+it("links the open session even when the list filters hide it", async () => {
+  ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+  ;(prisma.pettyCashSession.findMany as jest.Mock).mockResolvedValue([{ ...openSession, id: 3, status: "CLOSED" }])
+  ;(listImportedTransferCandidates as jest.Mock).mockResolvedValue({ options: [{ id: 1, date: "2026-12-01", amount: "10.00", description: "x" }], truncated: false })
+  const html = await render()
+  expect(prisma.pettyCashSession.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { status: "OPEN" } }))
+  expect(html).toContain('href="/accounting/petty-cash/sessions/7/transfer/new"')
+  expect(html).not.toContain("Open a session to record them")
+})
+
+it("says there is no open session only when none exists", async () => {
+  ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+  ;(prisma.pettyCashSession.findFirst as jest.Mock).mockResolvedValue(null)
+  ;(listImportedTransferCandidates as jest.Mock).mockResolvedValue({ options: [{ id: 1, date: "2026-12-01", amount: "10.00", description: "x" }], truncated: false })
+  expect(await render()).toContain("Open a session to record them")
+})
+
+it("labels a truncated candidate total as a lower bound", async () => {
+  ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+  ;(listImportedTransferCandidates as jest.Mock).mockResolvedValue({
+    options: [{ id: 1, date: "2026-12-01", amount: "100.00", description: "x" }],
+    truncated: true,
+  })
+  const html = await render()
+  expect(html).toContain("At least 1 imported cash-outs")
+  expect(html).toContain("the newest 1 total $100.00; older ones may exist")
+  expect(html).not.toContain("1+ imported")
+})
+
+it("still warns when the scan was truncated and returned no options", async () => {
+  ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+  ;(listImportedTransferCandidates as jest.Mock).mockResolvedValue({ options: [], truncated: true })
+  expect(await render()).toContain("scan hit its limit")
 })
 
 it("shows no warning when nothing is unadopted", async () => {
