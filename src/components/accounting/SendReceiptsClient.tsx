@@ -22,6 +22,8 @@ export function SendReceiptsClient({ accounts }: Readonly<{ accounts: Account[] 
   const [from, setFrom] = useState("")
   const [to, setTo] = useState("")
   const [accountId, setAccountId] = useState("")
+  // Default: only giving that has not been receipted yet (re-sends are the exception).
+  const [unreceiptedOnly, setUnreceiptedOnly] = useState(true)
   const [rows, setRows] = useState<TransactionForReceipt[]>([])
   const [emails, setEmails] = useState<Record<number, string>>({})
   const [selected, setSelected] = useState<Set<number>>(new Set())
@@ -39,7 +41,7 @@ export function SendReceiptsClient({ accounts }: Readonly<{ accounts: Account[] 
     setResult(null)
     startFetch(async () => {
       try {
-        const res = await fetchTransactionsForReceipt(from, to, accountId ? Number.parseInt(accountId) : undefined)
+        const res = await fetchTransactionsForReceipt(from, to, accountId ? Number.parseInt(accountId) : undefined, unreceiptedOnly)
         if ("error" in res) { setFetchError(res.error); return }
         setRows(res.transactions)
         setTruncated(res.truncated === true)
@@ -130,6 +132,13 @@ export function SendReceiptsClient({ accounts }: Readonly<{ accounts: Account[] 
             </SelectContent>
           </Select>
         </div>
+        <label className="flex items-center gap-2 text-sm text-muted-foreground pb-2">
+          <Checkbox
+            checked={unreceiptedOnly}
+            onCheckedChange={(c: boolean | "indeterminate") => setUnreceiptedOnly(c === true)}
+          />
+          Not yet receipted only
+        </label>
         <Button onClick={handleLoad} disabled={isFetching || !from || !to}>{isFetching ? "Loading…" : "Load Transactions"}</Button>
       </div>
 

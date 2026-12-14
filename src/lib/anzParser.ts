@@ -49,6 +49,10 @@ export type ParseResult = {
   // Non-fatal completeness warnings (e.g. parsed rows do not sum to the
   // statement's own totals line).
   warnings?: string[]
+  // Statement parser only: the opening balance and last running balance the statement
+  // printed (signed dollar strings, null when not found), so review can compare them
+  // with the imported totals as a completeness check (AUD-3-13).
+  statementBalances?: { opening: string | null; closing: string | null }
 }
 
 const MONTH_MAP: Record<string, string> = {
@@ -181,6 +185,12 @@ function parseBalance(str: string): number {
 function centsToDecimalString(cents: number): string {
   const abs = Math.abs(cents)
   return `${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`
+}
+
+/** Signed dollar string for a running balance in cents (overdrawn = leading minus); null stays null. */
+function signedBalanceString(cents: number | null): string | null {
+  if (cents === null) return null
+  return `${cents < 0 ? "-" : ""}${centsToDecimalString(cents)}`
 }
 
 /**
@@ -503,7 +513,11 @@ export function parseAnzStatement(text: string): ParseResult {
     if (totalsWarning) warnings.push(totalsWarning)
   }
 
-  return { rows, period, accountNumber, errors, skippedBlocks, warnings }
+  const statementBalances = {
+    opening: signedBalanceString(openingBalanceState.value),
+    closing: rows.length > 0 ? signedBalanceString(balanceState.prevBalance) : null,
+  }
+  return { rows, period, accountNumber, errors, skippedBlocks, warnings, statementBalances }
 }
 
 // ANZ "Transaction Report" — a different export from the Business Extra Statement.

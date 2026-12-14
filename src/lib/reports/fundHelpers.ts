@@ -7,12 +7,17 @@ export type FundRow = { fundId: number | null; name: string; incomeCents: number
  * Aggregates transaction rows into one FundRow per fund (integer cents).
  * `fundId === null` collapses into a single "General (unassigned)" bucket —
  * transactions/petty-cash entries recorded without a fund. Caller pre-filters
- * rows to the target FY.
+ * rows to the target FY. When a fund literally named "General" exists, the
+ * unassigned bucket is folded into it (one "General" row instead of two).
  */
 export function aggregateByFund(rows: FundAggRow[], fundNames: Map<number, string>): FundRow[] {
   const acc = new Map<number | null, { income: number; expense: number }>()
+  let generalId: number | null = null
+  for (const [id, name] of fundNames) {
+    if (name.trim().toLowerCase() === "general") { generalId = id; break }
+  }
   for (const r of rows) {
-    const key = r.fundId
+    const key = r.fundId ?? generalId
     let a = acc.get(key)
     if (!a) {
       a = { income: 0, expense: 0 }

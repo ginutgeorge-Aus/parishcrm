@@ -335,5 +335,7 @@ export async function POST(req: Request) {
     // warnings, so the review screen shows what is missing (AUD-3-13).
     skippedBlocks: result.skippedBlocks ?? [],
     warnings: result.warnings ?? [],
+    // Statement's own opening/closing balance (ANZ statement PDFs only; null elsewhere).
+    statementBalances: result.statementBalances ?? null,
   })
 }

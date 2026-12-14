@@ -8,6 +8,8 @@ jest.mock("@/lib/prisma", () => ({
   prisma: {
     accountOpeningBalance: { findMany: jest.fn().mockResolvedValue([]) },
     person: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn() },
+    transaction: { count: jest.fn().mockResolvedValue(0) },
+    auditLog: { findFirst: jest.fn().mockResolvedValue(null) },
   },
 }))
 jest.mock("@/lib/actions/settings", () => ({ getPettyCashDefaultCustodianId: jest.fn().mockResolvedValue(null) }))
@@ -60,4 +62,21 @@ it("hides the invoice settings while Invoices is off", async () => {
   expect(html).not.toContain('data-c="InvoiceSettingsForm"')
   expect(html).toContain('data-c="PettyCashCustodianForm"')
   expect(html).toContain('data-c="PeriodLockForm"')
+})
+
+it("shows how many transactions the lock covers and who set it", async () => {
+  const { getAccountingLockDate } = jest.requireMock("@/lib/accountingLock")
+  const { prisma } = jest.requireMock("@/lib/prisma")
+  getAccountingLockDate.mockResolvedValueOnce(new Date("2026-06-30"))
+  prisma.transaction.count.mockResolvedValueOnce(42)
+  prisma.auditLog.findFirst.mockResolvedValueOnce({ createdAt: new Date("2026-07-01T00:00:00Z"), user: { name: "Example Admin" } })
+  const html = await renderWith({})
+  expect(html).toContain("Currently locks 42 transactions")
+  expect(html).toContain("set by Example Admin")
+  expect(prisma.transaction.count).toHaveBeenCalledWith({ where: { date: { lt: new Date("2026-07-01T00:00:00.000Z") } } })
+})
+
+it("shows no lock summary when no lock is set", async () => {
+  const html = await renderWith({})
+  expect(html).not.toContain("Currently locks")
 })

@@ -4,6 +4,7 @@ jest.mock("@/lib/prisma", () => ({
   prisma: {
     transaction: { aggregate: jest.fn(), count: jest.fn(), groupBy: jest.fn(), findMany: jest.fn() },
     account: { count: jest.fn() },
+    accountOpeningBalance: { findMany: jest.fn() },
   },
 }))
 jest.mock("@/lib/paymentAccounts", () => ({ getPaymentAccounts: jest.fn() }))
@@ -26,6 +27,7 @@ beforeEach(() => {
   ;(prisma.account.count as jest.Mock).mockResolvedValue(3)
   ;(prisma.transaction.groupBy as jest.Mock).mockResolvedValue([])
   ;(prisma.transaction.findMany as jest.Mock).mockResolvedValue([])
+  ;(prisma.accountOpeningBalance.findMany as jest.Mock).mockResolvedValue([])
   ;(getPaymentAccounts as jest.Mock).mockResolvedValue([])
 })
 

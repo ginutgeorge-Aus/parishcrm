@@ -116,7 +116,7 @@ describe("InvoicesPage", () => {
   it("passes a valid cursor through and drops a malformed one", async () => {
     as("ADMIN")
     await call({ after: "2026-10-11_11" })
-    expect(mockList).toHaveBeenLastCalledWith({ status: undefined, from: undefined, to: undefined, after: "2026-10-11_11", before: undefined })
+    expect(mockList).toHaveBeenLastCalledWith({ status: undefined, overdue: false, from: undefined, to: undefined, after: "2026-10-11_11", before: undefined })
     await call({ before: "2026-10-11_11" })
     expect(mockList).toHaveBeenLastCalledWith(expect.objectContaining({ after: undefined, before: "2026-10-11_11" }))
     await call({ after: "x'; DROP TABLE--", before: "2026-13-01_1" })
@@ -128,7 +128,9 @@ describe("InvoicesPage", () => {
   it("passes only valid filters through", async () => {
     as("ADMIN")
     await call({ status: "PAID", from: "2026-02-30", to: "2026-10-31" })
-    expect(mockList).toHaveBeenCalledWith({ status: "PAID", from: undefined, to: "2026-10-31", after: undefined, before: undefined })
+    expect(mockList).toHaveBeenCalledWith({ status: "PAID", overdue: false, from: undefined, to: "2026-10-31", after: undefined, before: undefined })
+    await call({ overdue: "1" })
+    expect(mockList).toHaveBeenLastCalledWith(expect.objectContaining({ overdue: true }))
   })
 
   it("shows outstanding, paid and GST collected tiles for this month by default", async () => {

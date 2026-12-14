@@ -14,7 +14,7 @@ import { Prisma } from "@/lib/generated/prisma/client"
 import { isRealCalendarDate, isValidPgId, parseOptimisticUpdatedAt } from "@/lib/validation"
 import { serializableWrite as sharedSerializableWrite } from "@/lib/serializableWrite"
 import { toCents } from "@/lib/formatting"
-import { endOfDayUTC } from "@/lib/dates"
+import { endOfDayUTC, sydneyTodayYMD } from "@/lib/dates"
 import type { ActionResult } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
 
@@ -219,7 +219,8 @@ export async function getInvoice(id: number): Promise<InvoiceView | null | { err
   }
 }
 
-export type InvoiceListFilter = { status?: InvoiceStatus; from?: string; to?: string; after?: string; before?: string }
+/** `overdue` = sent, unpaid and past the due date (Sydney today); it overrides `status`. */
+export type InvoiceListFilter = { status?: InvoiceStatus; overdue?: boolean; from?: string; to?: string; after?: string; before?: string }
 export type InvoicePage = { rows: InvoiceListRow[]; nextCursor: string | null; prevCursor: string | null }
 
 /** Keyset predicate for rows strictly past `c` in `(issueDate, id)` order: `lt` walks older, `gt` newer. */
@@ -247,7 +248,12 @@ export async function listInvoices(filter: InvoiceListFilter = {}): Promise<Invo
   const before = filter.after ? null : parseInvoiceCursor(filter.before)
   const keyset = after ? keysetWhere(after, "lt") : before ? keysetWhere(before, "gt") : {}
   const found = await prisma.invoice.findMany({
-    where: { ...(filter.status ? { status: filter.status } : {}), ...(issueDate.gte || issueDate.lte ? { issueDate } : {}), ...keyset },
+    where: {
+      ...(filter.overdue
+        ? { status: InvoiceStatus.SENT, dueDate: { lt: new Date(sydneyTodayYMD()) } }
+        : filter.status ? { status: filter.status } : {}),
+      ...(issueDate.gte || issueDate.lte ? { issueDate } : {}), ...keyset,
+    },
     orderBy: before ? [{ issueDate: "asc" }, { id: "asc" }] : [{ issueDate: "desc" }, { id: "desc" }],
     take: INVOICE_PAGE_SIZE + 1, // one extra row tells us whether another page exists
     select: { id: true, invoiceNo: true, status: true, recipientName: true, issueDate: true, dueDate: true, total: true, gstTotal: true, paidAt: true, lines: true },

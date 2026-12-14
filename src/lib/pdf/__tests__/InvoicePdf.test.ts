@@ -6,7 +6,7 @@ jest.mock("@/lib/branding", () => ({ getLetterheadAsset: jest.fn(async () => nul
 const model = {
   title: "Tax Invoice" as const, draft: false, invoiceNo: "INV-0001", issueDate: "11 October 2026", dueDate: "25 October 2026",
   church: { name: "Example Church", address: "1 Example St", abn: "51824753556", email: "church@example.com" },
-  recipient: { name: "Example Scouts", email: "scouts@example.com", address: "1 Example St" }, showGst: true,
+  recipient: { name: "Example Scouts", email: "scouts@example.com", address: "1 Example St", abn: "12345678901" }, showGst: true,
   lines: [{ description: "Hall hire", qty: 2, unitPrice: "$150.00", gst: "$30.00", amount: "$300.00" }],
   subtotal: "$300.00", gstTotal: "$30.00", total: "$330.00", notes: "", paymentDetails: "BSB 000-000",
 }
@@ -14,6 +14,7 @@ const model = {
 describe("renderInvoicePdf", () => {
   it.each([
     ["tax", model],
+    ["customer without ABN", { ...model, recipient: { ...model.recipient, abn: "" } }],
     ["plain", { ...model, title: "Invoice" as const, showGst: false }],
     ["draft", { ...model, draft: true, invoiceNo: null }],
     ["many lines", { ...model, lines: Array.from({ length: 50 }, () => model.lines[0]) }],

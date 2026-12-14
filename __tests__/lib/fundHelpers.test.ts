@@ -32,4 +32,16 @@ describe("aggregateByFund", () => {
     const out = aggregateByFund(multi, multiNames)
     expect(out.map((r) => r.name)).toEqual(["Alpha Fund", "Zeta Fund", "General (unassigned)"])
   })
+
+  it("folds the unassigned bucket into a fund named General", () => {
+    const out = aggregateByFund(
+      [
+        { fundId: 3, type: "INCOME" as const, amount: "20.00" },
+        { fundId: null, type: "INCOME" as const, amount: "5.00" },
+        { fundId: null, type: "EXPENSE" as const, amount: "2.00" },
+      ],
+      new Map([[3, "General"]]),
+    )
+    expect(out).toEqual([{ fundId: 3, name: "General", incomeCents: 2500, expenseCents: 200, netCents: 2300 }])
+  })
 })

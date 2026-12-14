@@ -65,6 +65,12 @@ describe("parseAnzStatement", () => {
     expect(result.rows.find((r) => r.description.includes("OPENING BALANCE"))).toBeUndefined()
   })
 
+  test("returns the statement's opening and closing balance", () => {
+    const result = parseAnzStatement(SAMPLE_TEXT)
+    expect(result.statementBalances?.opening).toBe("51708.94")
+    expect(result.statementBalances?.closing).toBe("46034.94")
+  })
+
   test("skips TOTALS rows", () => {
     const result = parseAnzStatement(SAMPLE_TEXT)
     expect(result.rows.find((r) => r.description.includes("TOTALS"))).toBeUndefined()
