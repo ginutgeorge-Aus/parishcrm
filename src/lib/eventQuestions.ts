@@ -234,6 +234,28 @@ export function formatAnswerForCsv(answer: unknown, type?: string): string {
   return String(answer)
 }
 
+// Event.customQuestions is Prisma Json — validate the shape at the boundary (registration detail,
+// CSV export, print page) and keep only the fields answer-labelling needs: id/label/type/scope/ticketTypeNames.
+// The one shared coercion: malformed entries are dropped, type defaults to text, scope to order.
+export function coerceStoredQuestions(raw: unknown): CustomQuestion[] {
+  if (!Array.isArray(raw)) return []
+  const out: CustomQuestion[] = []
+  for (const q of raw) {
+    if (!q || typeof q !== "object") continue
+    const o = q as Record<string, unknown>
+    if (typeof o.id !== "string" || typeof o.label !== "string") continue
+    out.push({
+      id: o.id,
+      label: o.label,
+      required: o.required === true,
+      type: (typeof o.type === "string" ? o.type : "text") as CustomQuestion["type"],
+      scope: o.scope === "attendee" ? "attendee" : "order",
+      ticketTypeNames: Array.isArray(o.ticketTypeNames) ? o.ticketTypeNames.filter((n): n is string => typeof n === "string") : undefined,
+    })
+  }
+  return out
+}
+
 /** A question is per-attendee only when explicitly scoped so; absent = order-level (back-compat). */
 export function isAttendeeScoped(q: CustomQuestion): boolean {
   return q.scope === "attendee"

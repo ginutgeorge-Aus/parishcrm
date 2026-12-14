@@ -4,8 +4,11 @@ import Page from "@/app/(dashboard)/events/[id]/registrations/page"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { findComponent } from "@/test-utils/reactTree"
+import { logAudit } from "@/lib/audit"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
+jest.mock("next/headers", () => ({ headers: jest.fn(async () => new Headers()) }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(async () => true) }))
 jest.mock("next/navigation", () => ({
   redirect: jest.fn(() => { throw new Error("REDIRECT") }),
   notFound: jest.fn(() => { throw new Error("NOTFOUND") }),
@@ -111,12 +114,14 @@ it("renders for an ADMIN", async () => {
   const ui = await Page({ params: Promise.resolve({ id: "1" }) })
   expect(findComponent(ui, "RegistrationsTable")?.props).toMatchObject({ eventId: 1, canEdit: true })
   expect(findComponent(ui, "RegistrationStats")?.props).toMatchObject({ total: 0, ticketsSold: [] })
+  expect(logAudit).toHaveBeenCalledWith(1, "VIEW_EVENT_REGISTRATIONS", "Event", 1, { eventTitle: "Church Camp" }, undefined)
 })
 
 it("notFound when event missing", async () => {
   ;(auth as jest.Mock).mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
   ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(null)
   await expect(Page({ params: Promise.resolve({ id: "1" }) })).rejects.toThrow("NOTFOUND")
+  expect(logAudit).not.toHaveBeenCalled()
 })
 
 it("notFound for a non-numeric id", async () => {
