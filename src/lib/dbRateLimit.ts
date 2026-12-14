@@ -7,11 +7,11 @@ import { isP2002 } from "@/lib/validation"
 // if --max-replicas is raised above 1. Returns true if the request is
 // allowed, false if the key has already hit `limit` within the current window.
 //
-// Best-effort: no row lock, so two truly simultaneous requests opening a fresh
-// window may result in the second being incorrectly denied (one-request
-// under-count, due to unique-constraint serialisation). Acceptable for
-// low-volume paths like password reset; do not use for high-contention
-// counters that need exactness.
+// No row lock: when two simultaneous requests open a fresh window, the loser's
+// create collides; it then retries the guarded increment once, so it is admitted
+// if the limit allows (never over-admits). Residual: a retry that races a third
+// opener can still under-count by one. Do not use for high-contention counters
+// that need exactness.
 //
 // Fixed window, no boundary carry-over (accepted): `limit` requests at
 // the tail of one window plus `limit` at the head of the next allows ~2x burst.
@@ -74,7 +74,13 @@ export async function dbRateLimit(
     // Only a unique-key collision means "active row at the limit". Any other
     // failure (connection, schema) is a real error: surface it rather than
     // mask it as a rate-limit denial.
-    if (isP2002(e)) return false
-    throw e
+    if (!isP2002(e)) throw e
+    // The collision may be a concurrent request that just opened the window (not an at-limit row): retry the guarded
+    // increment once. Still at the limit → the retry misses and this is a real denial. Matters for limits above 1.
+    const retried = await prisma.rateLimit.updateMany({
+      where: { key, resetAt: { gt: nowDate }, count: { lt: limit } },
+      data: { count: { increment: 1 } },
+    })
+    return retried.count > 0
   }
 }

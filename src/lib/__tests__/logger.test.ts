@@ -57,14 +57,14 @@ describe("logger scrubbing", () => {
     expect(line.nested.d).toBe("2026-01-02T00:00:00.000Z")
   })
 
-  it("non-plain objects with toJSON serialise via it; other class instances pass through unchanged", () => {
+  it("non-plain objects with toJSON serialise via it; class instances without it have their fields scrubbed", () => {
     const spy = jest.spyOn(console, "warn").mockImplementation(() => {})
     class Money { toJSON() { return "9.99" } }
-    class Box { constructor(public n = 3) {} }
+    class Box { constructor(public n = 3, public email = "a@example.com") {} }
     logger.warn("x", { m: new Money(), b: new Box(), bad: new Date("nope") })
     const line = JSON.parse(spy.mock.calls[0][0] as string)
     expect(line.m).toBe("9.99")
-    expect(line.b).toEqual({ n: 3 })
+    expect(line.b).toEqual({ n: 3, email: "[email]" })
     expect(line.bad).toBeNull()
   })
 
@@ -82,6 +82,14 @@ describe("logger scrubbing", () => {
     expect(line["[email]"]).toBe(1)
     expect(line["[email]#2"]).toBe(2)
     expect(line.nested).toEqual({ "[email]": "x", "[email]#2": "y" })
+  })
+
+  it("keeps a __proto__ key as data instead of invoking the prototype setter", () => {
+    const spy = jest.spyOn(console, "warn").mockImplementation(() => {})
+    logger.warn("x", JSON.parse('{"__proto__": {"k": "v"}, "ok": 1}'))
+    const raw = spy.mock.calls[0][0] as string
+    expect(raw).toContain('"__proto__":{"k":"v"}')
+    expect(JSON.parse(raw).ok).toBe(1)
   })
 
   it("scrubs a phone number value", () => {

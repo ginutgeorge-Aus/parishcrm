@@ -52,7 +52,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 /**
  * Scrub one log value. Strings and Errors are scrubbed; plain objects and arrays are recursed (keys and values), bounded by depth.
  * Non-plain objects (Date, Prisma Decimal, anything with `toJSON`) are serialised via their own `toJSON` (result scrubbed) or
- * passed through unchanged, never cloned via `Object.entries`, which would log them as `{}`.
+ * otherwise their own enumerable fields are cloned and scrubbed (what JSON.stringify would emit).
  * @param value value to scrub
  * @param depth current recursion depth
  */
@@ -64,7 +64,9 @@ function scrubValue(value: unknown, depth: number): unknown {
   if (depth >= MAX_SCRUB_DEPTH) return "[truncated]"
   if (!Array.isArray(value) && !isPlainObject(value)) {
     const toJSON = (value as { toJSON?: unknown }).toJSON
-    return typeof toJSON === "function" ? scrubValue((toJSON as () => unknown).call(value), depth + 1) : value
+    if (typeof toJSON === "function") return scrubValue((toJSON as () => unknown).call(value), depth + 1)
+    // Class instance without toJSON: JSON.stringify would emit its enumerable fields, so scrub them like a plain object.
+    return scrubEntries(value as Record<string, unknown>, depth + 1)
   }
   if (Array.isArray(value)) return value.map((v) => scrubValue(v, depth + 1))
   return scrubEntries(value, depth + 1)
@@ -75,7 +77,8 @@ function scrubValue(value: unknown, depth: number): unknown {
  * "[email]") keep distinct entries by suffixing the later ones with `#2`, `#3`, so no diagnostic value is overwritten.
  */
 function scrubEntries(obj: Record<string, unknown>, depth: number): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
+  // Null prototype: a key named `__proto__` is then an ordinary own property, not the prototype setter.
+  const out: Record<string, unknown> = Object.create(null)
   for (const [k, v] of Object.entries(obj)) {
     const base = scrubContact(k)
     let key = base
