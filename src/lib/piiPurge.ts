@@ -228,8 +228,8 @@ export async function purgeMembershipApplicationPii(db: PrismaClient, opts: Purg
 
 /**
  * SundaySchoolRegistration PII retention purge. Scrubs payload (children's DOB, health notes, emergency contact),
- * parent email/mobile (+ blind indexes), parent name and review note of DECIDED registrations reviewed more than
- * SUNDAY_SCHOOL_REGISTRATION_RETENTION_MONTHS ago. PENDING rows are never touched. Idempotent via `anonymizedAt`.
+ * parent email/mobile (+ blind indexes), parent name and review note of DECIDED registrations reviewed, and of PENDING ones submitted, more than
+ * SUNDAY_SCHOOL_REGISTRATION_RETENTION_MONTHS ago. Idempotent via `anonymizedAt`.
  * @param db - Prisma client (the app singleton or a script's own client).
  * @param opts - Reference time, dry run vs apply, page size.
  * @returns Count of registrations anonymised (or that would be, in a dry run).
@@ -239,7 +239,15 @@ export async function purgeSundaySchoolRegistrationPii(db: PrismaClient, opts: P
   const cutoff = sundaySchoolRegistrationCutoff(now)
   const registrations = await walkById(
     (afterId) => db.sundaySchoolRegistration.findMany({
-      where: { id: { gt: afterId }, anonymizedAt: null, status: { in: ["APPROVED", "REJECTED"] }, reviewedAt: { not: null, lt: cutoff } },
+      where: {
+        id: { gt: afterId },
+        anonymizedAt: null,
+        OR: [
+          { status: { in: ["APPROVED", "REJECTED"] }, reviewedAt: { not: null, lt: cutoff } },
+          // Never-reviewed requests hold minors' PII too (and cannot be rejected while the feature is off).
+          { status: "PENDING", createdAt: { lt: cutoff } },
+        ],
+      },
       orderBy: { id: "asc" },
       take: opts.batchSize ?? DEFAULT_BATCH,
       select: { id: true },

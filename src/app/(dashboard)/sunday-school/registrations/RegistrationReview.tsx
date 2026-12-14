@@ -18,7 +18,7 @@ type Reg = {
   emergency: { name: string; phone: string }
   photoConsent: boolean
   notes: string | null
-  children: { name: string; dateOfBirth: string; grade: string; medicalNotes: string | null }[]
+  children: { name: string; dateOfBirth: string; grade: string; medicalNotes: string | null; medicalWithheld?: boolean }[]
   /** null = the family-match lookup failed (distinct from "no matches"): approval waits for a reload. */
   matches: RegistrationMatch[] | null
 }
@@ -114,6 +114,7 @@ function ReadableRegistration({ reg, classes, yearLocked }: Readonly<{ reg: Reg;
           <li key={i} className="space-y-1 px-3 py-2 text-sm">
             <p className="font-medium">{c.name} <span className="font-normal text-muted-foreground">· born {c.dateOfBirth} · school grade {c.grade}</span></p>
             {c.medicalNotes && <p className="text-muted-foreground">Allergies / medical: {c.medicalNotes}</p>}
+            {c.medicalWithheld && <p className="text-muted-foreground">Allergies / medical notes provided (visible to pastors and admins only).</p>}
             <label className="flex items-center gap-2">
               <span className="text-muted-foreground">Class</span>
               <select

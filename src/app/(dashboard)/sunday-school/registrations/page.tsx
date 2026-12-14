@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
-import { canEdit } from "@/lib/roleGuard"
+import { canEdit, canSeePastoralNotes } from "@/lib/roleGuard"
 import { actorId } from "@/lib/actor"
 import { logAudit } from "@/lib/audit"
 import { sydneyTodayYMD } from "@/lib/dates"
@@ -17,16 +17,17 @@ import { RegistrationReview } from "./RegistrationReview"
 // Queue size cap per page load; a notice shows when more are waiting.
 const PAGE_CAP = 50
 
-/** Pending parent registrations for Sunday School. ADMIN, PASTOR and OFFICE_ADMIN only: shows parent contact details and children's health notes, and approval creates families. */
+/** Pending parent registrations for Sunday School. ADMIN, PASTOR and OFFICE_ADMIN only: shows parent contact details and creates families on approval. Children's health notes show to ADMIN and PASTOR only (they land in pastoral notes); OFFICE_ADMIN sees that notes exist. */
 export default async function SundaySchoolRegistrationsPage() {
   const session = await auth()
   if (!session?.user) redirect("/login")
   if (!canEdit(session.user.role)) redirect("/")
 
+  const showHealth = canSeePastoralNotes(session.user.role)
   const year = currentSchoolYear()
   const [regs, classes, locked] = await Promise.all([
     prisma.sundaySchoolRegistration.findMany({
-      where: { status: "PENDING" },
+      where: { status: "PENDING", anonymizedAt: null },
       orderBy: { createdAt: "asc" },
       take: PAGE_CAP + 1,
       select: { id: true, payload: true, createdAt: true },
@@ -62,7 +63,9 @@ export default async function SundaySchoolRegistrationsPage() {
         photoConsent: p.photoConsent,
         notes: p.notes,
         children: p.children.map((c) => ({
-          name: `${c.firstName} ${c.lastName}`, dateOfBirth: c.dateOfBirth, grade: c.grade, medicalNotes: c.medicalNotes,
+          name: `${c.firstName} ${c.lastName}`, dateOfBirth: c.dateOfBirth, grade: c.grade,
+          medicalNotes: showHealth ? c.medicalNotes : null,
+          medicalWithheld: !showHealth && !!c.medicalNotes,
         })),
         // A failed lookup must not hide a readable registration, nor look like "no matches": null makes the
         // review block approval until a reload, so staff cannot create a duplicate family unknowingly.

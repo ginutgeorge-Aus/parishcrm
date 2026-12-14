@@ -119,8 +119,8 @@ family or create a new one); or the added lines would make an existing person's 
 the person form allows (shorten them first). If the check for matching families fails, the request
 says so and **Approve** stays off until you reload the page. The parent is not opted in to email.
 **Reject** discards the request,
-with an optional private note; a request that cannot be read can only be rejected. Decided requests
-are scrubbed 12 months after the decision (payload, email, mobile and review note are blanked and
+with an optional private note; a request that cannot be read can only be rejected. Allergies and medical notes show to admins and pastors only (they become pastoral notes on approval); office admins see that notes were provided. Decided requests
+are scrubbed 12 months after the decision, and requests nobody decided 12 months after submission (payload, email, mobile and review note are blanked and
 the parent name is replaced with "Redacted"; the decision, reviewer and linked family stay) by the
 same monthly purge as membership applications (with `IN_APP_CRON=false`, run `scripts/purge-sunday-school-registration-pii.ts` monthly instead; see [Scheduled Jobs](/parishcrm/docs/scheduled-jobs/)). The page is unavailable, and the form returns "no longer
 available", while the feature is off. The queue shows the 50 oldest pending requests and says so

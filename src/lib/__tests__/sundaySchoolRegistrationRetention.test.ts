@@ -22,11 +22,16 @@ describe("purgeSundaySchoolRegistrationPii", () => {
     return { db: { sundaySchoolRegistration: { findMany, update } } as never, findMany, update }
   }
 
-  it("only selects decided, unscrubbed rows reviewed before the cutoff", async () => {
+  it("selects decided rows reviewed, and PENDING rows created, before the cutoff", async () => {
     const { db, findMany } = make([])
     await purgeSundaySchoolRegistrationPii(db, { now, apply: false })
+    const cutoff = sundaySchoolRegistrationCutoff(now)
     expect(findMany.mock.calls[0][0].where).toMatchObject({
-      anonymizedAt: null, status: { in: ["APPROVED", "REJECTED"] }, reviewedAt: { not: null, lt: sundaySchoolRegistrationCutoff(now) },
+      anonymizedAt: null,
+      OR: [
+        { status: { in: ["APPROVED", "REJECTED"] }, reviewedAt: { not: null, lt: cutoff } },
+        { status: "PENDING", createdAt: { lt: cutoff } },
+      ],
     })
   })
 

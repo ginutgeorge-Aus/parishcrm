@@ -13,8 +13,8 @@ jest.mock("@/lib/prisma", () => ({
 jest.mock("@/lib/actions/sundaySchoolRegistration", () => ({ findRegistrationMatches: jest.fn() }))
 jest.mock("@/lib/sundaySchoolRegistration", () => ({ readRegistrationPayload: jest.fn() }))
 jest.mock("../RegistrationReview", () => ({
-  RegistrationReview: ({ reg }: { reg: { id: number; unreadable?: boolean; submitted: string; matches?: unknown } }) =>
-    `<review id=${reg.id} unreadable=${Boolean(reg.unreadable)} submitted=${reg.submitted} matchesFailed=${reg.matches === null}>`,
+  RegistrationReview: ({ reg }: { reg: { id: number; unreadable?: boolean; submitted: string; matches?: unknown; children?: { medicalNotes: string | null; medicalWithheld?: boolean }[] } }) =>
+    `<review id=${reg.id} unreadable=${Boolean(reg.unreadable)} submitted=${reg.submitted} matchesFailed=${reg.matches === null} health=${reg.children?.[0]?.medicalNotes ?? "none"} withheld=${Boolean(reg.children?.[0]?.medicalWithheld)}>`,
 }))
 
 import { auth } from "@/auth"
@@ -83,4 +83,30 @@ it("redirects a Headmaster home without reading anything", async () => {
   ;(auth as jest.Mock).mockResolvedValue({ user: { id: "7", role: "HEADMASTER" } })
   await expect(Page()).rejects.toThrow("redirect:/")
   expect(regFind).not.toHaveBeenCalled()
+})
+
+describe("children's health notes", () => {
+  const withMedical = { ...payload, children: [{ ...payload.children[0], medicalNotes: "peanut allergy" }] }
+
+  it.each(["ADMIN", "PASTOR"])("shows them to %s", async (role) => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "7", role } })
+    ;(readRegistrationPayload as jest.Mock).mockReturnValue(withMedical)
+    regFind.mockResolvedValue([row(1)])
+    expect(await render()).toContain("health=peanut allergy withheld=false")
+  })
+
+  it("withholds the text from OFFICE_ADMIN and only flags that notes exist", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "7", role: "OFFICE_ADMIN" } })
+    ;(readRegistrationPayload as jest.Mock).mockReturnValue(withMedical)
+    regFind.mockResolvedValue([row(1)])
+    const html = await render()
+    expect(html).not.toContain("peanut")
+    expect(html).toContain("health=none withheld=true")
+  })
+})
+
+it("leaves anonymised requests out of the queue", async () => {
+  regFind.mockResolvedValue([])
+  await render()
+  expect(regFind.mock.calls[0][0].where).toEqual({ status: "PENDING", anonymizedAt: null })
 })
