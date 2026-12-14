@@ -325,6 +325,10 @@ function tryParseAnzAmountLine(line: string): AnzAmountMatch | null {
 
 const STATEMENT_PERIOD_RE = /(\d{1,2})\s+([A-Z]+)\s+(\d{4})\s+TO\s+(\d{1,2})\s+([A-Z]+)\s+(\d{4})/
 
+// The opening balance keeps its sign (leading minus or DR marker) like a running balance does.
+const OPENING_ALONE_RE = new RegExp(String.raw`^(${AMT})$`)
+const OPENING_INLINE_RE = new RegExp(String.raw`(${AMT})\s*$`)
+
 type OpeningBalanceState = { value: number | null; captureNext: boolean }
 
 // `beforeGroup` for parseAnzStatement's groupIntoBlocks: captures the opening
@@ -337,12 +341,12 @@ function makeStatementBeforeGroup(state: OpeningBalanceState): (line: string) =>
   return (line: string) => {
     if (state.captureNext) {
       state.captureNext = false
-      const m = /^([\d,]+\.\d{2})$/.exec(line)
+      const m = OPENING_ALONE_RE.exec(line)
       if (m) { state.value = parseBalance(m[1]); return true }
     }
     if (SKIP_PATTERNS.some((p) => line.includes(p))) {
       if (line.includes("OPENING BALANCE")) {
-        const m = /([\d,]+\.\d{2})\s*$/.exec(line)
+        const m = OPENING_INLINE_RE.exec(line)
         if (m) state.value = parseBalance(m[1])
         else state.captureNext = true
       }
@@ -451,6 +455,21 @@ function parseStatementBlock(
   }
 }
 
+// The running balance on the last amount line printed anywhere in the table (skipped blocks
+// included), or null when no line carries one.
+function lastPrintedBalance(blocks: string[][]): number | null {
+  let last: number | null = null
+  for (const block of blocks) {
+    const first = DATE_LINE_RE.exec(block[0])?.[3]?.trim()
+    const lines = first ? [first, ...block.slice(1)] : block.slice(1)
+    for (const line of lines) {
+      const parsed = tryParseAnzAmountLine(line)
+      if (parsed) last = parsed.balance
+    }
+  }
+  return last
+}
+
 /**
  * Parse an ANZ Business Extra Statement. Besides rows it returns the skipped
  * blocks (date + amount), a per-row running-balance check (`balanceMismatch`)
@@ -515,7 +534,9 @@ export function parseAnzStatement(text: string): ParseResult {
 
   const statementBalances = {
     opening: signedBalanceString(openingBalanceState.value),
-    closing: rows.length > 0 ? signedBalanceString(balanceState.prevBalance) : null,
+    // The last balance the statement prints, even on a block the parser skipped, so a
+    // dropped final row shows up as a reconciliation gap instead of a stale closing figure.
+    closing: signedBalanceString(lastPrintedBalance(blocks)),
   }
   return { rows, period, accountNumber, errors, skippedBlocks, warnings, statementBalances }
 }
