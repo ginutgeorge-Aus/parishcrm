@@ -31,7 +31,10 @@ export function formatLongDate(d: Date): string {
  * @returns day/month/year with two-digit day and month
  */
 export function fmtDateShort(d: Date, timeZone: string = "UTC"): string {
-  return new Intl.DateTimeFormat(APP_LOCALE, { day: "2-digit", month: "2-digit", year: "numeric", timeZone }).format(d)
+  // Fixed day/month/year order via parts, so it never diverges from formatDMY when APP_LOCALE is not en-AU.
+  const parts = new Intl.DateTimeFormat("en-AU", { day: "2-digit", month: "2-digit", year: "numeric", timeZone }).formatToParts(d)
+  const get = (t: string) => parts.find((x) => x.type === t)?.value ?? ""
+  return `${get("day")}/${get("month")}/${get("year")}`
 }
 
 /**

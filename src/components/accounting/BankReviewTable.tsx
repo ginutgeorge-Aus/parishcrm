@@ -50,6 +50,12 @@ export type { ReviewRow } from "@/lib/bankTypes"
 // Namespaced ("sk-") so a freshly-keyed line never collides with a legacy draft
 // line that falls back to its array index.
 let splitKeySeq = 0
+/**
+ * Cents for one split amount, 0 when it has no digit (empty or a lone "."),
+ * so a half-typed value never reaches toCents() and renders NaN.
+ * @param amount raw split amount text
+ */
+const splitCents = (amount: string): number => (/\d/.test(amount) ? toCents(amount) : 0)
 const nextSplitKey = () => `sk-${++splitKeySeq}`
 
 export type Account = { id: number; code: string; name: string; type: "INCOME" | "EXPENSE" }
@@ -235,7 +241,7 @@ export function BankReviewTable({
   }
 
   function addSplitLine(row: ReviewRow, i: number) {
-    const allocated = (row.splits ?? []).reduce((t, s) => t + toCents(s.amount), 0)
+    const allocated = (row.splits ?? []).reduce((t, s) => t + splitCents(s.amount), 0)
     const remainingCents = toCents(row.amount) - allocated
     const amount = remainingCents > 0 ? (remainingCents / 100).toFixed(2) : "0.00"
     updateRow(i, { splits: [...(row.splits ?? []), { accountId: null, familyId: null, personId: null, amount, _key: nextSplitKey() }] })
@@ -344,7 +350,7 @@ export function BankReviewTable({
             {rows.map((row, i) => {
               if (!isVisible(row)) return null
               const split = isSplit(row)
-              const allocatedCents = (row.splits ?? []).reduce((t, s) => t + toCents(s.amount), 0)
+              const allocatedCents = (row.splits ?? []).reduce((t, s) => t + splitCents(s.amount), 0)
               const remainingCents = toCents(row.amount) - allocatedCents
               return (
               <Fragment key={row.bankRef}>
@@ -634,7 +640,7 @@ export function BankReviewTable({
         {rows.map((row, i) => {
           if (!isVisible(row)) return null
           const split = isSplit(row)
-          const allocatedCents = (row.splits ?? []).reduce((t, s) => t + toCents(s.amount), 0)
+          const allocatedCents = (row.splits ?? []).reduce((t, s) => t + splitCents(s.amount), 0)
           const remainingCents = toCents(row.amount) - allocatedCents
           return (
             <li

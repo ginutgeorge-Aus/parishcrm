@@ -9,8 +9,21 @@ describe("date helpers: one short style, one long style", () => {
     expect(fmtDateShort(new Date("2024-06-30T23:30:00.000Z"), "Australia/Sydney")).toBe("01/07/2024")
     expect(fmtDateShort(new Date("2024-06-30T23:30:00.000Z"))).toBe("30/06/2024")
   })
-  it("formatLongDate is the long style", () => {
-    expect(formatLongDate(new Date("2024-07-01T00:00:00.000Z"))).toBe("1 July 2024")
+  it("fmtDateShort stays day/month/year whatever APP_LOCALE is", () => {
+    jest.isolateModules(() => {
+      jest.doMock("@/lib/appConfig", () => ({ ...jest.requireActual("@/lib/appConfig"), APP_LOCALE: "en-US" }))
+      const { fmtDateShort: short } = jest.requireActual("@/lib/formatting")
+      expect(short(new Date("2024-07-01T00:00:00.000Z"))).toBe("01/07/2024")
+    })
+    jest.dontMock("@/lib/appConfig")
+  })
+  it("formatLongDate is the long style (locale pinned to en-AU)", () => {
+    jest.isolateModules(() => {
+      jest.doMock("@/lib/appConfig", () => ({ ...jest.requireActual("@/lib/appConfig"), APP_LOCALE: "en-AU" }))
+      const { formatLongDate: long } = jest.requireActual("@/lib/formatting")
+      expect(long(new Date("2024-07-01T00:00:00.000Z"))).toBe("1 July 2024")
+    })
+    jest.dontMock("@/lib/appConfig")
   })
 })
 

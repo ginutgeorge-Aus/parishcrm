@@ -1,3 +1,4 @@
+import "server-only"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 

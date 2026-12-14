@@ -42,8 +42,6 @@ const AT_CAP = { error: `You can register up to ${MAX_PASSKEYS_PER_USER} passkey
 // verify it): a key the next runtime can't verify would lock its owner out.
 const PASSKEY_ALGORITHM_IDS = [-8, -7, -257]
 
-// Every management action acts on the session user only — no userId argument,
-// so there is no IDOR surface. Admin revoke lives in user.ts::revokeUserPasskeys.
 // Security notice after a passkey is added/removed. Best-effort: a mail failure
 // must never fail the (already committed) action; log the user id, never the address.
 async function notifyPasskeyChange(userId: number, to: string | null | undefined, added: boolean, name: string): Promise<void> {
@@ -59,7 +57,8 @@ async function notifyPasskeyChange(userId: number, to: string | null | undefined
   }
 }
 
-
+// Every management action acts on the session user only — no userId argument,
+// so there is no IDOR surface. Admin revoke lives in user.ts::revokeUserPasskeys.
 export async function getPasskeyStatus(): Promise<PasskeyStatus> {
   const userId = await sessionUserId()
   if (!userId) return { available: false, limit: MAX_PASSKEYS_PER_USER, passkeys: [] }

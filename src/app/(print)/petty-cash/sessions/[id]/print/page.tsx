@@ -10,7 +10,7 @@ import { calcRunningBalance, varianceLabel } from "@/lib/pettyCashLedger"
 import { sumCents, centsToNumber, fmtAUD as fmt, fmtDateShort } from "@/lib/formatting"
 import { safeDecrypt } from "@/lib/crypto"
 import { PrintButton } from "@/components/ui/PrintButton"
-import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
+import { APP_TIMEZONE } from "@/lib/appConfig"
 import { parseRouteId } from "@/lib/validation"
 
 type Props = { params: Promise<{ id: string }> }
@@ -65,7 +65,7 @@ export default async function PettyCashPrintPage(props: Readonly<Props>) {
 
   const custodianName = `${pcSession.custodian.firstName} ${pcSession.custodian.lastName}`
   const openedDate = fmtDateShort(pcSession.openedAt, APP_TIMEZONE)
-  const closedDate = pcSession.closedAt?.toLocaleDateString(APP_LOCALE, { timeZone: APP_TIMEZONE }) ?? "—"
+  const closedDate = pcSession.closedAt ? fmtDateShort(pcSession.closedAt, APP_TIMEZONE) : "—"
 
   return (
     <>
