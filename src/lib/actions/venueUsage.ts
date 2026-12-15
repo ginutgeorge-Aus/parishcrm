@@ -562,6 +562,11 @@ export async function updateVenueUsageSettings(
   const saveFailed = await runAuditedWrite("updateVenueUsageSettings", () => prisma.$transaction(async (tx) => {
     // FOR UPDATE: serialises with a concurrent enable save and resetVenueCalendarLink, so the token cleanup below
     // is decided on the committed state and never deletes a link minted in between (#1226).
+    // Known limit: when the enabled row does not exist yet (first-ever save), FOR UPDATE locks nothing, so two
+    // concurrent first saves are not serialised here. Acceptable: with no row, wasEnabled is false and a link can
+    // only be minted while the row reads "true" (resetVenueCalendarLink re-checks under its own lock), so the
+    // worst case is a redundant token delete; both upserts converge on the same row. An advisory lock would
+    // close it but adds a lock class for a state reachable once per install.
     const prior = await tx.$queryRaw<{ value: string }[]>`SELECT value FROM "AppSetting" WHERE key = 'venueUsage.enabled' FOR UPDATE` // nosemgrep: crm-no-raw-sql
     const wasEnabled = prior[0]?.value === "true"
     for (const e of entries) {
