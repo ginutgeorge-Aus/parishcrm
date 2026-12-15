@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma"
 import { SendOutcome } from "@/lib/generated/prisma/enums"
 import { logAudit } from "@/lib/audit"
 import { encrypt } from "@/lib/crypto"
-import { sendVenueUsageRequestEmail, isAmbiguousDeliveryError } from "@/lib/email"
+import { sendVenueUsageRequestEmail, isAmbiguousDeliveryError, EMAIL_NOT_CONFIGURED } from "@/lib/email"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { getEmailTemplate } from "@/lib/emailTemplateStore"
 import { logger } from "@/lib/logger"
@@ -427,7 +427,7 @@ export async function deliverInvoiceRequest(
     } else {
       status = SendOutcome.FAILED
       // Transport not configured: nothing was handed to a mail server, so let the caller give back its charged slot.
-      if ((err as { code?: string } | null)?.code === "EMAIL_NOT_CONFIGURED" && ctx.onNotSent) {
+      if ((err as { code?: string } | null)?.code === EMAIL_NOT_CONFIGURED && ctx.onNotSent) {
         try { await ctx.onNotSent() } catch { /* best-effort refund */ }
       }
       // Fixed string: raw SMTP text can echo the recipient address and is stored on the row.

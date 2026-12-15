@@ -58,8 +58,20 @@ export async function dbRateLimitCharge(
   now: number = Date.now(),
 ): Promise<RateLimitCharge> {
   const nowDate = new Date(now)
-  const windowOf = async (): Promise<Date | null> =>
-    (await prisma.rateLimit.findUnique({ where: { key }, select: { resetAt: true } }))?.resetAt ?? null
+
+  /**
+   * Conditional increment that returns the counted window's end in the same
+   * statement (UPDATE ... RETURNING), so the window identity can never differ
+   * from the row that was actually incremented. null when nothing matched.
+   */
+  const tryCount = async (): Promise<Date | null> => {
+    const rows = await prisma.rateLimit.updateManyAndReturn({
+      where: { key, resetAt: { gt: nowDate }, count: { lt: limit } },
+      data: { count: { increment: 1 } },
+      select: { resetAt: true },
+    })
+    return rows[0]?.resetAt ?? null
+  }
 
   // Always clear THIS key's own expired row (single-row, hits the unique-key
   // index) so the create below starts a fresh window without colliding.
@@ -77,11 +89,8 @@ export async function dbRateLimitCharge(
   }
 
   // Active window still under the limit → count this request.
-  const incremented = await prisma.rateLimit.updateMany({
-    where: { key, resetAt: { gt: nowDate }, count: { lt: limit } },
-    data: { count: { increment: 1 } },
-  })
-  if (incremented.count > 0) return { allowed: true, windowResetAt: await windowOf() }
+  const counted = await tryCount()
+  if (counted) return { allowed: true, windowResetAt: counted }
 
   // No matching active-under-limit row. Either the key has no row (expired and
   // pruned, or never seen) → create a fresh window, or an active row is already
@@ -97,12 +106,9 @@ export async function dbRateLimitCharge(
     if (!isP2002(e)) throw e
     // A simultaneous request may just have opened this window: count against it
     // instead of reporting a fresh window as full. Still denies at the limit.
-    const retried = await prisma.rateLimit.updateMany({
-      where: { key, resetAt: { gt: nowDate }, count: { lt: limit } },
-      data: { count: { increment: 1 } },
-    })
-    if (retried.count === 0) return { allowed: false, windowResetAt: null }
-    return { allowed: true, windowResetAt: await windowOf() }
+    const retried = await tryCount()
+    if (!retried) return { allowed: false, windowResetAt: null }
+    return { allowed: true, windowResetAt: retried }
   }
 }
 

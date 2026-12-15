@@ -20,7 +20,7 @@ jest.mock("@/lib/dbRateLimit", () => {
 })
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
-jest.mock("@/lib/email", () => ({ sendVenueUsageRequestEmail: jest.fn(), isAmbiguousDeliveryError: jest.fn() }))
+jest.mock("@/lib/email", () => ({ sendVenueUsageRequestEmail: jest.fn(), isAmbiguousDeliveryError: jest.fn(), EMAIL_NOT_CONFIGURED: "EMAIL_NOT_CONFIGURED" }))
 jest.mock("@/lib/churchSettings", () => ({ getChurchSettings: jest.fn(async () => ({ name: "Example Church" })) }))
 jest.mock("@/lib/venueUsageSettings", () => ({ readVenueUsageSettings: jest.fn() }))
 jest.mock("@/lib/emailTemplateStore", () => ({ getEmailTemplate: jest.fn(async () => undefined) }))

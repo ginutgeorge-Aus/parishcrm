@@ -11,7 +11,7 @@ import { logAudit, logAuditTx } from "@/lib/audit"
 import { assertNotDemo } from "@/lib/demoMode"
 import { dbRateLimitCharge, dbRateLimitRefund } from "@/lib/dbRateLimit"
 import { isValidPgId } from "@/lib/validation"
-import { sendVenueUsageRequestEmail } from "@/lib/email"
+import { sendVenueUsageRequestEmail, EMAIL_NOT_CONFIGURED } from "@/lib/email"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { getEmailTemplate } from "@/lib/emailTemplateStore"
 import { sydneyToday, sydneyTodayYMD } from "@/lib/dates"
@@ -312,7 +312,7 @@ export async function sendBookingRequest(ids: number[]): Promise<{ success: stri
     await releaseClaim(claimedIds, claimId)
     // Nothing was handed to the mail transport (rows changed, lease lost, build failed): give the slot back so a
     // no-send exit does not eat the user's venue-mail allowance. A failed send keeps its charge, except when no mail transport is configured (nothing left the building).
-    if (!sendAttempted || (err as { code?: string } | null)?.code === "EMAIL_NOT_CONFIGURED") await dbRateLimitRefund(`venue-mail:${g.userId}`, mailWindow).catch(() => {})
+    if (!sendAttempted || (err as { code?: string } | null)?.code === EMAIL_NOT_CONFIGURED) await dbRateLimitRefund(`venue-mail:${g.userId}`, mailWindow).catch(() => {})
     await auditBookingRequest(g.userId, leaseLost ? "VENUE_BOOKING_REQUEST_LEASE_LOST" : "VENUE_BOOKING_REQUEST_FAILED", claimedIds)
     if (leaseLost) return { error: "Those dates were already requested. Refresh the page." }
     return { error: "Could not send the email. Check email settings and try again." }
