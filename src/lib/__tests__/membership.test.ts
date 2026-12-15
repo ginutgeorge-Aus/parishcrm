@@ -152,6 +152,19 @@ describe("splitPhoneEmail", () => {
     expect(splitPhoneEmail("kid/test@example.com")).toEqual({ email: "kid/test@example.com", mobile: null })
     expect(splitPhoneEmail("0412345678, kid/test@example.com")).toEqual({ email: "kid/test@example.com", mobile: "0412345678" })
   })
+  it("splits a phone from an email joined by a slash, but keeps a slash local part", () => {
+    expect(splitPhoneEmail("0412345678/kid@example.com")).toEqual({ email: "kid@example.com", mobile: "0412345678" })
+    expect(splitPhoneEmail("kid/test@example.com").email).toBe("kid/test@example.com")
+  })
+  it("treats parentheses as delimiters", () => {
+    expect(splitPhoneEmail("0412 345 678 (kid@example.com)")).toEqual({ email: "kid@example.com", mobile: "0412 345 678" })
+  })
+  it("skips an invalid candidate and takes a later valid one", () => {
+    expect(splitPhoneEmail("kid@bad, mum@example.com").email).toBe("mum@example.com")
+  })
+  it("rejects an email with an adjacent second @", () => {
+    expect(splitPhoneEmail("kid@example.com@x").email).toBeNull()
+  })
   it("drops empty, junk and invalid values", () => {
     expect(splitPhoneEmail(null)).toEqual({ email: null, mobile: null })
     expect(splitPhoneEmail("ask mum")).toEqual({ email: null, mobile: null })

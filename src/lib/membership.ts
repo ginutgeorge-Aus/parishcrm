@@ -91,11 +91,28 @@ export const membershipSubmitSchema = membershipPayloadSchema.superRefine((p, ct
  */
 export function splitPhoneEmail(v: string | null | undefined): { email: string | null; mobile: string | null } {
   const text = v ?? ""
-  const candidate = /[^\s,;<>@]+@[^\s,;<>/@]+/.exec(text)?.[0] ?? null
-  const email = candidate && isValidEmail(candidate) ? candidate : null
-  const rest = (candidate ? text.replace(candidate, " ") : text).replace(/[,;/]+/g, " ").replace(/\s+/g, " ").trim()
+  const email = firstValidEmail(text)
+  const rest = (email ? text.replace(email, " ") : text).replace(/\(\s*\)/g, " ").replace(/[,;/]+/g, " ").replace(/\s+/g, " ").trim()
   const mobile = /^[\d\s+()-]+$/.test(rest) && (rest.match(/\d/g) ?? []).length >= 6 && rest.length <= 50 ? rest : null
   return { email, mobile }
+}
+
+const countAt = (s: string) => s.split("@").length - 1
+
+/**
+ * First valid email in free text. Tokens split on whitespace , ; ( ) < >. A token
+ * with a phone-shaped prefix before "/" ("0412345678/kid@x.com") loses the prefix;
+ * a token with several "@" ("a@x.com/b@x.com") is split on "/"; a token with a
+ * stray extra "@" ("kid@x.com@y") is rejected. A "/" in a local part ("kid/test@x.com") survives.
+ */
+function firstValidEmail(text: string): string | null {
+  for (const raw of text.split(/[\s,;()<>]+/)) {
+    const token = raw.replace(/^\+?[\d-]{6,}\/(?=.*@)/, "")
+    const parts = countAt(token) === 1 ? [token] : token.split("/").filter((p) => countAt(p) === 1)
+    const hit = parts.find((p) => isValidEmail(p))
+    if (hit) return hit
+  }
+  return null
 }
 
 const SECTION_LABELS: Record<string, string> = { personal: "Your", spouse: "Spouse", children: "Child", dependents: "Dependent", relativesInAustralia: "Relative" }
