@@ -135,6 +135,9 @@ describe("GET /api/events/[slug]/export-csv", () => {
       expect.objectContaining({ include: expect.objectContaining({ registrations: expect.objectContaining({ take: 10001 }) }) }),
     )
     expect(res.headers.get("x-export-truncated")).toBe("true")
+    // header + exactly 10,000 data rows (the 10,001st is dropped); one line per row as regWith has no attendees/answers
+    const lines = (await res.text()).trim().split("\n")
+    expect(lines.length).toBe(1 + 10000)
     expect(mockLogAudit).toHaveBeenCalledWith(71, "EXPORT_CSV", "Event", 1, { rowCount: 10000, truncated: true }, undefined)
   })
 
