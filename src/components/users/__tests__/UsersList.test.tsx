@@ -45,4 +45,11 @@ describe("UsersList", () => {
     render(<UsersList rows={rows} />)
     expect(screen.getAllByText("act-1").length).toBeGreaterThan(0)
   })
+
+  it("falls back to all roles when the selected role disappears from the rows", async () => {
+    const { rerender } = render(<UsersList rows={rows} />)
+    await userEvent.selectOptions(screen.getByLabelText(/role/i), "PASTOR")
+    rerender(<UsersList rows={rows.filter((r) => r.role !== "PASTOR")} />)
+    expect(screen.getByRole("status")).toHaveTextContent("2 users")
+  })
 })

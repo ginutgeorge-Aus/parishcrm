@@ -30,9 +30,11 @@ const SELECT_CLASS =
  */
 export function UsersList({ rows }: Readonly<{ rows: UserRow[] }>) {
   const [query, setQuery] = useState("")
-  const [role, setRole] = useState("")
+  const [selectedRole, setSelectedRole] = useState("")
 
   const roles = useMemo(() => [...new Set(rows.map((r) => r.role))].sort((a, b) => a.localeCompare(b)), [rows])
+  // A deleted last-of-role leaves no option for the stored value: fall back to "all".
+  const role = roles.includes(selectedRole as UserRole) ? selectedRole : ""
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
     return rows.filter(
@@ -59,7 +61,7 @@ export function UsersList({ rows }: Readonly<{ rows: UserRow[] }>) {
         />
         <label className="flex items-center gap-2 text-sm text-muted-foreground">
           Role
-          <select value={role} onChange={(e) => setRole(e.target.value)} className={SELECT_CLASS}>
+          <select value={role} onChange={(e) => setSelectedRole(e.target.value)} className={SELECT_CLASS}>
             <option value="">All roles</option>
             {roles.map((r) => (
               <option key={r} value={r}>
