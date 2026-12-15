@@ -66,13 +66,32 @@ const NOTES_MAX = 2000
 const PASTORAL_NOTES_MAX = 5000
 
 type SubmitResult = ActionResultWithSuccess | { error: string; field: string }
-const submitInputArg = z.object({ payload: z.unknown(), turnstileToken: z.string().max(4096).optional(), website: z.string().max(500).optional() })
+/** Random client key (UUID-like): letters, digits and dashes only, so it is safe to store and compare as-is. */
+const idempotencyKeyArg = z.string().regex(/^[A-Za-z0-9-]{16,64}$/)
+const submitInputArg = z.object({
+  payload: z.unknown(), turnstileToken: z.string().max(4096).optional(), website: z.string().max(500).optional(),
+  idempotencyKey: idempotencyKeyArg.optional(),
+})
 type SubmitInput = z.infer<typeof submitInputArg>
+
+const SUBMIT_SUCCESS = "Thank you — your registration has been received. The Sunday School team will be in touch."
+
+/**
+ * Whether a registration with this idempotency key was already stored for the same parent email. A key that
+ * belongs to a different email is not a replay (a reused key must not swallow someone else's submission).
+ * @param key client idempotency key
+ * @param parentEmail submitted parent email
+ */
+async function hasStoredSubmit(key: string, parentEmail: string): Promise<boolean> {
+  const prior = await prisma.sundaySchoolRegistration.findUnique({ where: { idempotencyKey: key }, select: { emailHash: true } })
+  return prior !== null && prior.emailHash === hmacEmail(parentEmail)
+}
 
 /**
  * Public parent registration submit: honeypot → in-memory per-IP throttle → feature check
  * (generic wording) → validation → Turnstile → per-IP and per-email DB quotas. Creates a
- * PENDING row only; no Person, family or enrolment exists until staff approve.
+ * PENDING row only; no Person, family or enrolment exists until staff approve. An optional `idempotencyKey`
+ * makes a retry (after a lost response) return the first submit's success instead of a second row.
  */
 export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Promise<SubmitResult> {
   return guardedAction({ guard: "public", args: z.tuple([submitInputArg]) }, [rawInput], async (_ctx, [input]): Promise<SubmitResult> => {
@@ -85,26 +104,36 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
     const parsed = sundaySchoolRegistrationSchema.safeParse(input.payload)
     if (!parsed.success) return firstIssueMessage(parsed.error)
 
-    if (!(await verifyTurnstile(input.turnstileToken, ip))) return { error: "Verification failed. Please try again." }
-
     const p = parsed.data
     const email = p.parent.email.toLowerCase()
+    // A retry of a submit whose response was lost: answer with the first row's success. Checked before
+    // Turnstile (its token is single-use, so a retry's token may be spent) and before the quotas (a retry is not a new request).
+    const key = input.idempotencyKey
+    if (key && (await hasStoredSubmit(key, p.parent.email))) return { success: SUBMIT_SUCCESS }
+
+    if (!(await verifyTurnstile(input.turnstileToken, ip))) return { error: "Verification failed. Please try again." }
     // Keyed on the blind index so the parent's address is not stored in plain text in RateLimit.
     if (!(await dbRateLimit(`ssreg:ip:${rateKey}`, 10, 60 * 60 * 1000))) return { error: "Too many submissions. Please try again later." }
     if (!(await dbRateLimit(`ssreg:email:${hmacEmail(email)}`, 3, 60 * 60 * 1000))) return { error: "Too many submissions. Please try again later." }
 
-    await prisma.sundaySchoolRegistration.create({
-      data: {
-        payload: encryptRegistrationPayload(p),
-        parentName: `${p.parent.firstName} ${p.parent.lastName}`,
-        childCount: p.children.length,
-        email: encrypt(p.parent.email),
-        emailHash: hmacEmail(p.parent.email),
-        mobile: encrypt(p.parent.mobile),
-        mobileHash: hmacMobile(p.parent.mobile),
-      },
-    })
-    return { success: "Thank you — your registration has been received. The Sunday School team will be in touch." }
+    const data = {
+      payload: encryptRegistrationPayload(p),
+      parentName: `${p.parent.firstName} ${p.parent.lastName}`,
+      childCount: p.children.length,
+      email: encrypt(p.parent.email),
+      emailHash: hmacEmail(p.parent.email),
+      mobile: encrypt(p.parent.mobile),
+      mobileHash: hmacMobile(p.parent.mobile),
+    }
+    try {
+      await prisma.sundaySchoolRegistration.create({ data: { ...data, idempotencyKey: key ?? null } })
+    } catch (e) {
+      if (!key || !isP2002(e)) throw e
+      // The key is taken. Same parent: a concurrent twin already stored this request. Another parent
+      // (e.g. a corrected email on a resubmit): store this one without the key so it is never dropped.
+      if (!(await hasStoredSubmit(key, p.parent.email))) await prisma.sundaySchoolRegistration.create({ data: { ...data, idempotencyKey: null } })
+    }
+    return { success: SUBMIT_SUCCESS }
   })
 }
 

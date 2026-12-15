@@ -1,12 +1,13 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useRef, useState, useTransition } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { submitSundaySchoolRegistration } from "@/lib/actions/sundaySchoolRegistration"
 import { EMERGENCY_NAME_MAX, MAX_REGISTRATION_CHILDREN } from "@/lib/sundaySchoolRegistrationSchema"
 import { TURNSTILE_SITE_KEY } from "@/lib/appConfig"
 import { sydneyTodayYMD } from "@/lib/dates"
+import { randomUuid } from "@/lib/randomUuid"
 import { TurnstileWidget } from "@/components/public/TurnstileWidget"
 import { Button } from "@/components/ui/button"
 import { FormFeedback } from "@/components/ui/FormFeedback"
@@ -37,6 +38,9 @@ export function SundaySchoolRegistrationForm({ churchName }: Readonly<{ churchNa
   const [turnstileToken, setTurnstileToken] = useState("")
   // Turnstile tokens are single-use: after any failed submit the widget is remounted for a fresh one.
   const [widgetKey, setWidgetKey] = useState(0)
+  // A retry of the SAME payload (after a lost response) reuses its key and is recognised as a replay. An edited
+  // payload gets a fresh key, otherwise the server would treat it as a replay and drop the edits.
+  const submitKey = useRef<{ fingerprint: string; key: string } | null>(null)
 
   const setChild = (i: number, patch: Partial<ChildRow>) =>
     setChildren((rows) => rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
@@ -53,19 +57,24 @@ export function SundaySchoolRegistrationForm({ churchName }: Readonly<{ churchNa
       setError("Please complete the verification check.")
       return
     }
+    const payload = {
+      parent,
+      children: children.map((c) => ({ ...c, gender: c.gender || null, medicalNotes: c.medicalNotes.trim() || null })),
+      emergencyContact: emergency,
+      photoConsent,
+      privacyConsent,
+      notes: notes.trim() || null,
+    }
+    const fingerprint = JSON.stringify(payload)
+    if (submitKey.current?.fingerprint !== fingerprint) submitKey.current = { fingerprint, key: randomUuid() }
+    const idempotencyKey = submitKey.current.key
     startTransition(async () => {
       try {
         const res = await submitSundaySchoolRegistration({
-          payload: {
-            parent,
-            children: children.map((c) => ({ ...c, gender: c.gender || null, medicalNotes: c.medicalNotes.trim() || null })),
-            emergencyContact: emergency,
-            photoConsent,
-            privacyConsent,
-            notes: notes.trim() || null,
-          },
+          payload,
           turnstileToken,
           website,
+          idempotencyKey,
         })
         if (res && "error" in res) {
           setError(res.error)

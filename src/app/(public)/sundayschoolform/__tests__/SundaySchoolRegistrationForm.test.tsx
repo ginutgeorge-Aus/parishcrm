@@ -46,6 +46,47 @@ it("submits the typed details and goes to the thank-you page", async () => {
   })
 })
 
+it("resends the same idempotency key after a failed submit so a retry is not a second request", async () => {
+  submit.mockResolvedValueOnce({ error: "Something went wrong" }).mockResolvedValueOnce({ success: "ok" })
+  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+  fillRequired()
+  fireEvent.submit(container.querySelector("form")!)
+  await screen.findByRole("alert")
+  fireEvent.submit(container.querySelector("form")!)
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(2))
+  const [first, second] = submit.mock.calls.map((c) => c[0].idempotencyKey)
+  expect(first).toMatch(/^[A-Za-z0-9-]{16,64}$/)
+  expect(second).toBe(first)
+})
+
+it("uses a fresh idempotency key when the payload was edited after a failed submit", async () => {
+  submit.mockResolvedValueOnce({ error: "Something went wrong" }).mockResolvedValueOnce({ success: "ok" })
+  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+  fillRequired()
+  fireEvent.submit(container.querySelector("form")!)
+  await screen.findByRole("alert")
+  fireEvent.change(document.getElementById("e-phone")!, { target: { value: "0400000002" } })
+  fireEvent.submit(container.querySelector("form")!)
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(2))
+  const [first, second] = submit.mock.calls.map((c) => c[0].idempotencyKey)
+  expect(second).not.toBe(first)
+})
+
+it("renders and submits when crypto.randomUUID is unavailable (plain-http install)", async () => {
+  submit.mockResolvedValue({ success: "ok" })
+  const original = globalThis.crypto.randomUUID
+  Object.defineProperty(globalThis.crypto, "randomUUID", { value: undefined, configurable: true })
+  try {
+    const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+    fillRequired()
+    fireEvent.submit(container.querySelector("form")!)
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
+    expect(submit.mock.calls[0][0].idempotencyKey).toMatch(/^[A-Za-z0-9-]{16,64}$/)
+  } finally {
+    Object.defineProperty(globalThis.crypto, "randomUUID", { value: original, configurable: true })
+  }
+})
+
 it("shows the server error and stays on the form", async () => {
   submit.mockResolvedValue({ error: "Too many submissions. Please try again later." })
   const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
