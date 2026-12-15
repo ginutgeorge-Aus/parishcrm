@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { csvResponse } from "@/lib/csvResponse"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { canViewPeople } from "@/lib/roleGuard"
@@ -37,11 +38,5 @@ export async function GET(req: NextRequest) {
     rowCount: rows.length,
   }, ip)
 
-  return new NextResponse(csv, {
-    headers: {
-      "content-type": "text/csv",
-      "content-disposition": `attachment; filename="giving-summary-fy${year}-${sydneyTodayYMD()}.csv"`,
-      "cache-control": "no-store",
-    },
-  })
+  return csvResponse(csv, `giving-summary-fy${year}-${sydneyTodayYMD()}.csv`)
 }

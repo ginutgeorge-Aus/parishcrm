@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma"
 import { accumulateMonthlyByAccount } from "@/lib/reports/plHelpers"
 import { forEachTransactionBatch } from "@/lib/reports/txBatches"
 import { groupByAccountGroup, type AccountGroup } from "@/lib/reports/accountGrouping"
-import { currentFYYear, fyDateRange } from "@/lib/fiscalYear"
+import { currentFYYear, fyDateRange, parseFyYearParam } from "@/lib/fiscalYear"
 import { toCents } from "@/lib/formatting"
 import { accountTotal } from "@/components/accounting/plFormat"
 import { XFER_CODE } from "@/lib/xferAccount"
@@ -40,15 +40,7 @@ export type PLReportData = {
  */
 export function resolvePLYear(rawYear: string | undefined): number {
   const fyNow = currentFYYear()
-  const MIN_FY_YEAR = 2000
-  const MAX_FY_YEAR = fyNow + 10
-  if (rawYear === undefined) return fyNow
-  // `parseInt` stops at the first non-digit, so "2024junk" parsed as
-  // the in-range year 2024 instead of being rejected. Require the whole
-  // param to be digits before converting it.
-  if (!/^\d+$/.test(rawYear)) return fyNow
-  const parsed = Number(rawYear)
-  return parsed >= MIN_FY_YEAR && parsed <= MAX_FY_YEAR ? parsed : fyNow
+  return parseFyYearParam(rawYear, fyNow) ?? fyNow
 }
 
 /**
