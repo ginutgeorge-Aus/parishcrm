@@ -58,3 +58,19 @@ export function fundDrilldownParam(fundId: number | null, fundNames: Map<number,
   if (fundId === null) return "none"
   return fundNames.get(fundId) === "General" ? `general:${fundId}` : String(fundId)
 }
+
+/**
+ * Transactions-list href for a fund-report row, scoped to the report's FY so the
+ * list matches the report total for past years. `fyEnd` is the exclusive start of
+ * the next FY (as `fyDateRange` returns), so the inclusive `to` is the day before.
+ */
+export function fundDrilldownHref(
+  fundId: number | null,
+  fundNames: Map<number, string>,
+  fyStart: Date,
+  fyEnd: Date,
+): string {
+  const from = fyStart.toISOString().slice(0, 10)
+  const to = new Date(fyEnd.getTime() - 86_400_000).toISOString().slice(0, 10)
+  return `/accounting/transactions?fund=${fundDrilldownParam(fundId, fundNames)}&from=${from}&to=${to}`
+}
