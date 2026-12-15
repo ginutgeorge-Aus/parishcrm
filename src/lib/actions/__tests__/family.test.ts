@@ -335,7 +335,7 @@ describe("deleteFamily", () => {
     expect(familyDeleteTx).not.toHaveBeenCalled()
   })
 
-  it("blocks deletion when a member has linked DGR/petty-cash receipts", async () => {
+  it("blocks deletion when a member has linked DGR/petty-cash receipts (AUD-5-02)", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
     ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({ id: 3, archivedAt: null })
     ;txCountTx.mockResolvedValue(0)

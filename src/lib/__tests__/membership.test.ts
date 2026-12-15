@@ -137,6 +137,10 @@ describe("overseasFieldLabels", () => {
 })
 
 describe("splitPhoneEmail", () => {
+  it("stops the email candidate at a second @ and keeps slashes in the local part", () => {
+    expect(splitPhoneEmail("kid@example.com/parent@example.com").email).toBe("kid@example.com")
+    expect(splitPhoneEmail("kid/test@example.com").email).toBe("kid/test@example.com")
+  })
   it("splits an email and a phone number from one cell", () => {
     expect(splitPhoneEmail("0412 345 678, kid@example.com")).toEqual({ email: "kid@example.com", mobile: "0412 345 678" })
   })

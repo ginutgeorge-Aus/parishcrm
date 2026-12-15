@@ -91,7 +91,7 @@ export const membershipSubmitSchema = membershipPayloadSchema.superRefine((p, ct
  */
 export function splitPhoneEmail(v: string | null | undefined): { email: string | null; mobile: string | null } {
   const text = v ?? ""
-  const candidate = /[^\s,;<>]+@[^\s,;<>/]+/.exec(text)?.[0] ?? null
+  const candidate = /[^\s,;<>@]+@[^\s,;<>/@]+/.exec(text)?.[0] ?? null
   const email = candidate && isValidEmail(candidate) ? candidate : null
   const rest = (candidate ? text.replace(candidate, " ") : text).replace(/[,;/]+/g, " ").replace(/\s+/g, " ").trim()
   const mobile = /^[\d\s+()-]+$/.test(rest) && (rest.match(/\d/g) ?? []).length >= 6 && rest.length <= 50 ? rest : null

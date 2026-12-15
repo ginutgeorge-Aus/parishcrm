@@ -420,6 +420,7 @@ describe("deleteFamily", () => {
 
   it("counts transactions linked only through a member's personId", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
+    mockFindUnique.mockResolvedValue({ id: 5 })
     mockTxCount.mockResolvedValue(0)
     await deleteFamily(5)
     expect(mockTxCount).toHaveBeenCalledWith({
