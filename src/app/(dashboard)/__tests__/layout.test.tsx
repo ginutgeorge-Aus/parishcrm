@@ -13,6 +13,7 @@ jest.mock("@/lib/churchSettings", () => ({ getChurchSettings: jest.fn().mockReso
 jest.mock("@/lib/pendingUpdates", () => ({
   countPendingFamilyUpdates: jest.fn().mockResolvedValue(0),
   countPendingMemberships: jest.fn().mockResolvedValue(0),
+  countPendingGroupRequests: jest.fn().mockResolvedValue(0),
 }))
 jest.mock("@/lib/featureFlags", () => ({
   getEnabledFeatures: jest.fn(async () => (await import("@/lib/features")).resolveFeatures({})),
@@ -26,7 +27,7 @@ jest.mock("@/lib/pastoralQueries", () => ({ countDueFollowUpsFor: jest.fn().mock
 
 import DashboardLayout from "../layout"
 import { TEST_CHECKPOINTS } from "@/lib/testCheckpoints"
-import { countPendingFamilyUpdates, countPendingMemberships } from "@/lib/pendingUpdates"
+import { countPendingFamilyUpdates, countPendingGroupRequests, countPendingMemberships } from "@/lib/pendingUpdates"
 import { countDueFollowUpsFor } from "@/lib/pastoralQueries"
 
 /** Depth-first search of the element tree for the first element whose props pass `match`. */
@@ -110,9 +111,10 @@ describe("DashboardLayout top bar", () => {
     // Distinct non-zero counts, so swapping the two props would fail.
     ;(countPendingFamilyUpdates as jest.Mock).mockResolvedValueOnce(3)
     ;(countPendingMemberships as jest.Mock).mockResolvedValueOnce(5)
+    ;(countPendingGroupRequests as jest.Mock).mockResolvedValueOnce(7)
     const tree = await DashboardLayout({ children: null })
     const top = findProps(tree, (p) => "churchName" in p && !("verifyPending" in p))
-    expect(top).toMatchObject({ churchName: "Test Church", role: "ADMIN", pendingUpdates: 3, membershipPending: 5 })
+    expect(top).toMatchObject({ churchName: "Test Church", role: "ADMIN", pendingUpdates: 3, membershipPending: 5, groupRequestPending: 7 })
     expect(Array.isArray(top?.features)).toBe(true)
   })
 })

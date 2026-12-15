@@ -56,10 +56,18 @@ group's members themselves, create an **Event organiser** login for them under U
 it on the group's page under **Leader logins**.
 
 A linked login sees **Groups** in the organiser portal (`/my-groups`) and can search people by
-name, add and remove members, change roles and titles and email the group — for the groups linked to them only.
+name, **request** new members, remove members, change roles and titles and email the group — for the groups linked to them only.
 They see names, families, roles and titles, never contact details, and cannot print or export
 the list. Opening any other group's page shows "not found". Unlinking the login, archiving the
 group or changing the login's role away from Event organiser removes the access.
+
+A leader's add is a **request**: staff approve it before the person joins. Pending requests are
+listed on the group's page under **Pending add requests** with *Approve* and *Reject* (each shows a
+confirmation), stay visible there even if the group is archived so staff can still reject them, and
+are counted in the **Groups** badge in the sidebar, the top-bar bell and the dashboard's *Needs
+attention* list. A request for someone already in the group says "Already a member". Requests are
+part of the **Membership forms** feature: while it is off in *Settings → Features*, leaders cannot
+send requests and staff cannot approve them (they can still reject).
 
 ### Volunteer roster
 

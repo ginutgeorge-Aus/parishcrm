@@ -154,13 +154,20 @@ describe("/groups/[id]", () => {
     expect(html).toContain("a removed login")
   })
 
-  it("does not load or show pending requests for an archived group or a read-only viewer", async () => {
+  it("keeps an archived group's requests visible to staff so they can still reject them (#1193)", async () => {
     p.groupMemberRequest.findMany.mockResolvedValue([
       { id: 11, person: { firstName: "Ann", lastName: "Lee", archivedAt: null, family: { name: "Lee" } }, requestedBy: null },
     ])
     p.group.findUnique.mockResolvedValue({ ...group, archivedAt: new Date("2026-01-01") })
-    expect(renderToStaticMarkup(await GroupPage(params("4")))).not.toContain("Pending add requests")
-    p.group.findUnique.mockResolvedValue(group)
+    const html = renderToStaticMarkup(await GroupPage(params("4")))
+    expect(html).toContain("Pending add requests (1)")
+    expect(html).toContain("Reject")
+  })
+
+  it("does not load or show pending requests for a read-only viewer", async () => {
+    p.groupMemberRequest.findMany.mockResolvedValue([
+      { id: 11, person: { firstName: "Ann", lastName: "Lee", archivedAt: null, family: { name: "Lee" } }, requestedBy: null },
+    ])
     as("VIEWER")
     expect(renderToStaticMarkup(await GroupPage(params("4")))).not.toContain("Pending add requests")
     expect(p.groupMemberRequest.findMany).not.toHaveBeenCalled()
@@ -209,7 +216,6 @@ describe("/groups/[id]", () => {
     expect(html).toContain('data-ro="true"')
     expect(html).not.toContain("/groups/4/edit")
     expect(listAssignableOrganisers).not.toHaveBeenCalled()
-    expect(p.groupMemberRequest.findMany).not.toHaveBeenCalled()
   })
 })
 

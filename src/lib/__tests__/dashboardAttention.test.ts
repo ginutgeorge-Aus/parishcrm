@@ -10,6 +10,7 @@ import { UserRole } from "@/lib/generated/prisma/enums"
 const ALL: AttentionCounts = {
   pendingFamilyUpdates: 2,
   pendingMemberships: 3,
+  pendingGroupRequests: 2,
   unreconciled: [
     { paymentAccountId: 7, count: 1, earliest: new Date("2026-01-05T00:00:00Z") },
     { paymentAccountId: 9, count: 3, earliest: new Date("2025-11-20T00:00:00Z") },
@@ -21,6 +22,7 @@ const ALL: AttentionCounts = {
 const NONE: AttentionCounts = {
   pendingFamilyUpdates: 0,
   pendingMemberships: 0,
+  pendingGroupRequests: 0,
   unreconciled: [],
   openPettyCash: 0,
   upcomingBirthdays: 0,
@@ -32,12 +34,13 @@ const keysFor = (role: UserRole | undefined, counts: AttentionCounts = ALL) =>
 
 describe("buildAttentionItems", () => {
   it("shows ADMIN every item, in priority order", () => {
-    expect(keysFor(UserRole.ADMIN)).toEqual(["familyUpdates", "memberships", "unreconciled", "pettyCash", "birthdays"])
+    expect(keysFor(UserRole.ADMIN)).toEqual(["familyUpdates", "memberships", "groupRequests", "unreconciled", "pettyCash", "birthdays"])
   })
 
   it("gives each item its count and resolving link", () => {
     const items = buildAttentionItems(UserRole.ADMIN, ALL)
     expect(items.find((i) => i.key === "memberships")).toMatchObject({ count: 3, href: "/memberships?status=PENDING" })
+    expect(items.find((i) => i.key === "groupRequests")).toMatchObject({ count: 2, href: "/groups" })
     expect(items.find((i) => i.key === "familyUpdates")).toMatchObject({ count: 2, href: "/families/updates" })
     expect(items.find((i) => i.key === "birthdays")).toMatchObject({ count: 5, href: "/people/birthdays" })
     expect(items.find((i) => i.key === "unreconciled")).toMatchObject({
@@ -47,7 +50,7 @@ describe("buildAttentionItems", () => {
   })
 
   it("hides zero-count items", () => {
-    expect(keysFor(UserRole.ADMIN, { ...ALL, pendingMemberships: 0, openPettyCash: 0, unreconciled: [] })).toEqual([
+    expect(keysFor(UserRole.ADMIN, { ...ALL, pendingMemberships: 0, pendingGroupRequests: 0, openPettyCash: 0, unreconciled: [] })).toEqual([
       "familyUpdates",
       "birthdays",
     ])
@@ -63,7 +66,7 @@ describe("buildAttentionItems", () => {
 
   it("keeps view-only accounting roles off the accounting rows (they can't reconcile or close a session)", () => {
     expect(keysFor(UserRole.AUDITOR)).toEqual([])
-    expect(keysFor(UserRole.OFFICE_ADMIN)).toEqual(["familyUpdates", "memberships", "birthdays"])
+    expect(keysFor(UserRole.OFFICE_ADMIN)).toEqual(["familyUpdates", "memberships", "groupRequests", "birthdays"])
   })
 
   it("gives VIEWER people items only", () => {

@@ -167,7 +167,7 @@ describe("single-use form nonce (#3312)", () => {
   test("replayed token opens no second checkout session", async () => {
     spendMock.mockResolvedValue(false)
     const result = await startEventCheckout("fete", rawBody)
-    expect(result).toEqual({ ok: false, status: 400, error: expect.stringMatching(/refresh/i) })
+    expect(result).toEqual({ ok: false, status: 400, error: expect.stringMatching(/already submitted.*payment page.*refresh/i) })
     expect(createCheckoutMock).not.toHaveBeenCalled()
   })
 

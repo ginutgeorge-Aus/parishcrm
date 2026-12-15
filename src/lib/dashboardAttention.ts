@@ -1,5 +1,5 @@
 import type { UserRole } from "@/lib/generated/prisma/enums"
-import { canAccessAccounting, canEdit, canViewPeople } from "@/lib/roleGuard"
+import { canAccessAccounting, canEdit, canManageGroups, canViewPeople } from "@/lib/roleGuard"
 
 /**
  * Unreconciled transactions for one payment account, as returned by the
@@ -16,6 +16,8 @@ export type UnreconciledAccountRow = {
 export type AttentionCounts = {
   pendingFamilyUpdates: number
   pendingMemberships: number
+  /** Leader add requests for group members awaiting staff approval. */
+  pendingGroupRequests: number
   unreconciled: UnreconciledAccountRow[]
   openPettyCash: number
   upcomingBirthdays: number
@@ -25,7 +27,7 @@ export type AttentionCounts = {
 
 /** One row of the dashboard "Needs attention" list. */
 export type AttentionItem = {
-  key: "familyUpdates" | "memberships" | "unreconciled" | "pettyCash" | "birthdays"
+  key: "familyUpdates" | "memberships" | "groupRequests" | "unreconciled" | "pettyCash" | "birthdays"
   label: string
   count: number
   /** True when `count` is a lower bound (rendered as "N+"). */
@@ -115,6 +117,13 @@ export function buildAttentionItems(role: UserRole | undefined, counts: Attentio
       count: counts.pendingMemberships,
       label: plural(counts.pendingMemberships, "Membership application to review", "Membership applications to review"),
       href: "/memberships?status=PENDING",
+    },
+    {
+      key: "groupRequests",
+      allowed: canManageGroups(role),
+      count: counts.pendingGroupRequests,
+      label: plural(counts.pendingGroupRequests, "Group add request to review", "Group add requests to review"),
+      href: "/groups",
     },
     {
       key: "unreconciled",

@@ -5,7 +5,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { NOT_XFER } from "@/lib/xferAccount"
 import { safeDecrypt } from "@/lib/crypto"
-import { canViewAccounting, canAccessAccounting, canViewPeople, canEdit, isAdmin, canViewAttendance, canEditAttendance } from "@/lib/roleGuard"
+import { canViewAccounting, canAccessAccounting, canViewPeople, canEdit, canManageGroups, isAdmin, canViewAttendance, canEditAttendance } from "@/lib/roleGuard"
 import { getLatestAttendance } from "@/lib/attendanceQueries"
 import { AttendanceTile } from "@/components/dashboard/AttendanceTile"
 import { accountBalance } from "@/lib/reports/plHelpers"
@@ -15,7 +15,7 @@ import { PERSON_FETCH_CAP } from "@/lib/constants"
 import { getPaymentAccounts } from "@/lib/paymentAccounts"
 import { upcomingBirthdays as computeUpcomingBirthdays } from "@/lib/birthdays"
 import { upcomingAnniversaries as computeUpcomingAnniversaries, type AnniversaryFamily, type FamilyRoleLite } from "@/lib/anniversaries"
-import { countPendingFamilyUpdates, countPendingMemberships } from "@/lib/pendingUpdates"
+import { countPendingFamilyUpdates, countPendingGroupRequests, countPendingMemberships } from "@/lib/pendingUpdates"
 import { BirthdayWidget } from "@/components/dashboard/BirthdayWidget"
 import { AnniversaryWidget } from "@/components/dashboard/AnniversaryWidget"
 import { MarriageAnniversaryWidget } from "@/components/dashboard/MarriageAnniversaryWidget"
@@ -107,6 +107,7 @@ export default async function DashboardPage() {
     personCount,
     pendingUpdates,
     pendingMemberships,
+    pendingGroupRequests,
     unreconciledGroups,
     attendance,
   ] = await Promise.all([
@@ -195,6 +196,8 @@ export default async function DashboardPage() {
     canEdit(role) && features.has("familyUpdates") ? countPendingFamilyUpdates() : Promise.resolve(0),
     // React-cached: shared with the layout's Sidebar badge.
     canEdit(role) && features.has("memberships") ? countPendingMemberships() : Promise.resolve(0),
+    // React-cached: shared with the layout's Groups badge. Gated by the memberships flag (#1193).
+    canManageGroups(role) && features.has("memberships") ? countPendingGroupRequests() : Promise.resolve(0),
     // Unreconciled transactions per BANK account. CASH accounts are excluded:
     // their rows mirror petty-cash activity and are never reconciled, so
     // counting them would leave the row permanently uncleared. Deactivated
@@ -316,6 +319,7 @@ export default async function DashboardPage() {
   const attention = buildAttentionItems(role, {
     pendingFamilyUpdates: pendingUpdates,
     pendingMemberships,
+    pendingGroupRequests,
     unreconciled: toUnreconciledRows(unreconciledGroups),
     openPettyCash,
     upcomingBirthdays: upcomingBirthdays.length,

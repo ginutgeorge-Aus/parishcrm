@@ -3,25 +3,25 @@
 import { useState, useTransition } from "react"
 import { Button } from "@/components/ui/button"
 import { FormFeedback } from "@/components/ui/FormFeedback"
+import { toastResult } from "@/lib/toastResult"
 import { approveGroupMemberRequest, rejectGroupMemberRequest } from "@/lib/actions/group"
 
 export type PendingRequestRow = { id: number; personName: string; familyName: string; requestedBy: string }
 
-/** Staff list of leader add requests, each with Approve / Reject. Renders nothing when empty. */
+/** Staff list of leader add requests, each with Approve / Reject; success raises a toast. Renders nothing when empty. */
 export function PendingRequestsPanel({ requests }: Readonly<{ requests: PendingRequestRow[] }>) {
   const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
   if (requests.length === 0) return null
 
   function decide(fn: () => ReturnType<typeof approveGroupMemberRequest>, done: string) {
     setError(null)
-    setSuccess(null)
     startTransition(async () => {
       try {
         const res = await fn()
         if (res) setError(res.error)
-        else setSuccess(done)
+        // The decision actions return undefined on success, so hand the toast the message.
+        else toastResult({ success: done })
       } catch {
         setError("Something went wrong. Please try again.")
       }
@@ -30,7 +30,7 @@ export function PendingRequestsPanel({ requests }: Readonly<{ requests: PendingR
 
   return (
     <div className="space-y-2">
-      <FormFeedback state={{ error, success }} />
+      <FormFeedback state={{ error }} />
       <ul className="divide-y divide-border" aria-label="Pending add requests">
         {requests.map((r) => (
           <li key={r.id} className="flex flex-col gap-2 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">

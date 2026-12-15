@@ -20,6 +20,7 @@ import type { Prisma } from "@/lib/generated/prisma/client"
 import { UserRole } from "@/lib/generated/prisma/enums"
 import { canEditOrOrganise, canManageGroups } from "@/lib/roleGuard"
 import { canManageGroupMembers } from "@/lib/groupAccess"
+import { featureGuard } from "@/lib/featureFlags"
 import { isP2002, isValidPgId } from "@/lib/validation"
 import { GroupFormSchema, MemberFieldsSchema, MIN_PERSON_SEARCH, MIN_ORGANISER_PERSON_SEARCH, PERSON_SEARCH_LIMIT } from "@/lib/groups"
 import type { ActionResult, ActionResultWithSuccess } from "./types"
@@ -272,6 +273,10 @@ export async function addGroupMember(groupId: number, personId: number): Promise
     return
   }
 
+  // Leader requests share the membership flag (#1193): off = none can be filed. Staff direct adds are unaffected.
+  const off = await featureGuard("memberships")
+  if (off) return off
+
   const result = await prisma.$transaction(async (tx) => {
     const gone = await lockGroupAndPerson(tx, groupId, personId)
     if (gone) return gone
@@ -317,10 +322,13 @@ async function decideRequest(actor: number, requestId: number, approve: boolean)
   revalidateGroup(out.req.groupId, out.req.personId)
 }
 
-/** Approve a leader's add request: the person becomes a MEMBER. canManageGroups-gated. */
+/**
+ * Approve a leader's add request: the person becomes a MEMBER. canManageGroups-gated.
+ * Refused while the memberships feature is off (#1193); Reject stays open so staff can clear the queue.
+ */
 export async function approveGroupMemberRequest(requestId: number): Promise<ActionResult> {
   return guardedAction({ guard: canManageGroups, blockInDemo: true, args: z.tuple([pgIdArg]) }, [requestId],
-    async ({ session }, [id]) => decideRequest(actorId(session), id, true))
+    async ({ session }, [id]) => (await featureGuard("memberships")) ?? decideRequest(actorId(session), id, true))
 }
 
 /** Reject a leader's add request. canManageGroups-gated. */

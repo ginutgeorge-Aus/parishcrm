@@ -45,7 +45,8 @@ export default async function GroupPage(props: Readonly<{ params: Promise<{ id: 
       })
       : [],
     editor ? listAssignableOrganisers() : [],
-    editor
+    // Manager, not editor: staff must still see (and reject) a request whose group was archived (#1193).
+    manager
       ? prisma.groupMemberRequest.findMany({
         where: { groupId: id },
         select: { id: true, person: { select: { firstName: true, lastName: true, archivedAt: true, family: { select: { name: true } } } }, requestedBy: { select: { name: true } } },
