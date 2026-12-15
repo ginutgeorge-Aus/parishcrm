@@ -82,7 +82,7 @@ export default async function InvoicePage(props: Readonly<{ params: Promise<{ id
           <dd className="font-medium">{inv.recipientName}</dd>
           {inv.recipientAddress && <dd className="whitespace-pre-line">{inv.recipientAddress}</dd>}
           {inv.recipientEmail && <dd>{inv.recipientEmail}</dd>}
-          {inv.recipientAbn && <dd>ABN {inv.recipientAbn}</dd>}
+          {inv.recipientAbn && <dd>ABN {inv.recipientAbn}{!inv.taxInvoice && <span className="text-muted-foreground"> (printed on tax invoices only)</span>}</dd>}
         </div>
         <div className="space-y-1">
           <div className="flex justify-between"><dt className="text-muted-foreground">Issued</dt><dd>{inv.issueDate}</dd></div>

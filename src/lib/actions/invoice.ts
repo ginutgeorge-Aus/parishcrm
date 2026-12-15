@@ -82,7 +82,10 @@ async function validateRefs(d: InvoiceDraftInput, keepCustomerId: number | null,
   return null
 }
 
-/** Build the Prisma write payload for a draft: server-computed totals, encrypted contact fields. */
+/**
+ * Build the Prisma write payload for a draft: server-computed totals, encrypted contact fields.
+ * `recipientAbn` is omitted when the form sent none, so an update leaves the stored ABN unchanged.
+ */
 function toDraftData(d: InvoiceDraftInput, gstEnabled: boolean) {
   const t = computeInvoiceTotals(d.lines, gstEnabled)
   return {
@@ -91,7 +94,7 @@ function toDraftData(d: InvoiceDraftInput, gstEnabled: boolean) {
     recipientName: d.recipientName,
     recipientEmail: encryptOrNull(d.recipientEmail),
     recipientAddress: encryptOrNull(d.recipientAddress),
-    recipientAbn: d.recipientAbn || null,
+    ...(d.recipientAbn !== undefined ? { recipientAbn: d.recipientAbn || null } : {}),
     issueDate: new Date(d.issueDate),
     dueDate: new Date(d.dueDate),
     lines: d.lines,

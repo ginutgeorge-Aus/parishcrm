@@ -150,6 +150,19 @@ describe("updateInvoice", () => {
     expect(await updateInvoice(2 ** 31, undefined, fd())).toEqual({ error: "Invoice not found" })
     expect(tx.invoice.updateMany).not.toHaveBeenCalled()
   })
+  it("saves a set recipient ABN (spaces stripped)", async () => {
+    await updateInvoice(11, undefined, fd({ recipientAbn: "51 824 753 556" }))
+    expect(tx.invoice.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ recipientAbn: "51824753556" }) }))
+  })
+  it("clears the ABN when the field is submitted blank", async () => {
+    await updateInvoice(11, undefined, fd({ recipientAbn: "" }))
+    expect(tx.invoice.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ recipientAbn: null }) }))
+  })
+  it("leaves the stored ABN unchanged when the form has no recipientAbn key", async () => {
+    await updateInvoice(11, undefined, fd())
+    const { data } = (tx.invoice.updateMany as jest.Mock).mock.calls[0][0]
+    expect(data).not.toHaveProperty("recipientAbn")
+  })
   it("lets a draft keep a customer deactivated after it was addressed", async () => {
     ;(tx.customer.findUnique as jest.Mock).mockResolvedValue({ id: 3, isActive: false })
     await updateInvoice(11, undefined, fd())

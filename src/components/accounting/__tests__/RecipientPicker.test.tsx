@@ -93,6 +93,17 @@ describe("recipient picker in InvoiceForm", () => {
     expect(screen.queryByLabelText("New customer name")).not.toBeInTheDocument()
   })
 
+  it("picking a customer fills the ABN, and a later name change asks for confirmation", async () => {
+    ;(getRecipientContact as jest.Mock).mockResolvedValue({ email: "", address: "", abn: "51824753556" })
+    render(<InvoiceForm {...props} />)
+    openPicker()
+    fireEvent.click(await screen.findByText("Example Scouts"))
+    await waitFor(() => expect(screen.getByLabelText("ABN")).toHaveValue("51824753556"))
+    expect(screen.queryByText(/This ABN was set for/)).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Other Group" } })
+    expect(screen.getByText(/This ABN was set for Example Scouts/)).toBeInTheDocument()
+  })
+
   it("clears a picked recipient back to manual entry", async () => {
     ;(getRecipientContact as jest.Mock).mockResolvedValue({ email: "", address: "" })
     const { container } = render(<InvoiceForm {...props} />)

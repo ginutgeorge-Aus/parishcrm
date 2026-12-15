@@ -122,12 +122,12 @@ export default function InvoiceForm({ recipients, accounts, funds, gstEnabled, e
         <div className="space-y-1"><Label htmlFor="recipientAddress">Address</Label>
           <Textarea id="recipientAddress" name="recipientAddress" rows={2} value={address} onChange={(e) => setAddress(e.target.value)} /></div>
         <div className="space-y-1"><Label htmlFor="recipientAbn">ABN</Label>
-          <Input id="recipientAbn" name="recipientAbn" inputMode="numeric" className="sm:max-w-xs" value={abn}
+          <Input id="recipientAbn" name="recipientAbn" inputMode="numeric" maxLength={14} autoComplete="off" className="sm:max-w-xs" value={abn}
             onChange={(e) => { setAbn(e.target.value); setAbnConfirmed(true) }} />
-          <p className="text-xs text-muted-foreground">Printed on the invoice. Kept on this invoice, so later changes to the customer don&apos;t alter it.</p></div>
+          <p className="text-xs text-muted-foreground">Printed on tax invoices (GST) only. Kept on this invoice, so later changes to the customer don&apos;t alter it.</p></div>
         {abnMismatch && (
           <div role="alert" className="space-y-2 rounded-md border border-destructive p-3 text-sm">
-            <p>This ABN is saved for {recipient.name}, but the name is now &ldquo;{name.trim()}&rdquo;. Is it still the right ABN?</p>
+            <p>This ABN was set for {recipient.name}, but the name is now &ldquo;{name.trim()}&rdquo;. Is it still the right ABN?</p>
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" size="sm" onClick={() => setAbnConfirmed(true)}>Keep this ABN</Button>
               <Button type="button" variant="outline" size="sm" onClick={() => { setAbn(""); setAbnConfirmed(true) }}>Clear ABN</Button>
