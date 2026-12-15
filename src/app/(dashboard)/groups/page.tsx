@@ -38,7 +38,8 @@ export default async function GroupsPage(props: Readonly<Props>) {
     orderBy: { name: "asc" },
     select: {
       id: true, name: true, category: true, description: true,
-      _count: { select: { members: { where: { person: { archivedAt: null } } } } },
+      // Pending leader add requests: staff/managers only (#1193), so the badge/bell link lands on something visible.
+      _count: { select: { members: { where: { person: { archivedAt: null } } }, ...(manager ? { memberRequests: true } : {}) } },
     },
   })
 
@@ -85,6 +86,7 @@ export default async function GroupsPage(props: Readonly<Props>) {
         <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
           {groups.map((g) => {
             const n = g._count.members
+            const pendingN = manager ? ((g._count as { memberRequests?: number }).memberRequests ?? 0) : 0
             return (
               <Link key={g.id} href={`/groups/${g.id}`} className="block rounded-xl focus-visible:outline-2 focus-visible:outline-ring">
                 <Card className="h-full transition-colors hover:bg-muted/50">
@@ -93,6 +95,7 @@ export default async function GroupsPage(props: Readonly<Props>) {
                       <p className="min-w-0 truncate font-medium text-foreground">{g.name}</p>
                       <Badge variant="secondary">{GROUP_CATEGORY_LABELS[g.category]}</Badge>
                     </div>
+                    {pendingN > 0 && <Badge>{pendingN} pending {pendingN === 1 ? "request" : "requests"}</Badge>}
                     <p className="text-sm text-muted-foreground">{n} {n === 1 ? "member" : "members"}</p>
                     {g.description && <p className="line-clamp-2 text-sm text-muted-foreground">{g.description}</p>}
                   </CardContent>

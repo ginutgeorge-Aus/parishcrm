@@ -8,6 +8,7 @@ import { rateLimit } from "@/lib/rateLimit"
 import { isRegistrationClosed } from "@/lib/eventClose"
 import { prisma } from "@/lib/prisma"
 import { spendFormNonce, releaseFormNonce, purgeExpiredFormNonces } from "@/lib/formNonce"
+import { FORM_ALREADY_SUBMITTED_PAYMENT_MESSAGE } from "@/lib/formNonceMessages"
 import { toCents } from "@/lib/formatting"
 import { featureGuard } from "@/lib/featureFlags"
 import { rateKeyFromHeaders, resolveClientIp } from "@/lib/clientIp"
@@ -90,7 +91,7 @@ export async function startEventCheckout(
   // (a second paid session would otherwise lose its registration).
   const { formNonce, ...priced } = v.priced
   if (formNonce && !(await spendFormNonce(prisma, formNonce))) {
-    return { ok: false, status: 400, error: "This form was already submitted. If a payment page opened, finish there (check your other tabs); otherwise refresh the page and try again." }
+    return { ok: false, status: 400, error: FORM_ALREADY_SUBMITTED_PAYMENT_MESSAGE }
   }
   // The paid webhook persist never sees the nonce, so paid-only deployments need this purge. Safe
   // against replay: a row's expiresAt is spend time + token max age + a 1h margin, so it outlives

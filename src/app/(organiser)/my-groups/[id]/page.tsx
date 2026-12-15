@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma"
 import { parseRouteId } from "@/lib/validation"
 import { canManageGroupMembers } from "@/lib/groupAccess"
 import { canManageGroups } from "@/lib/roleGuard"
+import { isFeatureOn } from "@/lib/featureFlags"
 import { GROUP_CATEGORY_LABELS } from "@/lib/groups"
 import { loadMemberRows } from "@/lib/groupMembers"
 import { Button } from "@/components/ui/button"
@@ -30,6 +31,9 @@ export default async function MyGroupPage(props: Readonly<{ params: Promise<{ id
   })
   if (!group) notFound()
   const members = await loadMemberRows(id)
+  // Leader add requests are gated on the membership feature (#1193; no group-specific flag exists), so hide the control up front.
+  const leader = !canManageGroups(session.user.role)
+  const requestsOff = leader && !(await isFeatureOn("memberships"))
 
   return (
     <div className="max-w-3xl space-y-4">
@@ -50,7 +54,9 @@ export default async function MyGroupPage(props: Readonly<{ params: Promise<{ id
         }
       />
       <div className="rounded-lg border bg-card p-4">
-        <MembersPanel groupId={group.id} members={members} leader={!canManageGroups(session.user.role)} />
+        <MembersPanel groupId={group.id} members={members} leader={leader}
+          addDisabledReason={requestsOff ? "Adding people is unavailable right now because the church has turned off membership features. Ask the office to add someone for you." : undefined}
+        />
       </div>
     </div>
   )

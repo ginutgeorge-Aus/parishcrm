@@ -8,8 +8,11 @@ import { approveGroupMemberRequest, rejectGroupMemberRequest } from "@/lib/actio
 
 export type PendingRequestRow = { id: number; personName: string; familyName: string; requestedBy: string }
 
-/** Staff list of leader add requests, each with Approve / Reject; success raises a toast. Renders nothing when empty. */
-export function PendingRequestsPanel({ requests }: Readonly<{ requests: PendingRequestRow[] }>) {
+/**
+ * Staff list of leader add requests, each with Approve / Reject; success raises a toast. Renders nothing when empty.
+ * `approveDisabledReason` (feature off or group archived) disables Approve and shows the text; Reject stays enabled.
+ */
+export function PendingRequestsPanel({ requests, approveDisabledReason }: Readonly<{ requests: PendingRequestRow[]; approveDisabledReason?: string }>) {
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
   if (requests.length === 0) return null
@@ -31,6 +34,7 @@ export function PendingRequestsPanel({ requests }: Readonly<{ requests: PendingR
   return (
     <div className="space-y-2">
       <FormFeedback state={{ error }} />
+      {approveDisabledReason && <p id="approve-disabled-reason" className="text-sm text-muted-foreground">{approveDisabledReason}</p>}
       <ul className="divide-y divide-border" aria-label="Pending add requests">
         {requests.map((r) => (
           <li key={r.id} className="flex flex-col gap-2 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
@@ -39,7 +43,7 @@ export function PendingRequestsPanel({ requests }: Readonly<{ requests: PendingR
               <span className="text-muted-foreground">({r.familyName}) · requested by {r.requestedBy}</span>
             </span>
             <span className="flex gap-2">
-              <Button size="sm" className="min-h-11 flex-1 sm:min-h-0 sm:flex-none" disabled={pending} onClick={() => decide(() => approveGroupMemberRequest(r.id), `Added ${r.personName}.`)}>Approve</Button>
+              <Button size="sm" className="min-h-11 flex-1 sm:min-h-0 sm:flex-none" disabled={pending || !!approveDisabledReason} aria-describedby={approveDisabledReason ? "approve-disabled-reason" : undefined} onClick={() => decide(() => approveGroupMemberRequest(r.id), `Added ${r.personName}.`)}>Approve</Button>
               <Button size="sm" variant="outline" className="min-h-11 flex-1 sm:min-h-0 sm:flex-none" disabled={pending} onClick={() => decide(() => rejectGroupMemberRequest(r.id), `Rejected ${r.personName}.`)}>Reject</Button>
             </span>
           </li>

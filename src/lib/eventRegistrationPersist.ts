@@ -13,6 +13,7 @@ import type { Organizer } from "@/lib/eventOrganizers"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { isP2002, isP2034 } from "@/lib/validation"
 import { spendFormNonce, purgeExpiredFormNonces } from "@/lib/formNonce"
+import { FORM_ALREADY_SUBMITTED_MESSAGE } from "@/lib/formNonceMessages"
 import type { PaymentStatus } from "@/lib/generated/prisma/enums"
 import type { EventWithTickets, PricedRegistration } from "@/lib/eventRegistrationPricing"
 import { serializationBackoffMs } from "@/lib/serializableWrite"
@@ -206,7 +207,7 @@ function classifyPersistTxnError(e: unknown): { ok: false; status: number; error
     return { ok: false, status: 400, error: "Too many open registrations for this email. Please contact the office." }
   }
   if (e instanceof NonceReusedError) {
-    return { ok: false, status: 400, error: "Your session expired. Please refresh the page and try again." }
+    return { ok: false, status: 400, error: FORM_ALREADY_SUBMITTED_MESSAGE }
   }
   if (e instanceof TicketUnavailableError) {
     return { ok: false, status: 400, error: `${e.message} is no longer available` }

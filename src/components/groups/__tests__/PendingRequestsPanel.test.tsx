@@ -35,4 +35,16 @@ describe("PendingRequestsPanel", () => {
     expect(await screen.findByText("Request not found or already decided")).toBeInTheDocument()
     expect(toast.success).not.toHaveBeenCalled()
   })
+
+  it("disables Approve with the reason but keeps Reject enabled", async () => {
+    ;(rejectGroupMemberRequest as jest.Mock).mockResolvedValue(undefined)
+    render(<PendingRequestsPanel requests={rows} approveDisabledReason="Approving is unavailable right now." />)
+    expect(screen.getByText("Approving is unavailable right now.")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled()
+    const reject = screen.getByRole("button", { name: "Reject" })
+    expect(reject).toBeEnabled()
+    await userEvent.click(reject)
+    await waitFor(() => expect(rejectGroupMemberRequest).toHaveBeenCalledWith(5))
+    expect(approveGroupMemberRequest).not.toHaveBeenCalled()
+  })
 })

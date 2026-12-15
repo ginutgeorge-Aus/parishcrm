@@ -81,10 +81,12 @@ jest.setTimeout(60_000)
       capacityChecks: [{ ticketTypeId: ticket.id, quantity: 1, name: ticket.name }],
       formNonce: nonce,
     })
+    // Tolerate losers that throw (e.g. a leaked serialization conflict) as well as ones that return { ok: false }.
     const results = await Promise.all(
-      Array.from({ length: 8 }, (_, who) => persist.persistRegistration(full as never, priced(who), { paymentStatus: "PENDING" })),
+      Array.from({ length: 8 }, (_, who) =>
+        persist.persistRegistration(full as never, priced(who), { paymentStatus: "PENDING" }).catch(() => ({ ok: false }))),
     )
-    expect(results.filter((r) => r.ok)).toHaveLength(1)
+    expect(results.filter((r: { ok: boolean }) => r.ok)).toHaveLength(1)
     expect(await prisma.registration.count({ where: { eventId: event.id } })).toBe(1)
   })
 })

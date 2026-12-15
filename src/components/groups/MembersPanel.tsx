@@ -22,6 +22,8 @@ type Props = Readonly<{
   linkPeople?: boolean
   /** Group leader (organiser): adds are requests, search needs a longer query. */
   leader?: boolean
+  /** When set, the add control is replaced by this explanation (leader requests unavailable). */
+  addDisabledReason?: string
 }>
 
 /**
@@ -29,7 +31,7 @@ type Props = Readonly<{
  * Rows stack on phones (one card per member) and line up as a grid from `sm`.
  * Shared by the staff group page and the organiser's My groups page.
  */
-export function MembersPanel({ groupId, members, readOnly = false, linkPeople = false, leader = false }: Props) {
+export function MembersPanel({ groupId, members, readOnly = false, linkPeople = false, leader = false, addDisabledReason }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
 
@@ -52,7 +54,9 @@ export function MembersPanel({ groupId, members, readOnly = false, linkPeople = 
 
   return (
     <div className="space-y-4">
-      {!readOnly && <AddMember groupId={groupId} disabled={pending} run={run} leader={leader} />}
+      {!readOnly && (addDisabledReason
+        ? <p className="text-sm text-muted-foreground">{addDisabledReason}</p>
+        : <AddMember groupId={groupId} disabled={pending} run={run} leader={leader} />)}
       <FormFeedback state={{ error }} />
       {members.length === 0 ? (
         <p className="text-sm text-muted-foreground">No members yet.</p>
