@@ -89,7 +89,7 @@ export function UsersList({ rows }: Readonly<{ rows: UserRow[] }>) {
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 {rolePill(u)}
-                {u.isLocked && statusPill(u)}
+                {statusPill(u)}
               </div>
             </div>
             <p className="mt-2 text-xs text-muted-foreground">Last login: {u.lastLogin}</p>

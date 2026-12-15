@@ -22,6 +22,13 @@ describe("UsersList", () => {
     expect(screen.queryByText("Alice Admin")).toBeNull()
   })
 
+  it("also matches the name in search", async () => {
+    render(<UsersList rows={rows} />)
+    await userEvent.type(screen.getByRole("searchbox", { name: /search users/i }), "bob pas")
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 3 users")
+    expect(screen.getAllByText("Bob Pastor").length).toBeGreaterThan(0)
+  })
+
   it("filters by role", async () => {
     render(<UsersList rows={rows} />)
     await userEvent.selectOptions(screen.getByLabelText(/role/i), "PASTOR")
@@ -33,6 +40,13 @@ describe("UsersList", () => {
     const table = screen.getByRole("table", { name: "Users" })
     expect(within(table).getAllByText("Locked")).toHaveLength(1)
     expect(within(table).getAllByText("Active")).toHaveLength(2)
+  })
+
+  it("shows Active and Locked pills on mobile cards too", () => {
+    render(<UsersList rows={rows} />)
+    const cards = screen.getByRole("list")
+    expect(within(cards).getAllByText("Locked")).toHaveLength(1)
+    expect(within(cards).getAllByText("Active")).toHaveLength(2)
   })
 
   it("shows an empty message when nothing matches", async () => {
@@ -51,5 +65,14 @@ describe("UsersList", () => {
     await userEvent.selectOptions(screen.getByLabelText(/role/i), "PASTOR")
     rerender(<UsersList rows={rows.filter((r) => r.role !== "PASTOR")} />)
     expect(screen.getByRole("status")).toHaveTextContent("2 users")
+  })
+
+  it("does not re-apply a cleared role filter when that role reappears", async () => {
+    const { rerender } = render(<UsersList rows={rows} />)
+    await userEvent.selectOptions(screen.getByLabelText(/role/i), "PASTOR")
+    rerender(<UsersList rows={rows.filter((r) => r.role !== "PASTOR")} />)
+    rerender(<UsersList rows={rows} />)
+    expect(screen.getByRole("status")).toHaveTextContent("3 users")
+    expect(screen.getByLabelText(/role/i)).toHaveValue("")
   })
 })

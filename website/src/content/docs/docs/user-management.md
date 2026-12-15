@@ -23,7 +23,8 @@ see [Roles-and-Permissions](/parishcrm/docs/roles-and-permissions/); for the log
    Only an ADMIN can create or manage OFFICE_ADMIN accounts.
 
 **Finding an account:** the Users list has a search box (name or email), a **Role** filter and an
-"n of N users" count. A Status column shows **Active** or **Locked** for each account.
+count ("N users", or "n of N users" while a search or role filter is active). Each account shows
+an **Active** or **Locked** status pill, in the table and on mobile cards.
 
 **Editing an account:** open the user from the Users list, change name/email/role, and
 optionally set a new password directly (this immediately signs the user out everywhere and
