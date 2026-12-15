@@ -60,7 +60,7 @@ export function UsersList({ rows }: Readonly<{ rows: UserRow[] }>) {
           className="sm:max-w-xs"
         />
         <label className="flex items-center gap-2 text-sm text-muted-foreground">
-          Role
+          <span>Role</span>
           <select value={role} onChange={(e) => setSelectedRole(e.target.value)} className={SELECT_CLASS}>
             <option value="">All roles</option>
             {roles.map((r) => (
