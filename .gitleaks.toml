@@ -19,4 +19,7 @@ regexes = [
   # Env var NAMES in test cleanup lists (generic-api-key reads the next
   # quoted string as a value).
   '''^ENCRYPTION_KEY_V\d+$''',
+  # Fake idempotency-key UUID in the Sunday School submit test (retired from HEAD,
+  # still present in an earlier commit of the PR range).
+  '''0b9f6c1e-5d2a-4a7e-9c11-2f6d8e3a4b5c''',
 ]
