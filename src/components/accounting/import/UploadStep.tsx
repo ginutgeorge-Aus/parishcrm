@@ -11,6 +11,8 @@ import { MAX_ACCOUNT_TOKEN_LENGTH, bankRefMaskSegment } from "@/lib/bankRefMask"
 import { isAccountFingerprint } from "@/lib/bankImportDraft"
 import type { PaymentAccountLite } from "@/lib/paymentAccounts"
 import { radioGroupKeyDown } from "./radioKeys"
+import { checkStatementBalances, parseStatementBalances, type StatementBalances } from "@/lib/bankStatementBalances"
+import { centsToNumber, fmtAUD, toCents } from "@/lib/formatting"
 import type { RuleTarget } from "@/lib/bankRuleApply"
 import { IMPORT_SOURCES, MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL, matchesAccept, type ImportSource } from "@/lib/importSources"
 
@@ -44,7 +46,7 @@ function parseWarnings(data: { errors?: string[]; skippedBlocks?: { date: string
   return [...(data.errors ?? []), ...skipped, ...(data.warnings ?? [])]
 }
 
-type Parsed = Omit<UploadResult, "paymentAccountId"> & { autoMatched: boolean }
+type Parsed = Omit<UploadResult, "paymentAccountId"> & { autoMatched: boolean; statementBalances: StatementBalances | null }
 type DateOrder = "DMY" | "MDY"
 
 /** Why Continue is blocked, shown as its aria-describedby hint; null when it is not blocked. */
@@ -136,6 +138,7 @@ export function UploadStep({
         accountToken,
         accountFingerprint: isAccountFingerprint(data.accountFingerprint) ? data.accountFingerprint : undefined,
         errors: parseWarnings(data),
+        statementBalances: parseStatementBalances(data.statementBalances),
         autoMatched: typeof data.suggestedPaymentAccountId === "number",
       })
       // Sticky per file: a re-read with an explicit order reports not-ambiguous, but the user must still be able to switch back.
@@ -263,6 +266,17 @@ export function UploadStep({
                 {suffix && ` · acct ••• ${suffix}`}
               </span>
             </div>
+            {parsed.statementBalances && (() => {
+              const c = checkStatementBalances(parsed.rows, parsed.statementBalances)
+              const money = (v: string | null) => (v === null ? "not read" : fmtAUD(centsToNumber(toCents(v))))
+              return (
+                <p className={c.reconciles === false ? "text-warning" : "text-muted-foreground"}>
+                  Statement opening {money(c.opening)}, closing {money(c.closing)}. File in {fmtAUD(centsToNumber(c.inCents))}, out {fmtAUD(centsToNumber(c.outCents))}.
+                  {c.reconciles === true && " Balances agree with the rows."}
+                  {c.reconciles === false && " Opening + in − out does not equal closing: some rows may be missing."}
+                </p>
+              )
+            })()}
             {parsed.errors.length > 0 && (
               <ul className="text-warning">
                 {parsed.errors.map((e, i) => <li key={i}>{e}</li>)}

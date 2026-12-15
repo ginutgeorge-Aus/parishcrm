@@ -16,6 +16,7 @@ import { getPaymentAccounts } from "@/lib/paymentAccounts"
 import { getInvoiceSettings } from "@/lib/invoiceSettings"
 import { InvoiceSettingsForm } from "@/components/accounting/InvoiceSettingsForm"
 import { getEnabledFeatures } from "@/lib/featureFlags"
+import { formatSydneyDateTime } from "@/lib/dates"
 
 /** Accounting settings (ADMIN). Petty cash and invoice sections show only while their feature is on. */
 export default async function AccountingSettingsPage() {
@@ -36,6 +37,19 @@ export default async function AccountingSettingsPage() {
     getInvoiceSettings(),
     getEnabledFeatures(),
   ])
+
+  // What the lock covers and who set it (latest audit row for the setting), only when a lock is set.
+  const lockNextDay = lockDate ? new Date(Date.UTC(lockDate.getUTCFullYear(), lockDate.getUTCMonth(), lockDate.getUTCDate() + 1)) : null
+  const [lockedCount, lockSetBy] = lockNextDay
+    ? await Promise.all([
+        prisma.transaction.count({ where: { date: { lt: lockNextDay } } }),
+        prisma.auditLog.findFirst({
+          where: { action: "ACCOUNTING_LOCK_DATE_SET", resourceType: "AppSetting" },
+          orderBy: { createdAt: "desc" },
+          select: { createdAt: true, user: { select: { name: true } } },
+        }),
+      ])
+    : [0, null]
 
   const balancesByAccountId = new Map(
     balances.map((b) => [b.paymentAccountId, { amount: b.amount.toString(), asOfDate: b.asOfDate }])
@@ -88,6 +102,12 @@ export default async function AccountingSettingsPage() {
           Transactions dated on or before this date become read-only — no create, edit, or delete.
           Leave blank to remove the lock. ADMIN only.
         </p>
+        {lockDate && (
+          <p className="text-sm mb-4" data-testid="lock-summary">
+            Currently locks {lockedCount} transaction{lockedCount === 1 ? "" : "s"}
+            {lockSetBy ? ` · set by ${lockSetBy.user?.name ?? "System"} on ${formatSydneyDateTime(lockSetBy.createdAt)}` : ""}.
+          </p>
+        )}
         <PeriodLockForm currentLockDate={lockDate ? lockDate.toISOString().slice(0, 10) : null} />
       </div>
 

@@ -11,7 +11,7 @@ import type { InvoiceStatus } from "@/lib/generated/prisma/enums"
 type Church = { name: string; address: string; abn: string; email: string }
 export type InvoicePdfModel = {
   title: "Tax Invoice" | "Invoice"; draft: boolean; invoiceNo: string | null; issueDate: string; dueDate: string
-  church: Church; recipient: { name: string; email: string; address: string }; showGst: boolean
+  church: Church; recipient: { name: string; email: string; address: string; abn: string }; showGst: boolean
   lines: { description: string; qty: number; unitPrice: string; gst: string; amount: string }[]
   subtotal: string; gstTotal: string; total: string; notes: string; paymentDetails: string
 }
@@ -76,7 +76,7 @@ export function churchConfigMessage(e: unknown): string | null {
 /** Shape an invoice row into display strings for the PDF renderer (pure apart from formatting). */
 export function buildInvoicePdfModel(inv: {
   invoiceNo: string | null; status: InvoiceStatus; taxInvoice: boolean; issueDate: Date; dueDate: Date
-  recipientName: string; recipientEmail: string; recipientAddress: string; lines: InvoiceLine[]
+  recipientName: string; recipientEmail: string; recipientAddress: string; recipientAbn?: string | null; lines: InvoiceLine[]
   subtotal: string; gstTotal: string; total: string; notes: string
 }, church: Church, settings: InvoiceSettings): InvoicePdfModel {
   const draft = inv.status === "DRAFT"
@@ -86,7 +86,7 @@ export function buildInvoicePdfModel(inv: {
     draft, invoiceNo: inv.invoiceNo,
     issueDate: formatLongDate(inv.issueDate), dueDate: formatLongDate(inv.dueDate),
     church,
-    recipient: { name: inv.recipientName, email: inv.recipientEmail, address: inv.recipientAddress },
+    recipient: { name: inv.recipientName, email: inv.recipientEmail, address: inv.recipientAddress, abn: inv.recipientAbn ?? "" },
     showGst,
     lines: inv.lines.map((l) => ({
       description: l.description, qty: l.qty, unitPrice: money(l.unitPriceCents),
@@ -172,7 +172,7 @@ function readFrozenPdf(r: FrozenRow, frozen: IssuerSnapshot | null) {
  * checked authorisation.
  */
 export async function loadInvoicePdf(id: number, settingsIn?: InvoiceSettings) {
-  const r = await prisma.invoice.findUnique({ where: { id } })
+  const r = await prisma.invoice.findUnique({ where: { id }, include: { customer: { select: { abn: true } } } })
   if (!r) return null
   const sent = r.status !== "DRAFT"
   const frozen = sent ? parseIssuer(r.issuer) : null
@@ -191,7 +191,7 @@ export async function loadInvoicePdf(id: number, settingsIn?: InvoiceSettings) {
   const settings: InvoiceSettings = { gstRegistered: live.gstRegistered, paymentDetails: issuer.paymentDetails }
   const model = buildInvoicePdfModel({
     invoiceNo: r.invoiceNo, status: r.status, taxInvoice: r.taxInvoice, issueDate: r.issueDate, dueDate: r.dueDate,
-    recipientName: r.recipientName, recipientEmail, recipientAddress: r.recipientAddress ? safeDecrypt(r.recipientAddress) : "",
+    recipientName: r.recipientName, recipientEmail, recipientAddress: r.recipientAddress ? safeDecrypt(r.recipientAddress) : "", recipientAbn: r.customer?.abn,
     lines: r.lines as InvoiceLine[], subtotal: r.subtotal.toString(), gstTotal: r.gstTotal.toString(), total: r.total.toString(),
     notes: r.notes ? safeDecrypt(r.notes) : "",
   }, church, settings)

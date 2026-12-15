@@ -644,6 +644,18 @@ describe("fetchTransactionsForReceipt", () => {
     expect(result.truncated).toBe(true)
   })
 
+  it("unreceiptedOnly hides transactions with a successful send; default lists all", async () => {
+    mockSession.mockResolvedValue(adminSession)
+    mockFindMany.mockResolvedValue([])
+    await fetchTransactionsForReceipt("2026-01-01", "2026-12-31")
+    expect(mockFindMany.mock.calls[0][0].where).not.toHaveProperty("receiptSends")
+    mockFindMany.mockClear()
+    await fetchTransactionsForReceipt("2026-01-01", "2026-12-31", undefined, true)
+    expect(mockFindMany.mock.calls[0][0].where).toEqual(
+      expect.objectContaining({ receiptSends: { none: { status: "SUCCESS" } } })
+    )
+  })
+
   it("excludes the internal-transfer account from the candidate list (AUD-3-02)", async () => {
     mockSession.mockResolvedValue(adminSession)
     mockFindMany.mockResolvedValue([])

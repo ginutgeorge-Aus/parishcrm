@@ -14,6 +14,7 @@ import { calcRunningBalance, varianceLabel } from "@/lib/pettyCashLedger"
 import { fmtAUD as fmt, sumCents, centsToNumber, sessionDateFromTitle, fmtDateShort } from "@/lib/formatting"
 import { buildSessionWhere, type PettyCashSearchParams } from "@/lib/pettyCashSessionFilters"
 import { APP_TIMEZONE } from "@/lib/appConfig"
+import { listImportedTransferCandidates } from "@/lib/pettyCashTransferCandidates"
 
 export default async function PettyCashPage(
   props: Readonly<{
@@ -76,6 +77,17 @@ export default async function PettyCashPage(
   const userCanEdit = canAccessAccounting(session?.user?.role)
   const userIsAdmin = isAdmin(session?.user?.role)
 
+  // Imported cash-outs (bank-import deposits flagged "from petty cash") not yet adopted into a
+  // session transfer: the ledger already has the cash-out, the sessions do not. Editors only.
+  const unadopted = userCanEdit ? await listImportedTransferCandidates() : null
+  const unadoptedCount = unadopted?.options.length ?? 0
+  const unadoptedTotal = unadopted ? centsToNumber(sumCents(unadopted.options.map((o) => o.amount))) : 0
+  const unadoptedTruncated = unadopted?.truncated === true
+  // The target session must not depend on the list filters (status/date/custodian can hide the open one).
+  const openSessionId = unadoptedCount > 0 || unadoptedTruncated
+    ? (await prisma.pettyCashSession.findFirst({ where: { status: "OPEN" }, orderBy: { openedAt: "desc" }, select: { id: true } }))?.id
+    : undefined
+
   return (
     <div className="space-y-4">
       {userCanEdit &&
@@ -94,6 +106,22 @@ export default async function PettyCashPage(
         <div className="rounded-md border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning">
           Opening balance is provisional: last week&rsquo;s session is still open. Closing it carries the final
           figure into this week&rsquo;s opening balance.
+        </div>
+      )}
+      {(unadoptedCount > 0 || unadoptedTruncated) && (
+        <div className="rounded-md border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning">
+          {unadoptedCount > 0
+            ? unadoptedTruncated
+              ? `At least ${unadoptedCount} imported cash-outs (the newest ${unadoptedCount} total ${fmt(unadoptedTotal)}; older ones may exist) may not yet be recorded as a session transfer, so the sessions and the ledger may disagree.`
+              : `${unadoptedCount} imported cash-out${unadoptedCount === 1 ? "" : "s"} (${fmt(unadoptedTotal)}) may not yet be recorded as a session transfer, so the sessions and the ledger may disagree. Some may already be covered by a session transfer; the transfer form rejects those.`
+            : "The imported cash-out scan hit its limit, so some may not be recorded as session transfers yet and the sessions and the ledger may disagree."}{" "}
+          {openSessionId !== undefined ? (
+            <Link href={`/accounting/petty-cash/sessions/${openSessionId}/transfer/new`} className="font-medium underline">
+              Review them in the open session
+            </Link>
+          ) : (
+            "Open a session to review them."
+          )}
         </div>
       )}
       <div className="flex flex-wrap items-center justify-between gap-y-2">

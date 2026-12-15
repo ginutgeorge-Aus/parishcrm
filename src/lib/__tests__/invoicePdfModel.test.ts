@@ -42,6 +42,12 @@ describe("buildInvoicePdfModel", () => {
     expect(m.lines[0]).toEqual({ description: "Hall hire", qty: 2, unitPrice: "$150.00", gst: "$30.00", amount: "$300.00" })
     expect(m.total).toBe("$330.00")
   })
+  it("carries the customer ABN to the recipient block (empty when none)", () => {
+    const s = { gstRegistered: false, paymentDetails: "" }
+    expect(buildInvoicePdfModel({ ...base, recipientAbn: "12345678901" }, church, s).recipient.abn).toBe("12345678901")
+    expect(buildInvoicePdfModel({ ...base, recipientAbn: null }, church, s).recipient.abn).toBe("")
+    expect(buildInvoicePdfModel(base, church, s).recipient.abn).toBe("")
+  })
   it("plain invoice hides GST", () => {
     expect(buildInvoicePdfModel({ ...base, taxInvoice: false }, church, { gstRegistered: true, paymentDetails: "" }))
       .toMatchObject({ title: "Invoice", showGst: false })
@@ -70,6 +76,11 @@ describe("loadInvoicePdf", () => {
   it("returns null for a missing invoice", async () => {
     ;(prisma.invoice.findUnique as jest.Mock).mockResolvedValue(null)
     expect(await loadInvoicePdf(11)).toBeNull()
+  })
+  it("passes the linked customer's ABN into the rendered model", async () => {
+    ;(prisma.invoice.findUnique as jest.Mock).mockResolvedValue({ ...row, customer: { abn: "12345678901" } })
+    await loadInvoicePdf(11)
+    expect((renderInvoicePdf as jest.Mock).mock.calls[0][0].recipient.abn).toBe("12345678901")
   })
   it("plain invoice does not require an ABN", async () => {
     ;(prisma.invoice.findUnique as jest.Mock).mockResolvedValue(row)

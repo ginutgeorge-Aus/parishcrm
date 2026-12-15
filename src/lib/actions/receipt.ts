@@ -426,7 +426,9 @@ function defaultReceiptEmail(tx: {
 export async function fetchTransactionsForReceipt(
   from: string,
   to: string,
-  accountId?: number
+  accountId?: number,
+  /** Hide transactions that already have a successfully sent receipt. */
+  unreceiptedOnly = false
 ): Promise<FetchResult> {
   // Rows include decrypted member emails, so this matches the send actions and the
   // /accounting/send-receipts page (ADMIN/PASTOR). AUDITOR gets no member contact details.
@@ -448,6 +450,7 @@ export async function fetchTransactionsForReceipt(
       type: "INCOME",
       ...NOT_XFER,
       ...(accountId ? { accountId } : {}),
+      ...(unreceiptedOnly ? { receiptSends: { none: { status: SendOutcome.SUCCESS } } } : {}),
     },
     orderBy: { date: "desc" },
     // One extra row tells us whether the list was cut off.

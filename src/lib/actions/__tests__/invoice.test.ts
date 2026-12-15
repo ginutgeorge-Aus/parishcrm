@@ -288,6 +288,19 @@ describe("listInvoices", () => {
       where: { status: "SENT", issueDate: { gte: new Date("2026-10-01"), lte: new Date("2026-10-31") } },
     }))
   })
+  it("overdue filter lists SENT invoices due before today (Sydney), overriding status", async () => {
+    ;(prisma.invoice.findMany as jest.Mock).mockResolvedValue([])
+    // 15:00 UTC on 30 Jun is already 1 Jul in Sydney (AEST), so the cutoff must be 1 Jul, not the UTC day.
+    jest.useFakeTimers().setSystemTime(new Date("2026-06-30T15:00:00Z"))
+    try {
+      await listInvoices({ overdue: true, status: "PAID" as never })
+    } finally {
+      jest.useRealTimers()
+    }
+    const where = (prisma.invoice.findMany as jest.Mock).mock.calls.at(-1)[0].where
+    expect(where.status).toBe("SENT")
+    expect(where.dueDate).toEqual({ lt: new Date("2026-07-01") })
+  })
   it("ignores a malformed or impossible date filter instead of passing Invalid Date to Prisma", async () => {
     ;(prisma.invoice.findMany as jest.Mock).mockResolvedValue([])
     await listInvoices({ from: "garbage", to: "2026-02-30" })

@@ -22,11 +22,17 @@ export function SendReceiptsClient({ accounts }: Readonly<{ accounts: Account[] 
   const [from, setFrom] = useState("")
   const [to, setTo] = useState("")
   const [accountId, setAccountId] = useState("")
+  // Default: only giving that has not been receipted yet (re-sends are the exception).
+  const [unreceiptedOnly, setUnreceiptedOnly] = useState(true)
   const [rows, setRows] = useState<TransactionForReceipt[]>([])
   const [emails, setEmails] = useState<Record<number, string>>({})
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [fetchError, setFetchError] = useState<string | null>(null)
   const [truncated, setTruncated] = useState(false)
+  // True once a load finished successfully, so an empty result can say so instead of leaving a blank page.
+  const [loaded, setLoaded] = useState(false)
+  // Filter the completed request used; the checkbox can change after the load.
+  const [loadedUnreceipted, setLoadedUnreceipted] = useState(true)
   const [result, setResult] = useState<{ sent: number; failed: number; errors: { transactionId: number; error: string }[] } | null>(null)
   const [isFetching, startFetch] = useTransition()
   const [isSending, startSend] = useTransition()
@@ -35,13 +41,16 @@ export function SendReceiptsClient({ accounts }: Readonly<{ accounts: Account[] 
     setFetchError(null)
     setRows([])
     setTruncated(false)
+    setLoaded(false)
     setSelected(new Set())
     setResult(null)
     startFetch(async () => {
       try {
-        const res = await fetchTransactionsForReceipt(from, to, accountId ? Number.parseInt(accountId) : undefined)
+        const res = await fetchTransactionsForReceipt(from, to, accountId ? Number.parseInt(accountId) : undefined, unreceiptedOnly)
         if ("error" in res) { setFetchError(res.error); return }
         setRows(res.transactions)
+        setLoaded(true)
+        setLoadedUnreceipted(unreceiptedOnly)
         setTruncated(res.truncated === true)
         const initialEmails: Record<number, string> = {}
         res.transactions.forEach((t) => { initialEmails[t.id] = t.defaultEmail ?? "" })
@@ -130,6 +139,13 @@ export function SendReceiptsClient({ accounts }: Readonly<{ accounts: Account[] 
             </SelectContent>
           </Select>
         </div>
+        <label className="flex items-center gap-2 text-sm text-muted-foreground pb-2">
+          <Checkbox
+            checked={unreceiptedOnly}
+            onCheckedChange={(c: boolean | "indeterminate") => setUnreceiptedOnly(c === true)}
+          />
+          Not yet receipted only
+        </label>
         <Button onClick={handleLoad} disabled={isFetching || !from || !to}>{isFetching ? "Loading…" : "Load Transactions"}</Button>
       </div>
 
@@ -149,6 +165,14 @@ export function SendReceiptsClient({ accounts }: Readonly<{ accounts: Account[] 
             </div>
           ))}
         </div>
+      )}
+
+      {loaded && rows.length === 0 && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {loadedUnreceipted
+            ? "No unreceipted income found for these dates. Untick “Not yet receipted only” to include receipts already sent."
+            : "No income transactions found for these dates."}
+        </p>
       )}
 
       {rows.length > 0 && (
