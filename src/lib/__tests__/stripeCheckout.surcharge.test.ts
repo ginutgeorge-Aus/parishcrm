@@ -36,6 +36,7 @@ jest.mock("@/lib/crypto", () => ({ encrypt: (s: string) => s, decrypt: (s: strin
 jest.mock("@/lib/eventRegistrationPersist", () => ({ persistRegistration: jest.fn() }))
 
 import { createEventCheckoutSession, handleStripeWebhook } from "@/lib/stripeCheckout"
+import { STRIPE_CURRENCY } from "@/lib/stripeAmount"
 const { prisma } = require("@/lib/prisma")
 const { persistRegistration } = require("@/lib/eventRegistrationPersist")
 
@@ -91,7 +92,7 @@ it("does not refund a surcharged payment whose amount_total is net + snapshot (T
   process.env.STRIPE_WEBHOOK_SECRET = "whsec_x"
   constructEvent.mockReturnValue({
     type: "checkout.session.completed",
-    data: { object: { id: "cs_test_1", amount_total: 5117, payment_intent: "pi_1", payment_status: "paid" } },
+    data: { object: { id: "cs_test_1", currency: STRIPE_CURRENCY, amount_total: 5117, payment_intent: "pi_1", payment_status: "paid" } },
   })
   prisma.checkoutSession.findUnique.mockResolvedValue({
     id: 5,
@@ -118,7 +119,7 @@ it("matches against the checkout snapshot even if the live fee rate changed sinc
   process.env.STRIPE_WEBHOOK_SECRET = "whsec_x"
   constructEvent.mockReturnValue({
     type: "checkout.session.completed",
-    data: { object: { id: "cs_test_1", amount_total: 5117, payment_intent: "pi_1", payment_status: "paid" } },
+    data: { object: { id: "cs_test_1", currency: STRIPE_CURRENCY, amount_total: 5117, payment_intent: "pi_1", payment_status: "paid" } },
   })
   prisma.checkoutSession.findUnique.mockResolvedValue({
     id: 6,

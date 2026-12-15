@@ -78,6 +78,15 @@ describe("getBookingRequestPreview", () => {
     expect(await getBookingRequestPreview()).toEqual({ error: "Venue usage is not enabled" })
   })
 
+  it("rejects an oversized or malformed ids list before any query (#80)", async () => {
+    asRole("PASTOR")
+    expect(await getBookingRequestPreview(Array.from({ length: 201 }, (_, i) => i + 1))).toEqual({ error: "Invalid booking" })
+    expect(await getBookingRequestPreview([1, -2])).toEqual({ error: "Invalid booking" })
+    expect(await getBookingRequestPreview("7" as never)).toEqual({ error: "Invalid booking" })
+    for (const bad of [null, false, 0, ""]) expect(await getBookingRequestPreview(bad as never)).toEqual({ error: "Invalid booking" })
+    expect(prisma.venueUsage.findMany).not.toHaveBeenCalled()
+  })
+
   it("ticks every candidate by default and lists asked + already-booked dates", async () => {
     asRole("PASTOR")
     mockPreviewRows()
@@ -142,6 +151,7 @@ describe("sendBookingRequest", () => {
     asRole("PASTOR")
     expect(await sendBookingRequest([])).toEqual({ error: "Tick at least one date" })
     expect(await sendBookingRequest([0])).toEqual({ error: "Invalid booking" })
+    expect(await sendBookingRequest("7" as never)).toEqual({ error: "Invalid booking" })
     ;(readVenueUsageSettings as jest.Mock).mockResolvedValue({ ...settings, contactEmail: "" })
     expect(await sendBookingRequest([1])).toEqual({ error: "Set the venue contact email in Settings first" })
     const { assertNotDemo } = jest.requireMock("@/lib/demoMode")

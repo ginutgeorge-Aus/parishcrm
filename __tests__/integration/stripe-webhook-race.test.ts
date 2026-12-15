@@ -17,6 +17,8 @@ jest.mock("@/lib/notifications", () => ({
   notifyFailedLogin: jest.fn().mockResolvedValue(undefined),
 }))
 
+// The paid-session check compares against the configured app currency, so derive it rather than hardcode.
+const { STRIPE_CURRENCY } = require("@/lib/stripeAmount") as typeof import("@/lib/stripeAmount")
 const RUN = process.env.INTEGRATION_DB === "1"
 jest.setTimeout(60_000)
 
@@ -70,7 +72,7 @@ jest.setTimeout(60_000)
       object: "event",
       api_version: apiVersion,
       type: "checkout.session.completed",
-      data: { object: { id: sessionId, object: "checkout.session", payment_status: "paid", payment_intent: paymentIntent, amount_total: 1000, payment_link: null, metadata: {} } },
+      data: { object: { id: sessionId, object: "checkout.session", payment_status: "paid", payment_intent: paymentIntent, currency: STRIPE_CURRENCY, amount_total: 1000, payment_link: null, metadata: {} } },
     })
     const header = getStripe().webhooks.generateTestHeaderString({ payload, secret })
     return { eventId: event.id, sessionId, paymentIntent, payload, header }
@@ -99,8 +101,8 @@ jest.setTimeout(60_000)
   it("the same signed event delivered 6x in parallel books exactly one paid registration", async () => {
     const staged = await stageCheckout(5)
     const results = await Promise.all(Array.from({ length: 6 }, () => handleStripeWebhook(staged.payload, staged.header)))
-    // Every delivery is acknowledged (a 5xx would make Stripe redeliver forever).
-    for (const r of results) expect([200, 500]).toContain(r.status)
+    // A delivery that loses the claim answers a retryable 503 (Stripe redelivers it); none may be a hard 500.
+    for (const r of results) expect([200, 503]).toContain(r.status)
     expect(results.some((r) => r.status === 200)).toBe(true)
     const regs = await prisma.registration.findMany({ where: { eventId: staged.eventId } })
     expect(regs).toHaveLength(1)
