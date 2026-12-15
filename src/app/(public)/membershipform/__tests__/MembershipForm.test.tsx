@@ -88,7 +88,7 @@ describe("mobile & conversion polish", () => {
     expect(postcodeInput).toHaveAttribute("autoComplete", "postal-code")
     expect(postcodeInput).toHaveAttribute("inputMode", "numeric")
     expect(postcodeInput).toHaveAttribute("pattern", "[0-9]{4}")
-    expect(postcodeInput).toHaveAttribute("maxLength", "4")
+    expect(postcodeInput).not.toHaveAttribute("maxLength")
     const states = Array.from(screen.getByLabelText("State *").querySelectorAll("option")).map((o) => o.value)
     expect(states).toEqual(["", "NSW", "VIC", "QLD", "SA", "WA", "TAS", "ACT", "NT"])
   })
