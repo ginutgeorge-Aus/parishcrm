@@ -559,6 +559,31 @@ describe("#1227 CAS loser must stay retryable while the winner is unfinished", (
     expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 500 })
     expect(notifyStripeAlert).not.toHaveBeenCalled()
   })
+
+  /** Claim stamped well past the 2-minute in-flight window (STRANDED_CLAIM_MS). */
+  const agedAt = () => new Date(Date.now() - 10 * 60 * 1000)
+
+  it("200s when the loser re-reads a COMPLETED tokenless row whose claim aged out of the in-flight window", async () => {
+    constructEvent.mockReturnValue(completedEvent("cs_1", "pi_9"))
+    prisma.checkoutSession.findUnique
+      .mockResolvedValueOnce(openRow)
+      .mockResolvedValueOnce({ id: 5, eventId: 7, status: "COMPLETED", publicToken: null, registrationId: null, completedAt: agedAt(), payload: "enc:{}" })
+    prisma.checkoutSession.updateMany.mockResolvedValue({ count: 0 })
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+    expect(persistRegistration).not.toHaveBeenCalled()
+  })
+
+  it("alerts and 200s (not 500) for an aged-out tokenless COMPLETED pay-now row with no matching registration", async () => {
+    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
+    constructEvent.mockReturnValue(completedEvent("cs_1", "pi_9"))
+    prisma.checkoutSession.findUnique.mockResolvedValue({
+      id: 5, eventId: 7, status: "COMPLETED", publicToken: null, registrationId: 42, surchargeCents: 0, completedAt: agedAt(), payload: "",
+    })
+    prisma.registration.findFirst.mockResolvedValue(null)
+    expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
+    expect(notifyStripeAlert).toHaveBeenCalledWith(expect.stringContaining("missing its registration token"), expect.any(String))
+    errSpy.mockRestore()
+  })
 })
 
 it("does NOT refund when capacity is gone — keeps money, signals ops, no registration (no-refund policy)", async () => {
