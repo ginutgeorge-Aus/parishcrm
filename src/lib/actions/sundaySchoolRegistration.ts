@@ -82,7 +82,7 @@ const SUBMIT_SUCCESS = "Thank you — your registration has been received. The S
  * @param key client idempotency key
  * @param parentEmail submitted parent email
  */
-async function isSubmitReplay(key: string, parentEmail: string): Promise<boolean> {
+async function hasStoredSubmit(key: string, parentEmail: string): Promise<boolean> {
   const prior = await prisma.sundaySchoolRegistration.findUnique({ where: { idempotencyKey: key }, select: { emailHash: true } })
   return prior !== null && prior.emailHash === hmacEmail(parentEmail)
 }
@@ -109,7 +109,7 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
     // A retry of a submit whose response was lost: answer with the first row's success. Checked before
     // Turnstile (its token is single-use, so a retry's token may be spent) and before the quotas (a retry is not a new request).
     const key = input.idempotencyKey
-    if (key && (await isSubmitReplay(key, p.parent.email))) return { success: SUBMIT_SUCCESS }
+    if (key && (await hasStoredSubmit(key, p.parent.email))) return { success: SUBMIT_SUCCESS }
 
     if (!(await verifyTurnstile(input.turnstileToken, ip))) return { error: "Verification failed. Please try again." }
     // Keyed on the blind index so the parent's address is not stored in plain text in RateLimit.
@@ -131,7 +131,7 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
       if (!key || !isP2002(e)) throw e
       // The key is taken. Same parent: a concurrent twin already stored this request. Another parent
       // (e.g. a corrected email on a resubmit): store this one without the key so it is never dropped.
-      if (!(await isSubmitReplay(key, p.parent.email))) await prisma.sundaySchoolRegistration.create({ data: { ...data, idempotencyKey: null } })
+      if (!(await hasStoredSubmit(key, p.parent.email))) await prisma.sundaySchoolRegistration.create({ data: { ...data, idempotencyKey: null } })
     }
     return { success: SUBMIT_SUCCESS }
   })

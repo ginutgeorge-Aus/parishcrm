@@ -127,7 +127,7 @@ describe("submitSundaySchoolRegistration", () => {
     expect(regDb.create).not.toHaveBeenCalled()
   })
 
-  const KEY = "0b9f6c1e-5d2a-4a7e-9c11-2f6d8e3a4b5c"
+  const KEY = "00000000-0000-4000-8000-000000000001"
 
   it("stores the idempotency key on the new row", async () => {
     regDb.findUnique.mockResolvedValue(null)
