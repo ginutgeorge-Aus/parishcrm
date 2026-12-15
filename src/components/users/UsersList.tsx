@@ -33,7 +33,9 @@ export function UsersList({ rows }: Readonly<{ rows: UserRow[] }>) {
   const [selectedRole, setSelectedRole] = useState("")
 
   const roles = useMemo(() => [...new Set(rows.map((r) => r.role))].sort((a, b) => a.localeCompare(b)), [rows])
-  // A deleted last-of-role leaves no option for the stored value: fall back to "all".
+  // A deleted last-of-role leaves no option for the stored value: clear it so it
+  // cannot silently re-apply if that role reappears (render-time reset, no effect).
+  if (selectedRole && !roles.includes(selectedRole as UserRole)) setSelectedRole("")
   const role = roles.includes(selectedRole as UserRole) ? selectedRole : ""
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
