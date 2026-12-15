@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import { venueCalendarThrottle, VENUE_CALENDAR_LIMIT, VENUE_CALENDAR_WINDOW_MS } from "@/lib/venueCalendarThrottle"
 
 it("allows the limit then blocks with a Retry-After, per bucket, and resets after the window", () => {
