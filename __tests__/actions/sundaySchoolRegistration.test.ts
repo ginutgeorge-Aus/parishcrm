@@ -127,6 +127,56 @@ describe("submitSundaySchoolRegistration", () => {
     expect(regDb.create).not.toHaveBeenCalled()
   })
 
+  const KEY = "0b9f6c1e-5d2a-4a7e-9c11-2f6d8e3a4b5c"
+
+  it("stores the idempotency key on the new row", async () => {
+    regDb.findUnique.mockResolvedValue(null)
+    await submitSundaySchoolRegistration({ payload, turnstileToken: "t", idempotencyKey: KEY })
+    expect(regDb.findUnique).toHaveBeenCalledWith({ where: { idempotencyKey: KEY }, select: { emailHash: true } })
+    expect(regDb.create.mock.calls[0][0].data.idempotencyKey).toBe(KEY)
+  })
+
+  it("stores no key when the client sent none", async () => {
+    await submitSundaySchoolRegistration({ payload, turnstileToken: "t" })
+    expect(regDb.findUnique).not.toHaveBeenCalled()
+    expect(regDb.create.mock.calls[0][0].data.idempotencyKey).toBeNull()
+  })
+
+  it("answers a retry with the first success, without a second row, Turnstile check or quota use", async () => {
+    regDb.findUnique.mockResolvedValue({ emailHash: "hash:pat@example.com" })
+    const res = await submitSundaySchoolRegistration({ payload, turnstileToken: "spent", idempotencyKey: KEY })
+    expect(res).toMatchObject({ success: expect.stringContaining("received") })
+    expect(regDb.create).not.toHaveBeenCalled()
+    expect(verifyTurnstile).not.toHaveBeenCalled()
+    expect(dbRateLimit).not.toHaveBeenCalled()
+  })
+
+  it("does not treat a key held by a different email as a retry", async () => {
+    regDb.findUnique.mockResolvedValue({ emailHash: "hash:someone@else.com" })
+    await submitSundaySchoolRegistration({ payload, turnstileToken: "t", idempotencyKey: KEY })
+    expect(regDb.create).toHaveBeenCalledTimes(1)
+  })
+
+  it("treats a unique-key race on create as already stored", async () => {
+    regDb.findUnique.mockResolvedValue(null)
+    regDb.create.mockRejectedValueOnce(Object.assign(new Error("dup"), { code: "P2002" }))
+    const res = await submitSundaySchoolRegistration({ payload, turnstileToken: "t", idempotencyKey: KEY })
+    expect(res).toMatchObject({ success: expect.stringContaining("received") })
+  })
+
+  it("rethrows other create failures, and a P2002 when no key was sent", async () => {
+    regDb.create.mockRejectedValueOnce(new Error("db down"))
+    await expect(submitSundaySchoolRegistration({ payload, turnstileToken: "t", idempotencyKey: KEY })).rejects.toThrow()
+    regDb.create.mockRejectedValueOnce(Object.assign(new Error("dup"), { code: "P2002" }))
+    await expect(submitSundaySchoolRegistration({ payload, turnstileToken: "t" })).rejects.toThrow()
+  })
+
+  it("rejects a malformed idempotency key", async () => {
+    const res = await submitSundaySchoolRegistration({ payload, idempotencyKey: "short key!" })
+    expect(res).toHaveProperty("error")
+    expect(regDb.create).not.toHaveBeenCalled()
+  })
+
   it("stops at the per-email quota", async () => {
     ;(dbRateLimit as jest.Mock).mockResolvedValueOnce(true).mockResolvedValueOnce(false)
     expect(await submitSundaySchoolRegistration({ payload })).toEqual({ error: "Too many submissions. Please try again later." })

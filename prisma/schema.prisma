@@ -1371,6 +1371,8 @@ model SundaySchoolRegistration {
   createdAt      DateTime                       @default(now())
   // Set by the retention purge once a decided row's PII is scrubbed (idempotency marker).
   anonymizedAt   DateTime?
+  // Client-generated random key: a retry of a submit whose response was lost returns the first row's success.
+  idempotencyKey String?                        @unique
 
   @@index([status])
   @@index([emailHash])

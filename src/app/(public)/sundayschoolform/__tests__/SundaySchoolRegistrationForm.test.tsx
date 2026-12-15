@@ -46,6 +46,19 @@ it("submits the typed details and goes to the thank-you page", async () => {
   })
 })
 
+it("resends the same idempotency key after a failed submit so a retry is not a second request", async () => {
+  submit.mockResolvedValueOnce({ error: "Something went wrong" }).mockResolvedValueOnce({ success: "ok" })
+  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+  fillRequired()
+  fireEvent.submit(container.querySelector("form")!)
+  await screen.findByRole("alert")
+  fireEvent.submit(container.querySelector("form")!)
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(2))
+  const [first, second] = submit.mock.calls.map((c) => c[0].idempotencyKey)
+  expect(first).toMatch(/^[A-Za-z0-9-]{16,64}$/)
+  expect(second).toBe(first)
+})
+
 it("shows the server error and stays on the form", async () => {
   submit.mockResolvedValue({ error: "Too many submissions. Please try again later." })
   const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)

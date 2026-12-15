@@ -37,6 +37,8 @@ export function SundaySchoolRegistrationForm({ churchName }: Readonly<{ churchNa
   const [turnstileToken, setTurnstileToken] = useState("")
   // Turnstile tokens are single-use: after any failed submit the widget is remounted for a fresh one.
   const [widgetKey, setWidgetKey] = useState(0)
+  // One random key per form: a resubmit after a lost response is recognised and does not create a second request.
+  const [idempotencyKey] = useState(() => crypto.randomUUID())
 
   const setChild = (i: number, patch: Partial<ChildRow>) =>
     setChildren((rows) => rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
@@ -66,6 +68,7 @@ export function SundaySchoolRegistrationForm({ churchName }: Readonly<{ churchNa
           },
           turnstileToken,
           website,
+          idempotencyKey,
         })
         if (res && "error" in res) {
           setError(res.error)

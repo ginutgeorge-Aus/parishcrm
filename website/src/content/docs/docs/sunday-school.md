@@ -98,6 +98,10 @@ consent tick and a privacy-notice tick. Link to it from your parish website; it 
 protected by the same spam checks as the membership form (hidden honeypot field, Cloudflare Turnstile
 when configured, and per-address rate limits).
 
+If a parent presses submit again because the page never confirmed (a lost connection), the form
+resends a random key it made when the page loaded, so the second try is recognised and does not add a
+second request.
+
 Submitting creates a **pending request only**: no person, family or enrolment exists yet. Editors
 (ADMIN, PASTOR, OFFICE_ADMIN) review requests under **Sunday School → Registrations**
 (`/sunday-school/registrations`; Headmasters and Teachers cannot, because it shows parent contact
