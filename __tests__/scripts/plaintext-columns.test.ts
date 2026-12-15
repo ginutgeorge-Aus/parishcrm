@@ -40,7 +40,7 @@ const PLAIN_ON_PURPOSE: Record<string, string[]> = {
   group: ["description"],
   groupMember: ["title"],
   groupMessage: ["subject"],
-  invoice: ["recipientName", "voidReason"],
+  invoice: ["recipientName", "voidReason", "recipientAbn"],
   membershipApplication: ["applicantName", "emailHash", "mobileHash", "placeSigned"],
   passkey: ["name"],
   // parentName is review-list display only (like membershipApplication.applicantName); hashes are blind indexes.
