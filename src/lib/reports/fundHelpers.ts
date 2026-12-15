@@ -47,3 +47,14 @@ export function aggregateByFund(rows: FundAggRow[], fundNames: Map<number, strin
     return x.name.localeCompare(y.name)
   })
 }
+
+/**
+ * `fund` query value for a fund-report row's transactions drill-down. The folded
+ * "General" row (fund named exactly "General", which also absorbs unassigned rows)
+ * links `general:<id>` so the list includes the unassigned part; unassigned-only
+ * is `none`; any other fund is its id.
+ */
+export function fundDrilldownParam(fundId: number | null, fundNames: Map<number, string>): string {
+  if (fundId === null) return "none"
+  return fundNames.get(fundId) === "General" ? `general:${fundId}` : String(fundId)
+}

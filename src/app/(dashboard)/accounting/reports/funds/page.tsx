@@ -8,7 +8,7 @@ import { logAudit } from "@/lib/audit"
 import { YearSelector } from "@/components/accounting/YearSelector"
 import { currentFYYear, parseFyYearParam, fyDateRange, fyRangeLabel } from "@/lib/fiscalYear"
 import { centsToNumber, fmtAUDAccounting } from "@/lib/formatting"
-import { aggregateByFund } from "@/lib/reports/fundHelpers"
+import { aggregateByFund, fundDrilldownParam } from "@/lib/reports/fundHelpers"
 import { NOT_XFER } from "@/lib/xferAccount"
 
 type Props = { searchParams: Promise<{ year?: string }> }
@@ -85,7 +85,7 @@ export default async function FundReportPage(props: Readonly<Props>) {
               {fundRows.map((r) => (
                 <tr key={r.fundId ?? "none"} className="border-b border-border">
                   <td className="py-1.5 pr-3 font-medium">
-                    <Link href={`/accounting/transactions?fund=${r.fundId ?? "none"}`} className="hover:underline">
+                    <Link href={`/accounting/transactions?fund=${fundDrilldownParam(r.fundId, fundNames)}`} className="hover:underline">
                       {r.name}
                     </Link>
                   </td>

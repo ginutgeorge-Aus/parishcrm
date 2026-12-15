@@ -7,7 +7,7 @@ import { TransactionType } from "@/lib/generated/prisma/enums"
 import { toCents, centsToNumber, sumCents } from "@/lib/formatting"
 import { getPaymentAccounts } from "@/lib/paymentAccounts"
 import { sydneyParts } from "@/lib/dates"
-import { monthOptions } from "@/lib/transactionFilters"
+import { monthOptions, parseFundParam, fundWhere } from "@/lib/transactionFilters"
 import { NOT_XFER } from "@/lib/xferAccount"
 
 export type TransactionsSearchParams = {
@@ -63,10 +63,12 @@ function reconciledFilter(reconciled: string | undefined) {
   return {}
 }
 
+/**
+ * `where` fragment for the `fund` URL param: `none`, `<id>`, or `general:<id>`
+ * (fund + unassigned). A malformed value is dropped, never widened or thrown.
+ */
 function fundFilter(fund: string | undefined) {
-  if (fund === "none") return { fundId: null }
-  const fundId = fund ? parseId(fund) : undefined
-  return fundId !== undefined ? { fundId } : {}
+  return fundWhere(parseFundParam(fund))
 }
 
 /**

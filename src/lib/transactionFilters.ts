@@ -110,3 +110,52 @@ export function monthFromRange(from: string, to: string): string {
   const r = monthRange(month)
   return r && r.from === from && r.to === to ? month : ""
 }
+
+/** Parsed `fund` filter value: `none` = unassigned only, `id` = one fund, `general` = that fund plus unassigned rows. */
+export type FundParam =
+  | { kind: "all" }
+  | { kind: "none" }
+  | { kind: "id"; id: number }
+  | { kind: "general"; id: number }
+  | { kind: "invalid" }
+
+const FUND_ID_RE = /^\d+$/
+const MAX_INT4 = 2147483647
+
+/** Positive int4 from an all-digits string, else null (rejects "12abc", 0, overflow). */
+function parsePositiveInt(s: string): number | null {
+  if (!FUND_ID_RE.test(s)) return null
+  const n = Number(s)
+  return n > 0 && n <= MAX_INT4 ? n : null
+}
+
+/**
+ * Parse the `fund` filter shared by the transactions list, its totals and the CSV export.
+ * Accepts `none`, `<id>` and `general:<id>` (the report's folded General row: that fund
+ * plus unassigned, `fundId` null, transactions). Absent/empty -> `all`; anything else -> `invalid`
+ * (callers drop the filter on the list page and 400 on the export).
+ */
+export function parseFundParam(raw: string | null | undefined): FundParam {
+  if (!raw) return { kind: "all" }
+  if (raw === "none") return { kind: "none" }
+  if (raw.startsWith("general:")) {
+    const id = parsePositiveInt(raw.slice("general:".length))
+    return id === null ? { kind: "invalid" } : { kind: "general", id }
+  }
+  const id = parsePositiveInt(raw)
+  return id === null ? { kind: "invalid" } : { kind: "id", id }
+}
+
+/**
+ * Prisma `where` fragment for a parsed fund filter. `general` expands to
+ * OR [{fundId: id}, {fundId: null}] so it matches the fund report's General row.
+ * `all`/`invalid` add no constraint.
+ */
+export function fundWhere(f: FundParam): { fundId: number | null } | { OR: { fundId: number | null }[] } | Record<string, never> {
+  switch (f.kind) {
+    case "none": return { fundId: null }
+    case "id": return { fundId: f.id }
+    case "general": return { OR: [{ fundId: f.id }, { fundId: null }] }
+    default: return {}
+  }
+}
