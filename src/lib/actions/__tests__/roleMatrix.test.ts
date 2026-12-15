@@ -611,6 +611,8 @@ fundraiser.updateEntryPrice:canManageFundraiser
 givingStatement.listGivingStatements:canViewAccounting
 givingStatement.sendGivingStatements:canAccessAccounting
 givingStatement.listStatementSendLog:canViewAccounting
+group.approveGroupMemberRequest:canManageGroups
+group.rejectGroupMemberRequest:canManageGroups
 groupMessage.sendGroupMessage:canEditOrOrganise
 invoice.createInvoice:canAccessAccounting
 invoice.updateInvoice:canAccessAccounting
@@ -697,6 +699,9 @@ settings.updateLetterSettings:isAdmin
 settings.updateMembershipSettings:isAdmin
 sundaySchool.lockSundaySchoolYear:isAdmin
 sundaySchool.unlockSundaySchoolYear:isAdmin
+sundaySchoolRegistration.approveSundaySchoolRegistration:canEdit
+sundaySchoolRegistration.findRegistrationMatches:canEdit
+sundaySchoolRegistration.rejectSundaySchoolRegistration:canEdit
 transaction.validateAccount:canAccessAccounting
 transaction.createTransaction:canAccessAccounting
 transaction.updateTransaction:canAccessAccounting
@@ -742,6 +747,7 @@ const PINNED_ALLOWED: Record<string, Role[]> = {
   canManageClearances: EDITORS,
   canManageRoster: EDITORS,
   canManageFundraiser: EDITORS,
+  canManageGroups: EDITORS,
   canViewSharedPrayerRequests: EDITORS,
   canViewSacraments: EDITORS,
   canAccessAccounting: PASTORAL,

@@ -17,7 +17,7 @@ import { logAuditGuardedTx, AuditWriteError, auditWriteFailedResult, runAuditedW
 import { actorId } from "@/lib/actor"
 import { safeDecrypt, encrypt } from "@/lib/crypto"
 import { toAnswerMap } from "@/lib/eventAnswers"
-import { formatAnswerForCsv, isAttendeeScoped, isQuestionApplicable, type CustomQuestion } from "@/lib/eventQuestions"
+import { coerceStoredQuestions, formatAnswerForCsv, isAttendeeScoped, isQuestionApplicable } from "@/lib/eventQuestions"
 import { sendPaymentReminderEmail } from "@/lib/email"
 import { getChurchName } from "@/lib/emailTemplateStore"
 import { fmtAUD } from "@/lib/formatting"
@@ -28,6 +28,7 @@ import { logger } from "@/lib/logger"
 import type { ActionResult } from "./types"
 import { assertFeature, featureGuard } from "@/lib/featureFlags"
 import { guardedAction, pgIdArg } from "@/lib/guardedAction"
+import { serializationBackoffMs } from "@/lib/serializableWrite"
 
 /**
  * Guarded registration status flip: updateMany with the source state in the
@@ -390,7 +391,10 @@ export async function resetEventRegistrations(eventId: number): Promise<ActionRe
     } catch (e: unknown) {
       if (e instanceof AuditWriteError) return auditWriteFailedResult(e, "resetEventRegistrations")
       if (isP2034(e)) {
-        if (attempt < MAX_TX_ATTEMPTS) continue
+        if (attempt < MAX_TX_ATTEMPTS) {
+          await new Promise((resolve) => setTimeout(resolve, serializationBackoffMs(attempt)))
+          continue
+        }
         return { error: "Someone is registering for this event right now — reload the page and try again." }
       }
       const msg = e instanceof Error ? e.message : String(e)
@@ -423,27 +427,6 @@ export type RegistrationDetailDTO = {
   attendees: RegistrationAttendeeDTO[]
 }
 export type RegistrationDetailResult = { data: RegistrationDetailDTO } | { error: string }
-
-// Event.customQuestions is Prisma Json — validate the shape at the boundary
-// and keep only the fields answer-labelling needs: id/label/type/scope/ticketTypeNames.
-function coerceStoredQuestions(raw: unknown): CustomQuestion[] {
-  if (!Array.isArray(raw)) return []
-  const out: CustomQuestion[] = []
-  for (const q of raw) {
-    if (!q || typeof q !== "object") continue
-    const o = q as Record<string, unknown>
-    if (typeof o.id !== "string" || typeof o.label !== "string") continue
-    out.push({
-      id: o.id,
-      label: o.label,
-      required: o.required === true,
-      type: (typeof o.type === "string" ? o.type : "text") as CustomQuestion["type"],
-      scope: o.scope === "attendee" ? "attendee" : "order",
-      ticketTypeNames: Array.isArray(o.ticketTypeNames) ? o.ticketTypeNames.filter((n): n is string => typeof n === "string") : undefined,
-    })
-  }
-  return out
-}
 
 /**
  * Read-only drill-down into one registration for the admin detail dialog. Decrypts registrant PII +

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { csvResponse } from "@/lib/csvResponse"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { isAdmin } from "@/lib/roleGuard"
@@ -114,12 +115,5 @@ export async function GET(req: NextRequest) {
     ip
   )
 
-  const responseHeaders: Record<string, string> = {
-    "Content-Type": "text/csv",
-    "Content-Disposition": 'attachment; filename="people-export.csv"',
-    "Cache-Control": "no-store",
-  }
-  if (people.length === EXPORT_CAP) responseHeaders["X-Export-Truncated"] = "true"
-
-  return new NextResponse(csv, { headers: responseHeaders })
+  return csvResponse(csv, "people-export.csv", { truncated: people.length === EXPORT_CAP })
 }

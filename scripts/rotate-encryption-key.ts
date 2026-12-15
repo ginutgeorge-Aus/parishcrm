@@ -75,6 +75,8 @@ export const FIELDS: Record<string, string[]> = {
   // Entire model was missing — written encrypted in
   // src/lib/actions/membership.ts::submitMembershipApplication.
   membershipApplication: ["payload", "signature", "email", "mobile", "reviewNote"],
+  // Parent Sunday School registration (src/lib/actions/sundaySchoolRegistration.ts).
+  sundaySchoolRegistration: ["payload", "email", "mobile", "reviewNote"],
   // Group email history body (actions/groupMessage.ts); subject stays plaintext.
   groupMessage: ["body"],
   // Orphans caught by the coverage guard: donorEmail is encrypted in

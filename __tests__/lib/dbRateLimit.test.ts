@@ -123,3 +123,17 @@ describe("dbRateLimit", () => {
     })
   })
 })
+
+describe("dbRateLimit fresh-window race", () => {
+  it("counts a request whose create collided with a simultaneous window opener", async () => {
+    mockUpdate.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 })
+    mockCreate.mockRejectedValue({ code: "P2002" })
+    expect(await dbRateLimit("k", 10, 60_000, 1_000)).toBe(true)
+  })
+
+  it("still denies when the collided window is at its limit", async () => {
+    mockUpdate.mockResolvedValue({ count: 0 })
+    mockCreate.mockRejectedValue({ code: "P2002" })
+    expect(await dbRateLimit("k", 10, 60_000, 1_000)).toBe(false)
+  })
+})

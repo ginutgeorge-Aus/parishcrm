@@ -97,7 +97,7 @@ describe("GET /api/accounting/transactions/export-csv", () => {
     mockFindMany.mockResolvedValue([makeTx()])
     const res = await GET(makeRequest())
     expect(res.status).toBe(200)
-    expect(res.headers.get("content-type")).toBe("text/csv")
+    expect(res.headers.get("content-type")).toBe("text/csv; charset=utf-8")
   })
 
   it("returns 200 with text/csv for ADMIN", async () => {
@@ -105,7 +105,7 @@ describe("GET /api/accounting/transactions/export-csv", () => {
     mockFindMany.mockResolvedValue([makeTx()])
     const res = await GET(makeRequest())
     expect(res.status).toBe(200)
-    expect(res.headers.get("content-type")).toBe("text/csv")
+    expect(res.headers.get("content-type")).toBe("text/csv; charset=utf-8")
   })
 
   it("returns 200 with text/csv for PASTOR", async () => {
