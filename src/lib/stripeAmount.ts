@@ -41,3 +41,17 @@ export function roundCentsForCurrency(cents: number, currency: string = APP_CURR
 export function cardOnlyWhenSurcharged(surchargeCents: number): { allowed_payment_method_types?: ["card"] } {
   return surchargeCents > 0 ? { allowed_payment_method_types: ["card"] } : {}
 }
+
+/**
+ * True when a paid Checkout Session is for the amount we staged AND in the app currency (#69).
+ * Fails closed: a session without a currency never matches, so it cannot be recorded as paid.
+ * @param session the session's `amount_total` and `currency`
+ * @param expectedCents staged total in app cents, before `toStripeAmount`
+ */
+export function sessionChargeMatches(
+  session: { amount_total: number | null; currency?: string | null },
+  expectedCents: number,
+): boolean {
+  if (session.amount_total !== toStripeAmount(expectedCents)) return false
+  return session.currency != null && session.currency.toLowerCase() === STRIPE_CURRENCY
+}

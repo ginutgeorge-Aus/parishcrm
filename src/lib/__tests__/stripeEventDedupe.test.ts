@@ -1,0 +1,120 @@
+/** @jest-environment node */
+jest.mock("@/lib/prisma", () => ({
+  prisma: { stripeEvent: { create: jest.fn(), deleteMany: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn() } },
+}))
+jest.mock("@/lib/logger", () => ({ logger: { warn: jest.fn(), error: jest.fn(), info: jest.fn() } }))
+
+import { claimStripeEvent, completeStripeEvent, releaseStripeEvent } from "@/lib/stripeEventDedupe"
+const { prisma } = require("@/lib/prisma")
+const { logger } = require("@/lib/logger")
+
+beforeEach(() => jest.resetAllMocks())
+
+describe("claimStripeEvent", () => {
+  it("inserts the id with a claim token and returns it for the winner", async () => {
+    prisma.stripeEvent.create.mockResolvedValue({})
+    const r = await claimStripeEvent("evt_1", 0.5)
+    expect(r).toEqual({ kind: "claimed", token: expect.any(Date) })
+    expect(prisma.stripeEvent.create).toHaveBeenCalledWith({ data: { id: "evt_1", processedAt: (r as { token: Date }).token } })
+  })
+  it("is busy on P2002 when the live claim is unfinished and not stale (no takeover)", async () => {
+    prisma.stripeEvent.create.mockRejectedValue({ code: "P2002" })
+    prisma.stripeEvent.updateMany.mockResolvedValue({ count: 0 })
+    prisma.stripeEvent.findUnique.mockResolvedValue({ completedAt: null })
+    expect(await claimStripeEvent("evt_1", 0.5)).toEqual({ kind: "busy" })
+    expect(prisma.stripeEvent.updateMany).toHaveBeenCalledWith({
+      where: { id: "evt_1", completedAt: null, processedAt: { lt: expect.any(Date) } },
+      data: { processedAt: expect.any(Date) },
+    })
+  })
+  it("is busy when the row vanished between the takeover and the lookup", async () => {
+    prisma.stripeEvent.create.mockRejectedValue({ code: "P2002" })
+    prisma.stripeEvent.updateMany.mockResolvedValue({ count: 0 })
+    prisma.stripeEvent.findUnique.mockResolvedValue(null)
+    expect(await claimStripeEvent("evt_1", 0.5)).toEqual({ kind: "busy" })
+  })
+  it("is completed on P2002 when a handler already finished", async () => {
+    prisma.stripeEvent.create.mockRejectedValue({ code: "P2002" })
+    prisma.stripeEvent.updateMany.mockResolvedValue({ count: 0 })
+    prisma.stripeEvent.findUnique.mockResolvedValue({ completedAt: new Date() })
+    expect(await claimStripeEvent("evt_1", 0.5)).toEqual({ kind: "completed" })
+  })
+  it("takes over a stale, never-completed claim and returns the new token", async () => {
+    prisma.stripeEvent.create.mockRejectedValue({ code: "P2002" })
+    prisma.stripeEvent.updateMany.mockResolvedValue({ count: 1 })
+    const r = await claimStripeEvent("evt_1", 0.5)
+    expect(r).toEqual({ kind: "claimed", token: expect.any(Date) })
+    expect(prisma.stripeEvent.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { processedAt: (r as { token: Date }).token } }))
+  })
+  it("is busy (never a duplicate ack), warned, when the takeover query errors", async () => {
+    prisma.stripeEvent.create.mockRejectedValue({ code: "P2002" })
+    prisma.stripeEvent.updateMany.mockRejectedValue(new Error("down"))
+    expect(await claimStripeEvent("evt_1", 0.5)).toEqual({ kind: "busy" })
+    expect(logger.warn).toHaveBeenCalled()
+  })
+  it("fails open on any other DB error but keeps the token, as the insert may have committed", async () => {
+    prisma.stripeEvent.create.mockRejectedValue(new Error("down"))
+    expect(await claimStripeEvent("evt_1", 0.5)).toEqual({ kind: "claimed", token: expect.any(Date) })
+    expect(logger.warn).toHaveBeenCalled()
+  })
+  it("processes without touching the DB for a missing id", async () => {
+    expect(await claimStripeEvent(undefined)).toEqual({ kind: "claimed", token: null })
+    expect(prisma.stripeEvent.create).not.toHaveBeenCalled()
+  })
+  it("processes without touching the DB for a non-string or empty id", async () => {
+    expect(await claimStripeEvent(42)).toEqual({ kind: "claimed", token: null })
+    expect(await claimStripeEvent("")).toEqual({ kind: "claimed", token: null })
+    expect(prisma.stripeEvent.create).not.toHaveBeenCalled()
+  })
+  it("prunes old rows on a small sample of claims only", async () => {
+    prisma.stripeEvent.create.mockResolvedValue({})
+    prisma.stripeEvent.deleteMany.mockResolvedValue({ count: 0 })
+    await claimStripeEvent("evt_1", 0.5)
+    expect(prisma.stripeEvent.deleteMany).not.toHaveBeenCalled()
+    await claimStripeEvent("evt_2", 0.001)
+    expect(prisma.stripeEvent.deleteMany).toHaveBeenCalledWith({ where: { processedAt: { lt: expect.any(Date) } } })
+  })
+  it("still claims when the prune fails", async () => {
+    prisma.stripeEvent.create.mockResolvedValue({})
+    prisma.stripeEvent.deleteMany.mockRejectedValue(new Error("down"))
+    expect(await claimStripeEvent("evt_1", 0.001)).toEqual({ kind: "claimed", token: expect.any(Date) })
+  })
+})
+
+const TOKEN = new Date("2026-12-15T00:00:00.000Z")
+
+describe("releaseStripeEvent", () => {
+  it("deletes only the claim row the caller owns", async () => {
+    prisma.stripeEvent.deleteMany.mockResolvedValue({ count: 1 })
+    await releaseStripeEvent("evt_1", TOKEN)
+    expect(prisma.stripeEvent.deleteMany).toHaveBeenCalledWith({ where: { id: "evt_1", processedAt: TOKEN } })
+  })
+  it("never throws on a DB error", async () => {
+    prisma.stripeEvent.deleteMany.mockRejectedValue(new Error("down"))
+    await expect(releaseStripeEvent("evt_1", TOKEN)).resolves.toBeUndefined()
+  })
+  it("does nothing for a missing id or when no claim is owned (fail-open)", async () => {
+    await releaseStripeEvent(undefined, TOKEN)
+    await releaseStripeEvent(7, TOKEN)
+    await releaseStripeEvent("evt_1", null)
+    expect(prisma.stripeEvent.deleteMany).not.toHaveBeenCalled()
+  })
+})
+
+describe("completeStripeEvent", () => {
+  it("stamps completedAt only on the caller's own claim", async () => {
+    prisma.stripeEvent.updateMany.mockResolvedValue({ count: 1 })
+    await completeStripeEvent("evt_1", TOKEN)
+    expect(prisma.stripeEvent.updateMany).toHaveBeenCalledWith({ where: { id: "evt_1", processedAt: TOKEN }, data: { completedAt: expect.any(Date) } })
+  })
+  it("never throws, warns on a DB error", async () => {
+    prisma.stripeEvent.updateMany.mockRejectedValue(new Error("down"))
+    await expect(completeStripeEvent("evt_1", TOKEN)).resolves.toBeUndefined()
+    expect(logger.warn).toHaveBeenCalled()
+  })
+  it("ignores a non-string id or a missing token", async () => {
+    await completeStripeEvent(undefined, TOKEN)
+    await completeStripeEvent("evt_1", null)
+    expect(prisma.stripeEvent.updateMany).not.toHaveBeenCalled()
+  })
+})

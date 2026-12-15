@@ -18,7 +18,7 @@ import {
 import { YearSelector } from "@/components/accounting/YearSelector"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { GivingTrendChartLazy } from "@/components/accounting/GivingTrendChartLazy"
-import { currentFYYear, fyDateRange, fyRangeLabel } from "@/lib/fiscalYear"
+import { currentFYYear, parseFyYearParam, fyDateRange, fyRangeLabel } from "@/lib/fiscalYear"
 import { FY_MONTHS } from "@/lib/reports/plHelpers"
 import { MONTH_ABBR, toCents, centsToNumber, sumCents, fmtAUD } from "@/lib/formatting"
 import { parseRouteId } from "@/lib/validation"
@@ -47,8 +47,7 @@ export default async function FamilyGivingPage(props: Readonly<Props>) {
   if (!family || family.archivedAt) notFound()
 
   const fyNow = currentFYYear()
-  const parsedYear = Number.parseInt(searchParams.year ?? String(fyNow), 10)
-  const year = parsedYear >= 2000 && parsedYear <= 2100 ? parsedYear : fyNow
+  const year = parseFyYearParam(searchParams.year, fyNow) ?? fyNow
 
   const { start: fyStart, end: fyEnd } = fyDateRange(year)
 

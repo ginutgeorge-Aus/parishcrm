@@ -3,7 +3,11 @@ import { NextResponse } from "next/server"
 import { authConfig } from "@/auth.config"
 import { jwtCallback } from "@/lib/sessionJwt"
 import { buildCsp, isPublicPath, SECURITY_HEADERS, EVENT_IMAGE_PATH } from "@/lib/csp"
+import { isPublicToken } from "@/lib/publicToken"
 import { loginRedirectPath } from "@/lib/safeNext"
+import { PUBLIC_VENUE_CALENDAR } from "@/lib/csp"
+import { rateKeyFromHeaders } from "@/lib/clientIp"
+import { venueCalendarThrottle } from "@/lib/venueCalendarThrottle"
 import { publicBodyTooLarge } from "@/lib/bodyLimit"
 import { isHeadmasterAllowedPath, isOrganiserAllowedPath, isTeacherAllowedPath } from "@/lib/organiserAccess"
 import { FEATURE_OFF_REWRITE_PATH, featureOffRedirect, isFeatureRouteOff } from "@/lib/featureRoutes"
@@ -27,6 +31,18 @@ const middlewareJwt: typeof jwtCallback = async (params) => {
   }
 }
 const { auth } = NextAuth({ ...authConfig, callbacks: { ...authConfig.callbacks, jwt: middlewareJwt } })
+
+/** True when the path is /venue/<segment> whose percent-decoded segment (what the page receives) is a well-formed calendar token. A malformed escape or token is not counted: the page 404s it before any lookup. */
+function isVenueCalendarRequest(pathname: string): boolean {
+  if (!/^\/venue\/[^/]+$/.test(pathname)) return false
+  let segment: string
+  try {
+    segment = decodeURIComponent(pathname.slice("/venue/".length))
+  } catch {
+    return false
+  }
+  return PUBLIC_VENUE_CALENDAR.test(`/venue/${segment}`) && isPublicToken("venueCalendar", segment)
+}
 
 // Every response — allow, redirect, or block — carries the per-request CSP
 // (nonce-scoped) and the static SECURITY_HEADERS. Centralised so each call
@@ -75,7 +91,8 @@ async function handle(req: MiddlewareRequest) {
     }
   }
 
-  const isPublic = isPublicPath(pathname)
+  // A percent-encoded calendar token reaches the page decoded, so it is public too.
+  const isPublic = isPublicPath(pathname) || isVenueCalendarRequest(pathname)
 
   // Cap the body of every public (unauthenticated) POST before Next buffers it.
   // Public server actions share Next's global serverActions.bodySizeLimit (5mb,
@@ -84,6 +101,20 @@ async function handle(req: MiddlewareRequest) {
   // pre-buffer, mirroring the route-handler exceedsBodyLimit checks.
   if (publicBodyTooLarge(req.method, isPublic, req)) {
     return withSecurityHeaders(new NextResponse("Payload too large", { status: 413 }), csp)
+  }
+
+  // #77: the public venue calendar is throttled per IP here (not in the page) so an over-limit
+  // request is a real 429. Malformed tokens are not counted: the page 404s them before any lookup.
+  // Every method counts (a POST reaches the page too), and the segment is decoded first so a percent-encoded
+  // token, which the page receives decoded, cannot dodge the budget.
+  if (isVenueCalendarRequest(pathname)) {
+    const t = venueCalendarThrottle(rateKeyFromHeaders(req.headers))
+    if (!t.ok) {
+      return withSecurityHeaders(
+        new NextResponse("Too many requests. Please try again in a minute.", { status: 429, headers: { "Retry-After": String(t.retryAfter) } }),
+        csp,
+      )
+    }
   }
 
   // Match the original authorized() gate exactly: logged in === a user on the
@@ -166,7 +197,7 @@ const authed = auth(handle)
  * @returns The middleware response.
  */
 export default function middleware(req: MiddlewareRequest, ctx: Parameters<typeof authed>[1]) {
-  if (isPublicPath(req.nextUrl.pathname)) {
+  if (isPublicPath(req.nextUrl.pathname) || isVenueCalendarRequest(req.nextUrl.pathname)) {
     ;(req as { auth: unknown }).auth = null
     return handle(req)
   }

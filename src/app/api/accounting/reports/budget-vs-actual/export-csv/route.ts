@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server"
-import { guardAccountingExport } from "@/lib/reports/exportGuard"
+import { csvResponse } from "@/lib/csvResponse"
+import { guardAccountingExport, fyYearParamOr400 } from "@/lib/reports/exportGuard"
 import { logAudit } from "@/lib/audit"
 import { auditIpFromRequest } from "@/lib/clientIp"
 import { generateBudgetVsActualCsv, type BudgetVsActualRow } from "@/lib/reports/budgetVsActualExport"
-import { currentFYYear } from "@/lib/fiscalYear"
 import { getBudgetVsActualData } from "@/lib/reports/budgetVsActualQuery"
 import { toCents } from "@/lib/formatting"
 import { sydneyTodayYMD } from "@/lib/dates"
@@ -17,16 +17,8 @@ export async function GET(req: NextRequest) {
   if (off) return off
 
   const sp = req.nextUrl.searchParams
-  const fyNow = currentFYYear()
-  // A malformed/out-of-range ?year= used to silently fall back to the current
-  // FY — reject it explicitly, mirroring general-ledger's ?account=
-  // 400. Absent param still defaults to the current FY.
-  const yearParam = sp.get("year")
-  const parsedYear = yearParam === null ? fyNow : Number.parseInt(yearParam, 10)
-  if (yearParam !== null && !/^\d+$/.test(yearParam) || Number.isNaN(parsedYear) || parsedYear < 2000 || parsedYear > 2100) {
-    return NextResponse.json({ error: "Invalid year" }, { status: 400 })
-  }
-  const year = parsedYear
+  const year = fyYearParamOr400(sp)
+  if (year instanceof NextResponse) return year
   // Same query as the on-screen report (incl. inactive accounts that only carry a budget), so the CSV cannot drift from it.
   const data = await getBudgetVsActualData(year)
   const toRows = (groups: typeof data.incomeGroups, type: "INCOME" | "EXPENSE"): BudgetVsActualRow[] =>
@@ -58,11 +50,5 @@ export async function GET(req: NextRequest) {
   const ip = auditIpFromRequest(req)
   await logAudit(guard.actor, "EXPORT_FINANCIAL_REPORT", "Transaction", undefined, { report: "budget-vs-actual", year, rowCount: rows.length }, ip)
 
-  return new NextResponse(csv, {
-    headers: {
-      "content-type": "text/csv",
-      "content-disposition": `attachment; filename="budget-vs-actual-fy${year}-${sydneyTodayYMD()}.csv"`,
-      "cache-control": "no-store",
-    },
-  })
+  return csvResponse(csv, `budget-vs-actual-fy${year}-${sydneyTodayYMD()}.csv`)
 }

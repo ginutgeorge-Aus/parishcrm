@@ -11,6 +11,8 @@ jest.mock("next/headers", () => ({
 jest.mock("@/lib/prisma", () => ({
   prisma: { pettyCashSession: { findUnique: jest.fn() } },
 }))
+// Pin the zone: the page formats instants in APP_TIMEZONE, which is deploy config.
+jest.mock("@/lib/appConfig", () => ({ ...jest.requireActual("@/lib/appConfig"), APP_TIMEZONE: "Australia/Sydney" }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/crypto", () => ({ safeDecrypt: jest.fn((v: string) => v) }))
 jest.mock("next/navigation", () => ({
@@ -21,6 +23,7 @@ jest.mock("next/navigation", () => ({
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { notFound } from "next/navigation"
+import { renderToStaticMarkup } from "react-dom/server"
 import PettyCashPrintPage from "@/app/(print)/petty-cash/sessions/[id]/print/page"
 
 const mockAuth = auth as jest.Mock
@@ -49,5 +52,41 @@ describe("PettyCashPrintPage id guard", () => {
     await expect(PettyCashPrintPage(makeProps("99999999999"))).rejects.toThrow("NOT_FOUND")
     expect(mockNotFound).toHaveBeenCalled()
     expect(mockFindUnique).not.toHaveBeenCalled()
+  })
+})
+
+describe("PettyCashPrintPage dates", () => {
+  const baseSession = (closedAt: Date | null) => ({
+    id: 5,
+    title: "March float",
+    status: closedAt ? "CLOSED" : "OPEN",
+    openingBalance: "100.00",
+    openedAt: new Date("2026-03-01T00:00:00Z"),
+    closedAt,
+    custodian: { firstName: "Sam", lastName: "Doe" },
+    receipts: [],
+    expenses: [],
+    transfers: [],
+  })
+
+  /**
+   * Renders the print page for a session with the given closedAt.
+   * @param closedAt close timestamp, or null for an open session
+   */
+  async function render(closedAt: Date | null): Promise<string> {
+    mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
+    mockFindUnique.mockResolvedValue(baseSession(closedAt))
+    return renderToStaticMarkup(await PettyCashPrintPage(makeProps("5")))
+  }
+
+  it("prints the closed date as dd/mm/yyyy", async () => {
+    const html = await render(new Date("2026-03-31T00:00:00Z"))
+    expect(html).toContain("Opened: 01/03/2026")
+    expect(html).toContain("Closed: 31/03/2026")
+  })
+
+  it("prints an em dash for an open session", async () => {
+    const html = await render(null)
+    expect(html).toContain("Closed: —")
   })
 })

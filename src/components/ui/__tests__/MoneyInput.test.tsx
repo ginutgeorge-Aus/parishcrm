@@ -37,4 +37,14 @@ describe("MoneyInput", () => {
     fireEvent.change(box, { target: { value: "12" } })
     expect(box.validity.customError).toBe(false)
   })
+
+  it("rejects zero when required but allows it when optional", () => {
+    const { rerender } = render(<MoneyInput id="amount" name="amount" required />)
+    const box = screen.getByRole("textbox") as HTMLInputElement
+    fireEvent.change(box, { target: { value: "0.00" } })
+    expect(screen.getByText("Amount must be greater than 0")).toBeInTheDocument()
+    expect(box.validity.customError).toBe(true)
+    rerender(<MoneyInput id="amount" name="amount" />)
+    expect((screen.getByRole("textbox") as HTMLInputElement).validity.customError).toBe(false)
+  })
 })

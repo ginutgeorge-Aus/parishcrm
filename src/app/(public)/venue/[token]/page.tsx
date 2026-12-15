@@ -1,9 +1,6 @@
-import { headers } from "next/headers"
 import { notFound } from "next/navigation"
 import type { Metadata } from "next"
 import { prisma } from "@/lib/prisma"
-import { rateLimit } from "@/lib/rateLimit"
-import { rateKeyFromHeaders } from "@/lib/clientIp"
 import { sydneyTodayYMD } from "@/lib/dates"
 import { readVenueUsageSettings } from "@/lib/venueUsageSettings"
 import { readCalendarToken } from "@/lib/venueCalendarToken"
@@ -35,10 +32,7 @@ export default async function VenueCalendarPage({ params, searchParams }: Readon
   const { token } = await params
   // Malformed token: 404 before the throttle bucket and any settings/DB read.
   if (!isPublicToken("venueCalendar", token)) notFound()
-  const ip = rateKeyFromHeaders(await headers())
-  if (!rateLimit(`venueCal:${ip}`, 60, 60_000)) {
-    return <p className="p-6 text-center text-sm">Too many requests. Please try again in a minute.</p>
-  }
+  // The per-IP throttle (HTTP 429) lives in src/middleware.ts: a page cannot set a status code.
   const [settings, stored] = await Promise.all([readVenueUsageSettings(), readCalendarToken()])
   if (!settings.enabled || !stored || !storedTokenMatches(token, stored)) notFound()
 

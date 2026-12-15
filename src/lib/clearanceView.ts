@@ -1,6 +1,6 @@
 import { safeDecrypt } from "@/lib/crypto"
 import { ClearanceType, type UserRole } from "@/lib/generated/prisma/enums"
-import { fmtDateShort } from "@/lib/formatting"
+import { formatDMY } from "@/lib/formatting"
 import { canManageClearances, canViewClearanceStatus } from "@/lib/roleGuard"
 import { clearanceStatus, type ClearanceStatus } from "@/lib/clearanceStatus"
 import { formatSydneyDate } from "@/lib/dates"
@@ -104,7 +104,7 @@ export function buildClearanceCard(args: {
       updatedAt: row.updatedAt?.toISOString(),
       number: row.number ? safeDecrypt(row.number) : null,
       expiresYmd: row.expiresAt ? row.expiresAt.toISOString().slice(0, 10) : null,
-      expiresLabel: row.expiresAt ? fmtDateShort(row.expiresAt) : null,
+      expiresLabel: row.expiresAt ? formatDMY(row.expiresAt) : null,
       hasDocument: row.documentType != null,
       documentName: row.documentName ? safeDecrypt(row.documentName) : null,
       verifiedLabel: row.verifiedAt ? formatSydneyDate(row.verifiedAt) : null,

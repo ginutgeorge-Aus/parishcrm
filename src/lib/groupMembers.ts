@@ -30,7 +30,9 @@ export async function loadMemberRows(groupId: number): Promise<MemberRow[]> {
  * (staff only). Leaders first, then by name.
  * @param groupId group id (caller has already checked access)
  */
-export async function loadMemberExportRows(groupId: number): Promise<GroupMemberExportRow[]> {
+export async function loadMemberExportRowsCapped(
+  groupId: number,
+): Promise<{ rows: GroupMemberExportRow[]; truncated: boolean }> {
   const rows = await prisma.groupMember.findMany({
     where: { groupId, person: { archivedAt: null } },
     select: {
@@ -39,9 +41,10 @@ export async function loadMemberExportRows(groupId: number): Promise<GroupMember
     },
     // Deterministic order before the cap: leaders survive truncation, then by name.
     orderBy: [{ role: "asc" }, { person: { lastName: "asc" } }, { person: { firstName: "asc" } }, { personId: "asc" }],
-    take: MAX_GROUP_MEMBERS,
+    take: MAX_GROUP_MEMBERS + 1, // one extra row detects truncation
   })
-  return sortMembers(rows.map((r) => ({
+  const truncated = rows.length > MAX_GROUP_MEMBERS
+  const rows_ = sortMembers((truncated ? rows.slice(0, MAX_GROUP_MEMBERS) : rows).map((r) => ({
     firstName: r.person.firstName,
     lastName: r.person.lastName,
     familyName: r.person.family.name,
@@ -51,4 +54,10 @@ export async function loadMemberExportRows(groupId: number): Promise<GroupMember
     email: r.person.email ? safeDecrypt(r.person.email) : "",
     mobile: r.person.mobile ? safeDecrypt(r.person.mobile) : "",
   })))
+  return { rows: rows_, truncated }
+}
+
+/** Same as `loadMemberExportRowsCapped` without the truncation flag (print view). */
+export async function loadMemberExportRows(groupId: number): Promise<GroupMemberExportRow[]> {
+  return (await loadMemberExportRowsCapped(groupId)).rows
 }

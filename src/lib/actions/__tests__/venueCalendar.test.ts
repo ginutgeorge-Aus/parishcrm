@@ -1,6 +1,6 @@
 /** @jest-environment node */
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
-jest.mock("@/lib/prisma", () => ({ prisma: { appSetting: { upsert: jest.fn() } } }))
+jest.mock("@/lib/prisma", () => ({ prisma: { appSetting: { upsert: jest.fn() }, $queryRaw: jest.fn() } }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn(async () => {}) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
@@ -26,6 +26,7 @@ const asRole = (role: string | null) =>
 beforeEach(() => {
   jest.clearAllMocks()
   ;(readVenueUsageSettings as jest.Mock).mockResolvedValue({ enabled: true })
+  ;(prisma.$queryRaw as jest.Mock).mockResolvedValue([{ value: "true" }])
 })
 
 it("is ADMIN only", async () => {
@@ -58,4 +59,19 @@ it("returns the audit error (no URL) when the audit write fails", async () => {
   asRole("ADMIN")
   ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db"))
   expect(await resetVenueCalendarLink()).toEqual({ error: expect.stringContaining("audit log") })
+})
+
+it("refuses and writes nothing when venue usage is disabled between the early check and the locked re-check", async () => {
+  asRole("ADMIN")
+  ;(prisma.$queryRaw as jest.Mock).mockResolvedValue([{ value: "false" }])
+  expect(await resetVenueCalendarLink()).toEqual({ error: "Venue usage is not enabled" })
+  expect(prisma.$queryRaw).toHaveBeenCalledTimes(1)
+  expect(prisma.appSetting.upsert).not.toHaveBeenCalled()
+  expect(logAuditTx).not.toHaveBeenCalled()
+})
+it("refuses when the enabled row is missing", async () => {
+  asRole("ADMIN")
+  ;(prisma.$queryRaw as jest.Mock).mockResolvedValue([])
+  expect(await resetVenueCalendarLink()).toEqual({ error: "Venue usage is not enabled" })
+  expect(prisma.appSetting.upsert).not.toHaveBeenCalled()
 })

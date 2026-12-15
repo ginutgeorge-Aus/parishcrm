@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma"
 import { getStripe, STRIPE_API_VERSION } from "@/lib/stripe"
 import { encrypt, decrypt } from "@/lib/crypto"
 import { toCents } from "@/lib/formatting"
-import { STRIPE_CURRENCY, toStripeAmount, roundCentsForCurrency, cardOnlyWhenSurcharged } from "@/lib/stripeAmount"
+import { STRIPE_CURRENCY, sessionChargeMatches, toStripeAmount, roundCentsForCurrency, cardOnlyWhenSurcharged } from "@/lib/stripeAmount"
 import { grossUpTotal } from "@/lib/cardFee"
 import { getCardFeeConfig } from "@/lib/cardFeeSettings"
 import { persistRegistration } from "@/lib/eventRegistrationPersist"
@@ -19,6 +19,7 @@ import { recordWebhookVerificationFailure } from "@/lib/stripeWebhookAlert"
 import { logger } from "@/lib/logger"
 import { isDemoMode } from "@/lib/demoMode"
 import { logAuditTx } from "@/lib/audit"
+import { claimStripeEvent, completeStripeEvent, releaseStripeEvent } from "@/lib/stripeEventDedupe"
 import {
   isLateClaimable,
   isPayNowLateClaimable,
@@ -403,6 +404,38 @@ export async function handleStripeWebhook(
   }
   warnOnApiVersionMismatch(event.api_version)
 
+  // #68: claim the event id (insert) before the handler runs so two simultaneous deliveries of one
+  // event cannot both process it. A failed attempt (throw or non-2xx) releases the claim so
+  // Stripe's retry is processed.
+  const claim = await claimStripeEvent(event.id)
+  if (claim.kind === "completed") {
+    logger.info("[stripe-webhook] ignoring already-processed event", { type: event.type, id: event.id })
+    return { status: 200 }
+  }
+  // Another delivery holds an unfinished claim (or its state is unreadable): never acknowledge work
+  // that may not complete. 503 keeps Stripe's retry schedule alive.
+  if (claim.kind === "busy") {
+    logger.info("[stripe-webhook] event claim in flight; asking Stripe to retry", { type: event.type, id: event.id })
+    return { status: 503 }
+  }
+  let result: { status: number }
+  try {
+    result = await dispatchStripeEvent(event)
+  } catch (e) {
+    await releaseStripeEvent(event.id, claim.token)
+    throw e
+  }
+  if (result.status < 200 || result.status >= 300) await releaseStripeEvent(event.id, claim.token)
+  else await completeStripeEvent(event.id, claim.token)
+  return result
+}
+
+/**
+ * Run the handler for one verified, non-duplicate Stripe event.
+ * @param event the signature-verified event
+ * @returns the webhook result
+ */
+async function dispatchStripeEvent(event: import("stripe").Stripe.Event): Promise<{ status: number }> {
   // Payment Links (e.g. offertory) share this Stripe account and endpoint.
   // Event checkouts are always created via sessions.create, never a Payment
   // Link, so skip them for every session-scoped event before any DB work.
@@ -693,14 +726,14 @@ async function rejectOnAmountMismatch(
   paymentIntent: string | null,
 ): Promise<{ status: number } | null> {
   const expectedCents = toCents(priced.totalAmount) + staging.surchargeCents
-  if (session.amount_total === toStripeAmount(expectedCents)) return null
+  if (sessionChargeMatches(session, expectedCents)) return null
 
   console.error(
-    `Stripe webhook: amount mismatch (charged ${session.amount_total}, expected ${toStripeAmount(expectedCents)}) for PI ${paymentIntent ?? "?"}; no registration, money retained, manual review needed`,
+    `Stripe webhook: amount mismatch (charged ${session.amount_total} ${session.currency ?? "?"}, expected ${toStripeAmount(expectedCents)}) for PI ${paymentIntent ?? "?"}; no registration, money retained, manual review needed`,
   )
   await notifyStripeAlert(
     "amount mismatch — money retained",
-    `Charged ${session.amount_total}, expected ${toStripeAmount(expectedCents)} for PI ${paymentIntent ?? "?"} (session ${session.id}). No registration created.`,
+    `Charged ${session.amount_total} ${session.currency ?? "?"}, expected ${toStripeAmount(expectedCents)} for PI ${paymentIntent ?? "?"} (session ${session.id}). No registration created.`,
   )
   // Terminal: no registration was created and none will be. Mark the row
   // UNFULFILLED so the success page tells the customer explicitly instead
@@ -1040,13 +1073,13 @@ async function completeExistingRegistrationPayment(
   }
 
   const expectedCents = toCents(reg.totalAmount) + staging.surchargeCents
-  if (session.amount_total !== toStripeAmount(expectedCents)) {
+  if (!sessionChargeMatches(session, expectedCents)) {
     console.error(
-      `Stripe webhook: pay-now amount mismatch (charged ${session.amount_total}, expected ${toStripeAmount(expectedCents)}) for PI ${paymentIntent ?? "?"}; registration ${reg.id} left unpaid, money retained`,
+      `Stripe webhook: pay-now amount mismatch (charged ${session.amount_total} ${session.currency ?? "?"}, expected ${toStripeAmount(expectedCents)}) for PI ${paymentIntent ?? "?"}; registration ${reg.id} left unpaid, money retained`,
     )
     await notifyStripeAlert(
       "card pay-now: amount mismatch — money retained",
-      `Charged ${session.amount_total}, expected ${toStripeAmount(expectedCents)} for registration ${reg.id} (session ${session.id}). Not marked paid.`,
+      `Charged ${session.amount_total} ${session.currency ?? "?"}, expected ${toStripeAmount(expectedCents)} for registration ${reg.id} (session ${session.id}). Not marked paid.`,
     )
     await prisma.checkoutSession.update({ where: { id: staging.id }, data: { status: "UNFULFILLED" } })
     return { status: 200 }

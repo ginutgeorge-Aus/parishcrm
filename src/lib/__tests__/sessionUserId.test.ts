@@ -1,3 +1,4 @@
+/** @jest-environment node */
 const authMock = jest.fn()
 jest.mock("@/auth", () => ({ auth: () => authMock() }))
 

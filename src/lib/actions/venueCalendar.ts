@@ -23,7 +23,15 @@ export async function resetVenueCalendarLink(): Promise<{ success: string; url: 
   const settings = await readVenueUsageSettings()
   if (!settings.enabled) return { error: "Venue usage is not enabled" }
   const token = mintCalendarToken()
+  let disabledMidway = false
   const failed = await runAuditedWrite("resetVenueCalendarLink", () => prisma.$transaction(async (tx) => {
+    // Lock the enabled row and re-check it here: a concurrent disable upserts the same row and then drops
+    // the token, so without this a reset racing it could leave a live link on a disabled feature.
+    const rows = await tx.$queryRaw<{ value: string }[]>`SELECT value FROM "AppSetting" WHERE key = 'venueUsage.enabled' FOR UPDATE` // nosemgrep: crm-no-raw-sql
+    if (rows[0]?.value !== "true") {
+      disabledMidway = true
+      return
+    }
     await tx.appSetting.upsert({
       where: { key: VENUE_CALENDAR_TOKEN_KEY },
       create: { key: VENUE_CALENDAR_TOKEN_KEY, value: hashToken(token) },
@@ -32,6 +40,7 @@ export async function resetVenueCalendarLink(): Promise<{ success: string; url: 
     await logAuditGuardedTx(tx, gate.actor, "VENUE_CALENDAR_LINK_RESET", "AppSetting", undefined, {})
   }))
   if (failed) return failed
+  if (disabledMidway) return { error: "Venue usage is not enabled" }
   revalidatePath("/venue-usage")
   return { success: "Calendar link reset", url: calendarUrl(token) }
 }

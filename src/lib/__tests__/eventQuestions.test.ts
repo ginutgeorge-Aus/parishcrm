@@ -1,4 +1,4 @@
-import { isAttendeeScoped, validateAnswer, type CustomQuestion } from "@/lib/eventQuestions"
+import { coerceStoredQuestions, isAttendeeScoped, validateAnswer, type CustomQuestion } from "@/lib/eventQuestions"
 
 function q(overrides: Partial<CustomQuestion> = {}): CustomQuestion {
   return { id: "q0", label: "Q", required: false, type: "text", ...overrides }
@@ -62,5 +62,22 @@ describe("validateAnswer — allowOther", () => {
   it("required select with allowOther but empty answer fails as required", () => {
     const r = validateAnswer(q({ type: "select", options: OPTS, allowOther: true, required: true }), "")
     expect(r).toEqual({ ok: false, error: "Answer required: Q" })
+  })
+})
+
+describe("coerceStoredQuestions", () => {
+  it("returns [] for non-array input", () => {
+    expect(coerceStoredQuestions(null)).toEqual([])
+    expect(coerceStoredQuestions({ id: "a", label: "A" })).toEqual([])
+  })
+  it("drops malformed entries and defaults type and scope", () => {
+    expect(coerceStoredQuestions([null, 5, { id: 1, label: "x" }, { id: "a", label: "A" }])).toEqual([
+      { id: "a", label: "A", required: false, type: "text", scope: "order", ticketTypeNames: undefined },
+    ])
+  })
+  it("keeps attendee scope, type, required and string ticket names", () => {
+    expect(
+      coerceStoredQuestions([{ id: "b", label: "B", type: "select", scope: "attendee", required: true, ticketTypeNames: ["Adult", 3] }]),
+    ).toEqual([{ id: "b", label: "B", required: true, type: "select", scope: "attendee", ticketTypeNames: ["Adult"] }])
   })
 })

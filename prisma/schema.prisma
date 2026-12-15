@@ -30,6 +30,7 @@ model Family {
   updateInvites          FamilyUpdateInvite[]
   updateSubmissions      FamilyUpdateSubmission[]
   membershipApplications MembershipApplication[]  @relation("MembershipFamily")
+  sundaySchoolRegistrations SundaySchoolRegistration[] @relation("SundaySchoolRegistrationFamily")
   fundraiserEntries      FundraiserEntry[]
   followUpTasks          FollowUpTask[]
 
@@ -94,6 +95,7 @@ model Person {
   sundaySchoolAttendance  SundaySchoolAttendance[]
   sundaySchoolExamResults SundaySchoolExamResult[]
   groupMemberships        GroupMember[]
+  groupMemberRequests     GroupMemberRequest[]
   groupMessageRecipients  GroupMessageRecipient[]
   invoices                Invoice[]
   followUpTasks           FollowUpTask[]
@@ -163,6 +165,7 @@ model User {
   auditLogs                    AuditLog[]
   sundaySchoolRollMarkers      SundaySchoolRollMarker[]
   groupLeaderAccess            GroupLeaderAccess[]
+  groupMemberRequests          GroupMemberRequest[]
   sundaySchoolAttendanceMarked SundaySchoolAttendance[] @relation("SsAttendanceMarkedBy")
   sundaySchoolExamMarked       SundaySchoolExamResult[] @relation("SsExamMarkedBy")
   invitesCreated               FamilyUpdateInvite[]     @relation("InviteCreatedBy")
@@ -176,6 +179,7 @@ model User {
   dgrReceiptsCreated           DgrReceipt[]             @relation("DgrReceiptCreatedBy")
   dgrReceiptsSent              DgrReceipt[]             @relation("DgrReceiptSentBy")
   membershipReviews            MembershipApplication[]  @relation("MembershipReviewedBy")
+  sundaySchoolRegistrationReviews SundaySchoolRegistration[] @relation("SundaySchoolRegistrationReviewedBy")
   transactionAttachments       TransactionAttachment[]  @relation("TransactionAttachmentUploadedBy")
   managedEvents                EventManager[]
   clearancesVerified           PersonClearance[]        @relation("ClearanceVerifiedBy")
@@ -252,6 +256,21 @@ model FormNonce {
   expiresAt DateTime
 
   @@index([expiresAt])
+}
+
+// Stripe webhook event ids (#68, audit StMarkCRM#3320). The row is inserted (claimed) before the
+// handler runs, so of two simultaneous deliveries only one processes. completedAt is null while the
+// handler is in flight; processedAt is then the claim time: a 5-minute lease and the owner token
+// (completion and release must match it). A 2xx result sets completedAt and later replays are acked
+// without re-running; a failed attempt deletes the row so Stripe's retry runs. A lease that expired
+// uncompleted may be taken over. Rows past the retention window are purged opportunistically.
+model StripeEvent {
+  id          String    @id
+  processedAt DateTime  @default(now())
+  // Null while the handler is in flight (a lease: processedAt is the claim time); set on a 2xx result.
+  completedAt DateTime?
+
+  @@index([processedAt])
 }
 
 // In-app feedback (bug / feature / suggestion) mirrored from the GitHub issue it
@@ -1339,6 +1358,43 @@ model MembershipApplication {
   @@index([mobileHash])
 }
 
+enum SundaySchoolRegistrationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// A parent's public request to enrol children in Sunday School. Nothing here is a
+// live Person or enrolment: staff review the row, then approval creates or merges
+// the family, the parent and child Persons, and the enrolments.
+model SundaySchoolRegistration {
+  id             Int                            @id @default(autoincrement())
+  status         SundaySchoolRegistrationStatus @default(PENDING)
+  payload        Json // parent + children + consents; AES-256-GCM encrypted JSON string in a Json column
+  parentName     String // plaintext, review-list display only
+  childCount     Int
+  email          String // parent email, encrypted at rest
+  emailHash      String? // HMAC blind index of email → family match
+  mobile         String? // parent mobile, encrypted at rest
+  mobileHash     String? // HMAC blind index of mobile → family match
+  linkedFamilyId Int?
+  linkedFamily   Family?                        @relation("SundaySchoolRegistrationFamily", fields: [linkedFamilyId], references: [id], onDelete: SetNull)
+  reviewedById   Int?
+  reviewedBy     User?                          @relation("SundaySchoolRegistrationReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt     DateTime?
+  reviewNote     String? // encrypted at rest
+  createdAt      DateTime                       @default(now())
+  // Set by the retention purge once a decided row's PII is scrubbed (idempotency marker).
+  anonymizedAt   DateTime?
+  // Client-generated random key: a retry of a submit whose response was lost returns the first row's success.
+  idempotencyKey String?                        @unique
+
+  @@index([status])
+  @@index([emailHash])
+  @@index([mobileHash])
+  @@index([linkedFamilyId])
+}
+
 // Captures logged/uncaught prod errors so the weekly error-issues cron can file
 // deduped GitHub issues. No PII, no stacktraces, no User relation — an
 // error may be unauthenticated and we never tie a failure to a person. Rows are
@@ -1727,17 +1783,18 @@ enum GroupMemberRole {
 
 /// A ministry, committee or fellowship group (#303). Archive-only, never deleted.
 model Group {
-  id           Int                 @id @default(autoincrement())
-  name         String              @unique
-  category     GroupCategory
-  description  String              @default("")
-  archivedAt   DateTime?
-  createdAt    DateTime            @default(now())
-  updatedAt    DateTime            @updatedAt
-  members      GroupMember[]
-  leaderAccess GroupLeaderAccess[]
-  messages     GroupMessage[]
-  rosterRoles  RosterRole[]
+  id             Int                  @id @default(autoincrement())
+  name           String               @unique
+  category       GroupCategory
+  description    String               @default("")
+  archivedAt     DateTime?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  members        GroupMember[]
+  memberRequests GroupMemberRequest[]
+  leaderAccess   GroupLeaderAccess[]
+  messages       GroupMessage[]
+  rosterRoles    RosterRole[]
 
   @@index([category])
 }
@@ -1756,6 +1813,23 @@ model GroupMember {
 
   @@unique([groupId, personId])
   @@index([personId])
+}
+
+/// A group leader's request to add a person (#3312). Pending only: approve inserts the GroupMember and deletes this row, reject deletes it; history lives in the audit log.
+model GroupMemberRequest {
+  id            Int      @id @default(autoincrement())
+  groupId       Int
+  personId      Int
+  /// Null once the requesting login is deleted: the request stays for staff to decide.
+  requestedById Int?
+  createdAt     DateTime @default(now())
+  group         Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  person        Person   @relation(fields: [personId], references: [id], onDelete: Cascade)
+  requestedBy   User?    @relation(fields: [requestedById], references: [id], onDelete: SetNull)
+
+  @@unique([groupId, personId])
+  @@index([personId])
+  @@index([requestedById])
 }
 
 /// EVENT_ORGANISER login that may manage this group's membership from /my-groups (twin of SundaySchoolRollMarker).

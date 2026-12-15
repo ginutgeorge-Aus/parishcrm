@@ -31,8 +31,8 @@ export default async function NotFound() {
     <div className="flex min-h-[100dvh] w-full max-w-full flex-col overflow-x-clip bg-muted">
       <header className="flex items-center gap-3 border-b border-border bg-card px-4 py-3 sm:px-6">
         <span className="flex items-center rounded bg-background p-0.5">
-          {/* Plain <img>: next/image adds an inline style attribute, which the CSP blocks. */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {/* Plain <img>: the crest comes from a same-origin API route, so next/image optimisation adds nothing here. */}
+          {/* eslint-disable-next-line @next/next/no-img-element -- crest served by /api/branding, not a static asset */}
           <img src="/api/branding/crest-header" alt="" width={56} height={64} className="h-8 w-auto" />
         </span>
         {churchName && <span className="font-bold text-foreground">{churchName}</span>}

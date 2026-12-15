@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { DeleteTransactionButton } from "@/components/accounting/DeleteTransactionButton"
 import { ReconcileToggleButton } from "@/components/accounting/ReconcileToggleButton"
 import { RiskFlagBadges } from "@/components/accounting/RiskFlagBadges"
-import { fmtAUD, fmtDateShort } from "@/lib/formatting"
+import { fmtAUD, formatDMY } from "@/lib/formatting"
 import type { TransactionRow, TransactionsData } from "@/lib/reports/transactionsQuery"
 import { transactionEditHref } from "@/lib/transactionFilters"
 
@@ -66,7 +66,7 @@ export function TransactionTable({
             return (
             <tr key={tx.id} className="border-b last:border-0 hover:bg-muted/30">
               <td className="py-2 pr-4 whitespace-nowrap">
-                {fmtDateShort(tx.date)}
+                {formatDMY(tx.date)}
               </td>
               <td className="py-2 pr-4">
                 <div className="flex flex-wrap items-center gap-2">

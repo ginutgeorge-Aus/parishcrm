@@ -9,7 +9,7 @@
 import type Stripe from "stripe"
 import { prisma } from "@/lib/prisma"
 import { toCents } from "@/lib/formatting"
-import { toStripeAmount } from "@/lib/stripeAmount"
+import { sessionChargeMatches, toStripeAmount } from "@/lib/stripeAmount"
 import { entryTotals } from "@/lib/fundraiserMath"
 import { notifyStripeAlert } from "@/lib/notifications"
 import { logAudit, logAuditTx } from "@/lib/audit"
@@ -181,12 +181,12 @@ export async function completeFundraiserPayment(
 
   const pi = piOf(session.payment_intent)
   const expectedCents = toCents(staging.totalAmount) + staging.surchargeCents
-  if (session.amount_total !== toStripeAmount(expectedCents)) {
+  if (!sessionChargeMatches(session, expectedCents)) {
     if (await claimUnfulfilled(staging.id)) {
-      console.error(`Stripe webhook: fundraiser amount mismatch (charged ${session.amount_total}, expected ${toStripeAmount(expectedCents)}) for PI ${pi ?? "?"}; no payment recorded`)
+      console.error(`Stripe webhook: fundraiser amount mismatch (charged ${session.amount_total} ${session.currency ?? "?"}, expected ${toStripeAmount(expectedCents)}) for PI ${pi ?? "?"}; no payment recorded`)
       await notifyStripeAlert(
         "fundraiser card payment: amount mismatch — money retained",
-        `Charged ${session.amount_total}, expected ${toStripeAmount(expectedCents)} (session ${session.id}). No fundraiser payment recorded; resolve manually.`,
+        `Charged ${session.amount_total} ${session.currency ?? "?"}, expected ${toStripeAmount(expectedCents)} (session ${session.id}). No fundraiser payment recorded; resolve manually.`,
       )
     }
     return { status: 200 }

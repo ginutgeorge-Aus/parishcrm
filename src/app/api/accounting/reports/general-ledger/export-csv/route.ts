@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { csvResponse } from "@/lib/csvResponse"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
@@ -8,7 +9,8 @@ import { logAudit } from "@/lib/audit"
 import { auditIpFromRequest } from "@/lib/clientIp"
 import { rateLimit } from "@/lib/rateLimit"
 import { generateGeneralLedgerCsv, withRunningBalance } from "@/lib/generalLedgerExport"
-import { currentFYYear, fyDateRange } from "@/lib/fiscalYear"
+import { fyDateRange } from "@/lib/fiscalYear"
+import { fyYearParamOr400 } from "@/lib/reports/exportGuard"
 import { sydneyTodayYMD } from "@/lib/dates"
 import { parseRouteId } from "@/lib/validation"
 import { featureNotFound } from "@/lib/featureFlags"
@@ -33,13 +35,8 @@ export async function GET(req: NextRequest) {
 
   const sp = req.nextUrl.searchParams
 
-  const fyNow = currentFYYear()
-  const rawYear = sp.get("year")
-  const parsedYear = rawYear == null ? fyNow : Number(rawYear)
-  if (!Number.isInteger(parsedYear) || parsedYear < 2000 || parsedYear > fyNow + 10) {
-    return NextResponse.json({ error: "Invalid year" }, { status: 400 })
-  }
-  const year = parsedYear
+  const year = fyYearParamOr400(sp)
+  if (year instanceof NextResponse) return year
   const { start: fyStart, end: fyEnd } = fyDateRange(year)
 
   const accountId = parseRouteId(sp.get("account") ?? "")
@@ -85,12 +82,5 @@ export async function GET(req: NextRequest) {
   await logAudit(actorId(session), "EXPORT_FINANCIAL_REPORT", "GeneralLedger", undefined, { report: "general-ledger", accountId, year, rowCount: rows.length, truncated }, ip)
 
   const today = sydneyTodayYMD()
-  return new NextResponse(csv, {
-    headers: {
-      "content-type": "text/csv",
-      "content-disposition": `attachment; filename="general-ledger-${filenameSlug(account.code, "account")}-${today}.csv"`,
-      "cache-control": "no-store",
-      ...(truncated && { "x-export-truncated": "true" }),
-    },
-  })
+  return csvResponse(csv, `general-ledger-${filenameSlug(account.code, "account")}-${today}.csv`, { truncated })
 }

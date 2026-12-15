@@ -11,6 +11,7 @@ jest.mock("@/lib/prisma", () => ({
     transaction: { count: jest.fn(), updateMany: jest.fn() },
     familyUpdateSubmission: { count: jest.fn() },
     membershipApplication: { updateMany: jest.fn() },
+    sundaySchoolRegistration: { updateMany: jest.fn() },
     fundraiserEntry: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn(),
   },
@@ -24,6 +25,7 @@ jest.mock("@/lib/fundraiserFamilyLink", () => ({
 jest.mock("@/lib/familySubmissionLock", () => ({ lockMergeSubmissions: jest.fn().mockResolvedValue(0) }))
 jest.mock("@/lib/fundraiserCheckout", () => ({ expireOpenFundraiserCheckouts: jest.fn() }))
 
+const mockSsRegUpdateMany = jest.fn()
 const mockAuth = auth as jest.Mock
 const mockFamilyFindUnique = prisma.family.findUnique as jest.Mock
 const mockPersonFindMany = prisma.person.findMany as jest.Mock
@@ -139,6 +141,7 @@ describe("mergeFamilies", () => {
         person: { updateMany: mockPersonUpdateMany },
         transaction: { updateMany: mockTransactionUpdateMany },
         membershipApplication: { updateMany: mockMembershipUpdateMany },
+        sundaySchoolRegistration: { updateMany: mockSsRegUpdateMany },
         familyUpdateInvite: { updateMany: mockInviteUpdateMany },
         familyUpdateSubmission: { updateMany: mockSubmissionUpdateMany },
         followUpTask: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
@@ -156,6 +159,8 @@ describe("mergeFamilies", () => {
     // invite + submission history reparented to the target, not cascade-deleted.
     expect(mockInviteUpdateMany).toHaveBeenCalledWith({ where: { familyId: 1 }, data: { familyId: 2 } })
     expect(mockSubmissionUpdateMany).toHaveBeenCalledWith({ where: { familyId: 1 }, data: { familyId: 2 } })
+    // Sunday School registrations are re-pointed at the target, not nulled by the source delete.
+    expect(mockSsRegUpdateMany).toHaveBeenCalledWith({ where: { linkedFamilyId: 1 }, data: { linkedFamilyId: 2 } })
     expect(mockFamilyDelete).toHaveBeenCalledWith({ where: { id: 1 } })
   })
 
@@ -173,6 +178,7 @@ describe("mergeFamilies", () => {
       person: { updateMany: mockPersonUpdateMany },
       transaction: { updateMany: mockTransactionUpdateMany },
       membershipApplication: { updateMany: mockMembershipUpdateMany },
+        sundaySchoolRegistration: { updateMany: jest.fn() },
       familyUpdateInvite: { updateMany: mockInviteUpdateMany },
       familyUpdateSubmission: { updateMany: mockSubmissionUpdateMany },
       followUpTask: { findMany: taskFindMany, updateMany: taskUpdateMany },
@@ -205,6 +211,7 @@ describe("mergeFamilies", () => {
         person: { updateMany: mockPersonUpdateMany },
         transaction: { updateMany: mockTransactionUpdateMany },
         membershipApplication: { updateMany: mockMembershipUpdateMany },
+        sundaySchoolRegistration: { updateMany: jest.fn() },
         familyUpdateInvite: { updateMany: mockInviteUpdateMany },
         familyUpdateSubmission: { updateMany: mockSubmissionUpdateMany },
         followUpTask: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
@@ -238,6 +245,7 @@ describe("mergeFamilies", () => {
         person: { updateMany: mockPersonUpdateMany },
         transaction: { updateMany: mockTransactionUpdateMany },
         membershipApplication: { updateMany: mockMembershipUpdateMany },
+        sundaySchoolRegistration: { updateMany: jest.fn() },
         familyUpdateInvite: { updateMany: mockInviteUpdateMany },
         familyUpdateSubmission: { updateMany: mockSubmissionUpdateMany },
         followUpTask: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },

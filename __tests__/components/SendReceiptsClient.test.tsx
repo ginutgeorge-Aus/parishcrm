@@ -48,6 +48,49 @@ async function loadTransactions(rows = [makeRow(1), makeRow(2)]) {
 describe("SendReceiptsClient", () => {
   beforeEach(() => jest.clearAllMocks())
 
+  describe("not-yet-receipted filter", () => {
+    it("is on by default and is passed to the fetch; can be switched off", async () => {
+      render(<SendReceiptsClient accounts={accounts} />)
+      const box = screen.getByRole("checkbox", { name: /not yet receipted only/i })
+      expect(box).toBeChecked()
+      await loadTransactions()
+      expect(mockFetch).toHaveBeenLastCalledWith("2026-05-01", "2026-05-31", undefined, true)
+      fireEvent.click(box)
+      expect(box).not.toBeChecked()
+      mockFetch.mockResolvedValueOnce({ transactions: [makeRow(1)] })
+      const reload = await screen.findByRole("button", { name: /load transactions/i })
+      await waitFor(() => expect(reload).toBeEnabled())
+      fireEvent.click(reload)
+      await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2))
+      expect(mockFetch).toHaveBeenLastCalledWith("2026-05-01", "2026-05-31", undefined, false)
+    })
+
+    it("says so when nothing matches, instead of a blank page", async () => {
+      mockFetch.mockResolvedValueOnce({ transactions: [] })
+      render(<SendReceiptsClient accounts={accounts} />)
+      expect(screen.queryByText(/no unreceipted income/i)).not.toBeInTheDocument()
+      const { fromInput, toInput } = getDateInputs()
+      fireEvent.change(fromInput, { target: { value: "2026-05-01" } })
+      fireEvent.change(toInput, { target: { value: "2026-05-31" } })
+      fireEvent.click(screen.getByRole("button", { name: /load transactions/i }))
+      expect(await screen.findByText(/no unreceipted income found/i)).toBeInTheDocument()
+      expect(screen.queryByRole("table")).not.toBeInTheDocument()
+    })
+
+    it("keeps the empty message tied to the filter of the completed load, not the live checkbox", async () => {
+      mockFetch.mockResolvedValueOnce({ transactions: [] })
+      render(<SendReceiptsClient accounts={accounts} />)
+      const { fromInput, toInput } = getDateInputs()
+      fireEvent.change(fromInput, { target: { value: "2026-05-01" } })
+      fireEvent.change(toInput, { target: { value: "2026-05-31" } })
+      fireEvent.click(screen.getByRole("button", { name: /load transactions/i }))
+      expect(await screen.findByText(/no unreceipted income found/i)).toBeInTheDocument()
+      fireEvent.click(screen.getByRole("checkbox", { name: /not yet receipted only/i }))
+      expect(screen.getByText(/no unreceipted income found/i)).toBeInTheDocument()
+      expect(screen.queryByText(/no income transactions found/i)).not.toBeInTheDocument()
+    })
+  })
+
   describe("select-all toggle", () => {
     it("checks all rows when select-all is toggled on", async () => {
       render(<SendReceiptsClient accounts={accounts} />)

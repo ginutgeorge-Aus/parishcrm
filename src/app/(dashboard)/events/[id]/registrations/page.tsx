@@ -26,6 +26,10 @@ import { listAssignableOrganisers } from "@/lib/actions/eventAccess"
 import { PageHeader } from "@/components/shared/PageHeader"
 import { Button } from "@/components/ui/button"
 import { parseRouteId } from "@/lib/validation"
+import { actorId } from "@/lib/actor"
+import { logAudit } from "@/lib/audit"
+import { auditIpFromHeaders } from "@/lib/clientIp"
+import { headers } from "next/headers"
 
 // Defensive cap on the registration rows we decrypt (email/phone) and ship to
 // the client table. Church events run to the hundreds; 2000 is headroom.
@@ -77,6 +81,9 @@ export default async function RegistrationsPage(props: Readonly<Props>) {
     lastRemindedAtByRegistration(eventId),
   ])
   if (!event) notFound()
+
+  // Decrypts registrant PII for display — audit on access, matching the print and CSV exports.
+  await logAudit(actorId(session), "VIEW_EVENT_REGISTRATIONS", "Event", eventId, undefined, auditIpFromHeaders(await headers()))
 
   const [managers, assignable] = canEdit(session.user.role)
     ? await Promise.all([

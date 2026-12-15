@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { csvResponse } from "@/lib/csvResponse"
 import { fyYearParamOr400, guardAccountingExport } from "@/lib/reports/exportGuard"
 import { logAudit } from "@/lib/audit"
 import { auditIpFromRequest } from "@/lib/clientIp"
@@ -47,11 +48,5 @@ export async function GET(req: NextRequest) {
   const ip = auditIpFromRequest(req)
   await logAudit(guard.actor, "EXPORT_FINANCIAL_REPORT", "TrialBalance", undefined, { report: "trial-balance", year, rowCount: rows.length }, ip)
 
-  return new NextResponse(csv, {
-    headers: {
-      "content-type": "text/csv",
-      "content-disposition": `attachment; filename="trial-balance-fy${year}-${sydneyTodayYMD()}.csv"`,
-      "cache-control": "no-store",
-    },
-  })
+  return csvResponse(csv, `trial-balance-fy${year}-${sydneyTodayYMD()}.csv`)
 }

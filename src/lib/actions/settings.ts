@@ -20,6 +20,7 @@ import { DEFAULT_BIRTHDAY_TEMPLATE, renderBirthdayEmail, type BirthdayTemplate }
 import { DEFAULT_ANNIVERSARY_TEMPLATE, renderAnniversaryEmail, type AnniversaryTemplate } from "@/lib/anniversaryTemplate"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { LETTER_SETTING_KEYS } from "@/lib/letterSettings"
+import { VENUE_CALENDAR_TOKEN_KEY } from "@/lib/venueCalendar"
 import { VENUE_USAGE_SETTING_KEYS, normaliseCcList } from "@/lib/venueUsage"
 import { AUTO_EMAIL_KEYS, readAutoEmailFlags, type AutoEmailFlags } from "@/lib/celebrationSettings"
 import { EMAIL_FOOTER_KEY, EMAIL_FOOTER_MAX } from "@/lib/emailTemplates"
@@ -255,11 +256,19 @@ export async function upsertSetting(_prev: ActionResultWithSuccess, formData: Fo
   const userId = gate.actor
   // Log the key only — raw values can hold PII (emails) or 5000-char HTML. The audit row commits with the upsert.
   const saveFailed = await runAuditedWrite("upsertSetting", () => prisma.$transaction(async (tx) => {
+    const wasEnabled = key === "venueUsage.enabled"
+      ? (await tx.appSetting.findUnique({ where: { key }, select: { value: true } }))?.value === "true"
+      : false
     await tx.appSetting.upsert({
       where: { key },
       create: { key, value },
       update: { value },
     })
+    // #78: the public calendar link dies when venue usage is switched off, and also on the off-to-on flip
+    // (clears a link left by a site disabled before this rule existed), so turning it on never revives an old URL.
+    if (key === "venueUsage.enabled" && (value !== "true" || !wasEnabled)) {
+      await tx.appSetting.deleteMany({ where: { key: VENUE_CALENDAR_TOKEN_KEY } })
+    }
     // Card-fee numbers are not PII: record a confirmed over-cost value so a compliance review can see it.
     const overCost = CARD_FEE_KEYS.has(key) && exceedsCardFeeCost(key, Number(value))
     await logAuditGuardedTx(tx, userId, "SETTING_UPDATED", "AppSetting", undefined, overCost ? { key, value, aboveCost: true } : { key })

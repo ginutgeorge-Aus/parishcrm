@@ -15,6 +15,7 @@ import { countLinkedGivingTx } from "@/lib/linkedGivingRecords"
 import { blockYearClosers, lockedYearRefs } from "@/lib/sundaySchoolYearLock"
 import { parseOptimisticUpdatedAt, isP2003, isP2034 } from "@/lib/validation"
 import { parseMinistryRoles } from "@/lib/ministryRoles"
+import { EMERGENCY_NAME_MAX } from "@/lib/sundaySchoolRegistrationSchema"
 
 const PersonSchema = z.object({
   firstName: z.string().min(1, "First name is required").max(100),
@@ -62,7 +63,7 @@ const PersonSchema = z.object({
   // 5000 (vs 2000 for general notes): pastoral records hold detailed care history,
   // not short admin notes — the larger cap is intentional, not an oversight.
   pastoralNotes: z.string().max(5000).optional().transform((v) => (v === undefined ? undefined : v.trim() || null)),
-  emergencyContactName: z.string().max(100).optional().transform((v) => (v === undefined ? undefined : v.trim() || null)),
+  emergencyContactName: z.string().max(EMERGENCY_NAME_MAX).optional().transform((v) => (v === undefined ? undefined : v.trim() || null)),
   emergencyContactPhone: z.string().max(50).optional().transform((v) => (v === undefined ? undefined : v.trim() || null)),
   emailConsent: z.string().optional().transform((v) => v === "on"),
   bankingName: z.string().max(100).optional().transform((v) => v?.trim() || null),

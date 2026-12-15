@@ -1,6 +1,6 @@
 import { auth } from "@/auth"
 import { redirect } from "next/navigation"
-import { fmtDateShort } from "@/lib/formatting"
+import { formatDMY } from "@/lib/formatting"
 import Link from "next/link"
 import { prisma } from "@/lib/prisma"
 import { canEdit } from "@/lib/roleGuard"
@@ -35,7 +35,7 @@ export default async function FamilyUpdatesInbox() {
             <li key={s.id} className="px-4 py-3 flex items-center justify-between">
               <span>
                 {s.family.name}{" "}
-                <span className="text-muted-foreground text-sm">· submitted {fmtDateShort(s.createdAt, APP_TIMEZONE)}</span>
+                <span className="text-muted-foreground text-sm">· submitted {formatDMY(s.createdAt, "/", APP_TIMEZONE)}</span>
               </span>
               <Link href={`/families/updates/${s.id}`} className="text-success underline text-sm font-medium">Review</Link>
             </li>

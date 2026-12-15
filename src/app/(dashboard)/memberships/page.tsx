@@ -1,6 +1,6 @@
 import { auth } from "@/auth"
 import { redirect } from "next/navigation"
-import { fmtDateShort } from "@/lib/formatting"
+import { formatDMY } from "@/lib/formatting"
 import Link from "next/link"
 import { prisma } from "@/lib/prisma"
 import { canEdit } from "@/lib/roleGuard"
@@ -74,7 +74,7 @@ export default async function MembershipsInbox({
             <li key={a.id} className="px-4 py-3 flex items-center justify-between">
               <span>
                 {a.applicantName}{" "}
-                <span className="text-muted-foreground text-sm">· submitted {fmtDateShort(a.createdAt, APP_TIMEZONE)}</span>
+                <span className="text-muted-foreground text-sm">· submitted {formatDMY(a.createdAt, "/", APP_TIMEZONE)}</span>
                 {isDuplicate(a.emailHash) && (
                   <span className="ml-2 rounded-md border border-warning/40 bg-warning/10 px-2 py-0.5 text-xs text-foreground">
                     Same email as another pending application

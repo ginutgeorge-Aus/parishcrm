@@ -1,0 +1,27 @@
+/** @jest-environment node */
+import { csvResponse } from "@/lib/csvResponse"
+
+describe("csvResponse", () => {
+  it("sets UTF-8 content type, no-store, attachment filename and a BOM", async () => {
+    const res = csvResponse("a,b\n1,2", "report-2026-01-01.csv")
+    expect(res.headers.get("content-type")).toBe("text/csv; charset=utf-8")
+    expect(res.headers.get("cache-control")).toBe("no-store")
+    expect(res.headers.get("content-disposition")).toBe('attachment; filename="report-2026-01-01.csv"')
+    expect(res.headers.get("x-export-truncated")).toBeNull()
+    expect(Buffer.from(await res.arrayBuffer()).toString("utf8")).toBe("\uFEFFa,b\n1,2")
+  })
+
+  it("does not double the BOM", async () => {
+    expect(Buffer.from(await csvResponse("\uFEFFx", "a.csv").arrayBuffer()).toString("utf8")).toBe("\uFEFFx")
+  })
+
+  it("sanitises header-breaking characters in the filename and adds .csv", () => {
+    const res = csvResponse("x", 'we"ird\r\nname')
+    expect(res.headers.get("content-disposition")).toBe('attachment; filename="we-ird-name.csv"')
+  })
+
+  it("sets x-export-truncated only when truncated", () => {
+    expect(csvResponse("x", "a.csv", { truncated: true }).headers.get("x-export-truncated")).toBe("true")
+    expect(csvResponse("x", "a.csv", { truncated: false }).headers.get("x-export-truncated")).toBeNull()
+  })
+})
