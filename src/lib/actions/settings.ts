@@ -215,7 +215,8 @@ function validateSettingValue(key: string, value: string): { error: string } | {
 /**
  * Generic single-key settings write (allowlisted keys). ADMIN; a feature-owned key is refused while its feature is off.
  * Card-fee values above Stripe's cost (1.7% / $0.30) also need `confirmAboveCost=true` (AUD-4-18).
- * Enabling `venueUsage.enabled` is refused while no venue contact email is stored.
+ * Enabling `venueUsage.enabled` is refused while no venue contact email is stored. Saving that key reads its prior
+ * value FOR UPDATE inside the transaction so the calendar-token cleanup cannot race a concurrent save or link reset (#1226).
  */
 export async function upsertSetting(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
@@ -256,9 +257,13 @@ export async function upsertSetting(_prev: ActionResultWithSuccess, formData: Fo
   const userId = gate.actor
   // Log the key only — raw values can hold PII (emails) or 5000-char HTML. The audit row commits with the upsert.
   const saveFailed = await runAuditedWrite("upsertSetting", () => prisma.$transaction(async (tx) => {
-    const wasEnabled = key === "venueUsage.enabled"
-      ? (await tx.appSetting.findUnique({ where: { key }, select: { value: true } }))?.value === "true"
-      : false
+    // FOR UPDATE: a concurrent enable save or calendar-link reset waits for this commit, so the token cleanup below
+    // is decided on the committed state and never deletes a link minted in between (#1226).
+    let wasEnabled = false
+    if (key === "venueUsage.enabled") {
+      const prior = await tx.$queryRaw<{ value: string }[]>`SELECT value FROM "AppSetting" WHERE key = 'venueUsage.enabled' FOR UPDATE` // nosemgrep: crm-no-raw-sql
+      wasEnabled = prior[0]?.value === "true"
+    }
     await tx.appSetting.upsert({
       where: { key },
       create: { key, value },

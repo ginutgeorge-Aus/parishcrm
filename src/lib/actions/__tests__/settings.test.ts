@@ -18,6 +18,7 @@ jest.mock("next/cache", () => ({
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     appSetting: { upsert: jest.fn(), findUnique: jest.fn(), deleteMany: jest.fn() },
+    $queryRaw: jest.fn(),
     $transaction: jest.fn((ops: unknown[]) => Promise.all(ops)),
   },
 }))
@@ -39,6 +40,7 @@ beforeEach(() => {
   jest.clearAllMocks()
   mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN", name: "Admin" } })
   mockUpsert.mockResolvedValue({})
+  ;(prisma as unknown as { $queryRaw: jest.Mock }).$queryRaw.mockResolvedValue([])
 })
 
 describe("upsertSetting — membershipSecretaryEmail (multi-recipient)", () => {
@@ -287,20 +289,33 @@ describe("upsertSetting — venueUsage.enabled needs a contact email (AUD-4-34)"
 
 describe("upsertSetting — venueUsage.enabled off clears the calendar token (#78)", () => {
   const mockDelete = prisma.appSetting.deleteMany as jest.Mock
-  beforeEach(() => mockDelete.mockClear())
+  const mockRaw = (prisma as unknown as { $queryRaw: jest.Mock }).$queryRaw
+  beforeEach(() => {
+    mockDelete.mockClear()
+    mockRaw.mockReset().mockResolvedValue([])
+    ;(prisma.appSetting.findUnique as jest.Mock).mockResolvedValue({ value: "venue@example.com" }) // contact email present
+  })
   it("deletes the stored token when switched off", async () => {
     expect(await upsertSetting(undefined, fd("venueUsage.enabled", "false"))).toEqual({ success: "Settings saved" })
     expect(mockDelete).toHaveBeenCalledWith({ where: { key: "venueUsage.calendarToken" } })
   })
   it("keeps it when saved as on while already on", async () => {
-    ;(prisma.appSetting.findUnique as jest.Mock).mockResolvedValue({ value: "true" })
+    mockRaw.mockResolvedValue([{ value: "true" }])
     expect(await upsertSetting(undefined, fd("venueUsage.enabled", "true"))).toEqual({ success: "Settings saved" })
     expect(mockDelete).not.toHaveBeenCalled()
   })
   it("clears a legacy token on the off-to-on flip", async () => {
-    ;(prisma.appSetting.findUnique as jest.Mock).mockResolvedValue({ value: "false" })
+    mockRaw.mockResolvedValue([{ value: "false" }])
     expect(await upsertSetting(undefined, fd("venueUsage.enabled", "true"))).toEqual({ success: "Settings saved" })
     expect(mockDelete).toHaveBeenCalledWith({ where: { key: "venueUsage.calendarToken" } })
+  })
+  it("reads the prior enabled row FOR UPDATE before writing it (#1226)", async () => {
+    mockRaw.mockResolvedValue([{ value: "true" }])
+    await upsertSetting(undefined, fd("venueUsage.enabled", "true"))
+    const sql = (mockRaw.mock.calls[0][0] as TemplateStringsArray).join("?")
+    expect(sql).toContain("venueUsage.enabled")
+    expect(sql).toContain("FOR UPDATE")
+    expect(mockRaw.mock.invocationCallOrder[0]).toBeLessThan(mockUpsert.mock.invocationCallOrder[0])
   })
 })
 
