@@ -4,6 +4,7 @@
 // The row must keep its staged payload throughout so the late paid delivery
 // can still build the booking. Uses a small stateful fake of CheckoutSession.
 import { handleStripeWebhook } from "@/lib/stripeCheckout"
+import { STRIPE_CURRENCY } from "@/lib/stripeAmount"
 import { sweepExpiredCheckouts } from "@/lib/checkoutSweep"
 
 jest.mock("@/lib/stripe", () => {
@@ -91,7 +92,7 @@ it("keeps the payload through the sweep and an unpaid completed, then builds the
 
   // 2. Late unpaid `completed`: stays EXPIRED, expiry pushed out, payload kept.
   constructEvent.mockReturnValue({ type: "checkout.session.completed",
-    data: { object: { id: "cs_becs", payment_intent: "pi_b", currency: "aud", amount_total: 2000, payment_status: "unpaid" } } })
+    data: { object: { id: "cs_becs", payment_intent: "pi_b", currency: STRIPE_CURRENCY, amount_total: 2000, payment_status: "unpaid" } } })
   expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
   expect(row.status).toBe("EXPIRED")
   expect(row.expiredAt!.getTime()).toBeGreaterThan(Date.now() + 60 * 60 * 1000)
@@ -103,7 +104,7 @@ it("keeps the payload through the sweep and an unpaid completed, then builds the
 
   // 4. Settlement: async_payment_succeeded claims the EXPIRED row.
   constructEvent.mockReturnValue({ type: "checkout.session.async_payment_succeeded",
-    data: { object: { id: "cs_becs", payment_intent: "pi_b", currency: "aud", amount_total: 2000, payment_status: "paid" } } })
+    data: { object: { id: "cs_becs", payment_intent: "pi_b", currency: STRIPE_CURRENCY, amount_total: 2000, payment_status: "paid" } } })
   expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
   expect(row.status).toBe("COMPLETED")
   expect(persistRegistration).toHaveBeenCalledWith(expect.anything(),
@@ -130,13 +131,13 @@ it("#3369: an unpaid completed past the grace window does not re-open it, so a l
 
   // Delayed unpaid `completed`: acked, but expiredAt stays put (window not re-opened).
   constructEvent.mockReturnValue({ type: "checkout.session.completed",
-    data: { object: { id: "cs_late", payment_intent: "pi_l", currency: "aud", amount_total: 2000, payment_status: "unpaid" } } })
+    data: { object: { id: "cs_late", payment_intent: "pi_l", currency: STRIPE_CURRENCY, amount_total: 2000, payment_status: "unpaid" } } })
   expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
   expect(row.expiredAt!.getTime()).toBe(lapsed.getTime())
 
   // Later paid delivery: must not claim the row or create a PAID registration.
   constructEvent.mockReturnValue({ type: "checkout.session.async_payment_succeeded",
-    data: { object: { id: "cs_late", payment_intent: "pi_l", currency: "aud", amount_total: 2000, payment_status: "paid" } } })
+    data: { object: { id: "cs_late", payment_intent: "pi_l", currency: STRIPE_CURRENCY, amount_total: 2000, payment_status: "paid" } } })
   await handleStripeWebhook("{}", "sig")
   expect(row.status).toBe("EXPIRED")
   expect(persistRegistration).not.toHaveBeenCalled()

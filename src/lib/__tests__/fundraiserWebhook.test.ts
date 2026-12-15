@@ -27,6 +27,7 @@ jest.mock("@/lib/notifications", () => ({ notifyStripeAlert: jest.fn() }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn() }))
 
 import { completeFundraiserPayment } from "@/lib/fundraiserWebhook"
+import { STRIPE_CURRENCY } from "@/lib/stripeAmount"
 import { handleStripeWebhook } from "@/lib/stripeCheckout"
 import { entryTotals } from "@/lib/fundraiserMath"
 const { prisma } = require("@/lib/prisma")
@@ -39,7 +40,7 @@ type Staging = { id: number; status: string; fundraiserEntryId: number | null; t
 const staging = (over: Partial<Staging> = {}): Staging =>
   ({ id: 11, status: "OPEN", fundraiserEntryId: 7, totalAmount: "30.00", surchargeCents: 0, ...over })
 const session = (over: Record<string, unknown> = {}) =>
-  ({ id: "cs_f", payment_intent: "pi_f", currency: "aud", amount_total: 3000, metadata: { fundraiserEntryId: "7", eventId: "3" }, ...over }) as never
+  ({ id: "cs_f", payment_intent: "pi_f", currency: STRIPE_CURRENCY, amount_total: 3000, metadata: { fundraiserEntryId: "7", eventId: "3" }, ...over }) as never
 
 // Stateful staging row so a redelivery sees what the first delivery wrote.
 let rowStatus = "OPEN"
@@ -127,7 +128,7 @@ it("unique violation on the payment ref is a benign redelivery → 200, no alert
 })
 
 it("amount mismatch → alert, zero payments, row terminal", async () => {
-  expect(await completeFundraiserPayment(session({ amount_total: 2500, currency: "aud" }), staging())).toEqual({ status: 200 })
+  expect(await completeFundraiserPayment(session({ amount_total: 2500, currency: STRIPE_CURRENCY }), staging())).toEqual({ status: 200 })
   expect(prisma.fundraiserPayment.create).not.toHaveBeenCalled()
   expect(notifyStripeAlert).toHaveBeenCalledWith(expect.stringMatching(/amount mismatch/), expect.stringMatching(/Charged 2500 aud,/))
   expect(rowStatus).toBe("UNFULFILLED")

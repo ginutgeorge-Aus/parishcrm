@@ -83,6 +83,7 @@ describe("getBookingRequestPreview", () => {
     expect(await getBookingRequestPreview(Array.from({ length: 201 }, (_, i) => i + 1))).toEqual({ error: "Invalid booking" })
     expect(await getBookingRequestPreview([1, -2])).toEqual({ error: "Invalid booking" })
     expect(await getBookingRequestPreview("7" as never)).toEqual({ error: "Invalid booking" })
+    for (const bad of [null, false, 0, ""]) expect(await getBookingRequestPreview(bad as never)).toEqual({ error: "Invalid booking" })
     expect(prisma.venueUsage.findMany).not.toHaveBeenCalled()
   })
 

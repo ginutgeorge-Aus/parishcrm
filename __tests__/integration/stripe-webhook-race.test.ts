@@ -17,6 +17,8 @@ jest.mock("@/lib/notifications", () => ({
   notifyFailedLogin: jest.fn().mockResolvedValue(undefined),
 }))
 
+// The paid-session check compares against the configured app currency, so derive it rather than hardcode.
+const { STRIPE_CURRENCY } = require("@/lib/stripeAmount") as typeof import("@/lib/stripeAmount")
 const RUN = process.env.INTEGRATION_DB === "1"
 jest.setTimeout(60_000)
 
@@ -70,7 +72,7 @@ jest.setTimeout(60_000)
       object: "event",
       api_version: apiVersion,
       type: "checkout.session.completed",
-      data: { object: { id: sessionId, object: "checkout.session", payment_status: "paid", payment_intent: paymentIntent, currency: "aud", amount_total: 1000, payment_link: null, metadata: {} } },
+      data: { object: { id: sessionId, object: "checkout.session", payment_status: "paid", payment_intent: paymentIntent, currency: STRIPE_CURRENCY, amount_total: 1000, payment_link: null, metadata: {} } },
     })
     const header = getStripe().webhooks.generateTestHeaderString({ payload, secret })
     return { eventId: event.id, sessionId, paymentIntent, payload, header }
