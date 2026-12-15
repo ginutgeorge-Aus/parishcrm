@@ -157,8 +157,17 @@ describe("submitSundaySchoolRegistration", () => {
     expect(regDb.create).toHaveBeenCalledTimes(1)
   })
 
+  it("still stores a submit whose key is held by another email, without the key", async () => {
+    regDb.findUnique.mockResolvedValue({ emailHash: "hash:someone@else.com" })
+    regDb.create.mockRejectedValueOnce(Object.assign(new Error("dup"), { code: "P2002" }))
+    const res = await submitSundaySchoolRegistration({ payload, turnstileToken: "t", idempotencyKey: KEY })
+    expect(res).toMatchObject({ success: expect.stringContaining("received") })
+    expect(regDb.create).toHaveBeenCalledTimes(2)
+    expect(regDb.create.mock.calls[1][0].data.idempotencyKey).toBeNull()
+  })
+
   it("treats a unique-key race on create as already stored", async () => {
-    regDb.findUnique.mockResolvedValue(null)
+    regDb.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ emailHash: "hash:pat@example.com" })
     regDb.create.mockRejectedValueOnce(Object.assign(new Error("dup"), { code: "P2002" }))
     const res = await submitSundaySchoolRegistration({ payload, turnstileToken: "t", idempotencyKey: KEY })
     expect(res).toMatchObject({ success: expect.stringContaining("received") })

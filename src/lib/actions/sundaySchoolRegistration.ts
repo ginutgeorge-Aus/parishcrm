@@ -116,23 +116,22 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
     if (!(await dbRateLimit(`ssreg:ip:${rateKey}`, 10, 60 * 60 * 1000))) return { error: "Too many submissions. Please try again later." }
     if (!(await dbRateLimit(`ssreg:email:${hmacEmail(email)}`, 3, 60 * 60 * 1000))) return { error: "Too many submissions. Please try again later." }
 
+    const data = {
+      payload: encryptRegistrationPayload(p),
+      parentName: `${p.parent.firstName} ${p.parent.lastName}`,
+      childCount: p.children.length,
+      email: encrypt(p.parent.email),
+      emailHash: hmacEmail(p.parent.email),
+      mobile: encrypt(p.parent.mobile),
+      mobileHash: hmacMobile(p.parent.mobile),
+    }
     try {
-      await prisma.sundaySchoolRegistration.create({
-        data: {
-          idempotencyKey: key ?? null,
-          payload: encryptRegistrationPayload(p),
-          parentName: `${p.parent.firstName} ${p.parent.lastName}`,
-          childCount: p.children.length,
-          email: encrypt(p.parent.email),
-          emailHash: hmacEmail(p.parent.email),
-          mobile: encrypt(p.parent.mobile),
-          mobileHash: hmacMobile(p.parent.mobile),
-        },
-      })
+      await prisma.sundaySchoolRegistration.create({ data: { ...data, idempotencyKey: key ?? null } })
     } catch (e) {
-      // Two in-flight submits with one key: the loser's unique violation means the request is already stored.
-      if (key && isP2002(e)) return { success: SUBMIT_SUCCESS }
-      throw e
+      if (!key || !isP2002(e)) throw e
+      // The key is taken. Same parent: a concurrent twin already stored this request. Another parent
+      // (e.g. a corrected email on a resubmit): store this one without the key so it is never dropped.
+      if (!(await isSubmitReplay(key, p.parent.email))) await prisma.sundaySchoolRegistration.create({ data: { ...data, idempotencyKey: null } })
     }
     return { success: SUBMIT_SUCCESS }
   })
