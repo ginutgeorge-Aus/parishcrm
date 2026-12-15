@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation"
 import Link from "next/link"
-import { fmtDateShort } from "@/lib/formatting"
+import { formatDMY } from "@/lib/formatting"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { isAdmin } from "@/lib/roleGuard"
@@ -80,7 +80,7 @@ export default async function ArchivedFamiliesPage({
               <div className="font-medium">{f.name}</div>
               <div className="mt-1 text-sm text-muted-foreground">
                 {f._count.people} {f._count.people === 1 ? "member" : "members"}
-                {f.archivedAt ? ` · archived ${fmtDateShort(f.archivedAt, APP_TIMEZONE)}` : ""}
+                {f.archivedAt ? ` · archived ${formatDMY(f.archivedAt, "/", APP_TIMEZONE)}` : ""}
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <form

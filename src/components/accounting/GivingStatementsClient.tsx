@@ -5,7 +5,7 @@ import Link from "next/link"
 import { sendGivingStatements, type StatementListRow } from "@/lib/actions/givingStatement"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { fmtAUD, fmtDateShort } from "@/lib/formatting"
+import { fmtAUD, formatDMY } from "@/lib/formatting"
 import { APP_TIMEZONE } from "@/lib/appConfig"
 
 type Props = {
@@ -125,7 +125,7 @@ export function GivingStatementsClient({ year, rows, canManage }: Readonly<Props
     })
   }
 
-  const when = (d: Date | null) => (d ? fmtDateShort(d, APP_TIMEZONE) : "—")
+  const when = (d: Date | null) => (d ? formatDMY(d, "/", APP_TIMEZONE) : "—")
   const pdfHref = (id: number) => `/accounting/giving-statements/${id}/pdf?year=${year}`
 
   return (

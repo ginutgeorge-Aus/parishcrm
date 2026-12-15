@@ -1,6 +1,6 @@
 import { auth } from "@/auth"
 import { redirect } from "next/navigation"
-import { fmtDateShort } from "@/lib/formatting"
+import { formatDMY } from "@/lib/formatting"
 import Link from "next/link"
 import { prisma } from "@/lib/prisma"
 import { canEdit } from "@/lib/roleGuard"
@@ -59,7 +59,7 @@ export default async function MembershipsInbox({
             <li key={a.id} className="px-4 py-3 flex items-center justify-between">
               <span>
                 {a.applicantName}{" "}
-                <span className="text-muted-foreground text-sm">· submitted {fmtDateShort(a.createdAt, APP_TIMEZONE)}</span>
+                <span className="text-muted-foreground text-sm">· submitted {formatDMY(a.createdAt, "/", APP_TIMEZONE)}</span>
               </span>
               <Link href={`/memberships/${a.id}`} className="inline-flex min-h-11 items-center text-success underline text-sm font-medium">
                 {active === "PENDING" ? "Review" : "View"}

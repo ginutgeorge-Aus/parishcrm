@@ -11,7 +11,7 @@ import { PettyCashFilters } from "@/components/petty-cash/PettyCashFilters"
 import { DeleteSessionButton } from "@/components/petty-cash/DeleteSessionButton"
 import { ensureWeeklySession } from "@/lib/actions/pettyCashSession"
 import { calcRunningBalance, varianceLabel } from "@/lib/pettyCashLedger"
-import { fmtAUD as fmt, sumCents, centsToNumber, sessionDateFromTitle, fmtDateShort } from "@/lib/formatting"
+import { fmtAUD as fmt, sumCents, centsToNumber, sessionDateFromTitle, formatDMY } from "@/lib/formatting"
 import { buildSessionWhere, type PettyCashSearchParams } from "@/lib/pettyCashSessionFilters"
 import { APP_TIMEZONE } from "@/lib/appConfig"
 
@@ -140,7 +140,7 @@ export default async function PettyCashPage(
                 <p className="font-medium">{s.title}</p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   {s.custodian.firstName} {s.custodian.lastName} · opened{" "}
-                  {fmtDateShort(s.openedAt, APP_TIMEZONE)}
+                  {formatDMY(s.openedAt, "/", APP_TIMEZONE)}
                 </p>
               </div>
               <span className="shrink-0 tabular font-semibold whitespace-nowrap">{fmt(s.balance)}</span>
@@ -197,7 +197,7 @@ export default async function PettyCashPage(
                   {s.custodian.firstName} {s.custodian.lastName}
                 </td>
                 <td className="py-2 pr-4 whitespace-nowrap">
-                  {fmtDateShort(s.openedAt, APP_TIMEZONE)}
+                  {formatDMY(s.openedAt, "/", APP_TIMEZONE)}
                 </td>
                 <td className="py-2 pr-4">
                   <Badge variant={s.status === "OPEN" ? "default" : "outline"}>

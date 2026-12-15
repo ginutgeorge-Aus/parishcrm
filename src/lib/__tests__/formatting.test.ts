@@ -1,18 +1,18 @@
-import { maskEmail, safeDobDate, sessionDateFromTitle, contactUsSentence, fmtAmountString, fmtDateShort, formatLongDate } from "@/lib/formatting"
+import { maskEmail, safeDobDate, sessionDateFromTitle, contactUsSentence, fmtAmountString, formatDMY, formatLongDate } from "@/lib/formatting"
 
 describe("date helpers: one short style, one long style", () => {
-  it("fmtDateShort reads a UTC-midnight date without shifting the day", () => {
-    expect(fmtDateShort(new Date("2024-07-01T00:00:00.000Z"))).toBe("01/07/2024")
+  it("formatDMY reads a UTC-midnight date without shifting the day", () => {
+    expect(formatDMY(new Date("2024-07-01T00:00:00.000Z"))).toBe("01/07/2024")
   })
-  it("fmtDateShort can read an instant in the church timezone", () => {
+  it("formatDMY can read an instant in the church timezone", () => {
     // 23:30 UTC on 30 June is already 1 July in Sydney.
-    expect(fmtDateShort(new Date("2024-06-30T23:30:00.000Z"), "Australia/Sydney")).toBe("01/07/2024")
-    expect(fmtDateShort(new Date("2024-06-30T23:30:00.000Z"))).toBe("30/06/2024")
+    expect(formatDMY(new Date("2024-06-30T23:30:00.000Z"), "/", "Australia/Sydney")).toBe("01/07/2024")
+    expect(formatDMY(new Date("2024-06-30T23:30:00.000Z"))).toBe("30/06/2024")
   })
-  it("fmtDateShort stays day/month/year whatever APP_LOCALE is", () => {
+  it("formatDMY stays day/month/year whatever APP_LOCALE is", () => {
     jest.isolateModules(() => {
       jest.doMock("@/lib/appConfig", () => ({ ...jest.requireActual("@/lib/appConfig"), APP_LOCALE: "en-US" }))
-      const { fmtDateShort: short } = jest.requireActual("@/lib/formatting")
+      const { formatDMY: short } = jest.requireActual("@/lib/formatting")
       expect(short(new Date("2024-07-01T00:00:00.000Z"))).toBe("01/07/2024")
     })
     jest.dontMock("@/lib/appConfig")

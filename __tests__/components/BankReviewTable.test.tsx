@@ -265,7 +265,22 @@ describe("BankReviewTable split", () => {
     render(<BankReviewTable {...baseProps} rows={[row]} />)
     const table = screen.getByRole("table")
     expect(within(table).queryByText(/NaN/)).not.toBeInTheDocument()
-    expect(within(table).getByText(/unallocated/)).toBeInTheDocument()
+    expect(within(table).getByText("Enter a valid amount for every split")).toBeInTheDocument()
+  })
+
+  it("never says fully allocated while a split amount is invalid (500.00 + '.')", () => {
+    const row = makeRow({
+      splits: [
+        { accountId: 1, amount: "500.00", familyId: null, personId: null },
+        { accountId: 1, amount: ".", familyId: null, personId: null },
+      ],
+    })
+    render(<BankReviewTable {...baseProps} rows={[row]} />)
+    const table = screen.getByRole("table")
+    expect(within(table).queryByText("fully allocated")).not.toBeInTheDocument()
+    expect(within(table).queryByText(/NaN/)).not.toBeInTheDocument()
+    expect(within(table).getByText("Enter a valid amount for every split")).toBeInTheDocument()
+    expect(screen.getAllByRole("button", { name: /^Import/ })[0]).toBeDisabled()
   })
 
   it("accepts '.' then '.5' typed one key at a time into a split amount", async () => {

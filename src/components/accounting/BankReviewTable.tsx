@@ -56,6 +56,8 @@ let splitKeySeq = 0
  * @param amount raw split amount text
  */
 const splitCents = (amount: string): number => (/\d/.test(amount) ? toCents(amount) : 0)
+/** True when any split line has no digit in its amount (empty or a lone "."), so the numeric total is incomplete. */
+const hasInvalidSplitAmount = (splits: ReadonlyArray<{ amount: string }>): boolean => splits.some((s) => !/\d/.test(s.amount))
 const nextSplitKey = () => `sk-${++splitKeySeq}`
 
 export type Account = { id: number; code: string; name: string; type: "INCOME" | "EXPENSE" }
@@ -171,7 +173,10 @@ function ImportButton({
 
 /** Status text under a split row (allocation state / duplicate-donor warning). */
 function SplitStatusLine({ splits, remainingCents }: Readonly<{ splits: SplitLine[]; remainingCents: number }>) {
-  const { text, ok } = splitStatus(splits, remainingCents)
+  const invalid = hasInvalidSplitAmount(splits)
+  const { text, ok } = invalid
+    ? { text: "Enter a valid amount for every split", ok: false }
+    : splitStatus(splits, remainingCents)
   return <div className={cn("text-xs", ok ? "text-muted-foreground" : "text-destructive")}>{text}</div>
 }
 
@@ -610,7 +615,7 @@ export function BankReviewTable({
                         >
                           Remove split
                         </button>
-                        <span className={cn("tabular", remainingCents === 0 ? "text-muted-foreground" : "text-destructive")}>
+                        <span className={cn("tabular", remainingCents === 0 && !hasInvalidSplitAmount(row.splits ?? []) ? "text-muted-foreground" : "text-destructive")}>
                           allocated {(allocatedCents / 100).toFixed(2)} / {fmtAmountString(row.amount)}
                         </span>
                       </div>
@@ -871,7 +876,7 @@ export function BankReviewTable({
                       Remove split
                     </button>
                   </div>
-                  <div className={cn("tabular text-xs", remainingCents === 0 ? "text-muted-foreground" : "text-destructive")}>
+                  <div className={cn("tabular text-xs", remainingCents === 0 && !hasInvalidSplitAmount(row.splits ?? []) ? "text-muted-foreground" : "text-destructive")}>
                     allocated {(allocatedCents / 100).toFixed(2)} / {fmtAmountString(row.amount)}
                   </div>
                 </div>

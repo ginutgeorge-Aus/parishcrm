@@ -5,7 +5,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { canAccessAccounting, canViewAccounting } from "@/lib/roleGuard"
 import { safeDecrypt } from "@/lib/crypto"
-import { fmtAUD, toCents, centsToNumber, fmtDateShort } from "@/lib/formatting"
+import { fmtAUD, toCents, centsToNumber, formatDMY } from "@/lib/formatting"
 import { currentFYYear, fyDateRange } from "@/lib/fiscalYear"
 import { getPaymentAccounts } from "@/lib/paymentAccounts"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -155,7 +155,7 @@ export default async function AccountingPage() {
                         </Link>
                       </p>
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        {fmtDateShort(tx.date)} · {tx.account.code} {tx.account.name}
+                        {formatDMY(tx.date)} · {tx.account.code} {tx.account.name}
                       </p>
                     </div>
                     <SignedMoney type={tx.type} amount={Number(tx.amount)} className="shrink-0 font-semibold" />
@@ -179,7 +179,7 @@ export default async function AccountingPage() {
                   {recentTx.map((tx) => (
                     <tr key={tx.id} className="border-b last:border-0">
                       <td className="py-2 pr-4 whitespace-nowrap">
-                        {fmtDateShort(tx.date)}
+                        {formatDMY(tx.date)}
                       </td>
                       <td className="py-2 pr-4">
                         <Link href={`/accounting/transactions/${tx.id}`} className="hover:underline">

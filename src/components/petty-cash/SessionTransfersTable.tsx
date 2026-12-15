@@ -1,7 +1,7 @@
 import Link from "next/link"
 import { RetentionGate } from "@/components/shared/RetentionGate"
 import { Button } from "@/components/ui/button"
-import { fmtAUD as fmt, fmtDateShort } from "@/lib/formatting"
+import { fmtAUD as fmt, formatDMY } from "@/lib/formatting"
 import { isDateLocked } from "@/lib/accountingLock"
 import { safeDecrypt } from "@/lib/crypto"
 import { DeleteTransferButton } from "@/components/petty-cash/DeleteTransferButton"
@@ -53,7 +53,7 @@ export function SessionTransfersTable({ sessionId, transfers, totalTransfers, us
                 <div className="min-w-0">
                   <p className="font-medium">{safeDecrypt(t.depositedByName)}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    {fmtDateShort(t.date)} · Slip: {t.depositSlipRef ?? "—"}
+                    {formatDMY(t.date)} · Slip: {t.depositSlipRef ?? "—"}
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     Retained float: {Number(t.retainedFloat) > 0 ? fmt(Number(t.retainedFloat)) : "—"}
@@ -110,7 +110,7 @@ export function SessionTransfersTable({ sessionId, transfers, totalTransfers, us
             return (
             <tr key={t.id} className="border-b last:border-0 hover:bg-muted/30">
               <td className="py-2 pr-4 whitespace-nowrap">
-                {fmtDateShort(t.date)}
+                {formatDMY(t.date)}
               </td>
               <td className="py-2 pr-4">{safeDecrypt(t.depositedByName)}</td>
               <td className="py-2 pr-4 text-muted-foreground">
