@@ -61,6 +61,8 @@ const InvoiceDraftSchema = z
     recipientEmail: z.string().trim().max(254)
       .refine((e) => e === "" || isValidEmail(e), "Enter a valid email"),
     recipientAddress: z.string().trim().max(500),
+    recipientAbn: z.string().trim().transform((v) => v.replace(/\s/g, ""))
+      .refine((v) => v === "" || /^\d{11}$/.test(v), "ABN must be 11 digits"),
     issueDate: ymd("issue date"),
     dueDate: ymd("due date"),
     accountId: z.string().regex(/^\d+$/, "Choose an income account"),
@@ -77,6 +79,8 @@ export type InvoiceDraftInput = {
   recipientName: string
   recipientEmail: string
   recipientAddress: string
+  /** 11 digits, or "" for none. */
+  recipientAbn: string
   issueDate: string
   dueDate: string
   accountId: number
@@ -96,7 +100,7 @@ export function parseInvoiceDraft(formData: FormData): { data: InvoiceDraftInput
   const str = (k: string) => String(formData.get(k) ?? "")
   const parsed = InvoiceDraftSchema.safeParse({
     recipientKind: str("recipientKind"), recipientId: str("recipientId"), recipientName: str("recipientName"),
-    recipientEmail: str("recipientEmail"), recipientAddress: str("recipientAddress"),
+    recipientEmail: str("recipientEmail"), recipientAddress: str("recipientAddress"), recipientAbn: str("recipientAbn"),
     issueDate: str("issueDate"), dueDate: str("dueDate"), accountId: str("accountId"),
     fundId: str("fundId"), notes: str("notes"), lines: rawLines,
   })
@@ -123,6 +127,7 @@ export function parseInvoiceDraft(formData: FormData): { data: InvoiceDraftInput
       recipientName: d.recipientName,
       recipientEmail: d.recipientEmail,
       recipientAddress: d.recipientAddress,
+      recipientAbn: d.recipientAbn,
       issueDate: d.issueDate,
       dueDate: d.dueDate,
       accountId: Number.parseInt(d.accountId, 10),

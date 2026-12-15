@@ -71,6 +71,16 @@ describe("createInvoice", () => {
     expect(logAuditTx).toHaveBeenCalledWith(tx, 1, "INVOICE_CREATED", "Invoice", 11, { total: "330.00" })
     expect(redirect).toHaveBeenCalledWith("/accounting/invoices/11")
   })
+  it("stores the typed recipient ABN (spaces stripped) on the invoice, null when blank", async () => {
+    await createInvoice(undefined, fd({ recipientAbn: "51 824 753 556" }))
+    expect(tx.invoice.create).toHaveBeenCalledWith({ data: expect.objectContaining({ recipientAbn: "51824753556" }) })
+    ;(tx.invoice.create as jest.Mock).mockClear()
+    await createInvoice(undefined, fd({ recipientAbn: "" }))
+    expect(tx.invoice.create).toHaveBeenCalledWith({ data: expect.objectContaining({ recipientAbn: null }) })
+  })
+  it("rejects a malformed recipient ABN", async () => {
+    expect(await createInvoice(undefined, fd({ recipientAbn: "123" }))).toEqual({ error: "ABN must be 11 digits" })
+  })
   it("ignores GST when not registered", async () => {
     const { getInvoiceSettings } = jest.requireMock("@/lib/invoiceSettings")
     getInvoiceSettings.mockResolvedValueOnce({ gstRegistered: false, paymentDetails: "" })
@@ -249,7 +259,11 @@ describe("getRecipientContact", () => {
     ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({
       email: "enc:p@example.com", family: { address: "enc:2 Example Rd", suburb: "enc:Exampleton", state: "enc:NSW", postcode: "enc:2000" },
     })
-    expect(await getRecipientContact("person", 5)).toEqual({ email: "p@example.com", address: "2 Example Rd\nExampleton NSW 2000" })
+    expect(await getRecipientContact("person", 5)).toEqual({ email: "p@example.com", address: "2 Example Rd\nExampleton NSW 2000", abn: "" })
+  })
+  it("returns a customer's saved ABN for the editor to prefill", async () => {
+    ;(prisma.customer.findUnique as jest.Mock).mockResolvedValue({ email: "enc:c@example.com", address: null, abn: "51824753556" })
+    expect(await getRecipientContact("customer", 3)).toEqual({ email: "c@example.com", address: "", abn: "51824753556" })
   })
   it("rejects AUDITOR", async () => { as("AUDITOR"); expect(await getRecipientContact("person", 5)).toEqual({ error: "Unauthorized" }) })
 })

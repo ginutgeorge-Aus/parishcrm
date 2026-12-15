@@ -25,6 +25,8 @@ const BUSY = { error: "Couldn't save the invoice. Try again." }
 export type InvoiceView = {
   id: number; invoiceNo: string | null; status: InvoiceStatus; personId: number | null; customerId: number | null
   recipientName: string; recipientEmail: string | null; recipientAddress: string | null
+  /** ABN frozen on the invoice (plaintext, same as Customer.abn); null when none. */
+  recipientAbn: string | null
   issueDate: string; dueDate: string; lines: InvoiceLine[]; subtotal: string; gstTotal: string; total: string
   taxInvoice: boolean; accountId: number; accountName: string; fundId: number | null; fundName: string | null
   notes: string | null; sentAt: Date | null; paidAt: Date | null; voidedAt: Date | null; voidReason: string | null
@@ -89,6 +91,7 @@ function toDraftData(d: InvoiceDraftInput, gstEnabled: boolean) {
     recipientName: d.recipientName,
     recipientEmail: encryptOrNull(d.recipientEmail),
     recipientAddress: encryptOrNull(d.recipientAddress),
+    recipientAbn: d.recipientAbn || null,
     issueDate: new Date(d.issueDate),
     dueDate: new Date(d.dueDate),
     lines: d.lines,
@@ -208,6 +211,7 @@ export async function getInvoice(id: number): Promise<InvoiceView | null | { err
     recipientName: r.recipientName,
     recipientEmail: masked ? null : decryptOrNull(r.recipientEmail),
     recipientAddress: masked ? null : decryptOrNull(r.recipientAddress),
+    recipientAbn: r.recipientAbn,
     issueDate: ymdOf(r.issueDate), dueDate: ymdOf(r.dueDate), lines: r.lines as InvoiceLine[],
     subtotal: r.subtotal.toString(), gstTotal: r.gstTotal.toString(), total: r.total.toString(),
     taxInvoice: r.taxInvoice, accountId: r.accountId, accountName: r.account.name,
@@ -300,8 +304,8 @@ export async function getInvoiceSummary(period: { from: string; to: string }): P
   }
 }
 
-/** Prefill contact for the picker: a member's email + their family address, or a customer's saved details. */
-export async function getRecipientContact(kind: "person" | "customer", id: number): Promise<{ email: string; address: string } | { error: string }> {
+/** Prefill contact for the picker: a member's email + their family address, or a customer's saved details. `abn` is the customer's saved ABN ("" for members). */
+export async function getRecipientContact(kind: "person" | "customer", id: number): Promise<{ email: string; address: string; abn: string } | { error: string }> {
   const gate = await requireRoleOnly(canAccessAccounting)
   if ("error" in gate) return gate
   const off = await featureGuard("invoices")
@@ -316,9 +320,9 @@ export async function getRecipientContact(kind: "person" | "customer", id: numbe
     const f = p.family
     const line2 = [decryptOrNull(f?.suburb ?? null), decryptOrNull(f?.state ?? null), decryptOrNull(f?.postcode ?? null)].filter(Boolean).join(" ")
     const address = [decryptOrNull(f?.address ?? null), line2].filter(Boolean).join("\n")
-    return { email: decryptOrNull(p.email) ?? "", address }
+    return { email: decryptOrNull(p.email) ?? "", address, abn: "" }
   }
   const c = await prisma.customer.findUnique({ where: { id } })
   if (!c) return { error: "Not found" }
-  return { email: decryptOrNull(c.email) ?? "", address: decryptOrNull(c.address) ?? "" }
+  return { email: decryptOrNull(c.email) ?? "", address: decryptOrNull(c.address) ?? "", abn: c.abn ?? "" }
 }

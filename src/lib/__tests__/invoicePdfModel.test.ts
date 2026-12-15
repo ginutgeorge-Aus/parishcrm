@@ -77,10 +77,15 @@ describe("loadInvoicePdf", () => {
     ;(prisma.invoice.findUnique as jest.Mock).mockResolvedValue(null)
     expect(await loadInvoicePdf(11)).toBeNull()
   })
-  it("passes the linked customer's ABN into the rendered model", async () => {
-    ;(prisma.invoice.findUnique as jest.Mock).mockResolvedValue({ ...row, customer: { abn: "12345678901" } })
+  it("renders the ABN frozen on the invoice, never the live customer's", async () => {
+    ;(prisma.invoice.findUnique as jest.Mock).mockResolvedValue({ ...row, recipientAbn: "12345678901", customer: { abn: "99999999999" } })
     await loadInvoicePdf(11)
     expect((renderInvoicePdf as jest.Mock).mock.calls[0][0].recipient.abn).toBe("12345678901")
+  })
+  it("renders no ABN when the invoice has none, even if the linked customer gained one", async () => {
+    ;(prisma.invoice.findUnique as jest.Mock).mockResolvedValue({ ...row, recipientAbn: null, customer: { abn: "99999999999" } })
+    await loadInvoicePdf(11)
+    expect((renderInvoicePdf as jest.Mock).mock.calls[0][0].recipient.abn).toBe("")
   })
   it("plain invoice does not require an ABN", async () => {
     ;(prisma.invoice.findUnique as jest.Mock).mockResolvedValue(row)

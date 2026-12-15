@@ -73,7 +73,10 @@ export function churchConfigMessage(e: unknown): string | null {
     : null
 }
 
-/** Shape an invoice row into display strings for the PDF renderer (pure apart from formatting). */
+/**
+ * Shape an invoice row into display strings for the PDF renderer (pure apart from formatting).
+ * The recipient ABN comes from the invoice's own frozen `recipientAbn`, never the live customer.
+ */
 export function buildInvoicePdfModel(inv: {
   invoiceNo: string | null; status: InvoiceStatus; taxInvoice: boolean; issueDate: Date; dueDate: Date
   recipientName: string; recipientEmail: string; recipientAddress: string; recipientAbn?: string | null; lines: InvoiceLine[]
@@ -172,7 +175,7 @@ function readFrozenPdf(r: FrozenRow, frozen: IssuerSnapshot | null) {
  * checked authorisation.
  */
 export async function loadInvoicePdf(id: number, settingsIn?: InvoiceSettings) {
-  const r = await prisma.invoice.findUnique({ where: { id }, include: { customer: { select: { abn: true } } } })
+  const r = await prisma.invoice.findUnique({ where: { id } })
   if (!r) return null
   const sent = r.status !== "DRAFT"
   const frozen = sent ? parseIssuer(r.issuer) : null
@@ -191,7 +194,7 @@ export async function loadInvoicePdf(id: number, settingsIn?: InvoiceSettings) {
   const settings: InvoiceSettings = { gstRegistered: live.gstRegistered, paymentDetails: issuer.paymentDetails }
   const model = buildInvoicePdfModel({
     invoiceNo: r.invoiceNo, status: r.status, taxInvoice: r.taxInvoice, issueDate: r.issueDate, dueDate: r.dueDate,
-    recipientName: r.recipientName, recipientEmail, recipientAddress: r.recipientAddress ? safeDecrypt(r.recipientAddress) : "", recipientAbn: r.customer?.abn,
+    recipientName: r.recipientName, recipientEmail, recipientAddress: r.recipientAddress ? safeDecrypt(r.recipientAddress) : "", recipientAbn: r.recipientAbn,
     lines: r.lines as InvoiceLine[], subtotal: r.subtotal.toString(), gstTotal: r.gstTotal.toString(), total: r.total.toString(),
     notes: r.notes ? safeDecrypt(r.notes) : "",
   }, church, settings)

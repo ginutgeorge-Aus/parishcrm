@@ -1268,7 +1268,7 @@ enum InvoiceStatus {
 }
 
 /// Invoice to a member (personId) or saved customer (customerId), or a typed-in
-/// recipient. recipient* is a snapshot taken at draft time; recipientEmail,
+/// recipient. recipient* is a snapshot taken at draft time (frozen once sent); recipientEmail,
 /// recipientAddress and notes are encrypted. invoiceNo/seq are allocated on
 /// first send so deleted drafts never leave gaps.
 model Invoice {
@@ -1283,6 +1283,9 @@ model Invoice {
   recipientName    String
   recipientEmail   String?
   recipientAddress String?
+  /// Recipient ABN (11 digits, plaintext like Customer.abn) copied at draft time and editable on the draft.
+  /// The PDF renders from this, never from the live customer, so a sent invoice keeps its ABN.
+  recipientAbn     String?
   issueDate        DateTime      @db.Date
   dueDate          DateTime      @db.Date
   lines            Json

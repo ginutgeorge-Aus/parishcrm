@@ -15,7 +15,7 @@ Invoices let the church bill someone for a charge — hall hire, a venue fee, a 
 
 **Accounting → Invoices → New invoice** opens a draft:
 
-- **Recipient** — search members and customers in one box, or leave it blank and type a name. Picking a member fills in their email and their family's address; picking a customer fills in the saved details. You can edit the copied details on the draft — the invoice keeps its own copy, so later changes to the member or customer don't alter invoices already issued.
+- **Recipient** — search members and customers in one box, or leave it blank and type a name. Picking a member fills in their email and their family's address; picking a customer fills in the saved details. You can edit the copied details on the draft — the invoice keeps its own copy, so later changes to the member or customer don't alter invoices already issued. This includes the customer's **ABN**, which is printed in the recipient block of the PDF. If you change the **Name** away from the linked customer's name while an ABN is filled in, the form asks whether the ABN is still right (**Keep this ABN** or **Clear ABN**) before it lets you save. Once an invoice is sent, its ABN is fixed along with the rest of the invoice.
 - **Issue and due dates**, the **income account** the payment will be recorded against, and an optional **fund**.
 - **Lines** — description, quantity (whole number) and unit price. Totals update as you type; the server recalculates them when you save.
 - **Notes** — printed on the invoice.
@@ -93,7 +93,7 @@ Invoices are numbered `INV-0001`, `INV-0002`, … in the order they are sent. Nu
 
 ## How it works
 
-- `Invoice` and `Customer` models (`prisma/schema.prisma`). Recipient email/address and invoice notes, and customer email/phone/address/notes, are encrypted at rest — see [Data Encryption](/parishcrm/docs/data-encryption/).
+- `Invoice` and `Customer` models (`prisma/schema.prisma`). Recipient email/address and invoice notes (the recipient ABN is stored in plain text, like a customer's ABN), and customer email/phone/address/notes, are encrypted at rest — see [Data Encryption](/parishcrm/docs/data-encryption/).
 - Money is held in integer cents while calculating; each GST line's GST is 10% of its line total, rounded to the cent. Totals are always computed on the server.
 - Status moves `DRAFT → SENT → PAID` (or `SENT → VOID`); `PAID → SENT` when unmarked. Each change is checked against the expected current status, so two people acting on the same invoice at once can't both succeed.
 - A payment is the income `Transaction` whose `invoiceId` points at the invoice (at most one per invoice). Marking paid flips the status and links or creates the transaction in one database transaction.
