@@ -60,6 +60,13 @@ describe("dbRateLimit", () => {
     expect(await dbRateLimit("k", 5, 1000)).toBe(false)
   })
 
+  it("admits the loser of a concurrent window-open: create collides, retried increment succeeds", async () => {
+    mockUpdate.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 })
+    mockCreate.mockRejectedValue(Object.assign(new Error("unique constraint"), { code: "P2002" }))
+    expect(await dbRateLimit("k", 5, 1000)).toBe(true)
+    expect(mockUpdate).toHaveBeenCalledTimes(2)
+  })
+
   it("rethrows a non-unique create failure instead of masking it as a denial", async () => {
     mockUpdate.mockResolvedValue({ count: 0 })
     mockCreate.mockRejectedValue(new Error("connection lost"))

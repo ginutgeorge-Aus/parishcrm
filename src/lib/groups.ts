@@ -78,6 +78,9 @@ export const MAX_MESSAGE_SUBJECT = 150
 export const MAX_MESSAGE_BODY = 10000
 /** One group email per group per this many ms (dbRateLimit window). */
 export const GROUP_MESSAGE_WINDOW_MS = 5 * 60 * 1000
+/** Per-user group-email cap across all groups (one login cannot fan out to many groups). */
+export const GROUP_MESSAGE_USER_LIMIT = 10
+export const GROUP_MESSAGE_USER_WINDOW_MS = 60 * 60 * 1000
 
 /** Group email compose form: plain-text subject (single line) and body, length-bounded. */
 export const GroupMessageSchema = z.object({
