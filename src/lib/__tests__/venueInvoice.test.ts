@@ -179,6 +179,28 @@ describe("deliverInvoiceRequest beforeSend hook", () => {
   })
 })
 
+describe("deliverInvoiceRequest onNotSent hook", () => {
+  const base = { month: "2026-09", userId: 7, autoSent: false, resend: false }
+
+  it("runs when the mail transport is not configured, and still records FAILED", async () => {
+    ;(sendVenueUsageRequestEmail as jest.Mock).mockRejectedValue(Object.assign(new Error("Email not configured: x"), { code: "EMAIL_NOT_CONFIGURED" }))
+    const onNotSent = jest.fn(async () => {})
+    const r = await deliverInvoiceRequest(await prepare(), { ...base, onNotSent })
+    expect(onNotSent).toHaveBeenCalledTimes(1)
+    expect(r.status).toBe("FAILED")
+  })
+
+  it("does not run on an ordinary send failure, and a throwing hook never breaks the outcome", async () => {
+    ;(sendVenueUsageRequestEmail as jest.Mock).mockRejectedValue(new Error("smtp down"))
+    const onNotSent = jest.fn(async () => {})
+    await deliverInvoiceRequest(await prepare(), { ...base, onNotSent })
+    expect(onNotSent).not.toHaveBeenCalled()
+    ;(sendVenueUsageRequestEmail as jest.Mock).mockRejectedValue(Object.assign(new Error("nc"), { code: "EMAIL_NOT_CONFIGURED" }))
+    const r = await deliverInvoiceRequest(await prepare(), { ...base, onNotSent: async () => { throw new Error("db") } })
+    expect(r.status).toBe("FAILED")
+  })
+})
+
 describe("deliverInvoiceRequest after the email has gone", () => {
   const upsert = () => prisma.venueUsageRequest.upsert as jest.Mock
   const ctx = { month: "2026-09", userId: null, autoSent: true, resend: false }

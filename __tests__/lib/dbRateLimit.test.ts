@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { prisma } from "@/lib/prisma"
-import { dbRateLimit, dbRateLimitRefund } from "@/lib/dbRateLimit"
+import { dbRateLimit, dbRateLimitCharge, dbRateLimitRefund } from "@/lib/dbRateLimit"
 
 jest.mock("@/lib/prisma", () => ({
   prisma: {
@@ -8,6 +8,7 @@ jest.mock("@/lib/prisma", () => ({
       deleteMany: jest.fn(),
       updateMany: jest.fn(),
       create: jest.fn(),
+      findUnique: jest.fn(),
     },
   },
 }))
@@ -15,26 +16,54 @@ jest.mock("@/lib/prisma", () => ({
 const mockDelete = prisma.rateLimit.deleteMany as jest.Mock
 const mockUpdate = prisma.rateLimit.updateMany as jest.Mock
 const mockCreate = prisma.rateLimit.create as jest.Mock
+const mockFind = prisma.rateLimit.findUnique as jest.Mock
 
 beforeEach(() => {
   jest.clearAllMocks()
   mockDelete.mockResolvedValue({ count: 0 })
+  mockFind.mockResolvedValue({ resetAt: new Date(70_000) })
 })
 
 describe("dbRateLimitRefund", () => {
-  it("decrements only an active, non-zero row for the key", async () => {
+  it("decrements only the window it was charged in (resetAt match), non-zero", async () => {
     mockUpdate.mockResolvedValue({ count: 1 })
-    await dbRateLimitRefund("k", 10_000)
+    const w = new Date(70_000)
+    await dbRateLimitRefund("k", w)
     expect(mockUpdate).toHaveBeenCalledWith({
-      where: { key: "k", resetAt: { gt: new Date(10_000) }, count: { gt: 0 } },
+      where: { key: "k", resetAt: w, count: { gt: 0 } },
       data: { count: { decrement: 1 } },
     })
   })
 
-  it("defaults now to Date.now()", async () => {
+  it("is a no-op when the charge had no window identity", async () => {
+    await dbRateLimitRefund("k", null)
+    expect(mockUpdate).not.toHaveBeenCalled()
+  })
+})
+
+describe("dbRateLimitCharge", () => {
+  it("returns the existing window's resetAt after incrementing it", async () => {
+    mockUpdate.mockResolvedValue({ count: 1 })
+    mockFind.mockResolvedValue({ resetAt: new Date(70_000) })
+    expect(await dbRateLimitCharge("k", 5, 1000, 10_000)).toEqual({ allowed: true, windowResetAt: new Date(70_000) })
+  })
+
+  it("returns now + windowMs for a freshly created window", async () => {
     mockUpdate.mockResolvedValue({ count: 0 })
-    await dbRateLimitRefund("k")
-    expect(mockUpdate).toHaveBeenCalledTimes(1)
+    mockCreate.mockResolvedValue({})
+    expect(await dbRateLimitCharge("k", 5, 1000, 10_000)).toEqual({ allowed: true, windowResetAt: new Date(11_000) })
+  })
+
+  it("returns a null window when denied", async () => {
+    mockUpdate.mockResolvedValue({ count: 0 })
+    mockCreate.mockRejectedValue({ code: "P2002" })
+    expect(await dbRateLimitCharge("k", 5, 1000, 10_000)).toEqual({ allowed: false, windowResetAt: null })
+  })
+
+  it("returns the winner's window when the create collided but the retried increment counted", async () => {
+    mockUpdate.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 })
+    mockCreate.mockRejectedValue({ code: "P2002" })
+    expect(await dbRateLimitCharge("k", 5, 1000, 10_000)).toEqual({ allowed: true, windowResetAt: new Date(70_000) })
   })
 })
 

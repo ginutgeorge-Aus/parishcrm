@@ -377,14 +377,15 @@ export async function prepareInvoiceRequest(month: string, actor: ActorInfo | nu
  * send's `staleAt`/snapshot; a fenced best-effort write replaces them with this send's values.
  * An ambiguous delivery error (`isAmbiguousDeliveryError`: timeout/reset) is not FAILED: it takes the sent-but-unrecorded path (`recorded: false`, `sentUnrecordedAt` marker, no outcome row) so the venue is not emailed twice.
  * @param p result of {@link prepareInvoiceRequest}
- * @param ctx month, acting user (null = scheduler), whether the scheduler sent it, whether it is an explicit resend
+ * @param ctx month, acting user (null = scheduler), whether the scheduler sent it, whether it is an explicit resend;
+ *   `onNotSent` runs when the send failed because no mail transport is configured (nothing left the building), e.g. to refund a charged rate-limit slot
  * @returns the send status (BUSY = refused before sending; `errorMessage` is the user-facing reason), its error, whether the outcome row was
  *   written (`recorded`), whether the month's CONFIRMED rows changed during the send (`stale`), and the row count and
  *   total hours the request listed (`snapshot`, the same values stored as `sentRowCount`/`sentHours`)
  */
 export async function deliverInvoiceRequest(
   p: InvoicePrep,
-  ctx: { month: string; userId: number | null; autoSent: boolean; resend: boolean; beforeSend?: () => Promise<string | null> },
+  ctx: { month: string; userId: number | null; autoSent: boolean; resend: boolean; beforeSend?: () => Promise<string | null>; onNotSent?: () => Promise<void> },
 ): Promise<{
   status: typeof SendOutcome.SUCCESS | typeof SendOutcome.FAILED | "BUSY"; errorMessage: string | null; recorded: boolean; stale: boolean; snapshot: { rowCount: number; hours: number }
 }> {
@@ -425,6 +426,10 @@ export async function deliverInvoiceRequest(
       logger.warn("[venueInvoice] send outcome ambiguous; treating as sent but not recorded", { month: ctx.month })
     } else {
       status = SendOutcome.FAILED
+      // Transport not configured: nothing was handed to a mail server, so let the caller give back its charged slot.
+      if ((err as { code?: string } | null)?.code === "EMAIL_NOT_CONFIGURED" && ctx.onNotSent) {
+        try { await ctx.onNotSent() } catch { /* best-effort refund */ }
+      }
       // Fixed string: raw SMTP text can echo the recipient address and is stored on the row.
       errorMessage = "Email send failed"
     }

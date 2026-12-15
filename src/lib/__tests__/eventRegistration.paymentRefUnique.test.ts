@@ -9,7 +9,10 @@ jest.mock("@/lib/prisma", () => ({
   },
 }))
 jest.mock("@/lib/crypto", () => ({ encrypt: jest.fn((v: string) => `enc:${v}`) }))
-jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn(() => Promise.resolve(true)) }))
+jest.mock("@/lib/dbRateLimit", () => ({
+  dbRateLimit: jest.fn(() => Promise.resolve(true)),
+  dbRateLimitCharge: jest.fn(async () => ({ allowed: true, windowResetAt: null })),
+}))
 jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn(() => true), rateLimitRefund: jest.fn() }))
 jest.mock("@/lib/churchSettings", () => ({ getChurchSettings: jest.fn(async () => ({ name: "Test Church" })) }))
 jest.mock("@/lib/email", () => ({ sendRegistrationConfirmationEmail: jest.fn(() => Promise.resolve()) }))

@@ -2,7 +2,15 @@
 
 jest.mock("@/lib/github", () => ({ createIssue: jest.fn() }))
 jest.mock("@/lib/turnstile", () => ({ verifyTurnstile: jest.fn() }))
-jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn(), dbRateLimitRefund: jest.fn() }))
+jest.mock("@/lib/dbRateLimit", () => {
+  const dbRateLimit = jest.fn()
+  // dbRateLimitCharge delegates to dbRateLimit so tests keep steering allow/deny through one mock.
+  const dbRateLimitCharge = async (...a: unknown[]) => {
+    const allowed = await (dbRateLimit as unknown as (...x: unknown[]) => Promise<boolean>)(...a)
+    return { allowed, windowResetAt: allowed ? new Date(5000) : null }
+  }
+  return { dbRateLimit, dbRateLimitCharge, dbRateLimitRefund: jest.fn(() => undefined), }
+})
 jest.mock("@/lib/email", () => ({ sendEmail: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/prisma", () => ({ prisma: { appSetting: { findUnique: jest.fn() } } }))
 jest.mock("next/headers", () => ({
@@ -93,7 +101,7 @@ it("blocks when the site-wide daily cap is hit (AUD-2-05)", async () => {
   const r = await submitPublicFeedback(bug)
   expect(r).toEqual({ error: "Too many reports. Please try again later." })
   expect(mockCreateIssue).not.toHaveBeenCalled()
-  expect(mockRefund).toHaveBeenCalledWith("pubfeedback:ip:10.0.0.1")
+  expect(mockRefund).toHaveBeenCalledWith("pubfeedback:ip:10.0.0.1", new Date(5000))
 })
 
 it("returns a generic error when createIssue throws, nothing emailed", async () => {

@@ -9,7 +9,15 @@ jest.mock("@/lib/prisma", () => ({
   },
 }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn() }))
-jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn(async () => true), dbRateLimitRefund: jest.fn(async () => {}) }))
+jest.mock("@/lib/dbRateLimit", () => {
+  const dbRateLimit = jest.fn(async () => true)
+  // dbRateLimitCharge delegates to dbRateLimit so tests keep steering allow/deny through one mock.
+  const dbRateLimitCharge = async (...a: unknown[]) => {
+    const allowed = await (dbRateLimit as unknown as (...x: unknown[]) => Promise<boolean>)(...a)
+    return { allowed, windowResetAt: allowed ? new Date(5000) : null }
+  }
+  return { dbRateLimit, dbRateLimitCharge, dbRateLimitRefund: jest.fn(async () => {}), }
+})
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
 jest.mock("@/lib/email", () => ({ sendVenueUsageRequestEmail: jest.fn(), isAmbiguousDeliveryError: jest.fn() }))
@@ -183,12 +191,22 @@ describe("sendBookingRequest", () => {
     ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce([])
     expect(await sendBookingRequest([1, 2])).toEqual({ error: expect.stringContaining("Could not send") })
     expect(sendVenueUsageRequestEmail).not.toHaveBeenCalled()
-    expect(dbRateLimitRefund).toHaveBeenCalledWith("venue-mail:7")
+    expect(dbRateLimitRefund).toHaveBeenCalledWith("venue-mail:7", new Date(5000))
     ;(dbRateLimitRefund as jest.Mock).mockClear()
     ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce(bookedRows)
     ;(sendVenueUsageRequestEmail as jest.Mock).mockRejectedValueOnce(new Error("smtp"))
     expect(await sendBookingRequest([1, 2])).toEqual({ error: expect.stringContaining("Could not send") })
     expect(dbRateLimitRefund).not.toHaveBeenCalled()
+  })
+
+  it("refunds the venue-mail window when the send fails because no mail transport is configured", async () => {
+    asRole("PASTOR")
+    const { dbRateLimitRefund } = jest.requireMock("@/lib/dbRateLimit")
+    ;(prisma.venueUsage.updateMany as jest.Mock).mockResolvedValue({ count: 2 })
+    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce(bookedRows)
+    ;(sendVenueUsageRequestEmail as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("Email not configured: x"), { code: "EMAIL_NOT_CONFIGURED" }))
+    expect(await sendBookingRequest([1, 2])).toEqual({ error: expect.stringContaining("Could not send") })
+    expect(dbRateLimitRefund).toHaveBeenCalledWith("venue-mail:7", new Date(5000))
   })
 
   it("does not charge the throttle when nothing is askable or the claim is lost", async () => {

@@ -25,10 +25,15 @@ jest.mock("@/lib/rateLimit", () => ({
   rateLimit: jest.fn(() => true),
   rateLimitRefund: jest.fn(),
 }))
-jest.mock("@/lib/dbRateLimit", () => ({
-  dbRateLimit: jest.fn(() => Promise.resolve(true)),
-  dbRateLimitRefund: jest.fn(() => Promise.resolve()),
-}))
+jest.mock("@/lib/dbRateLimit", () => {
+  const dbRateLimit = jest.fn(() => Promise.resolve(true))
+  // dbRateLimitCharge delegates to dbRateLimit so tests keep steering allow/deny through one mock.
+  const dbRateLimitCharge = async (...a: unknown[]) => {
+    const allowed = await (dbRateLimit as unknown as (...x: unknown[]) => Promise<boolean>)(...a)
+    return { allowed, windowResetAt: allowed ? new Date(5000) : null }
+  }
+  return { dbRateLimit, dbRateLimitCharge, dbRateLimitRefund: jest.fn(() => Promise.resolve()), }
+})
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(() => Promise.resolve(true)) }))
 jest.mock("@/lib/churchSettings", () => ({
   getChurchSettings: jest.fn(async () => ({ name: "Test Church", address: "", abn: "", email: "", website: "" })),
@@ -162,7 +167,7 @@ describe("AUD-2-03 — confirmation mail budgets", () => {
     expect(sendConfirmationMock).not.toHaveBeenCalled()
     expect(dbRateLimitMock).toHaveBeenCalledWith("regmail:global", 500, 86_400_000)
     // The event slot charged before the global denial is given back.
-    expect(dbRateLimitRefund).toHaveBeenCalledWith("regmail:event:1")
+    expect(dbRateLimitRefund).toHaveBeenCalledWith("regmail:event:1", new Date(5000))
     expect(logAudit).toHaveBeenCalledWith(null, "EVENT_MAIL_BUDGET_EXHAUSTED", "System", undefined, { scope: "global" })
     // The in-memory per-recipient slot is refunded too: no mail was sent.
     expect(rateLimitRefund).toHaveBeenCalledTimes(1)

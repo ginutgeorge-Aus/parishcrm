@@ -16,28 +16,50 @@ import { isP2002 } from "@/lib/validation"
 // the tail of one window plus `limit` at the head of the next allows ~2x burst.
 // Accepted — the login/reset consumers carry per-account lockout backstops; a
 // sliding-window rewrite isn't warranted at this scale.
+
+/** Outcome of {@link dbRateLimitCharge}: whether the request was admitted and which window it was counted in. */
+export type RateLimitCharge = {
+  allowed: boolean
+  /** End of the window this request was counted in; null when denied or the window could not be identified. Pass to {@link dbRateLimitRefund}. */
+  windowResetAt: Date | null
+}
+
 /**
- * Gives back one slot taken by a successful `dbRateLimit` call on the same key,
+ * Gives back one slot taken by a successful {@link dbRateLimitCharge} on the same key,
  * for callers that charge several budgets in sequence and must not burn the
- * earlier ones when a later one denies. No-op when the window has expired or
- * the count is already 0.
+ * earlier ones when a later one denies. Fenced on the window identity: it only
+ * decrements the window the charge was counted in, so a late refund after that
+ * window expired never touches a replacement window. No-op when that window is
+ * gone, replaced, or the count is already 0.
  * @param key rate-limit key previously charged
- * @param now current time in ms (injectable for tests)
+ * @param windowResetAt `windowResetAt` returned by the charge being refunded; null is a no-op
  */
-export async function dbRateLimitRefund(key: string, now: number = Date.now()): Promise<void> {
+export async function dbRateLimitRefund(key: string, windowResetAt: Date | null): Promise<void> {
+  if (!windowResetAt) return
   await prisma.rateLimit.updateMany({
-    where: { key, resetAt: { gt: new Date(now) }, count: { gt: 0 } },
+    where: { key, resetAt: windowResetAt, count: { gt: 0 } },
     data: { count: { decrement: 1 } },
   })
 }
 
-export async function dbRateLimit(
+/**
+ * Same as {@link dbRateLimit} but also reports the window the request was counted in,
+ * so a caller that may need to undo the charge can refund exactly that window.
+ * @param key rate-limit key
+ * @param limit max requests per window
+ * @param windowMs window length in ms
+ * @param now current time in ms (injectable for tests)
+ * @returns `allowed` plus `windowResetAt` (the counted window's end, null when denied)
+ */
+export async function dbRateLimitCharge(
   key: string,
   limit: number,
   windowMs: number,
   now: number = Date.now(),
-): Promise<boolean> {
+): Promise<RateLimitCharge> {
   const nowDate = new Date(now)
+  const windowOf = async (): Promise<Date | null> =>
+    (await prisma.rateLimit.findUnique({ where: { key }, select: { resetAt: true } }))?.resetAt ?? null
 
   // Always clear THIS key's own expired row (single-row, hits the unique-key
   // index) so the create below starts a fresh window without colliding.
@@ -59,16 +81,15 @@ export async function dbRateLimit(
     where: { key, resetAt: { gt: nowDate }, count: { lt: limit } },
     data: { count: { increment: 1 } },
   })
-  if (incremented.count > 0) return true
+  if (incremented.count > 0) return { allowed: true, windowResetAt: await windowOf() }
 
   // No matching active-under-limit row. Either the key has no row (expired and
   // pruned, or never seen) → create a fresh window, or an active row is already
   // at the limit → the unique key collides on create → deny.
   try {
-    await prisma.rateLimit.create({
-      data: { key, count: 1, resetAt: new Date(now + windowMs) },
-    })
-    return true
+    const resetAt = new Date(now + windowMs)
+    await prisma.rateLimit.create({ data: { key, count: 1, resetAt } })
+    return { allowed: true, windowResetAt: resetAt }
   } catch (e) {
     // Only a unique-key collision means "active row at the limit". Any other
     // failure (connection, schema) is a real error: surface it rather than
@@ -80,6 +101,20 @@ export async function dbRateLimit(
       where: { key, resetAt: { gt: nowDate }, count: { lt: limit } },
       data: { count: { increment: 1 } },
     })
-    return retried.count > 0
+    if (retried.count === 0) return { allowed: false, windowResetAt: null }
+    return { allowed: true, windowResetAt: await windowOf() }
   }
+}
+
+/**
+ * Postgres-backed fixed-window limiter; boolean wrapper over {@link dbRateLimitCharge}
+ * for callers that never refund.
+ * @param key rate-limit key
+ * @param limit max requests per window
+ * @param windowMs window length in ms
+ * @param now current time in ms (injectable for tests)
+ * @returns true when the request is allowed
+ */
+export async function dbRateLimit(key: string, limit: number, windowMs: number, now: number = Date.now()): Promise<boolean> {
+  return (await dbRateLimitCharge(key, limit, windowMs, now)).allowed
 }
