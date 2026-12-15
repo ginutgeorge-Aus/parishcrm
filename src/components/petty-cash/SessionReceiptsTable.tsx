@@ -2,7 +2,7 @@ import Link from "next/link"
 import { RetentionGate } from "@/components/shared/RetentionGate"
 import { Button } from "@/components/ui/button"
 import { DeleteReceiptButton } from "@/components/petty-cash/DeleteReceiptButton"
-import { fmtAUD as fmt, fmtDateShort } from "@/lib/formatting"
+import { fmtAUD as fmt, formatDMY } from "@/lib/formatting"
 import { isDateLocked } from "@/lib/accountingLock"
 import type { SessionReceipt } from "@/app/(dashboard)/accounting/petty-cash/sessions/[id]/page.data"
 
@@ -48,7 +48,7 @@ export function SessionReceiptsTable({
                 <div className="min-w-0">
                   <p className="font-medium">{r.account.code} — {r.account.name}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    {fmtDateShort(r.date)}
+                    {formatDMY(r.date)}
                     {r.serviceType?.name ? ` · ${r.serviceType.name}` : ""}
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
@@ -110,7 +110,7 @@ export function SessionReceiptsTable({
             return (
             <tr key={r.id} className="border-b last:border-0 hover:bg-muted/30">
               <td className="py-2 pr-4 whitespace-nowrap">
-                {fmtDateShort(r.date)}
+                {formatDMY(r.date)}
               </td>
               <td className="py-2 pr-4">
                 {r.account.code} — {r.account.name}

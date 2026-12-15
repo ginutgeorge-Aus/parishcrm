@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { DeleteTransactionButton } from "@/components/accounting/DeleteTransactionButton"
 import { ReconcileToggleButton } from "@/components/accounting/ReconcileToggleButton"
 import { RiskFlagBadges } from "@/components/accounting/RiskFlagBadges"
-import { fmtAUD, fmtDateShort } from "@/lib/formatting"
+import { fmtAUD, formatDMY } from "@/lib/formatting"
 import type { TransactionRow, TransactionsData } from "@/lib/reports/transactionsQuery"
 import { transactionEditHref } from "@/lib/transactionFilters"
 
@@ -60,7 +60,7 @@ export function TransactionMobileList({
                   {isPettyCash && <Badge variant="secondary" className="ml-2 text-xs">Petty Cash</Badge>}
                 </p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  {fmtDateShort(tx.date)} · {tx.account.code} {tx.account.name}
+                  {formatDMY(tx.date)} · {tx.account.code} {tx.account.name}
                 </p>
                 <RiskFlagBadges tx={tx} className="mt-1" />
               </div>

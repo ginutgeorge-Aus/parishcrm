@@ -23,18 +23,6 @@ export function formatLongDate(d: Date): string {
 }
 
 /**
- * The one short date style: `01/07/2024`. Defaults to UTC parts, right for
- * stored date-only values (anchored at UTC midnight). Pass `APP_TIMEZONE` for a
- * real instant such as `createdAt`. Pair with `formatLongDate` for the one long style.
- * @param d the date
- * @param timeZone IANA zone to read the date in (default `"UTC"`)
- * @returns day/month/year with two-digit day and month
- */
-export function fmtDateShort(d: Date, timeZone: string = "UTC"): string {
-  return new Intl.DateTimeFormat(APP_LOCALE, { day: "2-digit", month: "2-digit", year: "numeric", timeZone }).format(d)
-}
-
-/**
  * Accounting-style currency with locale-aware negative formatting, e.g.
  * `$1,234.56` / `($1,234.56)`. The convention on the P&L and budget-vs-actual
  * reports. Currency and locale come from the runtime application config.
@@ -166,15 +154,25 @@ export const MONTH_ABBR_TITLE = [
 ] as const
 
 /**
- * Format a Date as `DD<sep>MM<sep>YYYY` from its UTC parts (default separator
- * `/`). UTC so the displayed calendar date is server-timezone-independent.
- * Consolidates the per-file day-month-year formatters; pass `"-"` for
- * the dashed variant. Output is byte-identical to the helpers it replaces.
+ * The one short date style: `DD<sep>MM<sep>YYYY` (default separator `/`), always
+ * day/month/year whatever APP_LOCALE is. Reads UTC parts by default, right for
+ * stored date-only values (anchored at UTC midnight) and server-timezone
+ * independent. Pass `APP_TIMEZONE` for a real instant such as `createdAt`.
+ * Pass `"-"` for the dashed variant. Pair with `formatLongDate` for the long style.
+ * @param d the date
+ * @param sep separator between day, month and year (default `"/"`)
+ * @param timeZone IANA zone to read the date in (default `"UTC"`)
+ * @returns day/month/year with two-digit day and month
  */
-export function formatDMY(d: Date, sep: string = "/"): string {
-  const dd = String(d.getUTCDate()).padStart(2, "0")
-  const mm = String(d.getUTCMonth() + 1).padStart(2, "0")
-  return `${dd}${sep}${mm}${sep}${d.getUTCFullYear()}`
+export function formatDMY(d: Date, sep: string = "/", timeZone: string = "UTC"): string {
+  if (timeZone === "UTC") {
+    const dd = String(d.getUTCDate()).padStart(2, "0")
+    const mm = String(d.getUTCMonth() + 1).padStart(2, "0")
+    return `${dd}${sep}${mm}${sep}${d.getUTCFullYear()}`
+  }
+  const parts = new Intl.DateTimeFormat("en-AU", { day: "2-digit", month: "2-digit", year: "numeric", timeZone }).formatToParts(d)
+  const get = (t: string) => parts.find((x) => x.type === t)?.value ?? ""
+  return `${get("day")}${sep}${get("month")}${sep}${get("year")}`
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/

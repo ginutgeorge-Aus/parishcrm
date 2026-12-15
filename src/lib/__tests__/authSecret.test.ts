@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import { getAuthSecret } from "@/lib/authSecret"
 
 describe("getAuthSecret", () => {

@@ -10,7 +10,8 @@ import { parseMoneyInput } from "@/lib/moneyInput"
  * and spaces, and shows the value it understood (`= $1,234.50`) underneath.
  * The form posts a hidden field named `name` holding the plain 2dp value, so
  * server actions never see a comma. Invalid text blocks submit via the native
- * validity message.
+ * validity message. When `required`, zero (`0`, `0.00`) is blocked with
+ * "Amount must be greater than 0".
  * @param props `name` is the posted field; `onValueChange` gets the normalised value.
  */
 export function MoneyInput({
@@ -35,11 +36,12 @@ export function MoneyInput({
   const [raw, setRaw] = useState(defaultValue == null ? "" : String(defaultValue))
   const ref = useRef<HTMLInputElement>(null)
   const parsed = parseMoneyInput(raw)
-  const invalid = raw.trim() !== "" && !parsed.ok
+  const nonPositive = required && parsed.ok && parsed.cents <= 0
+  const invalid = (raw.trim() !== "" && !parsed.ok) || nonPositive
 
   useEffect(() => {
-    ref.current?.setCustomValidity(invalid ? "Enter an amount like 1234.50" : "")
-  }, [invalid])
+    ref.current?.setCustomValidity(nonPositive ? "Enter an amount greater than 0" : invalid ? "Enter an amount like 1234.50" : "")
+  }, [invalid, nonPositive])
 
   return (
     <div className="space-y-1">
@@ -62,7 +64,7 @@ export function MoneyInput({
       />
       {!disabled && <input type="hidden" name={name} value={parsed.normalized} />}
       <p aria-live="polite" className="min-h-4 text-xs text-muted-foreground">
-        {parsed.ok ? `= ${fmtAUD(parsed.cents / 100)}` : invalid ? "Not a valid amount" : ""}
+        {nonPositive ? "Amount must be greater than 0" : parsed.ok ? `= ${fmtAUD(parsed.cents / 100)}` : invalid ? "Not a valid amount" : ""}
       </p>
     </div>
   )

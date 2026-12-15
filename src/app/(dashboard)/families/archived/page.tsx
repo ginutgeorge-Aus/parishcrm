@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation"
 import Link from "next/link"
-import { fmtDateShort } from "@/lib/formatting"
+import { formatDMY } from "@/lib/formatting"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { isAdmin } from "@/lib/roleGuard"
@@ -16,7 +16,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
+import { APP_TIMEZONE } from "@/lib/appConfig"
 
 export default async function ArchivedFamiliesPage({
   searchParams,
@@ -80,7 +80,7 @@ export default async function ArchivedFamiliesPage({
               <div className="font-medium">{f.name}</div>
               <div className="mt-1 text-sm text-muted-foreground">
                 {f._count.people} {f._count.people === 1 ? "member" : "members"}
-                {f.archivedAt ? ` · archived ${fmtDateShort(f.archivedAt, APP_TIMEZONE)}` : ""}
+                {f.archivedAt ? ` · archived ${formatDMY(f.archivedAt, "/", APP_TIMEZONE)}` : ""}
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <form
@@ -131,7 +131,7 @@ export default async function ArchivedFamiliesPage({
                   <TableCell>{f.name}</TableCell>
                   <TableCell>{f._count.people}</TableCell>
                   <TableCell className="text-muted-foreground">
-                    {f.archivedAt?.toLocaleDateString(APP_LOCALE, { timeZone: APP_TIMEZONE })}
+                    {f.archivedAt ? formatDMY(f.archivedAt, "/", APP_TIMEZONE) : null}
                   </TableCell>
                   <TableCell className="flex gap-2 items-center">
                     <form

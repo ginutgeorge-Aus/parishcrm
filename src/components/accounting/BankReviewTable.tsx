@@ -50,6 +50,14 @@ export type { ReviewRow } from "@/lib/bankTypes"
 // Namespaced ("sk-") so a freshly-keyed line never collides with a legacy draft
 // line that falls back to its array index.
 let splitKeySeq = 0
+/**
+ * Cents for one split amount, 0 when it has no digit (empty or a lone "."),
+ * so a half-typed value never reaches toCents() and renders NaN.
+ * @param amount raw split amount text
+ */
+const splitCents = (amount: string): number => (/\d/.test(amount) ? toCents(amount) : 0)
+/** True when any split line has no digit in its amount (empty or a lone "."), so the numeric total is incomplete. */
+const hasInvalidSplitAmount = (splits: ReadonlyArray<{ amount: string }>): boolean => splits.some((s) => !/\d/.test(s.amount))
 const nextSplitKey = () => `sk-${++splitKeySeq}`
 
 export type Account = { id: number; code: string; name: string; type: "INCOME" | "EXPENSE" }
@@ -165,7 +173,10 @@ function ImportButton({
 
 /** Status text under a split row (allocation state / duplicate-donor warning). */
 function SplitStatusLine({ splits, remainingCents }: Readonly<{ splits: SplitLine[]; remainingCents: number }>) {
-  const { text, ok } = splitStatus(splits, remainingCents)
+  const invalid = hasInvalidSplitAmount(splits)
+  const { text, ok } = invalid
+    ? { text: "Enter a valid amount for every split", ok: false }
+    : splitStatus(splits, remainingCents)
   return <div className={cn("text-xs", ok ? "text-muted-foreground" : "text-destructive")}>{text}</div>
 }
 
@@ -235,7 +246,7 @@ export function BankReviewTable({
   }
 
   function addSplitLine(row: ReviewRow, i: number) {
-    const allocated = (row.splits ?? []).reduce((t, s) => t + toCents(s.amount), 0)
+    const allocated = (row.splits ?? []).reduce((t, s) => t + splitCents(s.amount), 0)
     const remainingCents = toCents(row.amount) - allocated
     const amount = remainingCents > 0 ? (remainingCents / 100).toFixed(2) : "0.00"
     updateRow(i, { splits: [...(row.splits ?? []), { accountId: null, familyId: null, personId: null, amount, _key: nextSplitKey() }] })
@@ -344,7 +355,7 @@ export function BankReviewTable({
             {rows.map((row, i) => {
               if (!isVisible(row)) return null
               const split = isSplit(row)
-              const allocatedCents = (row.splits ?? []).reduce((t, s) => t + toCents(s.amount), 0)
+              const allocatedCents = (row.splits ?? []).reduce((t, s) => t + splitCents(s.amount), 0)
               const remainingCents = toCents(row.amount) - allocatedCents
               return (
               <Fragment key={row.bankRef}>
@@ -604,7 +615,7 @@ export function BankReviewTable({
                         >
                           Remove split
                         </button>
-                        <span className={cn("tabular", remainingCents === 0 ? "text-muted-foreground" : "text-destructive")}>
+                        <span className={cn("tabular", remainingCents === 0 && !hasInvalidSplitAmount(row.splits ?? []) ? "text-muted-foreground" : "text-destructive")}>
                           allocated {(allocatedCents / 100).toFixed(2)} / {fmtAmountString(row.amount)}
                         </span>
                       </div>
@@ -634,7 +645,7 @@ export function BankReviewTable({
         {rows.map((row, i) => {
           if (!isVisible(row)) return null
           const split = isSplit(row)
-          const allocatedCents = (row.splits ?? []).reduce((t, s) => t + toCents(s.amount), 0)
+          const allocatedCents = (row.splits ?? []).reduce((t, s) => t + splitCents(s.amount), 0)
           const remainingCents = toCents(row.amount) - allocatedCents
           return (
             <li
@@ -865,7 +876,7 @@ export function BankReviewTable({
                       Remove split
                     </button>
                   </div>
-                  <div className={cn("tabular text-xs", remainingCents === 0 ? "text-muted-foreground" : "text-destructive")}>
+                  <div className={cn("tabular text-xs", remainingCents === 0 && !hasInvalidSplitAmount(row.splits ?? []) ? "text-muted-foreground" : "text-destructive")}>
                     allocated {(allocatedCents / 100).toFixed(2)} / {fmtAmountString(row.amount)}
                   </div>
                 </div>

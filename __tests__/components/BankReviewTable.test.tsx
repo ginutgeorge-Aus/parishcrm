@@ -255,6 +255,47 @@ describe("BankReviewTable split", () => {
     expect(screen.getAllByRole("button", { name: /^Import/ })[0]).not.toBeDisabled()
   })
 
+  it("never shows NaN when a split amount is a lone '.' (half-typed or saved draft)", () => {
+    const row = makeRow({
+      splits: [
+        { accountId: 1, amount: ".", familyId: null, personId: null },
+        { accountId: 1, amount: "200.00", familyId: null, personId: null },
+      ],
+    })
+    render(<BankReviewTable {...baseProps} rows={[row]} />)
+    const table = screen.getByRole("table")
+    expect(within(table).queryByText(/NaN/)).not.toBeInTheDocument()
+    expect(within(table).getByText("Enter a valid amount for every split")).toBeInTheDocument()
+  })
+
+  it("never says fully allocated while a split amount is invalid (500.00 + '.')", () => {
+    const row = makeRow({
+      splits: [
+        { accountId: 1, amount: "500.00", familyId: null, personId: null },
+        { accountId: 1, amount: ".", familyId: null, personId: null },
+      ],
+    })
+    render(<BankReviewTable {...baseProps} rows={[row]} />)
+    const table = screen.getByRole("table")
+    expect(within(table).queryByText("fully allocated")).not.toBeInTheDocument()
+    expect(within(table).queryByText(/NaN/)).not.toBeInTheDocument()
+    expect(within(table).getByText("Enter a valid amount for every split")).toBeInTheDocument()
+    expect(screen.getAllByRole("button", { name: /^Import/ })[0]).toBeDisabled()
+  })
+
+  it("accepts '.' then '.5' typed one key at a time into a split amount", async () => {
+    const user = userEvent.setup()
+    const onUpdateRow = jest.fn()
+    const row = makeRow({
+      splits: [{ accountId: 1, amount: "", familyId: null, personId: null }],
+    })
+    render(<BankReviewTable {...baseProps} rows={[row]} onUpdateRow={onUpdateRow} />)
+    const table = screen.getByRole("table")
+    const input = within(table).getAllByRole("textbox").find((el) => (el as HTMLInputElement).value === "")!
+    await user.type(input, ".")
+    expect(onUpdateRow.mock.calls.at(-1)![1].splits[0].amount).toBe(".")
+  })
+
   // newly added lines carry a stable client `_key` so a line's row (and
   // its member-combobox popover) tracks the data, not the array index, when an
   // earlier line is removed.

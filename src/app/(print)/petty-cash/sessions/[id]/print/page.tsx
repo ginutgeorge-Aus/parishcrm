@@ -7,10 +7,10 @@ import { canViewAccounting } from "@/lib/roleGuard"
 import { logAudit } from "@/lib/audit"
 import { auditIpFromHeaders } from "@/lib/clientIp"
 import { calcRunningBalance, varianceLabel } from "@/lib/pettyCashLedger"
-import { sumCents, centsToNumber, fmtAUD as fmt, fmtDateShort } from "@/lib/formatting"
+import { sumCents, centsToNumber, fmtAUD as fmt, formatDMY } from "@/lib/formatting"
 import { safeDecrypt } from "@/lib/crypto"
 import { PrintButton } from "@/components/ui/PrintButton"
-import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
+import { APP_TIMEZONE } from "@/lib/appConfig"
 import { parseRouteId } from "@/lib/validation"
 
 type Props = { params: Promise<{ id: string }> }
@@ -64,8 +64,8 @@ export default async function PettyCashPrintPage(props: Readonly<Props>) {
   )
 
   const custodianName = `${pcSession.custodian.firstName} ${pcSession.custodian.lastName}`
-  const openedDate = fmtDateShort(pcSession.openedAt, APP_TIMEZONE)
-  const closedDate = pcSession.closedAt?.toLocaleDateString(APP_LOCALE, { timeZone: APP_TIMEZONE }) ?? "—"
+  const openedDate = formatDMY(pcSession.openedAt, "/", APP_TIMEZONE)
+  const closedDate = pcSession.closedAt ? formatDMY(pcSession.closedAt, "/", APP_TIMEZONE) : "—"
 
   return (
     <>
@@ -120,7 +120,7 @@ export default async function PettyCashPrintPage(props: Readonly<Props>) {
             <>
               {pcSession.receipts.map((r) => (
                 <tr key={r.id}>
-                  <td style={{ whiteSpace: "nowrap" }}>{fmtDateShort(r.date)}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{formatDMY(r.date)}</td>
                   <td>{r.account.code} — {r.account.name}</td>
                   <td className="muted">{r.serviceType?.name ?? "—"}</td>
                   <td className="muted">
@@ -159,7 +159,7 @@ export default async function PettyCashPrintPage(props: Readonly<Props>) {
             <>
               {pcSession.expenses.map((e) => (
                 <tr key={e.id}>
-                  <td style={{ whiteSpace: "nowrap" }}>{fmtDateShort(e.date)}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{formatDMY(e.date)}</td>
                   <td>{safeDecrypt(e.payee)}</td>
                   <td>{e.account.code} — {e.account.name}</td>
                   <td>{safeDecrypt(e.description)}</td>
@@ -196,7 +196,7 @@ export default async function PettyCashPrintPage(props: Readonly<Props>) {
             <>
               {pcSession.transfers.map((t) => (
                 <tr key={t.id}>
-                  <td style={{ whiteSpace: "nowrap" }}>{fmtDateShort(t.date)}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{formatDMY(t.date)}</td>
                   <td>{safeDecrypt(t.depositedByName)}</td>
                   <td className="muted">{t.depositSlipRef ?? "—"}</td>
                   <td className="muted">
