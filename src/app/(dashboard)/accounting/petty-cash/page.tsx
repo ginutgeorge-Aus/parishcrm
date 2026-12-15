@@ -112,15 +112,15 @@ export default async function PettyCashPage(
         <div className="rounded-md border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning">
           {unadoptedCount > 0
             ? unadoptedTruncated
-              ? `At least ${unadoptedCount} imported cash-outs (the newest ${unadoptedCount} total ${fmt(unadoptedTotal)}; older ones may exist) are not yet recorded as a session transfer, so the sessions and the ledger disagree.`
-              : `${unadoptedCount} imported cash-out${unadoptedCount === 1 ? "" : "s"} (${fmt(unadoptedTotal)}) not yet recorded as a session transfer, so the sessions and the ledger disagree.`
+              ? `At least ${unadoptedCount} imported cash-outs (the newest ${unadoptedCount} total ${fmt(unadoptedTotal)}; older ones may exist) may not yet be recorded as a session transfer, so the sessions and the ledger may disagree.`
+              : `${unadoptedCount} imported cash-out${unadoptedCount === 1 ? "" : "s"} (${fmt(unadoptedTotal)}) may not yet be recorded as a session transfer, so the sessions and the ledger may disagree. Some may already be covered by a session transfer; the transfer form rejects those.`
             : "The imported cash-out scan hit its limit, so some may not be recorded as session transfers yet and the sessions and the ledger may disagree."}{" "}
           {openSessionId !== undefined ? (
             <Link href={`/accounting/petty-cash/sessions/${openSessionId}/transfer/new`} className="font-medium underline">
-              Record them in the open session
+              Review them in the open session
             </Link>
           ) : (
-            "Open a session to record them."
+            "Open a session to review them."
           )}
         </div>
       )}

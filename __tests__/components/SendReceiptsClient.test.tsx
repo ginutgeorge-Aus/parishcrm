@@ -76,6 +76,19 @@ describe("SendReceiptsClient", () => {
       expect(await screen.findByText(/no unreceipted income found/i)).toBeInTheDocument()
       expect(screen.queryByRole("table")).not.toBeInTheDocument()
     })
+
+    it("keeps the empty message tied to the filter of the completed load, not the live checkbox", async () => {
+      mockFetch.mockResolvedValueOnce({ transactions: [] })
+      render(<SendReceiptsClient accounts={accounts} />)
+      const { fromInput, toInput } = getDateInputs()
+      fireEvent.change(fromInput, { target: { value: "2026-05-01" } })
+      fireEvent.change(toInput, { target: { value: "2026-05-31" } })
+      fireEvent.click(screen.getByRole("button", { name: /load transactions/i }))
+      expect(await screen.findByText(/no unreceipted income found/i)).toBeInTheDocument()
+      fireEvent.click(screen.getByRole("checkbox", { name: /not yet receipted only/i }))
+      expect(screen.getByText(/no unreceipted income found/i)).toBeInTheDocument()
+      expect(screen.queryByText(/no income transactions found/i)).not.toBeInTheDocument()
+    })
   })
 
   describe("select-all toggle", () => {

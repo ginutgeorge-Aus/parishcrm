@@ -263,6 +263,7 @@ function makeBankRef(accountNumber: string, date: string, amount: string, descri
 }
 
 const DATE_LINE_RE = /^(\d{2})\s+(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s+(.*)/
+const BARE_DATE_LINE_RE = /^\d{2}\s+(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s*$/
 // A money token: thousands separators, 2 decimals, optional leading minus and
 // optional trailing DR/CR overdrawn marker.
 const AMT = String.raw`-?[\d,]+\.\d{2}(?:\s?(?:DR|CR))?`
@@ -462,9 +463,21 @@ function lastPrintedBalance(blocks: string[][]): number | null {
   for (const block of blocks) {
     const first = DATE_LINE_RE.exec(block[0])?.[3]?.trim()
     const lines = first ? [first, ...block.slice(1)] : block.slice(1)
+    // Mirror the row parser: only the first amount line after a date counts as a
+    // transaction balance; later two-amount lines are detail text. A bare-date line
+    // absorbed into the block starts a new transaction, so it re-arms the check.
+    let counted = false
     for (const line of lines) {
+      if (BARE_DATE_LINE_RE.test(line)) {
+        counted = false
+        continue
+      }
+      if (counted) continue
       const parsed = tryParseAnzAmountLine(line)
-      if (parsed) last = parsed.balance
+      if (parsed) {
+        last = parsed.balance
+        counted = true
+      }
     }
   }
   return last

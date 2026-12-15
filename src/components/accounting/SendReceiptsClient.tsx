@@ -31,6 +31,8 @@ export function SendReceiptsClient({ accounts }: Readonly<{ accounts: Account[] 
   const [truncated, setTruncated] = useState(false)
   // True once a load finished successfully, so an empty result can say so instead of leaving a blank page.
   const [loaded, setLoaded] = useState(false)
+  // Filter the completed request used; the checkbox can change after the load.
+  const [loadedUnreceipted, setLoadedUnreceipted] = useState(true)
   const [result, setResult] = useState<{ sent: number; failed: number; errors: { transactionId: number; error: string }[] } | null>(null)
   const [isFetching, startFetch] = useTransition()
   const [isSending, startSend] = useTransition()
@@ -48,6 +50,7 @@ export function SendReceiptsClient({ accounts }: Readonly<{ accounts: Account[] 
         if ("error" in res) { setFetchError(res.error); return }
         setRows(res.transactions)
         setLoaded(true)
+        setLoadedUnreceipted(unreceiptedOnly)
         setTruncated(res.truncated === true)
         const initialEmails: Record<number, string> = {}
         res.transactions.forEach((t) => { initialEmails[t.id] = t.defaultEmail ?? "" })
@@ -166,7 +169,7 @@ export function SendReceiptsClient({ accounts }: Readonly<{ accounts: Account[] 
 
       {loaded && rows.length === 0 && (
         <p role="status" className="text-sm text-muted-foreground">
-          {unreceiptedOnly
+          {loadedUnreceipted
             ? "No unreceipted income found for these dates. Untick “Not yet receipted only” to include receipts already sent."
             : "No income transactions found for these dates."}
         </p>

@@ -71,4 +71,8 @@ it("shows a dash, not the opening amount, while the opening date is still in the
   const html = renderToStaticMarkup(await AccountingPage())
   expect(html).not.toContain("$1,000.00")
   expect(html).toContain("opening balance as of 01/01/2999")
+  // Scope to the Main Bank tile (up to the next tile): it must show the dash itself.
+  const mainTile = html.slice(html.indexOf("Main Bank"), html.indexOf("Cash Box"))
+  expect(mainTile).toContain("—")
+  expect(mainTile).not.toContain("$")
 })

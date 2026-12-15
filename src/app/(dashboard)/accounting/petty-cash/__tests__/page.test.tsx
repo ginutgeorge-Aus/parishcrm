@@ -54,14 +54,14 @@ it("links the open session even when the list filters hide it", async () => {
   const html = await render()
   expect(prisma.pettyCashSession.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { status: "OPEN" } }))
   expect(html).toContain('href="/accounting/petty-cash/sessions/7/transfer/new"')
-  expect(html).not.toContain("Open a session to record them")
+  expect(html).not.toContain("Open a session to review them")
 })
 
 it("says there is no open session only when none exists", async () => {
   ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
   ;(prisma.pettyCashSession.findFirst as jest.Mock).mockResolvedValue(null)
   ;(listImportedTransferCandidates as jest.Mock).mockResolvedValue({ options: [{ id: 1, date: "2026-12-01", amount: "10.00", description: "x" }], truncated: false })
-  expect(await render()).toContain("Open a session to record them")
+  expect(await render()).toContain("Open a session to review them")
 })
 
 it("labels a truncated candidate total as a lower bound", async () => {
