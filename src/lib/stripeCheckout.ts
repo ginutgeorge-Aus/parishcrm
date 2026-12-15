@@ -581,6 +581,22 @@ function strandedCutoff(): Date {
 }
 
 /**
+ * #1227: whether a COMPLETED row with no publicToken was claimed so recently
+ * that the winning delivery may still be persisting. Acking such a row would
+ * let the dispatcher mark this event completed, so a later winner failure could
+ * never be recovered by a redelivery. Callers return a retryable status instead.
+ * @param staging the staged CheckoutSession fields
+ * @returns true when the claim is young and the winner has not written its token
+ */
+function isClaimInFlight(staging: {
+  status: string
+  publicToken?: string | null
+  completedAt?: Date | null
+}): boolean {
+  return staging.status === "COMPLETED" && !staging.publicToken && !!staging.completedAt && staging.completedAt >= strandedCutoff()
+}
+
+/**
  * AUD-4-17: whether a COMPLETED staging row with no token is a claim that
  * never got as far as saving a registration (restart between claim and save).
  * Needs a held payload, no pay-now registration, and an old completedAt.
@@ -675,6 +691,10 @@ async function handleNonOpenStaging(
       // Claim is too young to tell "mid-persist elsewhere" from "stranded".
       // Ask Stripe to redeliver after the window instead of acking and
       // losing the recovery. No alert: this is not yet an anomaly.
+      return { status: 500 }
+    } else if (isClaimInFlight(staging)) {
+      // #1227: pay-now claim (no payload) still young: the winner may be
+      // mid-write. Retry after the window rather than alerting or acking.
       return { status: 500 }
     } else {
       console.error(
@@ -939,6 +959,9 @@ async function completePaidCheckout(
     // it, or an unpaid delivery reopened it) — never ack a paid session that
     // has no registration without a retry or an ops signal.
     const current = await prisma.checkoutSession.findUnique({ where: { id: staging.id } })
+    // #1227: a young COMPLETED row without a token means the winner may still
+    // fail and reopen it; ack only once it has finished (token) or aged out.
+    if (current && isClaimInFlight(current)) return { status: 500 }
     if (current && (current.status === "COMPLETED" || current.status === "UNFULFILLED")) return { status: 200 }
     if (current && (current.status === "OPEN" || (isLateClaimable(current) && isWithinPayloadGrace(current)) || isPayNowLateClaimable(current))) return { status: 500 } // claimable again → Stripe redelivers
     const payNow = staging.registrationId != null
