@@ -37,6 +37,7 @@ export default async function InvoicePage(props: Readonly<{ params: Promise<{ id
     ? computeInvoiceTotals(inv.lines, showGst)
     : { subtotalCents: toCents(inv.subtotal), gstCents: toCents(inv.gstTotal), totalCents: toCents(inv.total) }
   const day = (d: Date) => sydneyTodayYMD(d)
+  const invLabel = `invoice ${inv.invoiceNo ?? "draft"} for ${inv.recipientName}`
   // Default bank first, so the dialog preselects it.
   const bankAccounts = canManage && inv.status === "SENT"
     ? (await getPaymentAccounts({ kind: "BANK", activeOnly: true })).map(({ id, name }) => ({ id, name }))
@@ -58,19 +59,19 @@ export default async function InvoicePage(props: Readonly<{ params: Promise<{ id
           {canManage && inv.status === "DRAFT" && (
             <>
               <Button asChild variant="outline"><Link href={`/accounting/invoices/${inv.id}/edit`}>Edit</Link></Button>
-              {!inv.invoiceNo && <DeleteDraftButton id={inv.id} />}
+              {!inv.invoiceNo && <DeleteDraftButton id={inv.id} name={inv.recipientName} />}
             </>
           )}
         </div>
       </div>
 
       {canManage && (inv.status === "DRAFT" || inv.status === "SENT") && (
-        <InvoiceSendActions id={inv.id} status={inv.status} hasEmail={!!inv.recipientEmail} />
+        <InvoiceSendActions id={inv.id} name={invLabel} status={inv.status} hasEmail={!!inv.recipientEmail} />
       )}
 
       {canManage && (inv.status === "SENT" || inv.status === "PAID") && (
         <div className="flex flex-wrap items-start gap-2">
-          <InvoicePaymentActions id={inv.id} status={inv.status} bankAccounts={bankAccounts} hasEmail={!!inv.recipientEmail} />
+          <InvoicePaymentActions id={inv.id} name={invLabel} status={inv.status} bankAccounts={bankAccounts} hasEmail={!!inv.recipientEmail} />
           {inv.status === "SENT" && <VoidInvoiceDialog id={inv.id} />}
         </div>
       )}

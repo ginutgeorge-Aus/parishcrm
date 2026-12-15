@@ -1,9 +1,9 @@
 import { safeDecrypt } from "@/lib/crypto"
 import { ClearanceType, type UserRole } from "@/lib/generated/prisma/enums"
+import { fmtDateShort } from "@/lib/formatting"
 import { canManageClearances, canViewClearanceStatus } from "@/lib/roleGuard"
 import { clearanceStatus, type ClearanceStatus } from "@/lib/clearanceStatus"
 import { formatSydneyDate } from "@/lib/dates"
-import { APP_LOCALE } from "@/lib/appConfig"
 
 /** One row of the Safeguarding card as sent to the client. */
 export type ClearanceRowView = {
@@ -104,7 +104,7 @@ export function buildClearanceCard(args: {
       updatedAt: row.updatedAt?.toISOString(),
       number: row.number ? safeDecrypt(row.number) : null,
       expiresYmd: row.expiresAt ? row.expiresAt.toISOString().slice(0, 10) : null,
-      expiresLabel: row.expiresAt ? row.expiresAt.toLocaleDateString(APP_LOCALE, { timeZone: "UTC" }) : null,
+      expiresLabel: row.expiresAt ? fmtDateShort(row.expiresAt) : null,
       hasDocument: row.documentType != null,
       documentName: row.documentName ? safeDecrypt(row.documentName) : null,
       verifiedLabel: row.verifiedAt ? formatSydneyDate(row.verifiedAt) : null,

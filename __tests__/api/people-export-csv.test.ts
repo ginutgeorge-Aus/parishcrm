@@ -71,7 +71,7 @@ describe("GET /api/people/export (bulk CSV)", () => {
     mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
     const res = await GET(makeRequest())
     expect(res.status).toBe(200)
-    expect(res.headers.get("Content-Type")).toBe("text/csv")
+    expect(res.headers.get("Content-Type")).toBe("text/csv; charset=utf-8")
     const csv = await res.text()
     expect(csv).toContain("alice@example.com")
     expect(csv).toContain("0400123456")

@@ -26,6 +26,7 @@ export async function register() {
   // here, off the boot path: never blocks, never throws. A failed read falls back
   // to registry defaults (both public forms on), so the warning still shows.
   void warnTurnstileGaps()
+  void warnStripeOwnerEmailGap()
 
   // /: fail-fast on a weak ENCRYPTION_KEY (production) and warn about
   // retirable keys. Boot-only — never in the per-call decrypt path.
@@ -72,6 +73,22 @@ async function warnTurnstileGaps(): Promise<void> {
       // DB unreachable or not migrated yet: use registry defaults.
     }
     for (const w of collectTurnstileFeatureWarnings(resolveFeatures(overrides))) {
+      console.warn(JSON.stringify({ level: "warn", source: "env-check", message: w }))
+    }
+  } catch {
+    // Warning-only: never affect boot.
+  }
+}
+
+// Stripe on but no owner alert address: alerts would be dropped. DB read, off the boot path;
+// a failed read stays silent (cannot tell empty from unreachable).
+async function warnStripeOwnerEmailGap(): Promise<void> {
+  try {
+    if (!process.env.STRIPE_SECRET_KEY?.trim()) return
+    const { collectStripeOwnerEmailWarnings } = await import("@/lib/envCheck")
+    const { prisma } = await import("@/lib/prisma")
+    const row = await prisma.appSetting.findUnique({ where: { key: "ownerNotificationEmail" } })
+    for (const w of collectStripeOwnerEmailWarnings(row?.value)) {
       console.warn(JSON.stringify({ level: "warn", source: "env-check", message: w }))
     }
   } catch {

@@ -1,5 +1,5 @@
 // Plain invoice email body. v1 uses fixed copy (no admin-editable template).
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!)
+import { escapeHtml } from "@/lib/escapeHtml"
 
 /** Subject, HTML and text for the email that carries an invoice PDF. */
 export function buildInvoiceEmail(meta: {
@@ -13,7 +13,7 @@ export function buildInvoiceEmail(meta: {
     "", "Thank you,", meta.churchName,
   ]
   const text = lines.join("\n")
-  const html = lines.map((l) => (l === "" ? "<br>" : `<p style="margin:0">${esc(l).replace(/\n/g, "<br>")}</p>`)).join("\n")
+  const html = lines.map((l) => (l === "" ? "<br>" : `<p style="margin:0">${escapeHtml(l).replace(/\n/g, "<br>")}</p>`)).join("\n")
   return { subject, html, text }
 }
 
@@ -28,6 +28,6 @@ export function buildInvoicePaidEmail(meta: {
     "", "Thank you,", meta.churchName,
   ]
   const text = lines.join("\n")
-  const html = lines.map((l) => (l === "" ? "<br>" : `<p style="margin:0">${esc(l)}</p>`)).join("\n")
+  const html = lines.map((l) => (l === "" ? "<br>" : `<p style="margin:0">${escapeHtml(l)}</p>`)).join("\n")
   return { subject, html, text }
 }

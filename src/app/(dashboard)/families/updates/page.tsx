@@ -1,9 +1,10 @@
 import { auth } from "@/auth"
 import { redirect } from "next/navigation"
+import { fmtDateShort } from "@/lib/formatting"
 import Link from "next/link"
 import { prisma } from "@/lib/prisma"
 import { canEdit } from "@/lib/roleGuard"
-import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
+import { APP_TIMEZONE } from "@/lib/appConfig"
 
 export default async function FamilyUpdatesInbox() {
   const session = await auth()
@@ -34,7 +35,7 @@ export default async function FamilyUpdatesInbox() {
             <li key={s.id} className="px-4 py-3 flex items-center justify-between">
               <span>
                 {s.family.name}{" "}
-                <span className="text-muted-foreground text-sm">· submitted {s.createdAt.toLocaleDateString(APP_LOCALE, { timeZone: APP_TIMEZONE })}</span>
+                <span className="text-muted-foreground text-sm">· submitted {fmtDateShort(s.createdAt, APP_TIMEZONE)}</span>
               </span>
               <Link href={`/families/updates/${s.id}`} className="text-success underline text-sm font-medium">Review</Link>
             </li>

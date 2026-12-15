@@ -34,6 +34,9 @@ export const FEATURE_ROUTES: readonly Rule[] = [
   prefix("/memberships", "memberships"),
   prefix("/membershipform", "memberships"),
   prefix("/sunday-school", "sundaySchool"),
+  // Exact form path only: /sundayschoolform/success must still render if the flag flips after a submit.
+  { match: /^\/sundayschoolform\/?$/, feature: "sundaySchoolRegistration" },
+  prefix("/sunday-school/registrations", "sundaySchoolRegistration"),
   prefix("/my-classes", "sundaySchool"),
   prefix("/welcome-letter", "welcomeLetter"),
   prefix("/people/clearances", "clearances"),

@@ -9,7 +9,7 @@ jest.mock("@/lib/prisma", () => ({
     sundaySchoolEnrolment: { findMany: jest.fn() },
   },
 }))
-jest.mock("@/lib/sundaySchoolAccess", () => ({ canMarkExam: jest.fn() }))
+jest.mock("@/lib/sundaySchoolAccess", () => ({ canMarkRoll: jest.fn() }))
 jest.mock("@/lib/sundaySchoolYearLock", () => ({ lockedYears: jest.fn() }))
 jest.mock("next/navigation", () => ({
   redirect: jest.fn((to: string) => { throw new Error(`REDIRECT ${to}`) }),
@@ -26,7 +26,7 @@ jest.mock("@/components/sunday-school/ExamMarksForm", () => ({
 
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
-import { canMarkExam } from "@/lib/sundaySchoolAccess"
+import { canMarkRoll } from "@/lib/sundaySchoolAccess"
 import { lockedYears } from "@/lib/sundaySchoolYearLock"
 import StaffList from "@/app/(dashboard)/sunday-school/[id]/exams/page"
 import StaffMarks from "@/app/(dashboard)/sunday-school/[id]/exams/[examId]/page"
@@ -54,7 +54,7 @@ const exam = (over: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   jest.clearAllMocks()
-  ;(canMarkExam as jest.Mock).mockResolvedValue(true)
+  ;(canMarkRoll as jest.Mock).mockResolvedValue(true)
   ;(lockedYears as jest.Mock).mockResolvedValue(new Set())
   ;(prisma.sundaySchoolClass.findUnique as jest.Mock).mockResolvedValue(cls())
   ;(prisma.sundaySchoolExam.findFirst as jest.Mock).mockResolvedValue(exam())
@@ -85,7 +85,7 @@ describe("/sunday-school/[id]/exams", () => {
   it("renders the list editable for a marker, passing exam data through", async () => {
     as("ADMIN")
     const out = await html(StaffList(listProps()))
-    expect(canMarkExam).toHaveBeenCalledWith(1, 4, "ADMIN")
+    expect(canMarkRoll).toHaveBeenCalledWith(1, 4, "ADMIN")
     expect(out).toContain("Exams · Kindy")
     expect(out).toContain('href="/sunday-school/4"')
     expect(out).toContain('data-readonly="false"')
@@ -97,7 +97,7 @@ describe("/sunday-school/[id]/exams", () => {
   })
   it("is read-only when the viewer cannot mark", async () => {
     as("VIEWER")
-    ;(canMarkExam as jest.Mock).mockResolvedValue(false)
+    ;(canMarkRoll as jest.Mock).mockResolvedValue(false)
     expect(await html(StaffList(listProps()))).toContain('data-readonly="true"')
   })
   it("is read-only with a Locked badge when the year is locked", async () => {
@@ -149,11 +149,11 @@ describe("/sunday-school/[id]/exams/[examId]", () => {
   })
   it("is read-only for a viewer, locked year and archived class", async () => {
     as("VIEWER")
-    ;(canMarkExam as jest.Mock).mockResolvedValue(false)
+    ;(canMarkRoll as jest.Mock).mockResolvedValue(false)
     expect(await html(StaffMarks(marksProps()))).toContain('data-readonly="true"')
 
     as("ADMIN")
-    ;(canMarkExam as jest.Mock).mockResolvedValue(true)
+    ;(canMarkRoll as jest.Mock).mockResolvedValue(true)
     ;(lockedYears as jest.Mock).mockResolvedValue(new Set([2026]))
     const locked = await html(StaffMarks(marksProps()))
     expect(locked).toContain("Locked")
@@ -176,9 +176,9 @@ describe("/my-classes/[id]/exams", () => {
   })
   it("404s a class the teacher is not assigned to, before any class lookup", async () => {
     as("TEACHER")
-    ;(canMarkExam as jest.Mock).mockResolvedValue(false)
+    ;(canMarkRoll as jest.Mock).mockResolvedValue(false)
     await expect(html(OrgList(listProps()))).rejects.toThrow("NOT_FOUND")
-    expect(canMarkExam).toHaveBeenCalledWith(1, 4, "TEACHER")
+    expect(canMarkRoll).toHaveBeenCalledWith(1, 4, "TEACHER")
     expect(prisma.sundaySchoolClass.findUnique).not.toHaveBeenCalled()
   })
   it("renders editable list with organiser links", async () => {
@@ -203,7 +203,7 @@ describe("/my-classes/[id]/exams/[examId]", () => {
   })
   it("404s an unassigned class without loading the exam", async () => {
     as("TEACHER")
-    ;(canMarkExam as jest.Mock).mockResolvedValue(false)
+    ;(canMarkRoll as jest.Mock).mockResolvedValue(false)
     await expect(html(OrgMarks(marksProps()))).rejects.toThrow("NOT_FOUND")
     expect(prisma.sundaySchoolExam.findFirst).not.toHaveBeenCalled()
   })

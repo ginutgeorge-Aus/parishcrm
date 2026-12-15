@@ -54,7 +54,7 @@ describe("GET /api/event-exports/[id]/csv (slugless events)", () => {
     mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
     const res = await GET(req(), props("5"))
     expect(res.status).toBe(200)
-    expect(res.headers.get("content-type")).toBe("text/csv")
+    expect(res.headers.get("content-type")).toBe("text/csv; charset=utf-8")
     // Both the auth stub lookup and the registrations query must key on id.
     expect(mockFindUnique).toHaveBeenCalledTimes(2)
     for (const call of mockFindUnique.mock.calls) expect(call[0].where).toEqual({ id: 5 })

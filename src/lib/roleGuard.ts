@@ -174,7 +174,7 @@ export function canManageSundaySchool(role: UserRole | undefined): boolean {
 /**
  * Coarse, DB-free pre-check: could this role mark a roll or exam for ANY class?
  * Managers, TEACHER and EVENT_ORGANISER; the per-class assignment is checked by
- * canMarkRoll / canMarkExam (sundaySchoolAccess.ts).
+ * canMarkRoll (sundaySchoolAccess.ts).
  * @param role the caller's role
  */
 export function canMarkSomeSundaySchool(role: UserRole | undefined): boolean {

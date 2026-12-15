@@ -1,14 +1,14 @@
 import Link from "next/link"
 import { RetentionGate } from "@/components/shared/RetentionGate"
+import { SignedMoney } from "@/components/shared/SignedMoney"
 import { isDateLocked } from "@/lib/accountingLock"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { DeleteTransactionButton } from "@/components/accounting/DeleteTransactionButton"
 import { ReconcileToggleButton } from "@/components/accounting/ReconcileToggleButton"
 import { RiskFlagBadges } from "@/components/accounting/RiskFlagBadges"
-import { fmtAUD } from "@/lib/formatting"
+import { fmtAUD, fmtDateShort } from "@/lib/formatting"
 import type { TransactionRow, TransactionsData } from "@/lib/reports/transactionsQuery"
-import { APP_LOCALE } from "@/lib/appConfig"
 import { transactionEditHref } from "@/lib/transactionFilters"
 
 type Props = {
@@ -60,13 +60,11 @@ export function TransactionMobileList({
                   {isPettyCash && <Badge variant="secondary" className="ml-2 text-xs">Petty Cash</Badge>}
                 </p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  {tx.date.toLocaleDateString(APP_LOCALE, { timeZone: "UTC" })} · {tx.account.code} {tx.account.name}
+                  {fmtDateShort(tx.date)} · {tx.account.code} {tx.account.name}
                 </p>
                 <RiskFlagBadges tx={tx} className="mt-1" />
               </div>
-              <span className={`shrink-0 tabular font-semibold whitespace-nowrap ${tx.type === "INCOME" ? "text-income" : "text-expense"}`}>
-                {tx.type === "INCOME" ? "+" : "-"}{fmtAUD(Number(tx.amount))}
-              </span>
+              <SignedMoney type={tx.type} amount={Number(tx.amount)} className="shrink-0 font-semibold" />
             </div>
             <div className="mt-2 flex items-center justify-between gap-2">
               <span className="min-w-0 truncate text-xs text-muted-foreground">{meta || "—"}</span>

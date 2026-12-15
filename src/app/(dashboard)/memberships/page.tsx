@@ -1,11 +1,12 @@
 import { auth } from "@/auth"
 import { redirect } from "next/navigation"
+import { fmtDateShort } from "@/lib/formatting"
 import Link from "next/link"
 import { prisma } from "@/lib/prisma"
 import { canEdit } from "@/lib/roleGuard"
 import { countPendingMemberships } from "@/lib/pendingUpdates"
 import { MEMBERSHIP_STATUS_LABELS } from "@/lib/membershipLabels"
-import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
+import { APP_TIMEZONE } from "@/lib/appConfig"
 
 const STATUSES = ["PENDING", "APPROVED", "REJECTED"] as const
 type Status = (typeof STATUSES)[number]
@@ -58,7 +59,7 @@ export default async function MembershipsInbox({
             <li key={a.id} className="px-4 py-3 flex items-center justify-between">
               <span>
                 {a.applicantName}{" "}
-                <span className="text-muted-foreground text-sm">· submitted {a.createdAt.toLocaleDateString(APP_LOCALE, { timeZone: APP_TIMEZONE })}</span>
+                <span className="text-muted-foreground text-sm">· submitted {fmtDateShort(a.createdAt, APP_TIMEZONE)}</span>
               </span>
               <Link href={`/memberships/${a.id}`} className="inline-flex min-h-11 items-center text-success underline text-sm font-medium">
                 {active === "PENDING" ? "Review" : "View"}

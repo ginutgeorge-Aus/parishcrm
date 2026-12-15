@@ -29,6 +29,7 @@ import { toCents } from "@/lib/formatting"
 import { featureGuard } from "@/lib/featureFlags"
 import { stripeConfigured } from "@/lib/stripe"
 import { paidEventLacksPaymentMethod, paidEventPaymentError } from "@/lib/eventPaymentRule"
+import { serializationBackoffMs } from "@/lib/serializableWrite"
 
 /** Error shown when a save would leave a published event without a slug. */
 const SLUG_REQUIRED_WHILE_PUBLISHED = "Slug can't be removed while the event is published. Unpublish first."
@@ -347,7 +348,10 @@ export async function updateEvent(id: number, _prev: ActionResult, formData: For
     // Lost a serialization race to a concurrent registration — retry the whole
     // edit so the sold-quantity aggregate re-runs on fresh data.
     if (isP2034(e)) {
-      if (attempt < MAX_TX_ATTEMPTS) continue
+      if (attempt < MAX_TX_ATTEMPTS) {
+        await new Promise((resolve) => setTimeout(resolve, serializationBackoffMs(attempt)))
+        continue
+      }
       return { error: "Someone is registering for this event right now — reload the page and reapply your edit." }
     }
     throw e
@@ -487,7 +491,10 @@ export async function deleteEvent(id: number): Promise<ActionResult> {
     if (e instanceof AuditWriteError) return auditWriteFailedResult(e, "deleteEvent")
     // Serialization race — retry so count + delete re-run on fresh data.
     if (isP2034(e)) {
-      if (attempt < MAX_TX_ATTEMPTS) continue
+      if (attempt < MAX_TX_ATTEMPTS) {
+        await new Promise((resolve) => setTimeout(resolve, serializationBackoffMs(attempt)))
+        continue
+      }
       return { error: "Someone is registering for this event right now — reload the page and try again." }
     }
     return deleteEventFailureResult(e)

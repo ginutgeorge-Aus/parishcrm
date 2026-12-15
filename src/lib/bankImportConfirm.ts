@@ -6,6 +6,7 @@ import { getXferAccountId } from "@/lib/xferAccount"
 import { XFER_OUT_PREFIX, XFER_WINDOW_MS, xferOutRef } from "@/lib/xferRefs"
 import { getCashAccount } from "@/lib/paymentAccounts"
 import { toCents } from "@/lib/formatting"
+import { isRealCalendarDate } from "@/lib/validation"
 import { hasDuplicateDonorSplit } from "@/lib/bankSplit"
 import { assertUnlockedTx, getAccountingLockDate, isDateLocked } from "@/lib/accountingLock"
 import { isP2002, isP2034 } from "@/lib/validation"
@@ -79,17 +80,6 @@ type BankImportFailureCode =
   | "CATEGORY_INACTIVE"
   | "CATEGORY_TYPE"
   | "DB_ERROR"
-
-// A YYYY-MM-DD string can be shape-valid yet not a real calendar date
-// ("2026-02-31"). new Date() would roll it into the next month and post the
-// transaction under the wrong accounting period, so verify it round-trips.
-function isRealCalendarDate(s: string): boolean {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s)
-  if (!m) return false
-  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])]
-  const dt = new Date(Date.UTC(y, mo - 1, d))
-  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d
-}
 
 const RowSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date"),

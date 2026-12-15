@@ -1,4 +1,5 @@
 import { randomBytes, createHmac } from "node:crypto"
+import { getAuthSecret } from "@/lib/authSecret"
 
 // Pending OTP grants cannot authenticate as cookies: normal token hashes are hex.
 export const DEVICE_TRUST_GRANT_PREFIX = "grant:"
@@ -16,7 +17,7 @@ export function generateDeviceToken(): string {
 // HMAC keyed with AUTH_SECRET (NEXTAUTH_SECRET fallback, same as hashOtp) so a
 // DB compromise alone can't forge a cookie that validates server-side.
 export function hashDeviceToken(token: string): string {
-  const secret = process.env.AUTH_SECRET ?? process.env.NEXTAUTH_SECRET
+  const secret = getAuthSecret()
   if (!secret) throw new Error("AUTH_SECRET is required to hash device tokens")
   return createHmac("sha256", secret).update(token).digest("hex")
 }

@@ -1,5 +1,7 @@
 import { auth } from "@/auth"
 import { redirect, notFound } from "next/navigation"
+import { EventStatusBadge } from "@/components/events/EventStatusBadge"
+import { isRegistrationClosed } from "@/lib/eventClose"
 import { prisma } from "@/lib/prisma"
 import { canEdit, canViewPeople, isAdmin } from "@/lib/roleGuard"
 import { resetEventRegistrations, lastRemindedAtByRegistration } from "@/lib/actions/registration"
@@ -22,9 +24,12 @@ import { VolunteerViewToggle } from "@/components/events/VolunteerViewToggle"
 import { EventManagersPanel } from "@/components/events/EventManagersPanel"
 import { listAssignableOrganisers } from "@/lib/actions/eventAccess"
 import { PageHeader } from "@/components/shared/PageHeader"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { parseRouteId } from "@/lib/validation"
+import { actorId } from "@/lib/actor"
+import { logAudit } from "@/lib/audit"
+import { auditIpFromHeaders } from "@/lib/clientIp"
+import { headers } from "next/headers"
 
 // Defensive cap on the registration rows we decrypt (email/phone) and ship to
 // the client table. Church events run to the hundreds; 2000 is headroom.
@@ -76,6 +81,9 @@ export default async function RegistrationsPage(props: Readonly<Props>) {
     lastRemindedAtByRegistration(eventId),
   ])
   if (!event) notFound()
+
+  // Decrypts registrant PII for display — audit on access, matching the print and CSV exports.
+  await logAudit(actorId(session), "VIEW_EVENT_REGISTRATIONS", "Event", eventId, undefined, auditIpFromHeaders(await headers()))
 
   const [managers, assignable] = canEdit(session.user.role)
     ? await Promise.all([
@@ -160,13 +168,7 @@ export default async function RegistrationsPage(props: Readonly<Props>) {
           ) : (
             <p className="text-sm text-muted-foreground">Exporting requires an editor role.</p>
           )}
-          <Badge
-            className={
-              event.isPublished ? "bg-income/10 text-income" : "bg-muted text-muted-foreground"
-            }
-          >
-            {event.isPublished ? "Published" : "Draft"}
-          </Badge>
+          <EventStatusBadge isPublished={event.isPublished} registrationClosed={isRegistrationClosed(event)} />
           </>
         }
       />

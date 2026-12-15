@@ -50,5 +50,22 @@ it("exports escaped, decrypted rows and audits the export", async () => {
   const lines = (await res.text()).split("\n")
   expect(lines[0]).toBe("Surname,Given name,Family,Role,Title,Joined,Email,Mobile")
   expect(lines[1]).toBe(`Doe,Jo,Doe,Member,"'=HYPERLINK(""x"")",2026-11-01,jo@example.com,`)
-  expect(logAudit).toHaveBeenCalledWith(9, "GROUP_MEMBERS_EXPORTED", "Group", 4, { rowCount: 1 }, undefined)
+  expect(logAudit).toHaveBeenCalledWith(9, "GROUP_MEMBERS_EXPORTED", "Group", 4, { rowCount: 1, truncated: false }, undefined)
+})
+
+it("caps at 5000 rows and flags truncation when more members exist", async () => {
+  const row = {
+    role: "MEMBER", title: "", joinedAt: new Date("2026-11-01T00:00:00Z"),
+    person: { firstName: "Jo", lastName: "Doe", email: null, mobile: null, family: { name: "Doe" } },
+  }
+  p.groupMember.findMany.mockResolvedValueOnce(Array.from({ length: 5001 }, () => row))
+  const res = await call()
+  expect(p.groupMember.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 5001 }))
+  expect(res.headers.get("x-export-truncated")).toBe("true")
+  expect((await res.text()).split("\n")).toHaveLength(5001) // header + 5000
+  expect(logAudit).toHaveBeenCalledWith(9, "GROUP_MEMBERS_EXPORTED", "Group", 4, { rowCount: 5000, truncated: true }, undefined)
+})
+
+it("omits the truncation header under the cap", async () => {
+  expect((await call()).headers.get("x-export-truncated")).toBeNull()
 })

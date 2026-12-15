@@ -23,7 +23,7 @@ const openDialog = () => fireEvent.click(screen.getByRole("button", { name: "Mar
 describe("MarkPaidDialog", () => {
   it("links a suggested transaction", async () => {
     ;(listPaymentCandidates as jest.Mock).mockResolvedValue([candidate])
-    render(<InvoicePaymentActions id={11} status="SENT" bankAccounts={banks} hasEmail={false} />)
+    render(<InvoicePaymentActions id={11} name="invoice INV-1" status="SENT" bankAccounts={banks} hasEmail={false} />)
     openDialog()
     fireEvent.click(await screen.findByLabelText(/2026-10-18/))
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
@@ -34,7 +34,7 @@ describe("MarkPaidDialog", () => {
 
   it("asks for a transaction before submitting in link mode", async () => {
     ;(listPaymentCandidates as jest.Mock).mockResolvedValue([candidate])
-    render(<InvoicePaymentActions id={11} status="SENT" bankAccounts={banks} hasEmail />)
+    render(<InvoicePaymentActions id={11} name="invoice INV-1" status="SENT" bankAccounts={banks} hasEmail />)
     openDialog()
     await screen.findByLabelText(/2026-10-18/)
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
@@ -44,7 +44,7 @@ describe("MarkPaidDialog", () => {
 
   it("falls back to recording a new payment when nothing matches, with a receipt", async () => {
     ;(listPaymentCandidates as jest.Mock).mockResolvedValue([])
-    render(<InvoicePaymentActions id={11} status="SENT" bankAccounts={banks} hasEmail />)
+    render(<InvoicePaymentActions id={11} name="invoice INV-1" status="SENT" bankAccounts={banks} hasEmail />)
     openDialog()
     const account = await screen.findByLabelText("Bank account")
     fireEvent.change(account, { target: { value: "3" } })
@@ -55,7 +55,7 @@ describe("MarkPaidDialog", () => {
 
   it("says when candidates fail to load and falls back to recording", async () => {
     ;(listPaymentCandidates as jest.Mock).mockRejectedValue(new Error("network"))
-    render(<InvoicePaymentActions id={11} status="SENT" bankAccounts={banks} hasEmail={false} />)
+    render(<InvoicePaymentActions id={11} name="invoice INV-1" status="SENT" bankAccounts={banks} hasEmail={false} />)
     openDialog()
     expect(await screen.findByLabelText("Bank account")).toBeTruthy()
     expect(screen.getByText(/Couldn.t load matching transactions/)).toBeTruthy()
@@ -64,7 +64,7 @@ describe("MarkPaidDialog", () => {
   it("keeps the mode the user picked while candidates were loading", async () => {
     let resolve!: (v: unknown) => void
     ;(listPaymentCandidates as jest.Mock).mockReturnValue(new Promise((r) => { resolve = r }))
-    render(<InvoicePaymentActions id={11} status="SENT" bankAccounts={banks} hasEmail={false} />)
+    render(<InvoicePaymentActions id={11} name="invoice INV-1" status="SENT" bankAccounts={banks} hasEmail={false} />)
     openDialog()
     fireEvent.click(screen.getByLabelText("Record new payment"))
     resolve([candidate])
@@ -75,12 +75,12 @@ describe("MarkPaidDialog", () => {
   it("keeps the result message after the invoice flips to PAID", async () => {
     ;(listPaymentCandidates as jest.Mock).mockResolvedValue([])
     ;(markInvoicePaid as jest.Mock).mockResolvedValue({ success: "INV-0007 marked paid", warning: "Receipt not sent: no recipient email" })
-    const { rerender } = render(<InvoicePaymentActions id={11} status="SENT" bankAccounts={banks} hasEmail={false} />)
+    const { rerender } = render(<InvoicePaymentActions id={11} name="invoice INV-1" status="SENT" bankAccounts={banks} hasEmail={false} />)
     openDialog()
     await screen.findByLabelText("Bank account")
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
     await screen.findByText(/Receipt not sent/)
-    rerender(<InvoicePaymentActions id={11} status="PAID" bankAccounts={[]} hasEmail={false} />)
+    rerender(<InvoicePaymentActions id={11} name="invoice INV-1" status="PAID" bankAccounts={[]} hasEmail={false} />)
     expect(screen.getByRole("button", { name: "Unmark paid" })).toBeTruthy()
     expect(screen.getByText("INV-0007 marked paid. Receipt not sent: no recipient email")).toBeTruthy()
   })
@@ -88,7 +88,7 @@ describe("MarkPaidDialog", () => {
   it("shows the server error and stays open", async () => {
     ;(listPaymentCandidates as jest.Mock).mockResolvedValue({ error: "Unauthorized" })
     ;(markInvoicePaid as jest.Mock).mockResolvedValue({ error: "Period locked" })
-    render(<InvoicePaymentActions id={11} status="SENT" bankAccounts={banks} hasEmail={false} />)
+    render(<InvoicePaymentActions id={11} name="invoice INV-1" status="SENT" bankAccounts={banks} hasEmail={false} />)
     openDialog()
     await screen.findByLabelText("Bank account")
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
@@ -99,7 +99,7 @@ describe("MarkPaidDialog", () => {
   it("surfaces a receipt warning after marking paid", async () => {
     ;(listPaymentCandidates as jest.Mock).mockResolvedValue([])
     ;(markInvoicePaid as jest.Mock).mockResolvedValue({ success: "INV-0007 marked paid", warning: "Receipt not sent: no consent" })
-    render(<InvoicePaymentActions id={11} status="SENT" bankAccounts={banks} hasEmail />)
+    render(<InvoicePaymentActions id={11} name="invoice INV-1" status="SENT" bankAccounts={banks} hasEmail />)
     openDialog()
     await screen.findByLabelText("Bank account")
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
@@ -108,7 +108,7 @@ describe("MarkPaidDialog", () => {
 
   it("explains when there is no bank account to record against", async () => {
     ;(listPaymentCandidates as jest.Mock).mockResolvedValue([])
-    render(<InvoicePaymentActions id={11} status="SENT" bankAccounts={[]} hasEmail={false} />)
+    render(<InvoicePaymentActions id={11} name="invoice INV-1" status="SENT" bankAccounts={[]} hasEmail={false} />)
     openDialog()
     expect(await screen.findByText(/No active bank account/)).toBeTruthy()
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }))
@@ -119,7 +119,7 @@ describe("MarkPaidDialog", () => {
 describe("InvoicePaymentActions — unmark", () => {
   it("unmarks after confirming", async () => {
     ;(unmarkInvoicePaid as jest.Mock).mockResolvedValue({ success: "Payment unlinked — INV-0007 is unpaid again" })
-    render(<InvoicePaymentActions id={11} status="PAID" bankAccounts={banks} hasEmail />)
+    render(<InvoicePaymentActions id={11} name="invoice INV-1" status="PAID" bankAccounts={banks} hasEmail />)
     fireEvent.click(screen.getByRole("button", { name: "Unmark paid" }))
     fireEvent.click(await screen.findByRole("button", { name: "Unmark paid" }))
     expect(await screen.findByText("Payment unlinked — INV-0007 is unpaid again")).toBeTruthy()
@@ -127,13 +127,13 @@ describe("InvoicePaymentActions — unmark", () => {
   })
   it("shows an error", async () => {
     ;(unmarkInvoicePaid as jest.Mock).mockResolvedValue({ error: "Period locked" })
-    render(<InvoicePaymentActions id={11} status="PAID" bankAccounts={banks} hasEmail />)
+    render(<InvoicePaymentActions id={11} name="invoice INV-1" status="PAID" bankAccounts={banks} hasEmail />)
     fireEvent.click(screen.getByRole("button", { name: "Unmark paid" }))
     fireEvent.click(await screen.findByRole("button", { name: "Unmark paid" }))
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Period locked")
   })
   it("does nothing when not confirmed", async () => {
-    render(<InvoicePaymentActions id={11} status="PAID" bankAccounts={banks} hasEmail />)
+    render(<InvoicePaymentActions id={11} name="invoice INV-1" status="PAID" bankAccounts={banks} hasEmail />)
     fireEvent.click(screen.getByRole("button", { name: "Unmark paid" }))
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }))
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())

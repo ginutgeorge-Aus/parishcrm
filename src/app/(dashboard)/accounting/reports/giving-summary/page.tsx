@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { PrintButton } from "@/components/ui/PrintButton"
 import { YearSelector } from "@/components/accounting/YearSelector"
 import { getGivingSummary } from "@/lib/givingSummary"
-import { currentFYYear, fyRangeLabel } from "@/lib/fiscalYear"
+import { currentFYYear, parseFyYearParam, fyRangeLabel } from "@/lib/fiscalYear"
 import { fmtAUDAccounting, formatDMY, centsToNumber } from "@/lib/formatting"
 import { PageHeader } from "@/components/shared/PageHeader"
 
@@ -28,8 +28,7 @@ export default async function GivingSummaryPage(props: Readonly<Props>) {
   })
 
   const fyNow = currentFYYear()
-  const parsedYear = Number.parseInt(searchParams.year ?? String(fyNow), 10)
-  const year = parsedYear >= 2000 && parsedYear <= 2100 ? parsedYear : fyNow
+  const year = parseFyYearParam(searchParams.year, fyNow) ?? fyNow
 
   // Primary email is member PII — AUDITOR is accounting-only and must not see
   // it decrypted, on-screen or in the export.

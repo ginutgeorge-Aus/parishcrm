@@ -516,6 +516,7 @@ export async function mergeFamilies(
       // source without relinking wouldn't fail the FK, but it would silently
       // orphan any membership application that pointed at it.
       await tx.membershipApplication.updateMany({ where: { linkedFamilyId: sourceId }, data: { linkedFamilyId: targetId } })
+      await tx.sundaySchoolRegistration.updateMany({ where: { linkedFamilyId: sourceId }, data: { linkedFamilyId: targetId } })
       // FamilyUpdateInvite + FamilyUpdateSubmission are onDelete: Cascade on
       // familyId — deleting the source would silently destroy any still-live
       // invite and the entire approved/rejected self-update audit trail. Reparent

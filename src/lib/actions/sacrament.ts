@@ -20,9 +20,9 @@ import {
   checkSacramentRules,
   formatRegisterNo,
   personNameWhere,
-  ymdToUtcDate,
   type SacramentFields,
 } from "@/lib/sacraments"
+import { ymdToUtcDate } from "@/lib/venueUsage"
 import type { ActionResultWithSuccess } from "./types"
 
 // Sacramental register entries (#606/#607, decisions in #605). ADMIN | PASTOR

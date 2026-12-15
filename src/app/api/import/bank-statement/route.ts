@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
 import { logger } from "@/lib/logger"
+import { readUploadFile } from "@/lib/readUploadFile"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { contentKeyFromBankRef, type ParsedRow, type ParseResult } from "@/lib/anzParser"
@@ -51,20 +52,9 @@ async function readUpload(req: Request): Promise<RouteFailure | { ok: true; buff
     return { ok: false, error: "File too large (max 50MB)", status: 413 }
   }
 
-  let formData: FormData
-  try {
-    formData = await req.formData()
-  } catch {
-    return { ok: false, error: "Invalid request body", status: 400 }
-  }
-  const file = formData.get("file")
-  if (!(file instanceof File)) {
-    return { ok: false, error: "No file provided", status: 400 }
-  }
-
-  if (file.size > 50 * 1024 * 1024) {
-    return { ok: false, error: "File too large (max 50MB)", status: 413 }
-  }
+  const upload = await readUploadFile(req, { maxBytes: 50 * 1024 * 1024 })
+  if ("error" in upload) return { ok: false, error: upload.error, status: upload.status }
+  const { file, formData } = upload
 
   if (isDemoMode() && file.size > DEMO_IMPORT_MAX_BYTES) {
     return { ok: false, error: "Demo imports are limited to 200 KB", status: 413 }

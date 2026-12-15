@@ -43,7 +43,7 @@ describe("GET /api/accounting/reports/giving-summary/export-csv", () => {
     mockAuth.mockResolvedValue({ user: { role: "AUDITOR", id: "2" } })
     const res = await GET(makeRequest())
     expect(res.status).toBe(200)
-    expect(res.headers.get("content-type")).toBe("text/csv")
+    expect(res.headers.get("content-type")).toBe("text/csv; charset=utf-8")
   })
 
   // a bad ?year= used to silently become the current FY (AUD-2-10)

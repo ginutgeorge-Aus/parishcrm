@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { csvResponse } from "@/lib/csvResponse"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
@@ -227,12 +228,5 @@ export async function GET(req: NextRequest) {
 
   const today = sydneyTodayYMD()
 
-  return new NextResponse(csv, {
-    headers: {
-      "content-type": "text/csv",
-      "content-disposition": `attachment; filename="transactions-${today}.csv"`,
-      "cache-control": "no-store",
-      ...(truncated && { "x-export-truncated": "true" }),
-    },
-  })
+  return csvResponse(csv, `transactions-${today}.csv`, { truncated })
 }

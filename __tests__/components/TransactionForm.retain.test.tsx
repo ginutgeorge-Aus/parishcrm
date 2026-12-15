@@ -48,7 +48,7 @@ it("keeps the typed date and amount after a rejection, and Post anyway re-sends 
   const alert = await screen.findByRole("alert")
   await waitFor(() => expect(alert).toHaveFocus())
   expect(screen.getByLabelText("Date")).toHaveValue("2026-03-04")
-  expect(screen.getByLabelText(/Amount/)).toHaveValue(12.5)
+  expect(screen.getByLabelText(/Amount/)).toHaveValue("12.50")
   expect(screen.getByLabelText("Description")).toHaveValue("Plate offering")
 
   await userEvent.click(screen.getByRole("button", { name: "Post anyway" }))
