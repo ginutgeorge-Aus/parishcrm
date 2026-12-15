@@ -17,7 +17,7 @@ import { EmptyState } from "@/components/shared/EmptyState"
 import { FileText } from "lucide-react"
 import { PageHeader } from "@/components/shared/PageHeader"
 
-type Props = { searchParams: Promise<{ status?: string; from?: string; to?: string; after?: string; before?: string }> }
+type Props = { searchParams: Promise<{ status?: string; overdue?: string; from?: string; to?: string; after?: string; before?: string }> }
 
 const STATUSES = Object.values(InvoiceStatus)
 const money = (cents: number) => fmtAUD(centsToNumber(cents))
@@ -115,7 +115,10 @@ export default async function InvoicesPage(props: Readonly<Props>) {
   if (!canViewAccounting(session?.user?.role)) redirect("/")
   void logAudit(actorId(session), "VIEW_FINANCIAL_REPORT", "Invoice", undefined, { report: "invoices" })
 
-  const status = STATUSES.find((s) => s === sp.status)
+  // "Overdue only" = sent and past due; it replaces the status filter, so drop the status then
+  // (the select, pager and clear-filters links must match what the list actually shows).
+  const overdue = sp.overdue === "1"
+  const status = overdue ? undefined : STATUSES.find((s) => s === sp.status)
   const from = sp.from && isRealCalendarDate(sp.from) ? sp.from : undefined
   const to = sp.to && isRealCalendarDate(sp.to) ? sp.to : undefined
   // Strictly validated; a malformed cursor is dropped so the list falls back to the first page.
@@ -124,18 +127,18 @@ export default async function InvoicesPage(props: Readonly<Props>) {
   const month = currentMonthRange()
   // Paid / GST figures use the date filters as the payment period when both are set, else this month.
   const period = from && to && from <= to ? { from, to } : month
-  const [result, summary, { gstRegistered }] = await Promise.all([listInvoices({ status, from, to, after, before }), getInvoiceSummary(period), getInvoiceSettings()])
+  const [result, summary, { gstRegistered }] = await Promise.all([listInvoices({ status, overdue, from, to, after, before }), getInvoiceSummary(period), getInvoiceSettings()])
   if ("error" in result || "error" in summary) redirect("/")
   const { rows, nextCursor, prevCursor } = result
   // Dead-end escape: a cursor page can be empty if rows were deleted or changed status since the link was made.
   const firstPageParams = new URLSearchParams()
-  for (const [k, v] of Object.entries({ status, from, to })) if (v) firstPageParams.set(k, v)
+  for (const [k, v] of Object.entries({ status, overdue: overdue ? "1" : undefined, from, to })) if (v) firstPageParams.set(k, v)
   const firstPageQs = firstPageParams.toString()
   const firstPageHref = firstPageQs ? `/accounting/invoices?${firstPageQs}` : "/accounting/invoices"
   const periodLabel = `${period.from} to ${period.to}`
   const canManage = canAccessAccounting(session?.user?.role)
   const today = sydneyTodayYMD()
-  const noInvoicesYet = rows.length === 0 && !after && !before && !status && !from && !to
+  const noInvoicesYet = rows.length === 0 && !after && !before && !status && !overdue && !from && !to
 
   return (
     <div className="space-y-6">
@@ -158,6 +161,11 @@ export default async function InvoicesPage(props: Readonly<Props>) {
             {STATUSES.map((s) => <option key={s} value={s}>{s.charAt(0) + s.slice(1).toLowerCase()}</option>)}
           </select>
         </label>
+        <label className="flex min-h-11 items-center gap-2 md:min-h-9 any-pointer-coarse:min-h-11">
+          <input type="checkbox" name="overdue" value="1" defaultChecked={overdue} />
+          <span className="text-muted-foreground">Overdue only</span>
+          {overdue && <span className="text-xs text-muted-foreground">(sent and past due, any Status is ignored)</span>}
+        </label>
         <label className="space-y-1">
           <span className="block text-muted-foreground">Issued from</span>
           <input type="date" name="from" defaultValue={from ?? ""} className="h-11 md:h-9 any-pointer-coarse:h-11 rounded-md border border-input bg-background px-2" />
@@ -178,7 +186,7 @@ export default async function InvoicesPage(props: Readonly<Props>) {
       {rows.length === 0 ? (
         <InvoicesEmptyState
           onCursorPage={Boolean(after || before)}
-          isFiltered={Boolean(status || from || to)}
+          isFiltered={Boolean(status || overdue || from || to)}
           firstPageHref={firstPageHref}
           canManage={canManage}
         />
@@ -217,7 +225,7 @@ export default async function InvoicesPage(props: Readonly<Props>) {
           </table>
         </div>
       )}
-      <Pager filters={{ status, from, to }} prevCursor={prevCursor} nextCursor={nextCursor} />
+      <Pager filters={{ status, overdue: overdue ? "1" : undefined, from, to }} prevCursor={prevCursor} nextCursor={nextCursor} />
     </div>
   )
 }

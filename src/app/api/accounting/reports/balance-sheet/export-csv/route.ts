@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { csvResponse } from "@/lib/csvResponse"
 import { guardAccountingExport } from "@/lib/reports/exportGuard"
 import { prisma } from "@/lib/prisma"
 import { logAudit } from "@/lib/audit"
@@ -103,11 +104,5 @@ export async function GET(req: NextRequest) {
   const ip = auditIpFromRequest(req)
   await logAudit(guard.actor, "EXPORT_FINANCIAL_REPORT", "BalanceSheet", undefined, { report: "balance-sheet", date: toYMD(asAtDate) }, ip)
 
-  return new NextResponse(csv, {
-    headers: {
-      "content-type": "text/csv",
-      "content-disposition": `attachment; filename="balance-sheet-${toYMD(asAtDate)}-${sydneyTodayYMD()}.csv"`,
-      "cache-control": "no-store",
-    },
-  })
+  return csvResponse(csv, `balance-sheet-${toYMD(asAtDate)}-${sydneyTodayYMD()}.csv`)
 }

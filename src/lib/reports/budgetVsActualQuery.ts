@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma"
 import { groupByAccountGroup, type AccountGroup } from "@/lib/reports/accountGrouping"
-import { currentFYYear, fyDateRange } from "@/lib/fiscalYear"
+import { currentFYYear, fyDateRange, parseFyYearParam } from "@/lib/fiscalYear"
 import { toCents, centsToNumber, sumCents, type Money } from "@/lib/formatting"
 import { XFER_CODE } from "@/lib/xferAccount"
 
@@ -37,8 +37,7 @@ export type BudgetVsActualData = {
  */
 export function resolveBudgetYear(rawYear: string | undefined): number {
   const fyNow = currentFYYear()
-  const parsed = Number.parseInt(rawYear ?? String(fyNow), 10)
-  return parsed >= 2000 && parsed <= 2100 ? parsed : fyNow
+  return parseFyYearParam(rawYear, fyNow) ?? fyNow
 }
 
 /**

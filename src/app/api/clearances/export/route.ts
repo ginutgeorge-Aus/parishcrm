@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { csvResponse } from "@/lib/csvResponse"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { canManageClearances } from "@/lib/roleGuard"
@@ -56,11 +57,5 @@ export async function GET(req: NextRequest) {
 
   await logAudit(actorId(session), "CLEARANCE_EXPORTED", "Person", undefined, { rowCount: rows.length, filter }, auditIpFromRequest(req))
 
-  const headers: Record<string, string> = {
-    "Content-Type": "text/csv",
-    "Content-Disposition": `attachment; filename="clearance-compliance-${sydneyTodayYMD(now)}.csv"`,
-    "Cache-Control": "no-store",
-  }
-  if (truncated) headers["X-Export-Truncated"] = "true"
-  return new NextResponse(csv, { headers })
+  return csvResponse(csv, `clearance-compliance-${sydneyTodayYMD(now)}.csv`, { truncated })
 }

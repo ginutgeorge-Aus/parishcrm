@@ -49,6 +49,10 @@ export type ParseResult = {
   // Non-fatal completeness warnings (e.g. parsed rows do not sum to the
   // statement's own totals line).
   warnings?: string[]
+  // Statement parser only: the opening balance and last running balance the statement
+  // printed (signed dollar strings, null when not found), so review can compare them
+  // with the imported totals as a completeness check (AUD-3-13).
+  statementBalances?: { opening: string | null; closing: string | null }
 }
 
 const MONTH_MAP: Record<string, string> = {
@@ -183,6 +187,12 @@ function centsToDecimalString(cents: number): string {
   return `${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`
 }
 
+/** Signed dollar string for a running balance in cents (overdrawn = leading minus); null stays null. */
+function signedBalanceString(cents: number | null): string | null {
+  if (cents === null) return null
+  return `${cents < 0 ? "-" : ""}${centsToDecimalString(cents)}`
+}
+
 /**
  * Describe a block the parser dropped: its date (ISO when resolvable, else the
  * raw "DD MMM") and the first money token it contains (magnitude, or null).
@@ -253,6 +263,7 @@ function makeBankRef(accountNumber: string, date: string, amount: string, descri
 }
 
 const DATE_LINE_RE = /^(\d{2})\s+(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s+(.*)/
+const BARE_DATE_LINE_RE = /^\d{2}\s+(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s*$/
 // A money token: thousands separators, 2 decimals, optional leading minus and
 // optional trailing DR/CR overdrawn marker.
 const AMT = String.raw`-?[\d,]+\.\d{2}(?:\s?(?:DR|CR))?`
@@ -315,6 +326,10 @@ function tryParseAnzAmountLine(line: string): AnzAmountMatch | null {
 
 const STATEMENT_PERIOD_RE = /(\d{1,2})\s+([A-Z]+)\s+(\d{4})\s+TO\s+(\d{1,2})\s+([A-Z]+)\s+(\d{4})/
 
+// The opening balance keeps its sign (leading minus or DR marker) like a running balance does.
+const OPENING_ALONE_RE = new RegExp(String.raw`^(${AMT})$`)
+const OPENING_INLINE_RE = new RegExp(String.raw`(${AMT})\s*$`)
+
 type OpeningBalanceState = { value: number | null; captureNext: boolean }
 
 // `beforeGroup` for parseAnzStatement's groupIntoBlocks: captures the opening
@@ -327,12 +342,12 @@ function makeStatementBeforeGroup(state: OpeningBalanceState): (line: string) =>
   return (line: string) => {
     if (state.captureNext) {
       state.captureNext = false
-      const m = /^([\d,]+\.\d{2})$/.exec(line)
+      const m = OPENING_ALONE_RE.exec(line)
       if (m) { state.value = parseBalance(m[1]); return true }
     }
     if (SKIP_PATTERNS.some((p) => line.includes(p))) {
       if (line.includes("OPENING BALANCE")) {
-        const m = /([\d,]+\.\d{2})\s*$/.exec(line)
+        const m = OPENING_INLINE_RE.exec(line)
         if (m) state.value = parseBalance(m[1])
         else state.captureNext = true
       }
@@ -441,6 +456,33 @@ function parseStatementBlock(
   }
 }
 
+// The running balance on the last amount line printed anywhere in the table (skipped blocks
+// included), or null when no line carries one.
+function lastPrintedBalance(blocks: string[][]): number | null {
+  let last: number | null = null
+  for (const block of blocks) {
+    const first = DATE_LINE_RE.exec(block[0])?.[3]?.trim()
+    const lines = first ? [first, ...block.slice(1)] : block.slice(1)
+    // Mirror the row parser: only the first amount line after a date counts as a
+    // transaction balance; later two-amount lines are detail text. A bare-date line
+    // absorbed into the block starts a new transaction, so it re-arms the check.
+    let counted = false
+    for (const line of lines) {
+      if (BARE_DATE_LINE_RE.test(line)) {
+        counted = false
+        continue
+      }
+      if (counted) continue
+      const parsed = tryParseAnzAmountLine(line)
+      if (parsed) {
+        last = parsed.balance
+        counted = true
+      }
+    }
+  }
+  return last
+}
+
 /**
  * Parse an ANZ Business Extra Statement. Besides rows it returns the skipped
  * blocks (date + amount), a per-row running-balance check (`balanceMismatch`)
@@ -503,7 +545,13 @@ export function parseAnzStatement(text: string): ParseResult {
     if (totalsWarning) warnings.push(totalsWarning)
   }
 
-  return { rows, period, accountNumber, errors, skippedBlocks, warnings }
+  const statementBalances = {
+    opening: signedBalanceString(openingBalanceState.value),
+    // The last balance the statement prints, even on a block the parser skipped, so a
+    // dropped final row shows up as a reconciliation gap instead of a stale closing figure.
+    closing: signedBalanceString(lastPrintedBalance(blocks)),
+  }
+  return { rows, period, accountNumber, errors, skippedBlocks, warnings, statementBalances }
 }
 
 // ANZ "Transaction Report" — a different export from the Business Extra Statement.

@@ -3,15 +3,17 @@ import Link from "next/link"
 import { SignedMoney } from "@/components/shared/SignedMoney"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
-import { canAccessAccounting, canViewAccounting } from "@/lib/roleGuard"
+import { canAccessAccounting, canViewAccounting, isAdmin } from "@/lib/roleGuard"
 import { safeDecrypt } from "@/lib/crypto"
 import { fmtAUD, toCents, centsToNumber, formatDMY } from "@/lib/formatting"
+import { accountBalance } from "@/lib/reports/plHelpers"
 import { currentFYYear, fyDateRange } from "@/lib/fiscalYear"
 import { getPaymentAccounts } from "@/lib/paymentAccounts"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { BalanceTile } from "@/components/accounting/BalanceTile"
 import { NOT_XFER } from "@/lib/xferAccount"
+import { sydneyToday, endOfDayUTC } from "@/lib/dates"
 
 /**
  * Accounting overview: current-FY income/expense/net, per-payment-account
@@ -27,7 +29,15 @@ export default async function AccountingPage() {
   // current-FY income/expense/net cards and the FY transaction count.
   const { start: startOfFY, end: endOfFY } = fyDateRange(fyYear)
 
-  const [incomeResult, expenseResult, txCount, accountCount, balanceRows, accounts] = await Promise.all([
+  // Reports show all accounts (incl. deactivated-with-history), not just active ones.
+  const [accounts, openingBalances] = await Promise.all([
+    getPaymentAccounts({ activeOnly: false }),
+    prisma.accountOpeningBalance.findMany(),
+  ])
+  const obByAccountId = new Map(openingBalances.map((ob) => [ob.paymentAccountId, ob]))
+  const balancedAccounts = accounts.filter((a) => obByAccountId.has(a.id))
+
+  const [incomeResult, expenseResult, txCount, accountCount, balanceRows] = await Promise.all([
     prisma.transaction.aggregate({
       where: { type: "INCOME", date: { gte: startOfFY, lt: endOfFY }, ...NOT_XFER },
       _sum: { amount: true },
@@ -38,13 +48,21 @@ export default async function AccountingPage() {
     }),
     prisma.transaction.count({ where: { date: { gte: startOfFY, lt: endOfFY } } }),
     prisma.account.count({ where: { isActive: true } }),
-    prisma.transaction.groupBy({
-      by: ["paymentAccountId", "type"],
-      where: { paymentAccountId: { not: null } },
-      _sum: { amount: true },
-    }),
-    // Reports show all accounts (incl. deactivated-with-history), not just active ones.
-    getPaymentAccounts({ activeOnly: false }),
+    // Movement since each account's own opening-balance date (hence the OR); accounts
+    // without an opening balance are left out and render "—".
+    balancedAccounts.length > 0
+      ? prisma.transaction.groupBy({
+          by: ["paymentAccountId", "type"],
+          where: {
+            type: { in: ["INCOME", "EXPENSE"] },
+            OR: balancedAccounts.map((a) => ({
+              paymentAccountId: a.id,
+              date: { gte: obByAccountId.get(a.id)!.asOfDate },
+            })),
+          },
+          _sum: { amount: true },
+        })
+      : Promise.resolve([]),
   ])
 
   const userCanEdit = canAccessAccounting(session?.user?.role)
@@ -55,15 +73,17 @@ export default async function AccountingPage() {
   const expense = centsToNumber(expenseCents)
   const net = centsToNumber(incomeCents - expenseCents)
 
-  // Accumulate in integer cents, convert to dollars only at display.
-  const balanceCents = new Map<number, number>(accounts.map((a) => [a.id, 0]))
-  for (const row of balanceRows) {
-    if (row.paymentAccountId === null) continue
-    if (!balanceCents.has(row.paymentAccountId)) continue
-    const cents = toCents(row._sum.amount)
-    const prev = balanceCents.get(row.paymentAccountId)!
-    balanceCents.set(row.paymentAccountId, row.type === "INCOME" ? prev + cents : prev - cents)
-  }
+  // Same figure as the balance sheet and the home dashboard: opening balance + movement since its date.
+  // A future-dated opening balance has no position yet (balance sheet shows "—" until its date).
+  const endOfToday = endOfDayUTC(sydneyToday())
+  const accountBalances = accounts.map((acct) => {
+    const ob = obByAccountId.get(acct.id) ?? null
+    const active = ob !== null && endOfToday >= ob.asOfDate
+    const sumOf = (type: string) =>
+      balanceRows.find((g) => g.paymentAccountId === acct.id && g.type === type)?._sum.amount ?? null
+    return { acct, ob, balance: ob && active ? accountBalance(ob.amount, sumOf("INCOME"), sumOf("EXPENSE")) : null }
+  })
+  const userIsAdmin = isAdmin(session?.user?.role)
 
   const fmt = fmtAUD
 
@@ -118,16 +138,24 @@ export default async function AccountingPage() {
 
       <div className="space-y-2">
         <div>
-          <p className="text-xs font-medium text-muted-foreground">
-            Account balances (all-time, CRM transactions only)
-          </p>
+          <p className="text-xs font-medium text-muted-foreground">Account balances</p>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Cumulative net of every recorded transaction per account — not FY-scoped like the cards above. Reflects transactions recorded in this system only; may not match your bank statement if historical data was not imported.
+            Opening balance plus every transaction since its date — the balance-sheet figure, not FY-scoped like the cards above. Accounts without an opening balance, or whose opening date is still in the future, show &ldquo;—&rdquo;.
           </p>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          {accounts.map((acct) => (
-            <BalanceTile key={acct.id} label={acct.name} balance={centsToNumber(balanceCents.get(acct.id) ?? 0)} />
+          {accountBalances.map(({ acct, ob, balance }) => (
+            <BalanceTile key={acct.id} label={acct.name} balance={balance}>
+              {ob ? (
+                <p className="mt-1 text-xs text-muted-foreground">opening balance as of {formatDMY(ob.asOfDate)}</p>
+              ) : (
+                userIsAdmin && (
+                  <Link href="/accounting/settings" className="mt-1 inline-flex text-xs text-primary hover:underline">
+                    Set opening balance
+                  </Link>
+                )
+              )}
+            </BalanceTile>
           ))}
         </div>
       </div>

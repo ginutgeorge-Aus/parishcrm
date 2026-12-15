@@ -11,6 +11,8 @@ jest.mock("next/headers", () => ({
 jest.mock("@/lib/prisma", () => ({
   prisma: { pettyCashSession: { findUnique: jest.fn() } },
 }))
+// Pin the zone: the page formats instants in APP_TIMEZONE, which is deploy config.
+jest.mock("@/lib/appConfig", () => ({ ...jest.requireActual("@/lib/appConfig"), APP_TIMEZONE: "Australia/Sydney" }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/crypto", () => ({ safeDecrypt: jest.fn((v: string) => v) }))
 jest.mock("next/navigation", () => ({

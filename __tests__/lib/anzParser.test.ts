@@ -65,6 +65,12 @@ describe("parseAnzStatement", () => {
     expect(result.rows.find((r) => r.description.includes("OPENING BALANCE"))).toBeUndefined()
   })
 
+  test("returns the statement's opening and closing balance", () => {
+    const result = parseAnzStatement(SAMPLE_TEXT)
+    expect(result.statementBalances?.opening).toBe("51708.94")
+    expect(result.statementBalances?.closing).toBe("46034.94")
+  })
+
   test("skips TOTALS rows", () => {
     const result = parseAnzStatement(SAMPLE_TEXT)
     expect(result.rows.find((r) => r.description.includes("TOTALS"))).toBeUndefined()
@@ -808,6 +814,55 @@ blank 50.00 1,150.00
     // second amount line is ignored (amount already read), so one row is lost.
     expect(r.rows).toHaveLength(1)
     expect(r.rows[0].details).toContain("06 JAN")
+  })
+
+  test("an overdrawn opening balance keeps its sign (leading minus, own line)", () => {
+    const text = BAL_HEAD.replace("1,000.00", "-100.00") + `05 JAN DEPOSIT
+blank 50.00 -50.00
+`
+    const r = parseAnzStatement(text)
+    expect(r.statementBalances).toEqual({ opening: "-100.00", closing: "-50.00" })
+    expect(r.rows[0].type).toBe("INCOME")
+    expect(r.rows[0].balanceMismatch).toBeUndefined()
+  })
+
+  test("an overdrawn opening balance keeps its sign (inline DR marker)", () => {
+    const text = BAL_HEAD.replace("01 JAN OPENING BALANCE\n1,000.00", "01 JAN OPENING BALANCE 100.00 DR") + `05 JAN DEPOSIT
+blank 50.00 50.00 DR
+`
+    const r = parseAnzStatement(text)
+    expect(r.statementBalances).toEqual({ opening: "-100.00", closing: "-50.00" })
+    expect(r.rows[0].balanceMismatch).toBeUndefined()
+  })
+
+  test("closing balance is the last printed balance, even when the final block is skipped", () => {
+    const text = `${BAL_HEAD}05 JAN DEPOSIT ONE
+blank 100.00 1,100.00
+31 FEB BROKEN DATE
+blank 25.00 1,125.00
+`
+    const r = parseAnzStatement(text)
+    expect(r.rows).toHaveLength(1)
+    expect(r.skippedBlocks).toHaveLength(1)
+    expect(r.statementBalances).toEqual({ opening: "1000.00", closing: "1125.00" })
+  })
+
+  test("closing balance reads a trailing line absorbed into the previous block", () => {
+    const text = `${BAL_HEAD}05 JAN DEPOSIT ONE
+blank 100.00 1,100.00
+06 JAN
+blank 50.00 1,150.00
+`
+    expect(parseAnzStatement(text).statementBalances?.closing).toBe("1150.00")
+  })
+
+  test("closing balance ignores a detail line that merely ends in two amounts", () => {
+    const text = `${BAL_HEAD}05 JAN DEPOSIT ONE
+blank 100.00 1,100.00
+REF 12.00 500.00
+`
+    const r = parseAnzStatement(text)
+    expect(r.statementBalances?.closing).toBe("1100.00")
   })
 
   test("a leading minus is dropped to a magnitude; direction comes from the column, and the balance check flags a contradiction", () => {

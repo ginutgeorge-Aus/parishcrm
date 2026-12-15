@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { csvResponse } from "@/lib/csvResponse"
 import { fyYearParamOr400, guardAccountingExport } from "@/lib/reports/exportGuard"
 import { prisma } from "@/lib/prisma"
 import { logAudit } from "@/lib/audit"
@@ -93,11 +94,5 @@ export async function GET(req: NextRequest) {
   const ip = auditIpFromRequest(req)
   await logAudit(guard.actor, "EXPORT_FINANCIAL_REPORT", "CashFlow", undefined, { report: "cash-flow", year }, ip)
 
-  return new NextResponse(csv, {
-    headers: {
-      "content-type": "text/csv",
-      "content-disposition": `attachment; filename="cash-flow-fy${year}-${sydneyTodayYMD()}.csv"`,
-      "cache-control": "no-store",
-    },
-  })
+  return csvResponse(csv, `cash-flow-fy${year}-${sydneyTodayYMD()}.csv`)
 }

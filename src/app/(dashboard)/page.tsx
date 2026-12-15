@@ -279,7 +279,8 @@ export default async function DashboardPage() {
     /** Sum of this account's transactions of `type` since its opening balance, or null if none. */
     const sumOf = (type: string): Money =>
       accountSums.find((g) => g.paymentAccountId === acct.id && g.type === type)?._sum.amount ?? null
-    const balance = ob ? accountBalance(ob.amount, sumOf("INCOME"), sumOf("EXPENSE")) : null
+    // A future-dated opening balance has no position yet (matches /accounting and the balance sheet).
+    const balance = ob && endOfDayUTC(sydneyToday()) >= ob.asOfDate ? accountBalance(ob.amount, sumOf("INCOME"), sumOf("EXPENSE")) : null
     return { id: acct.id, label: acct.name, balance, ob }
   })
 

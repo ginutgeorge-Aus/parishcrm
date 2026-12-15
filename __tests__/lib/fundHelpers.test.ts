@@ -32,4 +32,43 @@ describe("aggregateByFund", () => {
     const out = aggregateByFund(multi, multiNames)
     expect(out.map((r) => r.name)).toEqual(["Alpha Fund", "Zeta Fund", "General (unassigned)"])
   })
+
+  it("folds the unassigned bucket into a fund named General", () => {
+    const out = aggregateByFund(
+      [
+        { fundId: 3, type: "INCOME" as const, amount: "20.00" },
+        { fundId: null, type: "INCOME" as const, amount: "5.00" },
+        { fundId: null, type: "EXPENSE" as const, amount: "2.00" },
+      ],
+      new Map([[3, "General"]]),
+    )
+    expect(out).toEqual([{ fundId: 3, name: "General", incomeCents: 2500, expenseCents: 200, netCents: 2300 }])
+  })
+
+  it("keeps the folded General fund last among alphabetised funds", () => {
+    const out = aggregateByFund(
+      [
+        { fundId: 1, type: "INCOME" as const, amount: "1.00" },
+        { fundId: 2, type: "INCOME" as const, amount: "1.00" },
+        { fundId: 3, type: "INCOME" as const, amount: "1.00" },
+        { fundId: null, type: "INCOME" as const, amount: "1.00" },
+      ],
+      new Map([[1, "Alpha"], [2, "General"], [3, "Zeta"]]),
+    )
+    expect(out.map((r) => r.name)).toEqual(["Alpha", "Zeta", "General"])
+  })
+
+  it("does not alias a differently cased or padded fund name to the reserved General fund", () => {
+    const out = aggregateByFund(
+      [
+        { fundId: 4, type: "INCOME" as const, amount: "3.00" },
+        { fundId: null, type: "INCOME" as const, amount: "2.00" },
+      ],
+      new Map([[4, " general "]]),
+    )
+    expect(out).toEqual([
+      { fundId: 4, name: " general ", incomeCents: 300, expenseCents: 0, netCents: 300 },
+      { fundId: null, name: "General (unassigned)", incomeCents: 200, expenseCents: 0, netCents: 200 },
+    ])
+  })
 })
