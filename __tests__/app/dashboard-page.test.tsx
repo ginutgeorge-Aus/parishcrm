@@ -15,6 +15,7 @@ jest.mock("@/lib/prisma", () => ({
     auditLog: { findMany: jest.fn() },
     familyUpdateSubmission: { count: jest.fn() },
     membershipApplication: { count: jest.fn() },
+    groupMemberRequest: { count: jest.fn() },
   },
 }))
 jest.mock("@/lib/crypto", () => ({
@@ -64,6 +65,7 @@ function primeMocks() {
   ;(prisma.auditLog.findMany as jest.Mock).mockResolvedValue([])
   ;(prisma.familyUpdateSubmission.count as jest.Mock).mockResolvedValue(0)
   ;(prisma.membershipApplication.count as jest.Mock).mockResolvedValue(0)
+  ;(prisma.groupMemberRequest.count as jest.Mock).mockResolvedValue(0)
   ;(prisma.appSetting.findUnique as jest.Mock).mockResolvedValue(null)
 }
 
