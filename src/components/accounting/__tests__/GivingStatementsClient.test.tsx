@@ -111,7 +111,8 @@ describe("GivingStatementsClient", () => {
     await user.click(screen.getByRole("button", { name: /select all unsent/i }))
     await user.click(screen.getByRole("button", { name: /email selected/i }))
     await waitFor(() => expect(screen.getByText(/Sent 200, failed 0\. The send log could not record the outcome for Fam0\..*Stopped early: Something went wrong; .*check the send log before ticking Resend/)).toBeInTheDocument())
-    expect(await screen.findByRole("button", { name: "Email selected (1)" })).toBeInTheDocument()
+    // Button reads "Sending…" until the transition settles; re-rendering 201 rows can exceed findBy's 1s default on slow runners.
+    expect(await screen.findByRole("button", { name: "Email selected (1)" }, { timeout: 10_000 })).toBeInTheDocument()
   }, 30_000) // renders 201 rows twice (table + cards); slow on small CI runners
 
   it("drops a thrown chunk from the selection on a forced resend so a retry cannot re-send it", async () => {
