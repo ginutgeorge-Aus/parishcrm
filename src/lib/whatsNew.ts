@@ -20,6 +20,17 @@ export type WhatsNewEntry = {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: "v1.22.0",
+    date: "2026-12-16",
+    highlights: [
+      "Parents can register their children for Sunday school online; staff review and approve each registration.",
+      "Group leaders can request new group members, and staff approve the request.",
+      "New Settings overview page with a described card for each settings area.",
+      "Fresh teal colour scheme, with consistent status badges and list counts.",
+      "Accounting and list-screen quality-of-life improvements.",
+    ],
+  },
+  {
     version: "v1.21.1",
     date: "2026-12-11",
     highlights: [
