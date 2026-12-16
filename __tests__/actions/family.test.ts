@@ -37,6 +37,8 @@ jest.mock("@/lib/prisma", () => {
     family: { ...family, delete: jest.fn() },
     person: { ...(prisma.person as object), count: jest.fn() },
     transaction: { count: jest.fn() },
+    dgrReceipt: { count: jest.fn().mockResolvedValue(0) },
+    pettyCashReceipt: { count: jest.fn().mockResolvedValue(0) },
     fundraiserEntry: { findMany: jest.fn().mockResolvedValue([]) },
     sacramentRecord: { count: jest.fn().mockResolvedValue(0) },
     auditLog: { create: jest.fn(), createMany: jest.fn() },
@@ -414,6 +416,16 @@ describe("deleteFamily", () => {
       error: "Cannot delete — 3 transaction(s) linked to this family. Archive it instead.",
     })
     expect(mockDelete).not.toHaveBeenCalled()
+  })
+
+  it("counts transactions linked only through a member's personId", async () => {
+    mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
+    mockFindUnique.mockResolvedValue({ id: 5 })
+    mockTxCount.mockResolvedValue(0)
+    await deleteFamily(5)
+    expect(mockTxCount).toHaveBeenCalledWith({
+      where: { OR: [{ familyId: 5 }, { person: { familyId: 5 } }] },
+    })
   })
 
   it("blocks delete when family has members — Person cascade would destroy them", async () => {

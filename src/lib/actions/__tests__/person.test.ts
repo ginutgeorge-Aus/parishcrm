@@ -182,6 +182,24 @@ describe("updatePerson — optimistic concurrency", () => {
   })
 })
 
+describe("updatePerson — consentUpdatedAt", () => {
+  const run = async (stored: boolean, fields: Record<string, string>) => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5, archivedAt: null, emailConsent: stored })
+    ;(prisma.person.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    await expect(updatePerson(3, 5, undefined, form({ ...VALID, ...fields }))).rejects.toThrow("NEXT_REDIRECT")
+    return (prisma.person.updateMany as jest.Mock).mock.calls[0][0].data
+  }
+  it("does not stamp when email consent is unchanged", async () => {
+    expect(await run(false, {})).not.toHaveProperty("consentUpdatedAt")
+    jest.clearAllMocks()
+    expect(await run(true, { emailConsent: "on" })).not.toHaveProperty("consentUpdatedAt")
+  })
+  it("stamps when email consent flips", async () => {
+    expect((await run(true, {})).consentUpdatedAt).toBeInstanceOf(Date)
+  })
+})
+
 describe("updatePerson — pastoral-notes role strip", () => {
   it("drops pastoralNotes / emergency-contact from an OFFICE_ADMIN write", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "OFFICE_ADMIN" } })

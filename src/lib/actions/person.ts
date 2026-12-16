@@ -11,6 +11,7 @@ import { encryptPersonFields, PERSON_ENCRYPTED_KEYS } from "@/lib/personFields"
 import { splitDecryptionPlaceholders } from "@/lib/cryptoCore"
 import { logAuditManyTx, logAuditTx } from "@/lib/audit"
 import { logAuditGuardedTx, auditTxErrorResult } from "@/lib/auditGuard"
+import { countLinkedGivingTx } from "@/lib/linkedGivingRecords"
 import { blockYearClosers, lockedYearRefs } from "@/lib/sundaySchoolYearLock"
 import { parseOptimisticUpdatedAt, isP2003, isP2034 } from "@/lib/validation"
 import { parseMinistryRoles } from "@/lib/ministryRoles"
@@ -151,7 +152,7 @@ export async function updatePerson(
   // Scope the update to the expected family, mirroring deletePerson.
   // The caller binds the person's family at page load; a mismatched id/familyId
   // pair means the bound args were tampered with, so reject rather than update.
-  const existing = await prisma.person.findUnique({ where: { id }, select: { familyId: true, archivedAt: true } })
+  const existing = await prisma.person.findUnique({ where: { id }, select: { familyId: true, archivedAt: true, emailConsent: true } })
   if (existing?.familyId !== familyId) return { error: "Not found" }
   // A soft-archived person is not editable — the edit UI is unreachable for
   // archived records, but a direct action call must be rejected too.
@@ -190,7 +191,12 @@ export async function updatePerson(
     result = await prisma.$transaction(async (tx) => {
       const res = await tx.person.updateMany({
         where: seenAt ? { id, updatedAt: seenAt } : { id },
-        data: { ...updateData, ministryRoles, consentUpdatedAt: new Date() },
+        // Stamp only when consent actually flips, so the date means "consent last changed".
+        data: {
+          ...updateData,
+          ministryRoles,
+          ...(existing.emailConsent !== updateData.emailConsent ? { consentUpdatedAt: new Date() } : {}),
+        },
       })
       if (res.count > 0) await logAuditGuardedTx(tx, gate.actor, "PERSON_UPDATED", "Person", id, { familyId, ministryRoles })
       return res
@@ -263,12 +269,8 @@ export async function deletePerson(id: number, familyId: number): Promise<Action
       async (tx): Promise<DeleteOutcome> => {
         // First statement, before the snapshot: see blockYearClosers (#234).
         await blockYearClosers(tx)
-        const [txCount, dgrCount, pettyCashCount] = await Promise.all([
-          tx.transaction.count({ where: { personId: id } }),
-          tx.dgrReceipt.count({ where: { personId: id } }),
-          tx.pettyCashReceipt.count({ where: { personId: id } }),
-        ])
-        const total = txCount + dgrCount + pettyCashCount
+        const linked = await countLinkedGivingTx(tx, { personId: id })
+        const total = linked.transactions + linked.receipts
         if (total > 0) return { blocked: "linked", count: total }
         // SacramentRecord person/spouse FKs are Restrict: a register entry is a
         // permanent church record, so steer to archive instead of a P2003 500.

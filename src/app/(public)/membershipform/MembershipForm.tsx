@@ -12,6 +12,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { TURNSTILE_LOAD_TIMEOUT_MS, turnstileLoadFailedMessage } from "@/components/public/TurnstileWidget"
 
 import { TURNSTILE_SITE_KEY } from "@/lib/appConfig"
+import { NATIVE_SELECT_CLASS } from "@/components/events/fundraiser/nativeSelect"
+
+const AU_STATES = ["NSW", "VIC", "QLD", "SA", "WA", "TAS", "ACT", "NT"] as const
 
 type TurnstileApi = { render: (el: HTMLElement, opts: Record<string, unknown>) => void }
 // Read window.turnstile without a `declare global` — the global Window.turnstile
@@ -409,12 +412,15 @@ export function MembershipForm({
         </div>
         <div>
           <label htmlFor="state" className={label}>State *</label>
-          <Input id="state" autoComplete="address-level1" value={state} onChange={(e) => setState(e.target.value)} required {...fe("state")} />
+          <select id="state" autoComplete="address-level1" className={`w-full ${NATIVE_SELECT_CLASS}`} value={state} onChange={(e) => setState(e.target.value)} required {...fe("state")}>
+            <option value="">—</option>
+            {AU_STATES.map((st) => <option key={st} value={st}>{st}</option>)}
+          </select>
           {feMsg("state")}
         </div>
         <div>
           <label htmlFor="postcode" className={label}>Postcode *</label>
-          <Input id="postcode" inputMode="numeric" autoComplete="postal-code" value={postcode} onChange={(e) => setPostcode(e.target.value)} required {...fe("postcode")} />
+          <Input id="postcode" inputMode="numeric" autoComplete="postal-code" pattern="[0-9]{4}" title="4-digit postcode" value={postcode} onChange={(e) => setPostcode(e.target.value)} required {...fe("postcode")} />
           {feMsg("postcode")}
         </div>
         <div className="sm:col-span-2">

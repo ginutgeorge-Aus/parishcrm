@@ -1,6 +1,7 @@
 import { auth } from "@/auth"
 import { notFound, redirect } from "next/navigation"
 import Link from "next/link"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { prisma } from "@/lib/prisma"
 import { canEdit } from "@/lib/roleGuard"
 import { decrypt } from "@/lib/crypto"
@@ -61,16 +62,23 @@ export default async function MembershipDetailPage({ params }: Readonly<{ params
       </section>
     ) : null
 
+  const backLink = (
+    <Link href="/memberships" className="inline-flex min-h-11 items-center text-sm text-primary underline">
+      Back to applications
+    </Link>
+  )
+
   // Retention purge: the PII purge sets payload/signature to "" and
   // stamps anonymizedAt, keeping the decision row for the audit trail. readPayload
   // would JSON.parse("") and 500, so render a redacted state instead of parsing.
   if (app.anonymizedAt) {
     return (
       <div className="max-w-3xl space-y-6">
-        <div className="flex items-center justify-between">
-          <h2 className="text-2xl font-semibold">Application redacted</h2>
-          <span className="rounded-md border px-2 py-0.5 text-sm text-muted-foreground">{MEMBERSHIP_STATUS_LABELS[app.status]}</span>
-        </div>
+        <PageHeader
+          eyebrow={backLink}
+          title="Application redacted"
+          badge={<span className="rounded-md border px-2 py-0.5 text-sm text-muted-foreground">{MEMBERSHIP_STATUS_LABELS[app.status]}</span>}
+        />
         <section className="rounded-md border p-4 text-sm text-muted-foreground">
           The personal details of this application were removed under the data-retention policy
           on {app.anonymizedAt.toLocaleDateString(APP_LOCALE)}. The decision is retained for the audit trail.
@@ -100,15 +108,16 @@ export default async function MembershipDetailPage({ params }: Readonly<{ params
 
   return (
     <div className="max-w-3xl space-y-6">
-      <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-semibold">{pe.name}</h2>
-        <div className="flex items-center gap-3 text-sm">
-          <span className="rounded-md border px-2 py-0.5 text-muted-foreground">{MEMBERSHIP_STATUS_LABELS[app.status]}</span>
-          <Link href={`/memberships/${id}/print`} target="_blank" className="text-primary underline">
+      <PageHeader
+        eyebrow={backLink}
+        title={pe.name}
+        badge={<span className="rounded-md border px-2 py-0.5 text-sm text-muted-foreground">{MEMBERSHIP_STATUS_LABELS[app.status]}</span>}
+        actions={
+          <Link href={`/memberships/${id}/print`} target="_blank" className="text-sm text-primary underline">
             Print form
           </Link>
-        </div>
-      </div>
+        }
+      />
 
       <section className="rounded-md border p-4">
         <h3 className="font-semibold mb-2">Personal</h3>
