@@ -38,6 +38,11 @@ export type VenueUsageLine = {
  */
 export const BOOKING_CLAIM_LEASE_MS = 10 * 60_000
 
+/** Per-user throttle on outbound venue mail (booking request + invoice request/resend). */
+export const VENUE_MAIL_USER_LIMIT = 10
+export const VENUE_MAIL_USER_WINDOW_MS = 10 * 60_000
+export const VENUE_MAIL_THROTTLED_MSG = "Too many venue emails sent recently. Please wait a few minutes and try again."
+
 /**
  * Only CONFIRMED lines are billable: REQUESTED and CANCELLED never reach the
  * invoice-request email or the monthly totals. A line without a status counts as confirmed.

@@ -9,6 +9,7 @@ jest.mock("@/lib/prisma", () => ({
   },
 }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn() }))
+jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn(async () => true), dbRateLimitRefund: jest.fn(async () => {}) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
 jest.mock("@/lib/email", () => ({ sendVenueUsageRequestEmail: jest.fn(), isAmbiguousDeliveryError: jest.fn() }))
@@ -53,6 +54,8 @@ function mockPreviewRows(): void {
 
 beforeEach(() => {
   jest.resetAllMocks()
+  ;(jest.requireMock("@/lib/dbRateLimit").dbRateLimit as jest.Mock).mockResolvedValue(true)
+  ;(jest.requireMock("@/lib/dbRateLimit").dbRateLimitRefund as jest.Mock).mockResolvedValue(undefined)
   jest.useFakeTimers().setSystemTime(new Date("2026-10-25T02:00:00Z"))
   const { assertNotDemo } = jest.requireMock("@/lib/demoMode")
   ;(assertNotDemo as jest.Mock).mockReturnValue(null)
@@ -157,6 +160,46 @@ describe("sendBookingRequest", () => {
     const { assertNotDemo } = jest.requireMock("@/lib/demoMode")
     ;(assertNotDemo as jest.Mock).mockReturnValue({ error: "demo" })
     expect(await sendBookingRequest([1])).toEqual({ error: "demo" })
+  })
+
+  it("per-user throttle: refuses after the claim, releases it, sends nothing", async () => {
+    asRole("PASTOR")
+    const { dbRateLimit } = jest.requireMock("@/lib/dbRateLimit")
+    ;(dbRateLimit as jest.Mock).mockResolvedValueOnce(false)
+    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce(candidateRows)
+    ;(prisma.venueUsage.updateMany as jest.Mock).mockResolvedValue({ count: 2 })
+    expect(await sendBookingRequest([1, 2])).toEqual({ error: expect.stringContaining("Too many venue emails") })
+    expect(dbRateLimit).toHaveBeenCalledWith("venue-mail:7", 10, 10 * 60_000)
+    const calls = (prisma.venueUsage.updateMany as jest.Mock).mock.calls.map((c) => c[0])
+    expect(calls).toHaveLength(2) // claim, then release of our own claim
+    expect(calls[1].data).toEqual({ bookingRequestedAt: null, bookingClaimId: null, bookingClaimedAt: null })
+    expect(sendVenueUsageRequestEmail).not.toHaveBeenCalled()
+  })
+
+  it("refunds the venue-mail slot when no send was attempted (claimed rows changed), not when the send itself fails", async () => {
+    asRole("PASTOR")
+    const { dbRateLimitRefund } = jest.requireMock("@/lib/dbRateLimit")
+    ;(prisma.venueUsage.updateMany as jest.Mock).mockResolvedValue({ count: 2 })
+    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce([])
+    expect(await sendBookingRequest([1, 2])).toEqual({ error: expect.stringContaining("Could not send") })
+    expect(sendVenueUsageRequestEmail).not.toHaveBeenCalled()
+    expect(dbRateLimitRefund).toHaveBeenCalledWith("venue-mail:7")
+    ;(dbRateLimitRefund as jest.Mock).mockClear()
+    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce(candidateRows).mockResolvedValueOnce(bookedRows)
+    ;(sendVenueUsageRequestEmail as jest.Mock).mockRejectedValueOnce(new Error("smtp"))
+    expect(await sendBookingRequest([1, 2])).toEqual({ error: expect.stringContaining("Could not send") })
+    expect(dbRateLimitRefund).not.toHaveBeenCalled()
+  })
+
+  it("does not charge the throttle when nothing is askable or the claim is lost", async () => {
+    asRole("PASTOR")
+    const { dbRateLimit } = jest.requireMock("@/lib/dbRateLimit")
+    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce([])
+    expect(await sendBookingRequest([1, 2])).toEqual({ error: expect.stringContaining("already requested") })
+    ;(prisma.venueUsage.findMany as jest.Mock).mockResolvedValueOnce(candidateRows)
+    ;(prisma.venueUsage.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
+    expect(await sendBookingRequest([1, 2])).toEqual({ error: expect.stringContaining("already requested") })
+    expect(dbRateLimit).not.toHaveBeenCalled()
   })
 
   it("claims the rows, sends once with booking CCs, audits", async () => {
