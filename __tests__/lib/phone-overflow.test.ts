@@ -38,7 +38,6 @@ const BASELINE: Record<string, number> = {
   "app/(dashboard)/families/[id]/giving/page.tsx": 1,
   "app/(dashboard)/families/[id]/page.tsx": 1,
   "app/(dashboard)/families/archived/page.tsx": 1,
-  "app/(dashboard)/memberships/[id]/page.tsx": 2,
   "components/family-update/FamilyUpdateForm.tsx": 1,
   "components/import/ImportClient.tsx": 1,
   "components/people/AnniversariesClient.tsx": 1,
