@@ -12,6 +12,40 @@ short, plain-English, user-facing highlights, on the release PR's branch.
 Also add checkpoints for that version to `TEST_CHECKPOINTS` in
 `src/lib/testCheckpoints.ts` (the `/verify` page); a test fails until you do.
 
+## [1.22.0](https://github.com/ginutgeorge-Aus/parishcrm/compare/v1.21.1...v1.22.0) (2026-12-16)
+
+
+### Added
+
+* **accounting:** small wins batch 5 ([#1224](https://github.com/ginutgeorge-Aus/parishcrm/issues/1224)) ([e6d4e82](https://github.com/ginutgeorge-Aus/parishcrm/commit/e6d4e8242b052e7017e4efaaeba1dfebeafdacf0))
+* **audit:** UI quick wins batch 5 ([#1208](https://github.com/ginutgeorge-Aus/parishcrm/issues/1208)) ([6349e67](https://github.com/ginutgeorge-Aus/parishcrm/commit/6349e67dde98d36c0250f19f772a702144b4d66a))
+* **groups:** leader add becomes staff-approved request ([#1189](https://github.com/ginutgeorge-Aus/parishcrm/issues/1189)) ([d4f8d1d](https://github.com/ginutgeorge-Aus/parishcrm/commit/d4f8d1d70c8dcf4ee7bbd94078c4a54c099ec28e))
+* **ops:** warn when Stripe is on but owner email is empty (audit batch 3) ([#1215](https://github.com/ginutgeorge-Aus/parishcrm/issues/1215)) ([e091a6f](https://github.com/ginutgeorge-Aus/parishcrm/commit/e091a6fb3a3af412526a39a2bde79ab151e27989))
+* **settings:** overview hub with a described card per settings area ([#1201](https://github.com/ginutgeorge-Aus/parishcrm/issues/1201)) ([79eb835](https://github.com/ginutgeorge-Aus/parishcrm/commit/79eb835c894e245a6ef529a0f3edcc7c05efc12e))
+* **sunday-school:** parent self-registration with staff approval queue ([#1203](https://github.com/ginutgeorge-Aus/parishcrm/issues/1203)) ([505fb36](https://github.com/ginutgeorge-Aus/parishcrm/commit/505fb36f8344a899de7c17d8972852415cc92269))
+* **ui:** teal default accent, shared StatusPill and ListCount ([#1200](https://github.com/ginutgeorge-Aus/parishcrm/issues/1200)) ([4ceeaa6](https://github.com/ginutgeorge-Aus/parishcrm/commit/4ceeaa679cefdbe2a138b4500a61503210793290))
+
+
+### Fixed
+
+* **audit:** events/registration hardening (batch 2) ([#1217](https://github.com/ginutgeorge-Aus/parishcrm/issues/1217)) ([3f6c9f9](https://github.com/ginutgeorge-Aus/parishcrm/commit/3f6c9f97f2540441b7bd90ae20a49279aca008ce))
+* **audit:** logger scrubbing + mail rate limits (batch 3) ([#1211](https://github.com/ginutgeorge-Aus/parishcrm/issues/1211)) ([ed398ed](https://github.com/ginutgeorge-Aus/parishcrm/commit/ed398ed04f2e4db7189f94ca7ce27ab7f991356f))
+* **audit:** one shared escapeHtml, authSecret and sessionUserId helpers ([#1209](https://github.com/ginutgeorge-Aus/parishcrm/issues/1209)) ([e3b7813](https://github.com/ginutgeorge-Aus/parishcrm/commit/e3b7813479517f96bfaf9362514a82c0112d7364))
+* **audit:** stripe dedupe + venue hardening (batch 4) ([#1212](https://github.com/ginutgeorge-Aus/parishcrm/issues/1212)) ([02b0021](https://github.com/ginutgeorge-Aus/parishcrm/commit/02b002170b9a6afc48df200db2311c8013ac84b7))
+* **sunday-school:** idempotent registration submit ([#1232](https://github.com/ginutgeorge-Aus/parishcrm/issues/1232)) ([8ddb8ee](https://github.com/ginutgeorge-Aus/parishcrm/commit/8ddb8eed2307c2629dbf562cba79247853e6754b))
+
+
+### Changed
+
+* **audit:** shared csvResponse, upload and FY param helpers (batch 1) ([#1216](https://github.com/ginutgeorge-Aus/parishcrm/issues/1216)) ([5e13bbd](https://github.com/ginutgeorge-Aus/parishcrm/commit/5e13bbde2247a2332f96f3297140bd42e734b499))
+
+
+### Dependencies
+
+* bump the next-ecosystem group across 1 directory with 2 updates ([#1219](https://github.com/ginutgeorge-Aus/parishcrm/issues/1219)) ([e6dd9d8](https://github.com/ginutgeorge-Aus/parishcrm/commit/e6dd9d800977e9e0ce928587dae18115db21efb1))
+* bump the website group in /website with 5 updates ([#1218](https://github.com/ginutgeorge-Aus/parishcrm/issues/1218)) ([6f08ec1](https://github.com/ginutgeorge-Aus/parishcrm/commit/6f08ec109c5b1f1db312389df4406eda2cbf0b86))
+* bump unpdf from 2.2.3 to 3.0.0 ([#1222](https://github.com/ginutgeorge-Aus/parishcrm/issues/1222)) ([8d28933](https://github.com/ginutgeorge-Aus/parishcrm/commit/8d28933ad41a55d90dd5553a5ee9c9ef5806e622))
+
 ## [1.21.1](https://github.com/ginutgeorge-Aus/parishcrm/compare/v1.21.0...v1.21.1) (2026-12-10)
 
 
