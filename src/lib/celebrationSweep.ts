@@ -56,6 +56,7 @@ export async function sendDueCelebrations(
  * @returns Per-kind counts for today and for the catch-up pass.
  */
 export async function runCelebrationSweep(now: Date): Promise<Record<string, unknown>> {
+  await pruneCelebrationSends(now)
 
   const flags = await readAutoEmailFlags()
   const today = sydneyToday(now)
@@ -75,6 +76,25 @@ export async function runCelebrationSweep(now: Date): Promise<Record<string, unk
   const lateAnniversaries = flags.anniversary ? await sendDueAnniversaries(catchUp) : ZERO
 
   return { birthdays, anniversaries, catchUp: { birthdays: lateBirthdays, anniversaries: lateAnniversaries } }
+}
+
+// Slots older than this are dead weight: the catch-up pass only looks back one day. Birthday rows also hold
+// a readable day and month of birth, so they are not kept (AUD-5-50). Slots for upcoming bulk sends are in
+// the future, so a `lt` cutoff never touches them.
+const SEND_LOG_RETENTION_DAYS = 7
+
+/**
+ * Deletes celebration send-log rows older than the retention window. Best-effort: a failure is logged and
+ * never blocks the day's sends.
+ * @param now - Run instant; picks the Sydney day.
+ */
+async function pruneCelebrationSends(now: Date): Promise<void> {
+  const cutoff = new Date(sydneyToday(now).getTime() - SEND_LOG_RETENTION_DAYS * 86_400_000).toISOString().slice(0, 10)
+  try {
+    await prisma.celebrationSend.deleteMany({ where: { sendDate: { lt: cutoff } } })
+  } catch (e) {
+    logger.error(`[celebration] send-log cleanup failed: ${e instanceof Error ? e.message : String(e)}`)
+  }
 }
 
 /**

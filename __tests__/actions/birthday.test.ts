@@ -34,7 +34,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { sendEmail } from "@/lib/email"
 import { decrypt } from "@/lib/crypto"
-import { sydneyTodayYMD } from "@/lib/dates"
+import { sydneyToday, sydneyTodayYMD } from "@/lib/dates"
 
 const admin = { user: { role: "ADMIN", id: "1" } }
 const create = prisma.celebrationSend.create as jest.Mock
@@ -118,8 +118,28 @@ describe("sendBirthdayEmail", () => {
     create.mockRejectedValue(Object.assign(new Error("Unique constraint failed"), { code: "P2002" }))
     updateManyClaim.mockResolvedValue({ count: 0 }) // no FAILED slot to reclaim
     const res = await sendBirthdayEmail(5)
-    expect(res).toEqual({ error: "A birthday email was already sent to Jon today" })
+    expect(res).toEqual({ error: "A birthday email was already sent to Jon for this birthday" })
     expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it("AUD-5-48: an early single send claims the birthday's own day, so the sweep on the day finds it sent", async () => {
+    ;(auth as jest.Mock).mockResolvedValue(admin)
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({
+      id: 5, firstName: "Jon", email: "enc:jon@x.com", emailConsent: true, archivedAt: null, dateOfBirth: "enc:1990-06-04",
+    })
+    await sendBirthdayEmail(5)
+    expect(create.mock.calls[0][0].data).toMatchObject({ personId: 5, sendDate: "2026-06-04" })
+  })
+
+  it("AUD-5-51: a settings failure before the claim leaves no PENDING claim behind", async () => {
+    ;(auth as jest.Mock).mockResolvedValue(admin)
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({
+      id: 5, firstName: "Jon", email: "enc:jon@x.com", emailConsent: true, archivedAt: null,
+    })
+    const { getChurchSettings } = jest.requireMock("@/lib/churchSettings") as { getChurchSettings: jest.Mock }
+    getChurchSettings.mockRejectedValueOnce(new Error("db blip"))
+    await expect(sendBirthdayEmail(5)).rejects.toThrow("db blip")
+    expect(create).not.toHaveBeenCalled()
   })
 })
 
@@ -150,6 +170,23 @@ describe("sendBirthdayEmailsBulk", () => {
     const res = await sendBirthdayEmailsBulk(7)
     expect(res).toEqual({ sent: 1, skipped: 2, failed: 0 })
     expect(sendEmail).toHaveBeenCalledTimes(1)
+  })
+
+  it("AUD-5-48: claims today's slot, and does not email a birthday 3 days out (due-today only)", async () => {
+    ;(auth as jest.Mock).mockResolvedValue(admin)
+    const day = (offset: number) => {
+      const dob = new Date(sydneyToday().getTime() + offset * 86_400_000)
+      return `${dob.getUTCFullYear() - 28}-${String(dob.getUTCMonth() + 1).padStart(2, "0")}-${String(dob.getUTCDate()).padStart(2, "0")}`
+    }
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([
+      { id: 1, firstName: "A", email: "enc:a@x.com", emailConsent: true, archivedAt: null, dateOfBirth: `enc:${day(0)}`, family: { name: "F" } },
+      { id: 2, firstName: "B", email: "enc:b@x.com", emailConsent: true, archivedAt: null, dateOfBirth: `enc:${day(3)}`, family: { name: "F" } },
+    ])
+    ;(prisma.celebrationSend.create as jest.Mock).mockResolvedValue({ id: 1 })
+    const res = await sendBirthdayEmailsBulk(7)
+    expect(res).toEqual({ sent: 1, skipped: 0, failed: 0 })
+    expect(sendEmail).toHaveBeenCalledTimes(1)
+    expect((prisma.celebrationSend.create as jest.Mock).mock.calls[0][0].data.sendDate).toBe(sydneyTodayYMD())
   })
 
   it("skips a member with an undecryptable field instead of aborting the batch", async () => {

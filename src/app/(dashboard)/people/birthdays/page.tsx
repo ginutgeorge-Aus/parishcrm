@@ -69,6 +69,7 @@ export default async function BirthdaysPage(props: Readonly<{
       timeZone: "UTC",
     }).format(p.dateOfBirth),
     ageTurning: p.ageTurning,
+    daysUntil: p.daysUntil,
     hasEmail: !!p.email,
     emailConsent: p.emailConsent,
   }))

@@ -12,7 +12,7 @@ import { getChurchSettings } from "@/lib/churchSettings"
 import { pronouns } from "@/lib/pronouns"
 import { upcomingBirthdays, BIRTHDAY_WINDOWS, type BirthdayPerson } from "@/lib/birthdays"
 import { sydneyToday, sydneyTodayYMD } from "@/lib/dates"
-import { claimCelebrationSend, BIRTHDAY_ACTION } from "@/lib/celebrationClaim"
+import { claimCelebrationSend, occasionSendDate, daysUntilNextOccurrence, BIRTHDAY_ACTION } from "@/lib/celebrationClaim"
 import { deliverCelebration } from "@/lib/celebrationDeliver"
 import type { ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
@@ -26,7 +26,7 @@ export async function sendBirthdayEmail(personId: number): Promise<ActionResultW
 
   const person = await prisma.person.findUnique({
     where: { id: personId },
-    select: { id: true, firstName: true, email: true, emailConsent: true, archivedAt: true, gender: true },
+    select: { id: true, firstName: true, email: true, emailConsent: true, archivedAt: true, gender: true, dateOfBirth: true },
   })
   if (!person || person.archivedAt) return { error: "Member not found" }
   if (!person.emailConsent) return { error: "Member has not consented to email" }
@@ -34,23 +34,26 @@ export async function sendBirthdayEmail(personId: number): Promise<ActionResultW
   // returns a clean error instead of an unhandled 500. Mirrors the per-row
   // try/catch in sendBirthdayEmailsBulk.
   let email = ""
+  let dob: Date | null = null
   try {
     email = person.email ? decrypt(person.email) : ""
+    dob = person.dateOfBirth ? new Date(decrypt(person.dateOfBirth)) : null
   } catch {
     return { error: "Member's email could not be read — run the key rotation/backfill script to repair it" }
   }
   if (!email) return { error: "Member has no email address" }
 
-  // Atomic delivery reservation — shared with the daily cron sweep so
-  // an admin's manual send and the automatic sweep can never double-email the
-  // same person on the same Sydney day.
-  const sendDate = sydneyTodayYMD()
-  const claimed = await claimCelebrationSend(personId, BIRTHDAY_ACTION, sendDate)
-  if (!claimed) return { error: `A birthday email was already sent to ${person.firstName} today` }
-
+  // Render before claiming: a throw here must not strand a PENDING claim that later turns UNKNOWN (AUD-5-51).
   const template = await getBirthdayTemplate()
   const { name: churchName } = await getChurchSettings()
   const { subject, html, text } = renderBirthdayEmail(template, { firstName: person.firstName, ...pronouns(person.gender), churchName })
+
+  // Atomic delivery reservation, shared with the daily cron sweep. It claims the birthday's own day
+  // (AUD-5-48), so an early manual send is not repeated by the sweep on the day.
+  const today = sydneyToday()
+  const sendDate = dob && !Number.isNaN(dob.getTime()) ? occasionSendDate(daysUntilNextOccurrence(dob, today), today) : sydneyTodayYMD()
+  const claimed = await claimCelebrationSend(personId, BIRTHDAY_ACTION, sendDate)
+  if (!claimed) return { error: `A birthday email was already sent to ${person.firstName} for this birthday` }
 
   const delivered = await deliverCelebration(email, subject, html, text, personId, BIRTHDAY_ACTION, sendDate)
   if (!delivered) return { error: "Email delivery failed" }
@@ -112,12 +115,12 @@ async function sendBulkBirthdayEmail(
   sendDate: string,
 ): Promise<"sent" | "skipped" | "failed"> {
   if (!p.emailConsent || !p.email) return "skipped"
+  const { subject, html, text } = renderBirthdayEmail(template, { firstName: p.firstName, ...pronouns(p.gender), churchName })
   // Atomic delivery reservation, shared with the cron sweep and the
-  // single-recipient send — a person is never emailed twice on the same
-  // Sydney day regardless of which path triggers it.
+  // single-recipient send — a person is never emailed twice for the same
+  // occasion day regardless of which path triggers it.
   const claimed = await claimCelebrationSend(p.id, BIRTHDAY_ACTION, sendDate)
   if (!claimed) return "skipped"
-  const { subject, html, text } = renderBirthdayEmail(template, { firstName: p.firstName, ...pronouns(p.gender), churchName })
   return (await deliverCelebration(p.email, subject, html, text, p.id, BIRTHDAY_ACTION, sendDate)) ? "sent" : "failed"
 }
 
@@ -147,16 +150,17 @@ export async function sendBirthdayEmailsBulk(
     if (person) people.push(person)
   }
 
-  const upcoming = upcomingBirthdays(people, windowDays, sydneyToday())
+  const today = sydneyToday()
+  const upcoming = upcomingBirthdays(people, 0, today) // PO-approved: bulk send is due-today only; the window just validates the page's range
   const template = await getBirthdayTemplate()
   const { name: churchName } = await getChurchSettings()
-  const sendDate = sydneyTodayYMD()
 
   let sent = 0
   let failed = 0
   let skipped = 0
   for (const p of upcoming) {
-    const result = await sendBulkBirthdayEmail(p, template, churchName, sendDate)
+    // Claim the birthday's own day (AUD-5-48): pressing the button again, or the daily sweep on the day, finds it sent.
+    const result = await sendBulkBirthdayEmail(p, template, churchName, occasionSendDate(p.daysUntil, today))
     if (result === "sent") sent++
     else if (result === "skipped") skipped++
     else failed++
