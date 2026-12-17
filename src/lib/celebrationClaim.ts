@@ -79,7 +79,7 @@ export async function claimCelebrationSend(
       data: { status: DeliveryStatus.UNKNOWN },
     })
     if (abandoned.count > 0) {
-      logger.error(`[celebration] ${action} claim for person ${personId} was abandoned mid-send — marked UNKNOWN, not resent`)
+      logger.error(`[celebration] ${action} claim was abandoned mid-send — marked UNKNOWN, not resent (see CelebrationSend rows with status UNKNOWN)`)
       return false
     }
     // Reclaim only a previously FAILED attempt (nothing was delivered). Two racing reclaimers can't both
