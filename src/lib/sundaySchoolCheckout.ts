@@ -30,13 +30,14 @@ export function isSundaySchoolSession(session: { metadata?: Record<string, strin
 
 /**
  * Create the Stripe Checkout Session for a registration's fee: one line, per-child price x child count.
- * @param reg the stored registration id and its server-computed per-child fee and child count
+ * @param reg the stored registration id, its server-computed per-child fee and child count, and its creation time (the
+ *   cancel-link token is minted from it, so the params are byte-identical on every retry under one idempotency key)
  * @param origin trusted return-URL origin (never from a request header)
  * @param idempotencyKey Stripe idempotency key (see {@link checkoutIdempotencyKey}); the params are deterministic so a repeat call returns the same session
  * @returns session id and hosted checkout URL
  */
 export async function createSundaySchoolCheckoutSession(
-  reg: { id: number; perChildCents: number; childCount: number },
+  reg: { id: number; perChildCents: number; childCount: number; createdAt?: Date },
   origin: string,
   idempotencyKey: string,
 ): Promise<{ id: string; url: string }> {
@@ -55,7 +56,7 @@ export async function createSundaySchoolCheckoutSession(
     }],
     success_url: `${origin}/sundayschoolform/success?paid=1`,
     // Only a signed token: the return page reads the fee and reference from the stored row, never from the URL.
-    cancel_url: `${origin}/sundayschoolform/success?paid=0&t=${encodeURIComponent(issuePayToken(reg.id))}`,
+    cancel_url: `${origin}/sundayschoolform/success?paid=0&t=${encodeURIComponent(issuePayToken(reg.id, reg.createdAt?.getTime()))}`,
     metadata: meta,
     payment_intent_data: { metadata: meta },
   }, { idempotencyKey })
@@ -105,18 +106,32 @@ export async function completeSundaySchoolPayment(session: Stripe.Checkout.Sessi
   }
   const pi = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id ?? null
   // One transaction: the PAID flip never commits without its audit row (a retry would see PAID and skip the audit).
-  await prisma.$transaction(async (tx) => {
+  const flipped = await prisma.$transaction(async (tx) => {
+    // Re-checks REJECTED in the write: staff may reject between the read above and this update.
     const res = await tx.sundaySchoolRegistration.updateMany({
-      where: { id: reg.id, paymentStatus: "UNPAID" },
+      where: { id: reg.id, paymentStatus: "UNPAID", status: { not: "REJECTED" } },
       data: { paymentStatus: "PAID", paymentMethod: "CARD", paymentRef: pi },
     })
     if (res.count > 0) await logAuditTx(tx, null, "SS_REGISTRATION_PAID_CARD", "SundaySchoolRegistration", reg.id, { feeCents: reg.feeCents })
+    return res.count
   })
+  if (flipped === 0) {
+    // Nothing changed: either a concurrent delivery already marked it PAID (fine) or the row was rejected mid-flight (money held).
+    const now = await prisma.sundaySchoolRegistration.findUnique({ where: { id: reg.id }, select: { paymentStatus: true } })
+    if (now?.paymentStatus !== "PAID") {
+      console.error(`Stripe webhook: Sunday School session ${session.id} paid for registration ${reg.id} but it could not be marked paid; manual review needed`)
+      await notifyStripeAlert(
+        "Sunday School payment: could not mark paid",
+        `Session ${session.id}: a card payment of ${session.amount_total} ${session.currency} settled for registration ${reg.id}, but it was rejected or changed before it could be marked paid. Refund or reinstate it manually.`,
+      )
+    }
+  }
   return { status: 200 }
 }
 
 /**
- * Webhook handling for `checkout.session.async_payment_failed` on a Sunday School fee: the money did not arrive. The
+ * Webhook handling for `checkout.session.async_payment_failed` on a Sunday School fee: the money did not arrive. Card-only
+ * checkout never emits this event today; it is defense in depth for a delayed method added later. The
  * registration stays UNPAID (that is true), but the failure is recorded in the audit log and ops are alerted so
  * someone follows up with the parent instead of the event vanishing. Idempotent for a PAID or unknown registration (no write).
  * @param session the failed Checkout Session carrying the Sunday School metadata

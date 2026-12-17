@@ -492,14 +492,20 @@ describe("approveSundaySchoolRegistration", () => {
 
 describe("rejectSundaySchoolRegistration", () => {
   it("marks a pending registration rejected and stores the note encrypted", async () => {
-    regDb.findUnique.mockResolvedValue({ status: "PENDING" })
+    regDb.findUnique.mockResolvedValue({ status: "PENDING", paymentStatus: "UNPAID" })
     tx.sundaySchoolRegistration.updateMany.mockResolvedValue({ count: 1 })
     expect(await rejectSundaySchoolRegistration(9, " duplicate ")).toEqual({ success: "Registration rejected" })
     expect(tx.sundaySchoolRegistration.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 9, status: "PENDING" },
+      where: { id: 9, status: "PENDING", paymentStatus: "UNPAID" },
       data: expect.objectContaining({ status: "REJECTED", reviewNote: "enc:duplicate" }),
     }))
     expect(logAuditGuardedTx).toHaveBeenCalledWith(tx, 7, "SS_REGISTRATION_REJECTED", "SundaySchoolRegistration", 9, { hasNote: true })
+  })
+
+  it("will not reject a registration whose fee is already paid (money would be stranded)", async () => {
+    regDb.findUnique.mockResolvedValue({ status: "PENDING", paymentStatus: "PAID" })
+    expect(await rejectSundaySchoolRegistration(9)).toMatchObject({ error: expect.stringContaining("Refund") })
+    expect(tx.sundaySchoolRegistration.updateMany).not.toHaveBeenCalled()
   })
 
   it("will not reject one already reviewed", async () => {
@@ -671,6 +677,12 @@ describe("submitSundaySchoolRegistration: registration fee", () => {
     expect(regDb.create).not.toHaveBeenCalled()
   })
 
+  it("refuses card when the computed total is below Stripe's minimum, even if settings offer card", async () => {
+    ;(readSundaySchoolPaymentSettings as jest.Mock).mockResolvedValue({ ...WITH_FEE, feePerChildCents: 20 })
+    expect(await submitSundaySchoolRegistration({ payload, turnstileToken: "t", paymentMethod: "CARD" })).toMatchObject({ field: "paymentMethod", error: expect.stringContaining("bank transfer") })
+    expect(regDb.create).not.toHaveBeenCalled()
+  })
+
   it("rejects an unknown method string", async () => {
     await expect(submitSundaySchoolRegistration({ payload, paymentMethod: "CASH" as never })).resolves.toHaveProperty("error")
     expect(regDb.create).not.toHaveBeenCalled()
@@ -780,6 +792,24 @@ describe("submitSundaySchoolRegistration: registration fee", () => {
     const res = await submitSundaySchoolRegistration({ payload, paymentMethod: "CARD", idempotencyKey: KEY })
     expect(res).toEqual({ error: "Card payment could not be reopened. Please try again, or contact the church." })
     expect(createSundaySchoolCheckoutSession).not.toHaveBeenCalled()
+  })
+
+  it("refuses to replay payment for a rejected registration (card and bank), without touching Stripe", async () => {
+    for (const paymentMethod of ["CARD", "BANK_TRANSFER"]) {
+      regDb.findUnique.mockResolvedValueOnce({ id: 41, childCount: 2, emailHash: "hash:pat@example.com", paymentMethod, paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: null, status: "REJECTED" })
+      const res = await submitSundaySchoolRegistration({ payload, paymentMethod: paymentMethod as "CARD", idempotencyKey: KEY })
+      expect(res).toHaveProperty("error")
+      expect(res).not.toHaveProperty("next")
+    }
+    expect(createSundaySchoolCheckoutSession).not.toHaveBeenCalled()
+  })
+
+  it("passes the row's createdAt to the session so a retry under the same idempotency key sends identical params", async () => {
+    const createdAt = new Date("2026-12-01T00:00:00Z")
+    regDb.findUnique.mockResolvedValue({ id: 41, childCount: 2, emailHash: "hash:pat@example.com", paymentMethod: "CARD", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: null, status: "PENDING", createdAt })
+    ;(createSundaySchoolCheckoutSession as jest.Mock).mockResolvedValue({ id: "cs_1", url: "https://checkout.stripe.com/c/pay/cs_1" })
+    await submitSundaySchoolRegistration({ payload, paymentMethod: "CARD", idempotencyKey: KEY })
+    expect((createSundaySchoolCheckoutSession as jest.Mock).mock.calls[0][0]).toMatchObject({ id: 41, createdAt })
   })
 
   it("still answers a retry of an already-paid card registration with plain success", async () => {

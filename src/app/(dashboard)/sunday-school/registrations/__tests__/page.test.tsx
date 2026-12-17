@@ -103,14 +103,14 @@ it("shows a Next link for the awaiting-bank list when more than 50 wait, and sho
   setRows([], many)
   const html = await render()
   expect(html).toContain('href="?apage=2"')
-  expect(html).toContain(`awaiting ids=${Array.from({ length: 50 }, (_, i) => i + 1).join(",")}>`)
-  expect(html).not.toContain(",51>")
+  expect(html).toContain(`awaiting ids=${Array.from({ length: 50 }, (_, i) => i + 1).join(",")}`)
+  expect(html).not.toContain(",51")
 })
 
 it("audits the read with counts only, no names or values", async () => {
   setRows([row(1)])
   await render()
-  expect(logAudit).toHaveBeenCalledWith(7, "SS_REGISTRATIONS_VIEWED", "SundaySchoolRegistration", undefined, { rowCount: 1, childCount: 1, truncated: false })
+  expect(logAudit).toHaveBeenCalledWith(7, "SS_REGISTRATIONS_VIEWED", "SundaySchoolRegistration", undefined, { rowCount: 1, childCount: 1, truncated: false, page: 1 })
 })
 
 it("redirects a Headmaster home without reading anything", async () => {
@@ -152,4 +152,20 @@ it("lists approved requests still owing a bank transfer, so Mark paid stays reac
   const awaitingQuery = regFind.mock.calls.map((c) => c[0]).find((a) => a.where.status === "APPROVED")
   expect(awaitingQuery.where).toEqual({ status: "APPROVED", paymentMethod: "BANK_TRANSFER", paymentStatus: "UNPAID", anonymizedAt: null })
   expect(awaitingQuery.select).not.toHaveProperty("payload")
+})
+
+it("orders both queues by createdAt then id, so rows with equal timestamps page stably", async () => {
+  setRows([row(1)], [])
+  await render()
+  for (const status of ["PENDING", "APPROVED"]) {
+    const q = regFind.mock.calls.map((c) => c[0]).find((a) => a.where.status === status)
+    expect(q.orderBy).toEqual([{ createdAt: "asc" }, { id: "asc" }])
+  }
+})
+
+it("hides the 'Showing ... to ...' line on an empty page past the end", async () => {
+  setRows([])
+  const html = await render({ page: "3" })
+  expect(html).not.toContain("Showing pending requests")
+  expect(html).toContain("No pending registrations")
 })

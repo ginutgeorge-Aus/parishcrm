@@ -29,7 +29,10 @@ export function RetryCardPayment({ token }: Readonly<{ token: string }>) {
         else if (res && "next" in res && isSafeNext(res.next)) {
           if (res.next.startsWith("/")) router.push(res.next)
           else window.location.assign(res.next)
-        } else if (res && "success" in res) setError(res.success)
+        } else if (res && "success" in res) {
+          // Success without a checkout URL: the fee is already paid. Show the paid confirmation, not an error.
+          router.push("/sundayschoolform/success?paid=1")
+        }
       } catch {
         setError("Something went wrong. Please try again.")
       }

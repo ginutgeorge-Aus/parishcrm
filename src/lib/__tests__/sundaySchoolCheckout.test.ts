@@ -68,6 +68,24 @@ describe("createSundaySchoolCheckoutSession", () => {
     expect(args.payment_intent_data.metadata).toEqual({ sundaySchoolRegistrationId: "41" })
   })
 
+  it("builds an identical cancel_url on every call for one registration, so a retry under the same idempotency key matches", async () => {
+    create.mockResolvedValue({ id: "cs_9", url: "https://checkout.stripe.com/c/pay/cs_9" })
+    const reg = { id: 41, perChildCents: 2500, childCount: 2, createdAt: new Date("2026-12-01T00:00:00Z") }
+    await createSundaySchoolCheckoutSession(reg, "https://crm.example.com", "k")
+    jest.useFakeTimers().setSystemTime(Date.now() + 3_600_000)
+    try { await createSundaySchoolCheckoutSession(reg, "https://crm.example.com", "k") } finally { jest.useRealTimers() }
+    expect(create.mock.calls[1][0].cancel_url).toBe(create.mock.calls[0][0].cancel_url)
+  })
+
+  it("builds an identical cancel_url on every call for one registration, so a retry under the same idempotency key matches", async () => {
+    create.mockResolvedValue({ id: "cs_9", url: "https://checkout.stripe.com/c/pay/cs_9" })
+    const reg = { id: 41, perChildCents: 2500, childCount: 2, createdAt: new Date(Date.now() - 86_400_000) }
+    await createSundaySchoolCheckoutSession(reg, "https://crm.example.com", "k")
+    jest.useFakeTimers().setSystemTime(Date.now() + 3_600_000)
+    try { await createSundaySchoolCheckoutSession(reg, "https://crm.example.com", "k") } finally { jest.useRealTimers() }
+    expect(create.mock.calls[1][0].cancel_url).toBe(create.mock.calls[0][0].cancel_url)
+  })
+
   it("throws when Stripe returns no URL", async () => {
     create.mockResolvedValue({ id: "cs_9", url: null })
     await expect(createSundaySchoolCheckoutSession({ id: 1, perChildCents: 100, childCount: 1 }, "https://x.example", "key-2")).rejects.toThrow("no checkout URL")
@@ -82,7 +100,7 @@ describe("completeSundaySchoolPayment", () => {
     txReg.updateMany.mockResolvedValue({ count: 1 })
     expect(await completeSundaySchoolPayment(session())).toEqual({ status: 200 })
     expect(txReg.updateMany).toHaveBeenCalledWith({
-      where: { id: 41, paymentStatus: "UNPAID" }, data: { paymentStatus: "PAID", paymentMethod: "CARD", paymentRef: "pi_1" },
+      where: { id: 41, paymentStatus: "UNPAID", status: { not: "REJECTED" } }, data: { paymentStatus: "PAID", paymentMethod: "CARD", paymentRef: "pi_1" },
     })
     expect(reg.updateMany).not.toHaveBeenCalled() // the write went through the transaction client, not the root one
     expect(logAuditTx).toHaveBeenCalledWith({ sundaySchoolRegistration: txReg }, null, "SS_REGISTRATION_PAID_CARD", "SundaySchoolRegistration", 41, { feeCents: 5000 })
@@ -102,10 +120,18 @@ describe("completeSundaySchoolPayment", () => {
   })
 
   it("writes no second audit row when a concurrent delivery already won", async () => {
-    reg.findUnique.mockResolvedValue(row)
+    reg.findUnique.mockResolvedValueOnce(row).mockResolvedValueOnce({ paymentStatus: "PAID" })
     txReg.updateMany.mockResolvedValue({ count: 0 })
     await completeSundaySchoolPayment(session())
     expect(logAuditTx).not.toHaveBeenCalled()
+    expect(notifyStripeAlert).not.toHaveBeenCalled()
+  })
+
+  it("alerts ops when the guarded write matches nothing and the row is not PAID (rejected between read and write)", async () => {
+    reg.findUnique.mockResolvedValueOnce(row).mockResolvedValueOnce({ paymentStatus: "UNPAID" })
+    txReg.updateMany.mockResolvedValue({ count: 0 })
+    expect(await completeSundaySchoolPayment(session())).toEqual({ status: 200 })
+    expect(notifyStripeAlert).toHaveBeenCalledWith(expect.stringContaining("could not mark paid"), expect.stringContaining("41"))
   })
 
   it("alerts ops and does not mark a REJECTED registration paid", async () => {

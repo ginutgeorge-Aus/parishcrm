@@ -29,7 +29,7 @@ import { stripeConfigured, getStripe } from "@/lib/stripe"
 import { trustedBaseUrl } from "@/lib/trustedBaseUrl"
 import { checkoutIdempotencyKey, createSundaySchoolCheckoutSession } from "@/lib/sundaySchoolCheckout"
 import { readSundaySchoolPaymentSettings } from "@/lib/sundaySchoolPaymentSettings"
-import { SUNDAY_SCHOOL_PAYMENT_METHODS, registrationFeeCents } from "@/lib/sundaySchoolPayment"
+import { SUNDAY_SCHOOL_PAYMENT_METHODS, registrationFeeCents, MIN_CARD_TOTAL_CENTS } from "@/lib/sundaySchoolPayment"
 import { issuePayToken, verifyPayToken, PAY_TOKEN_RE } from "@/lib/sundaySchoolPayToken"
 import { currentSchoolYear } from "@/lib/sundaySchool"
 import {
@@ -93,7 +93,7 @@ const SUBMIT_SUCCESS = "Thank you — your registration has been received. The S
 async function findStoredSubmit(key: string, parentEmail: string): Promise<StoredSubmit | null> {
   const prior = await prisma.sundaySchoolRegistration.findUnique({
     where: { idempotencyKey: key },
-    select: { id: true, emailHash: true, childCount: true, paymentMethod: true, paymentStatus: true, feeCents: true, stripeSessionId: true },
+    select: { id: true, emailHash: true, childCount: true, paymentMethod: true, paymentStatus: true, feeCents: true, stripeSessionId: true, status: true, createdAt: true },
   })
   return prior !== null && prior.emailHash === hmacEmail(parentEmail) ? prior : null
 }
@@ -105,6 +105,8 @@ type StoredSubmit = {
   paymentStatus: "UNPAID" | "PAID"
   feeCents: number | null
   stripeSessionId: string | null
+  status: "PENDING" | "APPROVED" | "REJECTED"
+  createdAt: Date
 }
 
 /** Same-site success path for a bank-transfer registration. Only a signed token: the page reads the amount and reference from the stored row. */
@@ -121,6 +123,10 @@ function bankTransferPath(reg: { id: number }): string {
  * @param stored the registration stored under the retry's idempotency key
  */
 async function replaySubmit(stored: StoredSubmit): Promise<SubmitResult> {
+  // Staff rejected this registration: never reopen payment (bank details or a new card session) for it.
+  if (stored.status === "REJECTED" && stored.paymentMethod !== null && stored.paymentStatus === "UNPAID") {
+    return { error: "This registration is no longer open for payment. Please contact the church." }
+  }
   if (stored.paymentMethod === "BANK_TRANSFER" && stored.paymentStatus === "UNPAID") return { success: SUBMIT_SUCCESS, next: bankTransferPath(stored) }
   if (stored.paymentMethod !== "CARD" || stored.paymentStatus !== "UNPAID") return { success: SUBMIT_SUCCESS }
   // An unpaid card registration that cannot reach Stripe must not look like a success: the parent would believe payment began.
@@ -144,7 +150,7 @@ async function replaySubmit(stored: StoredSubmit): Promise<SubmitResult> {
   const origin = returnOrigin()
   if (!origin) return unavailable
   try {
-    const fresh = await createSundaySchoolCheckoutSession({ id: stored.id, perChildCents, childCount: stored.childCount }, origin, idempotencyKey)
+    const fresh = await createSundaySchoolCheckoutSession({ id: stored.id, perChildCents, childCount: stored.childCount, createdAt: stored.createdAt }, origin, idempotencyKey)
     await prisma.sundaySchoolRegistration.update({ where: { id: stored.id }, data: { stripeSessionId: fresh.id } })
     return { success: SUBMIT_SUCCESS, next: fresh.url }
   } catch (e) {
@@ -168,7 +174,7 @@ export async function retrySundaySchoolCardPayment(token: string): Promise<Submi
     if (id === null) return { error: "This payment link is not valid. Please contact the church." }
     const stored = await prisma.sundaySchoolRegistration.findUnique({
       where: { id },
-      select: { id: true, childCount: true, paymentMethod: true, paymentStatus: true, feeCents: true, stripeSessionId: true, status: true },
+      select: { id: true, childCount: true, paymentMethod: true, paymentStatus: true, feeCents: true, stripeSessionId: true, status: true, createdAt: true },
     })
     if (!stored || stored.status === "REJECTED") return { error: "This payment link is not valid. Please contact the church." }
     if (stored.paymentMethod !== "CARD") return { error: "This registration is not set up for card payment. Please contact the church." }
@@ -198,7 +204,7 @@ function returnOrigin(): string {
  * @param perChildCents server-computed fee per child
  * @param childCount children on the request
  */
-async function startPayment(row: { id: number; paymentMethod: "CARD" | "BANK_TRANSFER" | null; feeCents: number | null }, perChildCents: number, childCount: number): Promise<SubmitResult> {
+async function startPayment(row: { id: number; paymentMethod: "CARD" | "BANK_TRANSFER" | null; feeCents: number | null; createdAt: Date }, perChildCents: number, childCount: number): Promise<SubmitResult> {
   if (row.paymentMethod === "BANK_TRANSFER") return { success: SUBMIT_SUCCESS, next: bankTransferPath(row) }
   if (row.paymentMethod !== "CARD") return { success: SUBMIT_SUCCESS }
   const origin = returnOrigin()
@@ -208,7 +214,7 @@ async function startPayment(row: { id: number; paymentMethod: "CARD" | "BANK_TRA
   }
   if (!origin) return fail()
   try {
-    const session = await createSundaySchoolCheckoutSession({ id: row.id, perChildCents, childCount }, origin, checkoutIdempotencyKey(row.id))
+    const session = await createSundaySchoolCheckoutSession({ id: row.id, perChildCents, childCount, createdAt: row.createdAt }, origin, checkoutIdempotencyKey(row.id))
     await prisma.sundaySchoolRegistration.update({ where: { id: row.id }, data: { stripeSessionId: session.id } })
     return { success: SUBMIT_SUCCESS, next: session.url }
   } catch (e) {
@@ -260,6 +266,10 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
       if (!allowed) return { error: "Choose how you will pay the registration fee.", field: "paymentMethod" }
     }
     const feeCents = pay.paymentRequired ? registrationFeeCents(pay.feePerChildCents, p.children.length) : null
+    // Stripe's minimum applies to the total charged, so check the computed total, not just the per-child fee.
+    if (method === "CARD" && feeCents !== null && feeCents < MIN_CARD_TOTAL_CENTS) {
+      return { error: "This total is too small to pay by card. Please choose bank transfer.", field: "paymentMethod" }
+    }
 
     if (!(await verifyTurnstile(input.turnstileToken, ip))) return { error: "Verification failed. Please try again." }
     // Keyed on the blind index so the parent's address is not stored in plain text in RateLimit.
@@ -277,8 +287,8 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
       paymentMethod: method ?? null,
       feeCents,
     }
-    const select = { id: true, paymentMethod: true, feeCents: true } as const
-    let row: { id: number; paymentMethod: "CARD" | "BANK_TRANSFER" | null; feeCents: number | null }
+    const select = { id: true, paymentMethod: true, feeCents: true, createdAt: true } as const
+    let row: { id: number; paymentMethod: "CARD" | "BANK_TRANSFER" | null; feeCents: number | null; createdAt: Date }
     try {
       row = await prisma.sundaySchoolRegistration.create({ data: { ...data, idempotencyKey: key ?? null }, select })
     } catch (e) {
@@ -803,9 +813,11 @@ export async function rejectSundaySchoolRegistration(id: number, note?: string):
 }
 
 async function rejectImpl(session: Session, id: number, note?: string): Promise<ActionResultWithSuccess> {
-  const reg = await prisma.sundaySchoolRegistration.findUnique({ where: { id }, select: { status: true } })
+  const reg = await prisma.sundaySchoolRegistration.findUnique({ where: { id }, select: { status: true, paymentStatus: true } })
   if (!reg) return { error: "Registration not found" }
   if (reg.status !== "PENDING") return { error: "This registration has already been reviewed." }
+  // A paid fee would be stranded on a rejected row: refund it first, then reject.
+  if (reg.paymentStatus !== "UNPAID") return { error: "This registration's fee is already paid. Refund it before rejecting." }
   const reviewerId = actorId(session)
   const reviewNote = note?.trim().slice(0, 1000) || null
 
@@ -814,7 +826,7 @@ async function rejectImpl(session: Session, id: number, note?: string): Promise<
     rejected = await prisma.$transaction(async (tx) => {
       // Guarded updateMany: a concurrent approve/reject can't overwrite each other.
       const res = await tx.sundaySchoolRegistration.updateMany({
-        where: { id, status: "PENDING" },
+        where: { id, status: "PENDING", paymentStatus: "UNPAID" },
         data: { status: "REJECTED", reviewNote: reviewNote ? encrypt(reviewNote) : null, reviewedById: reviewerId, reviewedAt: new Date() },
       })
       if (res.count > 0) await logAuditGuardedTx(tx, reviewerId, "SS_REGISTRATION_REJECTED", ENTITY, id, { hasNote: reviewNote !== null })
@@ -825,7 +837,7 @@ async function rejectImpl(session: Session, id: number, note?: string): Promise<
     if (audited) return audited
     throw e
   }
-  if (rejected.count === 0) return { error: "This registration has already been reviewed." }
+  if (rejected.count === 0) return { error: "This registration has already been reviewed or paid." }
   revalidatePath("/sunday-school/registrations")
   return { success: "Registration rejected" }
 }

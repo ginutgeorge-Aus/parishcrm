@@ -60,7 +60,7 @@ export default async function SundaySchoolRegistrationsPage({ searchParams }: Re
   const [regs, classes, locked, awaiting] = await Promise.all([
     prisma.sundaySchoolRegistration.findMany({
       where: { status: "PENDING", anonymizedAt: null },
-      orderBy: { createdAt: "asc" },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       skip: (page - 1) * PAGE_CAP,
       take: PAGE_CAP + 1,
       select: { id: true, payload: true, createdAt: true, paymentMethod: true, paymentStatus: true, feeCents: true },
@@ -74,7 +74,7 @@ export default async function SundaySchoolRegistrationsPage({ searchParams }: Re
     // Approved requests leave the queue but may still owe a bank transfer: keep them reachable for "Mark paid".
     prisma.sundaySchoolRegistration.findMany({
       where: { status: "APPROVED", paymentMethod: "BANK_TRANSFER", paymentStatus: "UNPAID", anonymizedAt: null },
-      orderBy: { createdAt: "asc" },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       skip: (apage - 1) * PAGE_CAP,
       take: PAGE_CAP + 1,
       select: { id: true, parentName: true, feeCents: true, createdAt: true },
@@ -131,7 +131,7 @@ export default async function SundaySchoolRegistrationsPage({ searchParams }: Re
         title="Sunday School registrations"
         description={`Requests from parents. Nothing is created until you approve. Classes shown are for ${year}.`}
       />
-      {(truncated || page > 1) && (
+      {(truncated || page > 1) && rows.length > 0 && (
         <p role="status" className="rounded-md border bg-muted px-3 py-2 text-sm">
           Showing pending requests {(page - 1) * PAGE_CAP + 1} to {(page - 1) * PAGE_CAP + rows.length}, oldest first.
           {truncated ? " More are waiting: use Next below, or review these and the rest will appear." : ""}

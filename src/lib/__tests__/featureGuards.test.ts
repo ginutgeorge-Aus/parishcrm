@@ -424,6 +424,7 @@ it("every Server Action file is classified (feature-owned, mixed, or core)", () 
 const PUBLIC_ACTIONS = new Set([
   "membership.ts:submitMembershipApplication",
   "sundaySchoolRegistration.ts:submitSundaySchoolRegistration",
+  "sundaySchoolRegistration.ts:retrySundaySchoolCardPayment",
   "familyUpdate.ts:submitFamilyUpdate",
   "eventCheckout.ts:startEventCheckout",
   "eventCheckout.ts:startExistingRegistrationCheckout",

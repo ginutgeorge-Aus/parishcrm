@@ -62,9 +62,11 @@ it("acks an expired Sunday School session without settling it or touching event 
   expect(prisma.checkoutSession.updateMany).not.toHaveBeenCalled()
 })
 
-it("routes async_payment_failed to the failure handler (state change + ops alert) and never marks it paid", async () => {
-  expect(await deliver("checkout.session.async_payment_failed", ssSession({ payment_status: "unpaid" }))).toEqual({ status: 200 })
+it("defense in depth: routes async_payment_failed (never sent for card-only checkout today) to the failure handler and never marks it paid", async () => {
+  const failed = ssSession({ payment_status: "unpaid" })
+  expect(await deliver("checkout.session.async_payment_failed", failed)).toEqual({ status: 200 })
   expect(failSundaySchoolPayment).toHaveBeenCalledTimes(1)
+  expect(failSundaySchoolPayment).toHaveBeenCalledWith(expect.objectContaining({ id: failed.id }))
   expect(completeSundaySchoolPayment).not.toHaveBeenCalled()
   expect(prisma.checkoutSession.updateMany).not.toHaveBeenCalled()
 })

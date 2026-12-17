@@ -27,13 +27,15 @@ export default async function SundaySchoolFormSuccessPage({ searchParams }: Read
   const token = first(q.t)
   const regId = verifyPayToken(token)
   const reg = regId === null ? null : await prisma.sundaySchoolRegistration.findUnique({
-    where: { id: regId }, select: { id: true, paymentMethod: true, paymentStatus: true, feeCents: true },
+    where: { id: regId }, select: { id: true, paymentMethod: true, paymentStatus: true, feeCents: true, status: true },
   })
   const ref = reg ? paymentReference(reg.id) : undefined
   const amountCents = reg?.feeCents ?? undefined
-  const showBank = first(q.method) === "bank" && reg?.paymentMethod === "BANK_TRANSFER"
+  // A rejected registration gets neither a card retry nor bank details: nothing is payable for it any more.
+  const open = reg?.status !== "REJECTED"
+  const showBank = open && first(q.method) === "bank" && reg?.paymentMethod === "BANK_TRANSFER"
   const cancelled = first(q.paid) === "0"
-  const canRetry = cancelled && reg?.paymentMethod === "CARD" && reg.paymentStatus === "UNPAID" && typeof token === "string"
+  const canRetry = open && cancelled && reg?.paymentMethod === "CARD" && reg.paymentStatus === "UNPAID" && typeof token === "string"
   const paid = first(q.paid) === "1"
   const pay = showBank ? await readSundaySchoolPaymentSettings() : null
   const bankOk = pay ? hasBankDetails(pay.bankBsb, pay.bankAccount) : false

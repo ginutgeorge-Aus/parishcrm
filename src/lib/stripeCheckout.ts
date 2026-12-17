@@ -456,6 +456,8 @@ async function dispatchStripeEvent(event: import("stripe").Stripe.Event): Promis
       // Only a settled payment counts: an unpaid `completed` (delayed method) waits for async_payment_succeeded.
       const settles = event.type === "checkout.session.async_payment_succeeded"
         || (event.type === "checkout.session.completed" && ssSession.payment_status === "paid")
+      // Defense in depth: Sunday School checkout is card-only, so Stripe never sends async_payment_failed today (a declined card
+      // is retried inside Stripe's page and a lapsed session is retried from the cancel link). Kept for if a delayed method is ever enabled.
       if (event.type === "checkout.session.async_payment_failed") return failSundaySchoolPayment(ssSession)
       return settles ? completeSundaySchoolPayment(ssSession) : { status: 200 }
     }

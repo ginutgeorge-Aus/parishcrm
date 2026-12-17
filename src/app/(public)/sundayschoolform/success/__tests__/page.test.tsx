@@ -79,6 +79,16 @@ it("offers no retry when the cancelled registration was already paid or the toke
   expect(screen.queryByRole("button", { name: "Try card payment again" })).not.toBeInTheDocument()
 })
 
+it("offers no card retry and no bank details for a rejected registration", async () => {
+  findReg.mockResolvedValue({ ...cardRow, status: "REJECTED" })
+  const { unmount } = await renderPage({ paid: "0", t: issuePayToken(41) })
+  expect(screen.queryByRole("button", { name: "Try card payment again" })).not.toBeInTheDocument()
+  unmount()
+  findReg.mockResolvedValue({ ...bankRow, status: "REJECTED" })
+  await renderPage({ method: "bank", t: issuePayToken(41) })
+  expect(screen.queryByTestId("bank-details")).not.toBeInTheDocument()
+})
+
 it("says the card payment is being confirmed after a paid return", async () => {
   await renderPage({ paid: "1" })
   expect(screen.getByText(/being confirmed/)).toBeInTheDocument()
