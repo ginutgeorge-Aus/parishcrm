@@ -61,6 +61,8 @@ const InvoiceDraftSchema = z
     recipientEmail: z.string().trim().max(254)
       .refine((e) => e === "" || isValidEmail(e), "Enter a valid email"),
     recipientAddress: z.string().trim().max(500),
+    recipientAbn: z.string().trim().transform((v) => v.replace(/\s/g, ""))
+      .refine((v) => v === "" || /^\d{11}$/.test(v), "ABN must be 11 digits").optional(),
     issueDate: ymd("issue date"),
     dueDate: ymd("due date"),
     accountId: z.string().regex(/^\d+$/, "Choose an income account"),
@@ -77,6 +79,8 @@ export type InvoiceDraftInput = {
   recipientName: string
   recipientEmail: string
   recipientAddress: string
+  /** 11 digits, "" to clear, or undefined when the form sent no `recipientAbn` key (leave the stored value alone). */
+  recipientAbn: string | undefined
   issueDate: string
   dueDate: string
   accountId: number
@@ -85,7 +89,11 @@ export type InvoiceDraftInput = {
   lines: InvoiceLine[]
 }
 
-/** Parse + validate the invoice draft form (lines arrive as a JSON hidden field). */
+/**
+ * Parse + validate the invoice draft form (lines arrive as a JSON hidden field).
+ * A form without a `recipientAbn` key yields `recipientAbn: undefined` (not ""), so a stale tab or another
+ * caller can't wipe a backfilled ABN.
+ */
 export function parseInvoiceDraft(formData: FormData): { data: InvoiceDraftInput } | { error: string } {
   let rawLines: unknown
   try {
@@ -96,7 +104,7 @@ export function parseInvoiceDraft(formData: FormData): { data: InvoiceDraftInput
   const str = (k: string) => String(formData.get(k) ?? "")
   const parsed = InvoiceDraftSchema.safeParse({
     recipientKind: str("recipientKind"), recipientId: str("recipientId"), recipientName: str("recipientName"),
-    recipientEmail: str("recipientEmail"), recipientAddress: str("recipientAddress"),
+    recipientEmail: str("recipientEmail"), recipientAddress: str("recipientAddress"), recipientAbn: formData.has("recipientAbn") ? str("recipientAbn") : undefined,
     issueDate: str("issueDate"), dueDate: str("dueDate"), accountId: str("accountId"),
     fundId: str("fundId"), notes: str("notes"), lines: rawLines,
   })
@@ -123,6 +131,7 @@ export function parseInvoiceDraft(formData: FormData): { data: InvoiceDraftInput
       recipientName: d.recipientName,
       recipientEmail: d.recipientEmail,
       recipientAddress: d.recipientAddress,
+      recipientAbn: d.recipientAbn,
       issueDate: d.issueDate,
       dueDate: d.dueDate,
       accountId: Number.parseInt(d.accountId, 10),

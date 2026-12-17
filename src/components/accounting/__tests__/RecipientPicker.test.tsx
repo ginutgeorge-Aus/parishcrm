@@ -93,6 +93,17 @@ describe("recipient picker in InvoiceForm", () => {
     expect(screen.queryByLabelText("New customer name")).not.toBeInTheDocument()
   })
 
+  it("picking a customer fills the ABN, and a later name change asks for confirmation", async () => {
+    ;(getRecipientContact as jest.Mock).mockResolvedValue({ email: "", address: "", abn: "51824753556" })
+    render(<InvoiceForm {...props} />)
+    openPicker()
+    fireEvent.click(await screen.findByText("Example Scouts"))
+    await waitFor(() => expect(screen.getByLabelText("ABN")).toHaveValue("51824753556"))
+    expect(screen.queryByText(/This ABN was set for/)).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Other Group" } })
+    expect(screen.getByText(/This ABN was set for Example Scouts/)).toBeInTheDocument()
+  })
+
   it("clears a picked recipient back to manual entry", async () => {
     ;(getRecipientContact as jest.Mock).mockResolvedValue({ email: "", address: "" })
     const { container } = render(<InvoiceForm {...props} />)
@@ -107,7 +118,7 @@ describe("recipient picker in InvoiceForm", () => {
   it("prefills an existing draft", () => {
     const { container } = render(<InvoiceForm {...props} edit={{
       id: 11, invoiceNo: null, status: "DRAFT", personId: null, customerId: 3, recipientName: "Example Scouts",
-      recipientEmail: "scouts@example.com", recipientAddress: "1 Example St", issueDate: "2026-10-11", dueDate: "2026-10-25",
+      recipientEmail: "scouts@example.com", recipientAddress: "1 Example St", recipientAbn: null, issueDate: "2026-10-11", dueDate: "2026-10-25",
       lines: [{ description: "Hall hire", qty: 2, unitPriceCents: 15000, gst: true }], subtotal: "300.00", gstTotal: "30.00", total: "330.00",
       taxInvoice: false, accountId: 4, accountName: "Hall hire", fundId: 2, fundName: "General", notes: "Thanks",
       sentAt: null, paidAt: null, voidedAt: null, voidReason: null, paymentTransactionId: null, updatedAt: new Date("2026-10-01T00:00:00.000Z"),
@@ -123,7 +134,7 @@ describe("recipient picker in InvoiceForm", () => {
   it("keeps stored per-line GST flags while GST is disabled", () => {
     const { container } = render(<InvoiceForm {...props} gstEnabled={false} edit={{
       id: 11, invoiceNo: null, status: "DRAFT", personId: null, customerId: null, recipientName: "X",
-      recipientEmail: null, recipientAddress: null, issueDate: "2026-10-11", dueDate: "2026-10-25",
+      recipientEmail: null, recipientAddress: null, recipientAbn: null, issueDate: "2026-10-11", dueDate: "2026-10-25",
       lines: [{ description: "Hall hire", qty: 1, unitPriceCents: 10000, gst: true }], subtotal: "100.00", gstTotal: "0.00", total: "100.00",
       taxInvoice: false, accountId: 4, accountName: "Hall hire", fundId: null, fundName: null, notes: null,
       sentAt: null, paidAt: null, voidedAt: null, voidReason: null, paymentTransactionId: null, updatedAt: new Date("2026-10-01T00:00:00.000Z"),

@@ -71,6 +71,16 @@ describe("createInvoice", () => {
     expect(logAuditTx).toHaveBeenCalledWith(tx, 1, "INVOICE_CREATED", "Invoice", 11, { total: "330.00" })
     expect(redirect).toHaveBeenCalledWith("/accounting/invoices/11")
   })
+  it("stores the typed recipient ABN (spaces stripped) on the invoice, null when blank", async () => {
+    await createInvoice(undefined, fd({ recipientAbn: "51 824 753 556" }))
+    expect(tx.invoice.create).toHaveBeenCalledWith({ data: expect.objectContaining({ recipientAbn: "51824753556" }) })
+    ;(tx.invoice.create as jest.Mock).mockClear()
+    await createInvoice(undefined, fd({ recipientAbn: "" }))
+    expect(tx.invoice.create).toHaveBeenCalledWith({ data: expect.objectContaining({ recipientAbn: null }) })
+  })
+  it("rejects a malformed recipient ABN", async () => {
+    expect(await createInvoice(undefined, fd({ recipientAbn: "123" }))).toEqual({ error: "ABN must be 11 digits" })
+  })
   it("ignores GST when not registered", async () => {
     const { getInvoiceSettings } = jest.requireMock("@/lib/invoiceSettings")
     getInvoiceSettings.mockResolvedValueOnce({ gstRegistered: false, paymentDetails: "" })
@@ -138,6 +148,24 @@ describe("updateInvoice", () => {
   beforeEach(() => (tx.invoice.findUnique as jest.Mock).mockResolvedValue({ customerId: 3 }))
   it("rejects an invalid id", async () => {
     expect(await updateInvoice(2 ** 31, undefined, fd())).toEqual({ error: "Invoice not found" })
+    expect(tx.invoice.updateMany).not.toHaveBeenCalled()
+  })
+  it("saves a set recipient ABN (spaces stripped)", async () => {
+    await updateInvoice(11, undefined, fd({ recipientAbn: "51 824 753 556" }))
+    expect(tx.invoice.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ recipientAbn: "51824753556" }) }))
+  })
+  it("clears the ABN when the field is submitted blank", async () => {
+    await updateInvoice(11, undefined, fd({ recipientAbn: "" }))
+    expect(tx.invoice.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ recipientAbn: null }) }))
+  })
+  it("leaves the stored ABN unchanged when the form has no recipientAbn key", async () => {
+    await updateInvoice(11, undefined, fd())
+    const { data } = (tx.invoice.updateMany as jest.Mock).mock.calls[0][0]
+    expect(data).not.toHaveProperty("recipientAbn")
+  })
+  it("rejects a recipient change that omits the ABN while one is stored", async () => {
+    ;(tx.invoice.findUnique as jest.Mock).mockResolvedValue({ customerId: 8, personId: null, recipientName: "Other Group", recipientAbn: "51824753556" })
+    expect(await updateInvoice(11, undefined, fd())).toEqual({ error: "The recipient changed. Reload the form and choose the ABN explicitly." })
     expect(tx.invoice.updateMany).not.toHaveBeenCalled()
   })
   it("lets a draft keep a customer deactivated after it was addressed", async () => {
@@ -249,7 +277,11 @@ describe("getRecipientContact", () => {
     ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({
       email: "enc:p@example.com", family: { address: "enc:2 Example Rd", suburb: "enc:Exampleton", state: "enc:NSW", postcode: "enc:2000" },
     })
-    expect(await getRecipientContact("person", 5)).toEqual({ email: "p@example.com", address: "2 Example Rd\nExampleton NSW 2000" })
+    expect(await getRecipientContact("person", 5)).toEqual({ email: "p@example.com", address: "2 Example Rd\nExampleton NSW 2000", abn: "" })
+  })
+  it("returns a customer's saved ABN for the editor to prefill", async () => {
+    ;(prisma.customer.findUnique as jest.Mock).mockResolvedValue({ email: "enc:c@example.com", address: null, abn: "51824753556" })
+    expect(await getRecipientContact("customer", 3)).toEqual({ email: "c@example.com", address: "", abn: "51824753556" })
   })
   it("rejects AUDITOR", async () => { as("AUDITOR"); expect(await getRecipientContact("person", 5)).toEqual({ error: "Unauthorized" }) })
 })

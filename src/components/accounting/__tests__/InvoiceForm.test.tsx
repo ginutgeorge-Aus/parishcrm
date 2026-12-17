@@ -6,6 +6,11 @@ jest.mock("@/lib/actions/customer", () => ({ createCustomerInline: jest.fn() }))
 jest.mock("@/components/accounting/RecipientPicker", () => ({
   RecipientPicker: ({ onPick }: { onPick: (o: null) => void }) => <button type="button" onClick={() => onPick(null)}>Clear recipient</button>,
 }))
+const customerEdit = {
+  id: 1, customerId: 3, personId: null, recipientName: "Example Scouts", recipientEmail: "", recipientAddress: "", recipientAbn: "51824753556",
+  issueDate: "2026-10-01", dueDate: "2026-10-15", accountId: 4, fundId: null, notes: "", lines: [],
+  updatedAt: new Date("2026-10-01T02:03:04.005Z"),
+} as unknown as React.ComponentProps<typeof InvoiceForm>["edit"]
 
 const props = {
   recipients: [{ kind: "customer" as const, id: 3, name: "Example Scouts" }],
@@ -70,5 +75,50 @@ describe("InvoiceForm", () => {
     unmount()
     const created = render(<InvoiceForm {...props} />)
     expect(created.container.querySelector('input[name="updatedAt"]')).toBeNull()
+  })
+  it("shows the saved ABN as an editable field", () => {
+    render(<InvoiceForm {...props} edit={customerEdit} />)
+    const abn = screen.getByLabelText("ABN")
+    expect(abn).toHaveValue("51824753556")
+    fireEvent.change(abn, { target: { value: "12345678901" } })
+    expect(abn).toHaveValue("12345678901")
+  })
+  it("asks for confirmation before saving when the name no longer matches the linked customer", () => {
+    render(<InvoiceForm {...props} edit={customerEdit} />)
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Other Group" } })
+    expect(screen.getByRole("alert")).toHaveTextContent(/ABN .* Example Scouts/)
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled()
+    fireEvent.click(screen.getByRole("button", { name: "Keep this ABN" }))
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled()
+    expect(screen.getByLabelText("ABN")).toHaveValue("51824753556")
+  })
+  it("clears the ABN when the user resets it after a name mismatch", () => {
+    render(<InvoiceForm {...props} edit={customerEdit} />)
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Other Group" } })
+    fireEvent.click(screen.getByRole("button", { name: "Clear ABN" }))
+    expect(screen.getByLabelText("ABN")).toHaveValue("")
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled()
+  })
+  it("does not treat editing the ABN as confirmation", () => {
+    render(<InvoiceForm {...props} edit={customerEdit} />)
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Other Group" } })
+    fireEvent.change(screen.getByLabelText("ABN"), { target: { value: "51824753556 " } })
+    expect(screen.getByRole("alert")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled()
+  })
+  it("asks to confirm a saved draft whose name differs from its linked customer, comparing to the customer's name", () => {
+    const edit = { ...customerEdit, recipientName: "Other Group" } as unknown as React.ComponentProps<typeof InvoiceForm>["edit"]
+    render(<InvoiceForm {...props} edit={edit} />)
+    expect(screen.getByRole("alert")).toHaveTextContent(/ABN .* Example Scouts/)
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Example Scouts" } })
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+  })
+  it("does not ask again when the name is restored", () => {
+    render(<InvoiceForm {...props} edit={customerEdit} />)
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Other Group" } })
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "example scouts" } })
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled()
   })
 })
