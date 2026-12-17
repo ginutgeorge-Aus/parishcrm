@@ -16,7 +16,7 @@ export const REPORT_KINDS = ["summary", "history", "exams"] as const
 export type ReportKind = (typeof REPORT_KINDS)[number]
 
 /** Longest date range an export may cover (2 years, one leap day). */
-export const MAX_RANGE_DAYS = 731
+const MAX_RANGE_DAYS = 731
 
 type Student = { personId: number; name: string; enrolledAt: Date }
 
