@@ -68,11 +68,9 @@ describe("year lock", () => {
     expect(await setAttendance(4, "2026-10-11", 3, "PRESENT")).toEqual({ error: LOCKED })
     expect(await markUnmarkedPresent(4, "2026-10-11")).toEqual({ error: LOCKED })
     expect(await addRollMarker(4, 9)).toEqual({ error: LOCKED })
-    expect(await removeRollMarker(4, 9)).toEqual({ error: LOCKED })
     expect(p.sundaySchoolAttendance.upsert).not.toHaveBeenCalled()
     expect(p.sundaySchoolAttendance.createMany).not.toHaveBeenCalled()
     expect(p.sundaySchoolRollMarker.createMany).not.toHaveBeenCalled()
-    expect(p.sundaySchoolRollMarker.deleteMany).not.toHaveBeenCalled()
     expect(logAuditTx).not.toHaveBeenCalled()
   })
 })
@@ -179,7 +177,7 @@ describe("setAttendance", () => {
       create: { sessionId: 55, personId: 3, status: "PRESENT", markedById: 1 },
       update: { status: "PRESENT", markedById: 1 },
     })
-    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_ATTENDANCE_MARKED", "SundaySchoolClass", 4, { date: "2026-10-11", personId: 3, status: "PRESENT" })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_ATTENDANCE_MARKED", "SundaySchoolClass", 4, { date: "2026-10-11", personId: 3, status: "PRESENT", previousStatus: null })
     expect(revalidatePath).toHaveBeenCalledWith("/sunday-school/4/roll")
     expect(revalidatePath).toHaveBeenCalledWith("/my-classes/4/roll")
   })
@@ -194,13 +192,20 @@ describe("setAttendance", () => {
     expect(p.sundaySchoolSession.createMany).not.toHaveBeenCalled()
     expect(p.sundaySchoolAttendance.deleteMany).not.toHaveBeenCalled()
   })
+  it("AUD-5-31: audits the previous status when a mark is overwritten", async () => {
+    p.sundaySchoolSession.findUnique.mockResolvedValue({ id: 55 })
+    p.sundaySchoolAttendance.findUnique.mockResolvedValue({ status: "ABSENT" })
+    expect(await setAttendance(4, "2026-10-11", 3, "PRESENT")).toBeUndefined()
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_ATTENDANCE_MARKED", "SundaySchoolClass", 4, { date: "2026-10-11", personId: 3, status: "PRESENT", previousStatus: "ABSENT" })
+  })
   it("clearing deletes the mark", async () => {
     p.sundaySchoolSession.findUnique.mockResolvedValue({ id: 55 })
+    p.sundaySchoolAttendance.findUnique.mockResolvedValue({ status: "LATE" })
     p.sundaySchoolAttendance.deleteMany.mockResolvedValue({ count: 1 })
     expect(await setAttendance(4, "2026-10-11", 3, null)).toBeUndefined()
     expect(p.sundaySchoolAttendance.deleteMany).toHaveBeenCalledWith({ where: { sessionId: 55, personId: 3 } })
     expect(p.sundaySchoolAttendance.upsert).not.toHaveBeenCalled()
-    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_ATTENDANCE_MARKED", "SundaySchoolClass", 4, { date: "2026-10-11", personId: 3, status: null })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_ATTENDANCE_MARKED", "SundaySchoolClass", 4, { date: "2026-10-11", personId: 3, status: null, previousStatus: "LATE" })
   })
   it("clearing a mark that is already gone writes no audit row", async () => {
     p.sundaySchoolSession.findUnique.mockResolvedValue({ id: 55 })
@@ -234,6 +239,16 @@ describe("markUnmarkedPresent", () => {
       skipDuplicates: true,
     })
     expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_ATTENDANCE_BULK_PRESENT", "SundaySchoolClass", 4, { date: "2026-10-11", count: 2 })
+  })
+  it("AUD-5-29: only picks children enrolled on or before the roll date", async () => {
+    locks([3])
+    p.sundaySchoolAttendance.createMany.mockResolvedValue({ count: 1 })
+    await markUnmarkedPresent(4, "2026-10-04")
+    const enrolSql = p.$queryRaw.mock.calls.find(([sql, ...vals]) => sql.join("?").includes('FROM "SundaySchoolEnrolment"') && vals.includes("2026-10-04"))
+    expect(enrolSql).toBeDefined()
+    // UTC-stored timestamp read as UTC, then shifted to the church zone (bound, from APP_TIMEZONE).
+    expect(enrolSql![0].join("?")).toContain('"enrolledAt" AT TIME ZONE \'UTC\' AT TIME ZONE ?)::date <=')
+    expect(enrolSql!.slice(1)).toContain("Australia/Sydney")
   })
   it("an empty class creates no session", async () => {
     locks([])
@@ -290,9 +305,19 @@ describe("roll markers", () => {
     p.user.findFirst.mockResolvedValue({ role: UserRole.EVENT_ORGANISER })
     locks([], false)
     expect(await addRollMarker(4, 9)).toEqual({ error: "Class not found" })
-    expect(await removeRollMarker(4, 9)).toEqual({ error: "Class not found" })
     expect(p.sundaySchoolRollMarker.createMany).not.toHaveBeenCalled()
-    expect(p.sundaySchoolRollMarker.deleteMany).not.toHaveBeenCalled()
+  })
+  it("AUD-5-30: removes a marker from an archived class or a locked year", async () => {
+    p.sundaySchoolRollMarker.deleteMany.mockResolvedValue({ count: 1 })
+    for (const [classLive, yearLocked] of [[false, false], [true, true]] as const) {
+      p.sundaySchoolRollMarker.deleteMany.mockClear()
+      ;(logAuditTx as jest.Mock).mockClear()
+      locks([], classLive, true, yearLocked)
+      p.sundaySchoolClass.findFirst.mockResolvedValue(null)
+      expect(await removeRollMarker(4, 9)).toBeUndefined()
+      expect(p.sundaySchoolRollMarker.deleteMany).toHaveBeenCalledWith({ where: { classId: 4, userId: 9 } })
+      expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_ROLL_MARKER_REMOVED", "SundaySchoolClass", 4, { targetUserId: 9 })
+    }
   })
   it("an already-assigned marker writes no audit row", async () => {
     p.user.findFirst.mockResolvedValue({ role: UserRole.EVENT_ORGANISER })

@@ -117,7 +117,7 @@ async function saveDelivered(month: string, emails: Set<string>): Promise<boolea
 
 /**
  * Builds and sends the digest: expired / expiring / missing / unverified
- * clearances, names only, to every active ADMIN and PASTOR who has not already
+ * clearances, names only, to every active ADMIN, PASTOR and OFFICE_ADMIN who has not already
  * got this Sydney month's digest. Delivered addresses are kept per month in an
  * app setting (email addresses only), so a retry after a partial failure sends
  * only to the rest. `force` ignores that list when choosing whom to email
@@ -143,13 +143,13 @@ export async function sendClearanceDigest(
   const flagged = countFlaggedPeople(buckets)
 
   const users = await prisma.user.findMany({
-    where: { role: { in: [UserRole.ADMIN, UserRole.PASTOR] }, archivedAt: null },
+    where: { role: { in: [UserRole.ADMIN, UserRole.PASTOR, UserRole.OFFICE_ADMIN] }, archivedAt: null },
     select: { email: true },
   })
   // One entry per mailbox: the trimmed address is what we send to, the normalised one is the tracking key.
   const recipients = [...new Map(users.map((u) => [normEmail(u.email), { to: u.email.trim(), key: normEmail(u.email) }])).values()]
   if (recipients.length === 0) {
-    logger.error("[clearanceDigest] no active ADMIN or PASTOR to email; digest not sent")
+    logger.error("[clearanceDigest] no active ADMIN, PASTOR or OFFICE_ADMIN to email; digest not sent")
     return { flagged, sent: 0, failed: 0 }
   }
 

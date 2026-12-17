@@ -152,10 +152,10 @@ describe("dueJobs — clearanceDigest (monthly)", () => {
   it("does not need ERROR_DIGEST or GitHub config", () => {
     expect(dueJobs(FIRST_0700, state(quiet), { ...ON, ERROR_DIGEST: "false" })).toEqual(["clearanceDigest"])
   })
-  it("is skipped unless CLEARANCE_DIGEST=true (opt-in)", () => {
-    expect(dueJobs(FIRST_0700, state(quiet), {})).toEqual([])
+  it("is on by default; only CLEARANCE_DIGEST=false opts out (AUD-5-36)", () => {
+    expect(dueJobs(FIRST_0700, state(quiet), {})).toEqual(["clearanceDigest"])
+    expect(dueJobs(FIRST_0700, state(quiet), { CLEARANCE_DIGEST: "1" })).toEqual(["clearanceDigest"])
     expect(dueJobs(FIRST_0700, state(quiet), { CLEARANCE_DIGEST: "false" })).toEqual([])
-    expect(dueJobs(FIRST_0700, state(quiet), { CLEARANCE_DIGEST: "1" })).toEqual([])
   })
   it("3 failures on the 1st stop it that day but it is due again on the 2nd", () => {
     const s = state(quiet)

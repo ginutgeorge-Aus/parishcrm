@@ -16,7 +16,7 @@ import { prisma } from "@/lib/prisma"
 import type { Prisma } from "@/lib/generated/prisma/client"
 import { canManageSundaySchool, isAdmin } from "@/lib/roleGuard"
 import { isP2002, isP2034, isValidPgId, MIN_YEAR, MAX_YEAR } from "@/lib/validation"
-import { ClassFormSchema, currentSchoolYear, planRollover } from "@/lib/sundaySchool"
+import { ClassFormSchema, ROLLOVER_SOURCE_ERROR, currentSchoolYear, isRolloverSource, planRollover } from "@/lib/sundaySchool"
 import { enrolCandidateWhere } from "@/lib/sundaySchoolAccess"
 import { enrolmentLockKey } from "@/lib/sundaySchoolEnrolmentLock"
 import { holdYear, isYearLockedTx, lockLiveClass, lockStateError, withAuditedLiveClass, YEAR_LOCKED } from "@/lib/sundaySchoolYearLock"
@@ -335,6 +335,8 @@ export async function rolloverYear(fromYear: number): Promise<ActionResultWithSu
   const g = await editor()
   if ("error" in g) return { error: g.error }
   if (!Number.isInteger(fromYear) || fromYear < MIN_YEAR || fromYear >= MAX_YEAR) return { error: "Invalid school year" }
+  // Only this year or last year: an old source year would copy stale classes that must be archived one by one (AUD-5-32).
+  if (!isRolloverSource(fromYear)) return { error: ROLLOVER_SOURCE_ERROR }
   const toYear = fromYear + 1
 
   const ALREADY_ROLLED = `${toYear} already has classes — roll over is one-time`

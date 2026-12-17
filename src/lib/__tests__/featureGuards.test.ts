@@ -63,6 +63,7 @@ const GUARDED_ACTIONS: Record<string, string> = {
   "src/lib/actions/sundaySchool.ts": "sundaySchool",
   "src/lib/actions/sundaySchoolAttendance.ts": "sundaySchool",
   "src/lib/actions/sundaySchoolExam.ts": "sundaySchool",
+  "src/lib/actions/sundaySchoolTeacherLink.ts": "sundaySchool",
   "src/lib/actions/sundaySchoolRegistration.ts": "sundaySchoolRegistration",
   "src/lib/actions/clearance.ts": "clearances",
   "src/lib/actions/familyUpdate.ts": "familyUpdates",
@@ -86,7 +87,6 @@ const GUARDED_ACTIONS: Record<string, string> = {
   "src/lib/actions/pettyCashReceipt.ts": "pettyCash",
   "src/lib/actions/pettyCashSession.ts": "pettyCash",
   "src/lib/actions/pettyCashTransfer.ts": "pettyCash",
-  "src/lib/actions/serviceType.ts": "pettyCash",
   "src/lib/actions/budget.ts": "budget",
   "src/lib/actions/transaction.ts": "accounting",
   "src/lib/actions/transactionAttachment.ts": "accounting",
@@ -390,6 +390,8 @@ const CORE_ACTIONS = new Set([
   "groupMessage.ts",
   // Service headcount attendance (#308): core, no feature flag; role gated (attendance.test.ts).
   "attendance.ts",
+  // Service types (AUD-5-26): attendance uses them with Petty cash off, so no feature flag; ADMIN gated (roleMatrix.test.ts).
+  "serviceType.ts",
   // Pastoral care (#305): core, no feature flag; role gated (ADMIN | PASTOR, assignee
   // scope) in followUp.test.ts / prayerRequest.test.ts.
   "followUp.ts",

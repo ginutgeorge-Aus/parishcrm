@@ -9,7 +9,7 @@ const exams = [{ id: 5, name: "Term 2 Bible", date: "2026-06-14", totalMarks: "5
 
 describe("ExamPanel", () => {
   it("lists exams with a marks link and offers add/archive when editable", () => {
-    render(<ExamPanel classId={1} year={2026} exams={exams} enrolledCount={3} hrefBase="/sunday-school/1/exams" readOnly={false} />)
+    render(<ExamPanel classId={1} year={2026} exams={exams} enrolledCount={3} hrefBase="/sunday-school/1/exams" readOnly={false} canArchive />)
     expect(screen.getByRole("link", { name: /Term 2 Bible/ })).toHaveAttribute("href", "/sunday-school/1/exams/5")
     expect(screen.getByText(/out of 50 · 2 of 3 marked/)).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Add exam" })).toBeInTheDocument()
@@ -72,5 +72,13 @@ describe("ExamPanel create feedback", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add exam" })) })
     expect(await screen.findByText("Exam added")).toBeInTheDocument()
     expect(name.value).toBe("")
+  })
+})
+
+describe("ExamPanel archive button (AUD-5-33)", () => {
+  it("is hidden when canArchive is false but Edit stays", () => {
+    render(<ExamPanel classId={1} year={2026} exams={exams} enrolledCount={3} hrefBase="/my-classes/1/exams" readOnly={false} canArchive={false} />)
+    expect(screen.queryByRole("button", { name: "Archive" })).toBeNull()
+    expect(screen.getAllByRole("button", { name: "Edit" }).length).toBeGreaterThan(0)
   })
 })
