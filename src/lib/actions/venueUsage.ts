@@ -531,7 +531,8 @@ const SettingsSchema = z.object({
 /**
  * Save the venue usage settings (one form). ADMIN only; blocked in demo mode.
  * Enabling requires a venue contact email. Both CC lists (invoice and booking) are
- * validated and stored normalised (comma-joined, de-duplicated, max 10).
+ * validated and stored normalised (comma-joined, de-duplicated, max 10). The prior enabled value is read FOR UPDATE
+ * in the transaction so the calendar-token cleanup cannot race a concurrent save or link reset (#1226).
  */
 export async function updateVenueUsageSettings(
   _prev: ActionResultWithSuccess,
@@ -559,7 +560,15 @@ export async function updateVenueUsageSettings(
   // One transaction: a failure part-way must not leave e.g. enabled=true with the old contact email (AUD-4-34).
   // The audit row commits in the same transaction (keys only: values hold email addresses).
   const saveFailed = await runAuditedWrite("updateVenueUsageSettings", () => prisma.$transaction(async (tx) => {
-    const wasEnabled = (await tx.appSetting.findUnique({ where: { key: "venueUsage.enabled" }, select: { value: true } }))?.value === "true"
+    // FOR UPDATE: serialises with a concurrent enable save and resetVenueCalendarLink, so the token cleanup below
+    // is decided on the committed state and never deletes a link minted in between (#1226).
+    // Known limit: when the enabled row does not exist yet (first-ever save), FOR UPDATE locks nothing, so two
+    // concurrent first saves are not serialised here. Acceptable: with no row, wasEnabled is false and a link can
+    // only be minted while the row reads "true" (resetVenueCalendarLink re-checks under its own lock), so the
+    // worst case is a redundant token delete; both upserts converge on the same row. An advisory lock would
+    // close it but adds a lock class for a state reachable once per install.
+    const prior = await tx.$queryRaw<{ value: string }[]>`SELECT value FROM "AppSetting" WHERE key = 'venueUsage.enabled' FOR UPDATE` // nosemgrep: crm-no-raw-sql
+    const wasEnabled = prior[0]?.value === "true"
     for (const e of entries) {
       await tx.appSetting.upsert({ where: { key: e.key }, create: e, update: { value: e.value } })
     }
