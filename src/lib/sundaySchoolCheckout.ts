@@ -9,8 +9,16 @@ import { paymentReference } from "@/lib/sundaySchoolPayment"
 /** Stripe session/PaymentIntent metadata key that marks a Sunday School registration fee payment. */
 export const SS_METADATA_KEY = "sundaySchoolRegistrationId"
 
-// Stripe's minimum session lifetime is 30 minutes.
-const CHECKOUT_EXPIRY_MS = 31 * 60 * 1000
+/**
+ * Stripe idempotency key for a registration's checkout. The first session and any retry of it share one key, so
+ * Stripe returns the same session instead of a second payable one; a replacement for an expired session is keyed on
+ * the expired session's id, so concurrent retries share one replacement.
+ * @param registrationId the registration
+ * @param replacing id of the expired session being replaced (omit for the first session)
+ */
+export function checkoutIdempotencyKey(registrationId: number, replacing?: string): string {
+  return replacing ? `ss-reg-${registrationId}-after-${replacing}` : `ss-reg-${registrationId}-first`
+}
 
 /**
  * Whether a Checkout Session belongs to a Sunday School registration fee (so the event/fundraiser paths must skip it).
@@ -24,15 +32,19 @@ export function isSundaySchoolSession(session: { metadata?: Record<string, strin
  * Create the Stripe Checkout Session for a registration's fee: one line, per-child price x child count.
  * @param reg the stored registration id and its server-computed per-child fee and child count
  * @param origin trusted return-URL origin (never from a request header)
+ * @param idempotencyKey Stripe idempotency key (see {@link checkoutIdempotencyKey}); the params are deterministic so a repeat call returns the same session
  * @returns session id and hosted checkout URL
  */
 export async function createSundaySchoolCheckoutSession(
   reg: { id: number; perChildCents: number; childCount: number },
   origin: string,
+  idempotencyKey: string,
 ): Promise<{ id: string; url: string }> {
   const meta = { [SS_METADATA_KEY]: String(reg.id) }
   const session = await getStripe().checkout.sessions.create({
     mode: "payment",
+    // Card only: a delayed method (bank debit) can leave a "complete" session whose payment later fails, with no path to retry.
+    allowed_payment_method_types: ["card"],
     line_items: [{
       quantity: reg.childCount,
       price_data: {
@@ -41,12 +53,11 @@ export async function createSundaySchoolCheckoutSession(
         product_data: { name: "Sunday School registration fee (per child)" },
       },
     }],
-    expires_at: Math.floor((Date.now() + CHECKOUT_EXPIRY_MS) / 1000),
     success_url: `${origin}/sundayschoolform/success?paid=1`,
     cancel_url: `${origin}/sundayschoolform/success?paid=0&ref=${encodeURIComponent(paymentReference(reg.id))}&amt=${reg.perChildCents * reg.childCount}`,
     metadata: meta,
     payment_intent_data: { metadata: meta },
-  })
+  }, { idempotencyKey })
   if (!session.url) throw new Error("Stripe returned no checkout URL")
   return { id: session.id, url: session.url }
 }

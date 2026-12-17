@@ -22,7 +22,8 @@ export default async function SundaySchoolFormSuccessPage({ searchParams }: Read
   const ref = /^SS-\d{1,9}$/.test(first(q.ref) ?? "") ? first(q.ref) : undefined
   const amtRaw = first(q.amt) ?? ""
   const amountCents = /^\d{1,9}$/.test(amtRaw) ? Number(amtRaw) : undefined
-  const showBank = (first(q.method) === "bank" || first(q.paid) === "0") && ref !== undefined
+  // Bank details only for a real bank-transfer submit: a card registration that was cancelled stays a card registration, which staff cannot reconcile against a transfer.
+  const showBank = first(q.method) === "bank" && ref !== undefined
   const cancelled = first(q.paid) === "0"
   const paid = first(q.paid) === "1"
   const pay = showBank ? await readSundaySchoolPaymentSettings() : null
@@ -37,7 +38,7 @@ export default async function SundaySchoolFormSuccessPage({ searchParams }: Read
       </p>
       {cancelled && (
         <p role="status" className="mt-4 text-sm text-foreground">
-          Your card payment was not completed, so the fee is still unpaid. You can pay by bank transfer below, or the team will contact you.
+          Your card payment was not completed, so the fee is still unpaid. The Sunday School team will contact you about paying it.
         </p>
       )}
       {showBank && (

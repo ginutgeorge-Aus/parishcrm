@@ -97,7 +97,11 @@ export function SundaySchoolRegistrationForm({ churchName, payment = NO_PAYMENT 
           ...(method ? { paymentMethod: method } : {}),
         })
         if (res && "error" in res) {
-          setError(res.error)
+          // A fee switched on after this page loaded: re-read the page's server props (typed details are kept) so the payment choices appear.
+          if ("field" in res && res.field === "paymentMethod" && !payment.paymentRequired) {
+            router.refresh()
+            setError("A registration fee now applies. Choose how you will pay below, then send again.")
+          } else setError(res.error)
           resetVerification()
         } else if (res && "next" in res && isSafeNext(res.next)) {
           // Stripe checkout is a different origin: a full navigation, not a router push.

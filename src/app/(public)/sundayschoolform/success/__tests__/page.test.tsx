@@ -38,10 +38,10 @@ it("ignores a malformed reference or amount instead of printing it", async () =>
   expect(screen.queryByTestId("bank-details")).not.toBeInTheDocument()
 })
 
-it("tells a parent who backed out of card payment that the fee is unpaid and offers the bank details", async () => {
-  await renderPage({ paid: "0", ref: "SS-7" })
+it("tells a parent who backed out of card payment the fee is unpaid, without offering a bank transfer staff cannot reconcile", async () => {
+  await renderPage({ paid: "0", ref: "SS-7", amt: "5000" })
   expect(screen.getByRole("status")).toHaveTextContent("not completed")
-  expect(screen.getByTestId("bank-details")).toHaveTextContent("SS-7")
+  expect(screen.queryByTestId("bank-details")).not.toBeInTheDocument()
 })
 
 it("says the card payment is being confirmed after a paid return", async () => {

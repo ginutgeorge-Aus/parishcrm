@@ -12,7 +12,10 @@ jest.mock("@/lib/familyFields", () => ({ encryptFamilyFields: jest.fn() }))
 jest.mock("@/lib/sundaySchoolYearLock", () => ({ lockLiveClass: jest.fn() }))
 jest.mock("@/lib/auditGuard", () => ({ logAuditGuardedTx: jest.fn().mockResolvedValue(undefined), auditTxErrorResult: jest.fn(() => null) }))
 jest.mock("@/lib/sundaySchoolPaymentSettings", () => ({ readSundaySchoolPaymentSettings: jest.fn() }))
-jest.mock("@/lib/sundaySchoolCheckout", () => ({ createSundaySchoolCheckoutSession: jest.fn() }))
+jest.mock("@/lib/sundaySchoolCheckout", () => ({
+  createSundaySchoolCheckoutSession: jest.fn(),
+  checkoutIdempotencyKey: jest.requireActual("@/lib/sundaySchoolCheckout").checkoutIdempotencyKey,
+}))
 jest.mock("@/lib/stripe", () => ({ stripeConfigured: jest.fn(() => true), getStripe: jest.fn() }))
 jest.mock("@/lib/crypto", () => ({
   encrypt: jest.fn((v: string) => `enc:${v}`),
@@ -676,7 +679,7 @@ describe("submitSundaySchoolRegistration: registration fee", () => {
     regDb.create.mockResolvedValue(row("CARD"))
     ;(createSundaySchoolCheckoutSession as jest.Mock).mockResolvedValue({ id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1" })
     const res = await submitSundaySchoolRegistration({ payload, turnstileToken: "t", paymentMethod: "CARD" })
-    expect(createSundaySchoolCheckoutSession).toHaveBeenCalledWith({ id: 41, perChildCents: 2500, childCount: 2 }, "https://crm.example.com")
+    expect(createSundaySchoolCheckoutSession).toHaveBeenCalledWith({ id: 41, perChildCents: 2500, childCount: 2 }, "https://crm.example.com", "ss-reg-41-first")
     expect(regDb.update).toHaveBeenCalledWith({ where: { id: 41 }, data: { stripeSessionId: "cs_test_1" } })
     expect(res).toMatchObject({ next: "https://checkout.stripe.com/c/pay/cs_test_1" })
   })
@@ -718,7 +721,7 @@ describe("submitSundaySchoolRegistration: registration fee", () => {
     ;(getStripe as jest.Mock).mockReturnValue({ checkout: { sessions: { retrieve: jest.fn().mockResolvedValue({ status: "expired", url: null }) } } })
     ;(createSundaySchoolCheckoutSession as jest.Mock).mockResolvedValue({ id: "cs_new", url: "https://checkout.stripe.com/c/pay/cs_new" })
     const res = await submitSundaySchoolRegistration({ payload, paymentMethod: "CARD", idempotencyKey: KEY })
-    expect(createSundaySchoolCheckoutSession).toHaveBeenCalledWith({ id: 41, perChildCents: 2500, childCount: 2 }, "https://crm.example.com")
+    expect(createSundaySchoolCheckoutSession).toHaveBeenCalledWith({ id: 41, perChildCents: 2500, childCount: 2 }, "https://crm.example.com", "ss-reg-41-after-cs_old")
     expect(regDb.update).toHaveBeenCalledWith({ where: { id: 41 }, data: { stripeSessionId: "cs_new" } })
     expect(res).toMatchObject({ next: "https://checkout.stripe.com/c/pay/cs_new" })
   })
@@ -731,11 +734,27 @@ describe("submitSundaySchoolRegistration: registration fee", () => {
     expect(createSundaySchoolCheckoutSession).not.toHaveBeenCalled()
   })
 
-  it("tells a concurrent-twin retry to wait while the first request has no session yet", async () => {
+  it("recreates a row's missing first session under the first-request idempotency key, so Stripe returns the same session", async () => {
     regDb.findUnique.mockResolvedValue({ id: 41, childCount: 2, emailHash: "hash:pat@example.com", paymentMethod: "CARD", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: null })
+    ;(createSundaySchoolCheckoutSession as jest.Mock).mockResolvedValue({ id: "cs_first", url: "https://checkout.stripe.com/c/pay/cs_first" })
     const res = await submitSundaySchoolRegistration({ payload, paymentMethod: "CARD", idempotencyKey: KEY })
-    expect(res).toMatchObject({ error: expect.stringContaining("still being processed") })
-    expect(createSundaySchoolCheckoutSession).not.toHaveBeenCalled()
+    expect(createSundaySchoolCheckoutSession).toHaveBeenCalledWith({ id: 41, perChildCents: 2500, childCount: 2 }, "https://crm.example.com", "ss-reg-41-first")
+    expect(res).toMatchObject({ next: "https://checkout.stripe.com/c/pay/cs_first" })
+  })
+
+  it("stops without storing anything when the payment settings cannot be read", async () => {
+    ;(readSundaySchoolPaymentSettings as jest.Mock).mockRejectedValue(new Error("db down"))
+    const res = await submitSundaySchoolRegistration({ payload, turnstileToken: "t", paymentMethod: "CARD" })
+    expect(res).toMatchObject({ error: expect.stringContaining("temporarily unavailable") })
+    expect(regDb.create).not.toHaveBeenCalled()
+  })
+
+  it("replays a stored submit even when the offered methods changed since (the stored row stays authoritative)", async () => {
+    ;(readSundaySchoolPaymentSettings as jest.Mock).mockResolvedValue({ ...WITH_FEE, bankAvailable: false })
+    regDb.findUnique.mockResolvedValue({ id: 41, childCount: 2, emailHash: "hash:pat@example.com", paymentMethod: "BANK_TRANSFER", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: null })
+    const res = await submitSundaySchoolRegistration({ payload, paymentMethod: "BANK_TRANSFER", idempotencyKey: KEY })
+    expect(res).toMatchObject({ next: expect.stringContaining("ref=SS-41") })
+    expect(readSundaySchoolPaymentSettings).not.toHaveBeenCalled()
   })
 
   it("gives a retry of a bank-transfer registration its instructions page", async () => {

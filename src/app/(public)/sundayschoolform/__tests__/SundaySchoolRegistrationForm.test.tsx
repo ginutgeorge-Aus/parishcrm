@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 
 const push = jest.fn()
-jest.mock("next/navigation", () => ({ useRouter: () => ({ push }) }))
+const refresh = jest.fn()
+jest.mock("next/navigation", () => ({ useRouter: () => ({ push, refresh }) }))
 jest.mock("@/lib/actions/sundaySchoolRegistration", () => ({ submitSundaySchoolRegistration: jest.fn() }))
 jest.mock("@/lib/appConfig", () => ({ TURNSTILE_SITE_KEY: "", APP_LOCALE: "en-AU", APP_CURRENCY: "AUD" }))
 jest.mock("@/components/public/TurnstileWidget", () => ({ TurnstileWidget: () => null }))
@@ -166,5 +167,15 @@ describe("registration fee", () => {
     fireEvent.click(screen.getByLabelText(/Pay online by card/))
     fireEvent.submit(container.querySelector("form")!)
     await waitFor(() => expect(push).toHaveBeenCalledWith("/sundayschoolform/success"))
+  })
+
+  it("refreshes the page's payment options, keeping typed details, when a fee was switched on after load", async () => {
+    submit.mockResolvedValue({ error: "Choose how you will pay the registration fee.", field: "paymentMethod" })
+    const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+    fillRequired()
+    fireEvent.submit(container.querySelector("form")!)
+    expect(await screen.findByRole("alert")).toHaveTextContent("registration fee now applies")
+    expect(refresh).toHaveBeenCalled()
+    expect((document.getElementById("p-first") as HTMLInputElement).value).toBe("Pat")
   })
 })

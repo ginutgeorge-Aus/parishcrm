@@ -12,7 +12,10 @@ export const metadata: Metadata = {
 export default async function SundaySchoolFormPage() {
   // Gated here, not in a layout: /sundayschoolform/success must stay reachable if the flag flips after a submit.
   await requireFeature("sundaySchoolRegistration")
-  const [{ name }, pay] = await Promise.all([getChurchSettings(), readSundaySchoolPaymentSettings()])
-  const { paymentRequired, feePerChildCents, cardAvailable, bankAvailable } = pay
-  return <SundaySchoolRegistrationForm churchName={name} payment={{ paymentRequired, feePerChildCents, cardAvailable, bankAvailable }} />
+  // A failed fee read shows the form without the payment step; the submit re-reads it and refuses to store a request it cannot price.
+  const [{ name }, pay] = await Promise.all([getChurchSettings(), readSundaySchoolPaymentSettings().catch(() => null)])
+  const payment = pay
+    ? { paymentRequired: pay.paymentRequired, feePerChildCents: pay.feePerChildCents, cardAvailable: pay.cardAvailable, bankAvailable: pay.bankAvailable }
+    : undefined
+  return <SundaySchoolRegistrationForm churchName={name} payment={payment} />
 }

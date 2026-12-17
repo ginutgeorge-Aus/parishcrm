@@ -13,6 +13,7 @@ import { findRegistrationMatches } from "@/lib/actions/sundaySchoolRegistration"
 import { EmptyState } from "@/components/shared/EmptyState"
 import { ClipboardList } from "lucide-react"
 import { RegistrationReview } from "./RegistrationReview"
+import { AwaitingBankTransfer } from "./AwaitingBankTransfer"
 
 // Queue size cap per page load; a notice shows when more are waiting.
 const PAGE_CAP = 50
@@ -25,7 +26,7 @@ export default async function SundaySchoolRegistrationsPage() {
 
   const showHealth = canSeePastoralNotes(session.user.role)
   const year = currentSchoolYear()
-  const [regs, classes, locked] = await Promise.all([
+  const [regs, classes, locked, awaiting] = await Promise.all([
     prisma.sundaySchoolRegistration.findMany({
       where: { status: "PENDING", anonymizedAt: null },
       orderBy: { createdAt: "asc" },
@@ -38,6 +39,13 @@ export default async function SundaySchoolRegistrationsPage() {
       select: { id: true, name: true, location: true },
     }),
     lockedYears([year]),
+    // Approved requests leave the queue but may still owe a bank transfer: keep them reachable for "Mark paid".
+    prisma.sundaySchoolRegistration.findMany({
+      where: { status: "APPROVED", paymentMethod: "BANK_TRANSFER", paymentStatus: "UNPAID", anonymizedAt: null },
+      orderBy: { createdAt: "asc" },
+      take: PAGE_CAP,
+      select: { id: true, parentName: true, feeCents: true, createdAt: true },
+    }),
   ])
   // A rollover can close the current year before the calendar changes; approval then refuses every placement.
   const yearLocked = locked.has(year)
@@ -98,6 +106,7 @@ export default async function SundaySchoolRegistrationsPage() {
       ) : (
         rows.map((r) => <RegistrationReview key={r.id} reg={r} classes={yearLocked ? [] : classes} yearLocked={yearLocked} />)
       )}
+      <AwaitingBankTransfer rows={awaiting.map((a) => ({ id: a.id, parentName: a.parentName, feeCents: a.feeCents, submitted: sydneyTodayYMD(a.createdAt) }))} />
     </div>
   )
 }

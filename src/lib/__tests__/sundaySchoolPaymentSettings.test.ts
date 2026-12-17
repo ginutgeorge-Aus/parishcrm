@@ -38,9 +38,9 @@ describe("readSundaySchoolPaymentSettings", () => {
     expect(await readSundaySchoolPaymentSettings()).toMatchObject({ paymentRequired: false })
   })
 
-  it("reads as no fee when the DB read fails", async () => {
+  it("throws when the DB read fails, so a caller can never mistake it for \"no fee\"", async () => {
     findMany.mockRejectedValue(new Error("db down"))
-    expect(await readSundaySchoolPaymentSettings()).toMatchObject({ feePerChildCents: 0, paymentRequired: false })
+    await expect(readSundaySchoolPaymentSettings()).rejects.toThrow("db down")
   })
 })
 

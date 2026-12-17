@@ -27,7 +27,7 @@ import { PUBLIC_FEATURE_OFF_MESSAGE } from "@/lib/features"
 import { sydneyToday } from "@/lib/dates"
 import { stripeConfigured, getStripe } from "@/lib/stripe"
 import { trustedBaseUrl } from "@/lib/trustedBaseUrl"
-import { createSundaySchoolCheckoutSession } from "@/lib/sundaySchoolCheckout"
+import { checkoutIdempotencyKey, createSundaySchoolCheckoutSession } from "@/lib/sundaySchoolCheckout"
 import { readSundaySchoolPaymentSettings } from "@/lib/sundaySchoolPaymentSettings"
 import { SUNDAY_SCHOOL_PAYMENT_METHODS, paymentReference, registrationFeeCents } from "@/lib/sundaySchoolPayment"
 import { currentSchoolYear } from "@/lib/sundaySchool"
@@ -111,39 +111,42 @@ function bankTransferPath(reg: { id: number; feeCents: number | null }): string 
   return `/sundayschoolform/success?method=bank&ref=${encodeURIComponent(paymentReference(reg.id))}&amt=${reg.feeCents ?? 0}`
 }
 
-/** Shown to a retrying parent whose first request is still creating the card checkout. */
-const PAYMENT_STARTING_MESSAGE = "Your registration is still being processed. Please wait a moment and press Send again."
-
 /**
- * Answer a retry of a stored submit. An unpaid card registration gets its still-open checkout URL back; if that
- * checkout expired (or Stripe cannot find it) a fresh one is opened for the same row, so the parent can always still
- * pay. A card row whose first request has not stored its session yet gets a "wait" error, never a second session
- * (two payable sessions for one row could be paid twice). Everything else repeats the first success.
+ * Answer a retry of a stored submit. An unpaid card registration gets its still-open checkout URL back. A row with no
+ * session yet (the first request is still creating it, or died before storing it) gets the session created under the
+ * same Stripe idempotency key as the first request, so Stripe hands back the SAME session, never a second payable one.
+ * An expired session is replaced under a key derived from the expired session id, so two concurrent retries share one
+ * replacement. A completed session (paid, webhook pending) is never replaced. Everything else repeats the first success.
  * @param stored the registration stored under the retry's idempotency key
  */
 async function replaySubmit(stored: StoredSubmit): Promise<SubmitResult> {
   if (stored.paymentMethod === "BANK_TRANSFER" && stored.paymentStatus === "UNPAID") return { success: SUBMIT_SUCCESS, next: bankTransferPath(stored) }
   if (stored.paymentMethod !== "CARD" || stored.paymentStatus !== "UNPAID" || !stripeConfigured()) return { success: SUBMIT_SUCCESS }
-  if (!stored.stripeSessionId) return { error: PAYMENT_STARTING_MESSAGE }
-  try {
-    const sess = await getStripe().checkout.sessions.retrieve(stored.stripeSessionId)
-    if (sess.status === "open" && sess.url) return { success: SUBMIT_SUCCESS, next: sess.url }
-    // Paid but the webhook has not landed yet: never open a second payable session.
-    if (sess.status === "complete") return { success: SUBMIT_SUCCESS }
-  } catch (e) {
-    logger.warn("[ss-registration] could not read checkout on retry", { error: e instanceof Error ? e.message : String(e) })
-    return { error: "Card payment could not be reopened. Please try again in a moment." }
+  const unavailable: SubmitResult = { error: "Card payment could not be reopened. Please try again, or contact the church." }
+  if (stored.feeCents == null || stored.childCount < 1) return unavailable
+  const perChildCents = stored.feeCents / stored.childCount
+  let idempotencyKey = checkoutIdempotencyKey(stored.id)
+  if (stored.stripeSessionId) {
+    try {
+      const sess = await getStripe().checkout.sessions.retrieve(stored.stripeSessionId)
+      if (sess.status === "open" && sess.url) return { success: SUBMIT_SUCCESS, next: sess.url }
+      // Paid but the webhook has not landed yet: never open a second payable session.
+      if (sess.status === "complete") return { success: SUBMIT_SUCCESS }
+    } catch (e) {
+      logger.warn("[ss-registration] could not read checkout on retry", { error: e instanceof Error ? e.message : String(e) })
+      return unavailable
+    }
+    idempotencyKey = checkoutIdempotencyKey(stored.id, stored.stripeSessionId)
   }
-  // Expired: open a fresh checkout for the same row.
   const origin = returnOrigin()
-  if (!origin || stored.feeCents == null || stored.childCount < 1) return { error: "Card payment could not be reopened. Please try again, or contact the church." }
+  if (!origin) return unavailable
   try {
-    const fresh = await createSundaySchoolCheckoutSession({ id: stored.id, perChildCents: stored.feeCents / stored.childCount, childCount: stored.childCount }, origin)
+    const fresh = await createSundaySchoolCheckoutSession({ id: stored.id, perChildCents, childCount: stored.childCount }, origin, idempotencyKey)
     await prisma.sundaySchoolRegistration.update({ where: { id: stored.id }, data: { stripeSessionId: fresh.id } })
     return { success: SUBMIT_SUCCESS, next: fresh.url }
   } catch (e) {
-    logger.error("[ss-registration] could not reopen card checkout", { error: e instanceof Error ? e.message : String(e) })
-    return { error: "Card payment could not be reopened. Please try again, or contact the church." }
+    logger.error("[ss-registration] could not open card checkout on retry", { error: e instanceof Error ? e.message : String(e) })
+    return unavailable
   }
 }
 
@@ -178,7 +181,7 @@ async function startPayment(row: { id: number; paymentMethod: "CARD" | "BANK_TRA
   }
   if (!origin) return fail()
   try {
-    const session = await createSundaySchoolCheckoutSession({ id: row.id, perChildCents, childCount }, origin)
+    const session = await createSundaySchoolCheckoutSession({ id: row.id, perChildCents, childCount }, origin, checkoutIdempotencyKey(row.id))
     await prisma.sundaySchoolRegistration.update({ where: { id: row.id }, data: { stripeSessionId: session.id } })
     return { success: SUBMIT_SUCCESS, next: session.url }
   } catch (e) {
@@ -205,22 +208,31 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
     if (!parsed.success) return firstIssueMessage(parsed.error)
 
     const p = parsed.data
-    // The fee and the allowed methods come from the server's settings, never from the client.
-    const pay = await readSundaySchoolPaymentSettings()
-    const method = pay.paymentRequired ? input.paymentMethod : undefined
-    if (pay.paymentRequired) {
-      const allowed = method === "CARD" ? pay.cardAvailable : method === "BANK_TRANSFER" ? pay.bankAvailable : false
-      if (!allowed) return { error: "Choose how you will pay the registration fee.", field: "paymentMethod" }
-    }
-    const feeCents = pay.paymentRequired ? registrationFeeCents(pay.feePerChildCents, p.children.length) : null
     const email = p.parent.email.toLowerCase()
-    // A retry of a submit whose response was lost: answer with the first row's success. Checked before
+    // A retry of a submit whose response was lost: answer with the first row's success. Checked before payment
+    // validation (settings may have changed since the first submit: the stored row stays authoritative), before
     // Turnstile (its token is single-use, so a retry's token may be spent) and before the quotas (a retry is not a new request).
     const key = input.idempotencyKey
     if (key) {
       const stored = await findStoredSubmit(key, p.parent.email)
       if (stored) return replaySubmit(stored)
     }
+
+    // The fee and the allowed methods come from the server's settings, never from the client. An unreadable
+    // setting must stop the submit: treating it as "no fee" would store a free registration.
+    let pay: Awaited<ReturnType<typeof readSundaySchoolPaymentSettings>>
+    try {
+      pay = await readSundaySchoolPaymentSettings()
+    } catch (e) {
+      logger.error("[ss-registration] payment settings unreadable at submit", { error: e instanceof Error ? e.message : String(e) })
+      return { error: "Registration is temporarily unavailable. Please try again in a moment." }
+    }
+    const method = pay.paymentRequired ? input.paymentMethod : undefined
+    if (pay.paymentRequired) {
+      const allowed = method === "CARD" ? pay.cardAvailable : method === "BANK_TRANSFER" ? pay.bankAvailable : false
+      if (!allowed) return { error: "Choose how you will pay the registration fee.", field: "paymentMethod" }
+    }
+    const feeCents = pay.paymentRequired ? registrationFeeCents(pay.feePerChildCents, p.children.length) : null
 
     if (!(await verifyTurnstile(input.turnstileToken, ip))) return { error: "Verification failed. Please try again." }
     // Keyed on the blind index so the parent's address is not stored in plain text in RateLimit.

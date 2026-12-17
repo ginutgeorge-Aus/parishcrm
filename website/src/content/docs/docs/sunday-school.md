@@ -112,13 +112,18 @@ the browser never sends an amount.
 
 - **Pay online by card**: offered when Stripe is configured on the server (see
   [Card Payments (Stripe)](/parishcrm/docs/card-payments-stripe/)). The parent is sent to Stripe's
-  hosted page. The webhook marks the request **Paid** once the charge matches the stored fee. No card
-  fee is added on top (the church absorbs it). If the parent backs out of the Stripe page, the request
-  stays on file as **Not yet paid** and the page offers the bank details.
+  hosted page (cards only). The webhook marks the request **Paid** once the charge matches the stored fee.
+  No card fee is added on top (the church absorbs it). If the parent backs out of the Stripe page, the
+  request stays on file as **Not yet paid** and the team contacts them; pressing Send again on the same
+  form reopens the checkout, including after it expired.
 - **Pay by bank transfer**: offered when **Sunday School bank BSB** and **Sunday School bank account
   number** are both set. After submitting, the parent sees the BSB, account number, amount and a
-  reference such as `SS-42`. When the money arrives, press **Mark paid** on the request. Only an unpaid
+  reference such as `SS-42`. When the money arrives, press **Mark paid** on the request. Approving a
+  request does not require payment first: once approved it leaves the review queue and appears under
+  **Approved, awaiting bank transfer** on the same page until you mark it paid. Only an unpaid
   bank-transfer request can be marked by hand; card payments are marked only by Stripe.
+- If the fee setting cannot be read when a parent submits, the form asks them to try again rather than
+  saving a request without a fee.
 - If a fee is set but neither card nor bank transfer is available, the form asks for no payment.
 
 Each request shows its fee, method and **Paid / Not yet paid** status in the review queue. Payment does
