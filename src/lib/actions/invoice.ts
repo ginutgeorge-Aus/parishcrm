@@ -150,8 +150,14 @@ export async function updateInvoice(id: number, _prev: ActionResult, formData: F
   // one Serializable transaction (see serializableWrite) so a concurrent account retype can't slip between them.
   const seenAt = parseOptimisticUpdatedAt(formData)
   const result = await serializableWrite(async (tx) => {
-    const current = await tx.invoice.findUnique({ where: { id }, select: { customerId: true } })
+    const current = await tx.invoice.findUnique({ where: { id }, select: { customerId: true, personId: true, recipientName: true, recipientAbn: true } })
     if (!current) return { error: "Invoice not found" }
+    // An omitted ABN keeps the stored one, which is only right while the recipient is unchanged; otherwise
+    // the PDF would pair the new recipient with the old recipient's ABN.
+    if (parsed.data.recipientAbn === undefined && current.recipientAbn
+      && (data.customerId !== current.customerId || data.personId !== current.personId || data.recipientName !== current.recipientName)) {
+      return { error: "The recipient changed. Reload the form and choose the ABN explicitly." }
+    }
     const refErr = await validateRefs(parsed.data, current.customerId, tx)
     if (refErr) return { error: refErr }
     // Explicit updatedAt: it is the version the send path checks, so never rely on implicit bumps.

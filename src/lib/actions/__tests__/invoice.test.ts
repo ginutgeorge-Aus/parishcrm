@@ -163,6 +163,11 @@ describe("updateInvoice", () => {
     const { data } = (tx.invoice.updateMany as jest.Mock).mock.calls[0][0]
     expect(data).not.toHaveProperty("recipientAbn")
   })
+  it("rejects a recipient change that omits the ABN while one is stored", async () => {
+    ;(tx.invoice.findUnique as jest.Mock).mockResolvedValue({ customerId: 8, personId: null, recipientName: "Other Group", recipientAbn: "51824753556" })
+    expect(await updateInvoice(11, undefined, fd())).toEqual({ error: "The recipient changed. Reload the form and choose the ABN explicitly." })
+    expect(tx.invoice.updateMany).not.toHaveBeenCalled()
+  })
   it("lets a draft keep a customer deactivated after it was addressed", async () => {
     ;(tx.customer.findUnique as jest.Mock).mockResolvedValue({ id: 3, isActive: false })
     await updateInvoice(11, undefined, fd())

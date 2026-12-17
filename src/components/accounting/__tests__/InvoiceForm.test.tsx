@@ -100,6 +100,20 @@ describe("InvoiceForm", () => {
     expect(screen.getByLabelText("ABN")).toHaveValue("")
     expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled()
   })
+  it("does not treat editing the ABN as confirmation", () => {
+    render(<InvoiceForm {...props} edit={customerEdit} />)
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Other Group" } })
+    fireEvent.change(screen.getByLabelText("ABN"), { target: { value: "51824753556 " } })
+    expect(screen.getByRole("alert")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled()
+  })
+  it("asks to confirm a saved draft whose name differs from its linked customer, comparing to the customer's name", () => {
+    const edit = { ...customerEdit, recipientName: "Other Group" } as unknown as React.ComponentProps<typeof InvoiceForm>["edit"]
+    render(<InvoiceForm {...props} edit={edit} />)
+    expect(screen.getByRole("alert")).toHaveTextContent(/ABN .* Example Scouts/)
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Example Scouts" } })
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+  })
   it("does not ask again when the name is restored", () => {
     render(<InvoiceForm {...props} edit={customerEdit} />)
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Other Group" } })

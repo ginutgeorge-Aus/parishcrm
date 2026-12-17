@@ -31,9 +31,10 @@ export default function InvoiceForm({ recipients, accounts, funds, gstEnabled, e
   const [email, setEmail] = useState(edit?.recipientEmail ?? "")
   const [address, setAddress] = useState(edit?.recipientAddress ?? "")
   const [abn, setAbn] = useState(edit?.recipientAbn ?? "")
-  // The user has confirmed the ABN belongs to the typed name. Saved drafts start confirmed;
-  // any later name edit or new recipient pick asks again (see abnMismatch).
-  const [abnConfirmed, setAbnConfirmed] = useState(!!edit)
+  // The user has confirmed the ABN belongs to the typed name. Nothing starts confirmed, so a saved draft whose
+  // name differs from its linked customer (e.g. one backfilled by the migration) asks once; a name edit or new
+  // recipient pick asks again (see abnMismatch). Confirmation only matters while the names differ.
+  const [abnConfirmed, setAbnConfirmed] = useState(false)
   const [lines, setLines] = useState<LineState[]>(
     edit ? edit.lines.map((l) => ({ description: l.description, qty: String(l.qty), unitPrice: (l.unitPriceCents / 100).toFixed(2), gst: l.gst })) : [blank(gstEnabled)],
   )
@@ -48,9 +49,14 @@ export default function InvoiceForm({ recipients, accounts, funds, gstEnabled, e
   const [fundId, setFundId] = useState(edit?.fundId ? String(edit.fundId) : "")
   const [notes, setNotes] = useState(edit?.notes ?? "")
 
+  /** The linked customer's own name (not the invoice's saved recipient name); falls back to it if the customer is not in the picker list (inactive). */
+  const customerName = recipient.kind === "customer"
+    ? (options.find((o) => o.kind === "customer" && o.id === recipient.id)?.name ?? recipient.name)
+    : ""
+
   /** True when a linked customer's ABN is on the form but the typed name no longer matches that customer. */
   const abnMismatch = recipient.kind === "customer" && abn.trim() !== "" && !abnConfirmed
-    && name.trim().toLowerCase() !== recipient.name.trim().toLowerCase()
+    && name.trim().toLowerCase() !== customerName.trim().toLowerCase()
 
   /** Edit the recipient name; a changed name drops any earlier ABN confirmation. */
   function changeName(v: string) {
@@ -117,17 +123,17 @@ export default function InvoiceForm({ recipients, accounts, funds, gstEnabled, e
           <div className="space-y-1"><Label htmlFor="recipientName">Name</Label>
             <Input id="recipientName" name="recipientName" value={name} onChange={(e) => changeName(e.target.value)} required /></div>
           <div className="space-y-1"><Label htmlFor="recipientEmail">Email</Label>
-            <Input id="recipientEmail" name="recipientEmail" type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+            <Input id="recipientEmail" name="recipientEmail" type="email" disabled={lookupPending} value={email} onChange={(e) => setEmail(e.target.value)} /></div>
         </div>
         <div className="space-y-1"><Label htmlFor="recipientAddress">Address</Label>
-          <Textarea id="recipientAddress" name="recipientAddress" rows={2} value={address} onChange={(e) => setAddress(e.target.value)} /></div>
+          <Textarea id="recipientAddress" name="recipientAddress" rows={2} disabled={lookupPending} value={address} onChange={(e) => setAddress(e.target.value)} /></div>
         <div className="space-y-1"><Label htmlFor="recipientAbn">ABN</Label>
           <Input id="recipientAbn" name="recipientAbn" inputMode="numeric" maxLength={14} autoComplete="off" className="sm:max-w-xs" value={abn}
-            onChange={(e) => { setAbn(e.target.value); setAbnConfirmed(true) }} />
+            disabled={lookupPending} onChange={(e) => setAbn(e.target.value)} />
           <p className="text-xs text-muted-foreground">Printed on tax invoices (GST) only. Kept on this invoice, so later changes to the customer don&apos;t alter it.</p></div>
         {abnMismatch && (
           <div role="alert" className="space-y-2 rounded-md border border-destructive p-3 text-sm">
-            <p>This ABN was set for {recipient.name}, but the name is now &ldquo;{name.trim()}&rdquo;. Is it still the right ABN?</p>
+            <p>This ABN was set for {customerName}, but the name is now &ldquo;{name.trim()}&rdquo;. Is it still the right ABN?</p>
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" size="sm" onClick={() => setAbnConfirmed(true)}>Keep this ABN</Button>
               <Button type="button" variant="outline" size="sm" onClick={() => { setAbn(""); setAbnConfirmed(true) }}>Clear ABN</Button>
