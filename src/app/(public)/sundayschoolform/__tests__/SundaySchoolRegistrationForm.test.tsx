@@ -1,9 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 
 const push = jest.fn()
-jest.mock("next/navigation", () => ({ useRouter: () => ({ push }) }))
+const refresh = jest.fn()
+jest.mock("next/navigation", () => ({ useRouter: () => ({ push, refresh }) }))
 jest.mock("@/lib/actions/sundaySchoolRegistration", () => ({ submitSundaySchoolRegistration: jest.fn() }))
-jest.mock("@/lib/appConfig", () => ({ TURNSTILE_SITE_KEY: "" }))
+jest.mock("@/lib/appConfig", () => ({ TURNSTILE_SITE_KEY: "", APP_LOCALE: "en-AU", APP_CURRENCY: "AUD" }))
 jest.mock("@/components/public/TurnstileWidget", () => ({ TurnstileWidget: () => null }))
 
 import { submitSundaySchoolRegistration } from "@/lib/actions/sundaySchoolRegistration"
@@ -135,4 +136,63 @@ it("shows the registration year at the top and asks for father and mother, not a
   // Every parent field is required.
   for (const id of ["f-first", "f-last", "f-email", "f-mobile", "m-first", "m-last", "m-email", "m-mobile"]) expect(document.getElementById(id)).toBeRequired()
   expect(screen.getByLabelText("School grade this year")).toBeInTheDocument()
+})
+
+describe("registration fee", () => {
+  const fee = { paymentRequired: true, feePerChildCents: 2500, cardAvailable: true, bankAvailable: true }
+
+  it("shows no payment step when no fee applies", () => {
+    render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
+    expect(screen.queryByText("Registration fee")).not.toBeInTheDocument()
+  })
+
+  it("shows the per-child fee and a total that follows the number of children", () => {
+    render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} payment={fee} />)
+    expect(screen.getByTestId("fee-total")).toHaveTextContent(/\$25\.00 per child.*Total \$25\.00/)
+    fireEvent.click(screen.getByRole("button", { name: "Add another child" }))
+    expect(screen.getByTestId("fee-total")).toHaveTextContent("Total $50.00")
+  })
+
+  it("offers only the methods that are available", () => {
+    render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} payment={{ ...fee, cardAvailable: false }} />)
+    expect(screen.queryByLabelText(/Pay online by card/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText(/Pay by bank transfer/)).toBeInTheDocument()
+  })
+
+  it("blocks submit until a method is chosen", async () => {
+    const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} payment={fee} />)
+    fillRequired()
+    fireEvent.submit(container.querySelector("form")!)
+    expect(await screen.findByRole("alert")).toHaveTextContent("Choose how you will pay")
+    expect(submit).not.toHaveBeenCalled()
+  })
+
+  it("sends the chosen method and follows the same-site path the server returns", async () => {
+    submit.mockResolvedValue({ success: "ok", next: "/sundayschoolform/success?method=bank&ref=SS-1&amt=2500" })
+    const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} payment={fee} />)
+    fillRequired()
+    fireEvent.click(screen.getByLabelText(/Pay by bank transfer/))
+    fireEvent.submit(container.querySelector("form")!)
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/sundayschoolform/success?method=bank&ref=SS-1&amt=2500"))
+    expect(submit.mock.calls[0][0].paymentMethod).toBe("BANK_TRANSFER")
+  })
+
+  it("ignores a next URL that is neither a same-site path nor Stripe checkout", async () => {
+    submit.mockResolvedValue({ success: "ok", next: "https://evil.example/pay" })
+    const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} payment={fee} />)
+    fillRequired()
+    fireEvent.click(screen.getByLabelText(/Pay online by card/))
+    fireEvent.submit(container.querySelector("form")!)
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/sundayschoolform/success"))
+  })
+
+  it("refreshes the page's payment options, keeping typed details, when a fee was switched on after load", async () => {
+    submit.mockResolvedValue({ error: "Choose how you will pay the registration fee.", field: "paymentMethod" })
+    const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
+    fillRequired()
+    fireEvent.submit(container.querySelector("form")!)
+    expect(await screen.findByRole("alert")).toHaveTextContent("registration fee now applies")
+    expect(refresh).toHaveBeenCalled()
+    expect((document.getElementById("f-first") as HTMLInputElement).value).toBe("Pat")
+  })
 })

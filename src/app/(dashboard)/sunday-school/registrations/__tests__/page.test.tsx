@@ -12,6 +12,7 @@ jest.mock("@/lib/prisma", () => ({
 }))
 jest.mock("@/lib/actions/sundaySchoolRegistration", () => ({ findRegistrationMatches: jest.fn() }))
 jest.mock("@/lib/sundaySchoolRegistration", () => ({ readRegistrationPayload: jest.fn() }))
+jest.mock("../AwaitingBankTransfer", () => ({ AwaitingBankTransfer: ({ rows }: { rows: { id: number }[] }) => `<awaiting ids=${rows.map((r) => r.id).join(",")}>` }))
 jest.mock("../RegistrationReview", () => ({
   RegistrationReview: ({ reg, year }: { year: number; reg: { id: number; unreadable?: boolean; submitted: string; matches?: unknown; parents?: { name: string }[]; children?: { medicalNotes: string | null; medicalWithheld?: boolean }[] } }) =>
     `<review id=${reg.id} unreadable=${Boolean(reg.unreadable)} submitted=${reg.submitted} matchesFailed=${reg.matches === null} health=${reg.children?.[0]?.medicalNotes ?? "none"} withheld=${Boolean(reg.children?.[0]?.medicalWithheld)} year=${year} parents=${reg.parents?.map((x) => x.name).join("+")}>`,
@@ -34,6 +35,9 @@ const payload = {
   emergencyContact: { name: "A", phone: "1" }, photoConsent: true, notes: null,
   children: [{ firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", grade: "Y2", medicalNotes: null }],
 }
+// The page runs two queries on this model: the pending queue and the approved-awaiting-transfer list.
+const setRows = (pending: unknown[], awaiting: unknown[] = []) =>
+  regFind.mockImplementation(async (a: { where: { status: string } }) => (a.where.status === "APPROVED" ? awaiting : pending))
 const row = (id: number, createdAt = new Date("2026-12-11T14:30:00Z")) => ({ id, payload: "x", createdAt })
 
 beforeEach(() => {
@@ -47,7 +51,7 @@ beforeEach(() => {
 const render = async () => renderToStaticMarkup(await Page())
 
 it("shows the submitted date in Sydney time, not UTC (14:30Z on the 11th is the 12th in Sydney)", async () => {
-  regFind.mockResolvedValue([row(1)])
+  setRows([row(1)])
   expect(await render()).toContain("submitted=2026-12-12")
 })
 
@@ -65,7 +69,7 @@ it("passes a legacy single-parent registration through as one parent", async () 
 })
 
 it("keeps an unreadable registration in the queue so it can be rejected", async () => {
-  regFind.mockResolvedValue([row(1), row(2)])
+  setRows([row(1), row(2)])
   ;(readRegistrationPayload as jest.Mock).mockImplementationOnce(() => { throw new Error("bad") }).mockReturnValueOnce(payload)
   const html = await render()
   expect(html).toContain("id=1 unreadable=true")
@@ -74,7 +78,7 @@ it("keeps an unreadable registration in the queue so it can be rejected", async 
 })
 
 it("still shows a readable registration when the family match lookup fails", async () => {
-  regFind.mockResolvedValue([row(1)])
+  setRows([row(1)])
   ;(findRegistrationMatches as jest.Mock).mockRejectedValue(new Error("db"))
   const html = await render()
   expect(html).toContain("id=1 unreadable=false")
@@ -83,7 +87,7 @@ it("still shows a readable registration when the family match lookup fails", asy
 })
 
 it("fetches one more than the cap and warns when the queue is truncated", async () => {
-  regFind.mockResolvedValue(Array.from({ length: 51 }, (_, i) => row(i + 1)))
+  setRows(Array.from({ length: 51 }, (_, i) => row(i + 1)))
   const html = await render()
   expect(regFind.mock.calls[0][0].take).toBe(51)
   expect(html).toContain("Showing the oldest 50")
@@ -91,7 +95,7 @@ it("fetches one more than the cap and warns when the queue is truncated", async 
 })
 
 it("audits the read with counts only, no names or values", async () => {
-  regFind.mockResolvedValue([row(1)])
+  setRows([row(1)])
   await render()
   expect(logAudit).toHaveBeenCalledWith(7, "SS_REGISTRATIONS_VIEWED", "SundaySchoolRegistration", undefined, { rowCount: 1, childCount: 1, truncated: false })
 })
@@ -108,14 +112,14 @@ describe("children's health notes", () => {
   it.each(["ADMIN", "PASTOR"])("shows them to %s", async (role) => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "7", role } })
     ;(readRegistrationPayload as jest.Mock).mockReturnValue(withMedical)
-    regFind.mockResolvedValue([row(1)])
+    setRows([row(1)])
     expect(await render()).toContain("health=peanut allergy withheld=false")
   })
 
   it("withholds the text from OFFICE_ADMIN and only flags that notes exist", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "7", role: "OFFICE_ADMIN" } })
     ;(readRegistrationPayload as jest.Mock).mockReturnValue(withMedical)
-    regFind.mockResolvedValue([row(1)])
+    setRows([row(1)])
     const html = await render()
     expect(html).not.toContain("peanut")
     expect(html).toContain("health=none withheld=true")
@@ -123,7 +127,16 @@ describe("children's health notes", () => {
 })
 
 it("leaves anonymised requests out of the queue", async () => {
-  regFind.mockResolvedValue([])
+  setRows([])
   await render()
   expect(regFind.mock.calls[0][0].where).toEqual({ status: "PENDING", anonymizedAt: null })
+})
+
+it("lists approved requests still owing a bank transfer, so Mark paid stays reachable after approval", async () => {
+  setRows([], [{ id: 8, parentName: "Pat Example", feeCents: 5000, createdAt: new Date("2026-12-11T14:30:00Z") }])
+  const html = await render()
+  expect(html).toContain("awaiting ids=8")
+  const awaitingQuery = regFind.mock.calls.map((c) => c[0]).find((a) => a.where.status === "APPROVED")
+  expect(awaitingQuery.where).toEqual({ status: "APPROVED", paymentMethod: "BANK_TRANSFER", paymentStatus: "UNPAID", anonymizedAt: null })
+  expect(awaitingQuery.select).not.toHaveProperty("payload")
 })

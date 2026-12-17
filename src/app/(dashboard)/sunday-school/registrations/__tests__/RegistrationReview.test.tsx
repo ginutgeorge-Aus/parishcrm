@@ -5,19 +5,22 @@ jest.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }))
 jest.mock("@/lib/actions/sundaySchoolRegistration", () => ({
   approveSundaySchoolRegistration: jest.fn(),
   rejectSundaySchoolRegistration: jest.fn(),
+  markSundaySchoolRegistrationPaid: jest.fn(),
 }))
 jest.mock("sonner", () => ({ toast: { success: jest.fn() } }))
 
-import { approveSundaySchoolRegistration, rejectSundaySchoolRegistration } from "@/lib/actions/sundaySchoolRegistration"
+import { approveSundaySchoolRegistration, markSundaySchoolRegistrationPaid, rejectSundaySchoolRegistration } from "@/lib/actions/sundaySchoolRegistration"
 import { toast } from "sonner"
 import { RegistrationReview } from "../RegistrationReview"
 
 const approve = approveSundaySchoolRegistration as jest.Mock
 const reject = rejectSundaySchoolRegistration as jest.Mock
+const markPaid = markSundaySchoolRegistrationPaid as jest.Mock
 
 const reg = {
   id: 9,
   submitted: "2026-12-12",
+  payment: { method: null, status: "UNPAID" as const, feeCents: null },
   parents: [
     { name: "Pat Example", email: "pat@example.com", mobile: "0400000000" },
     { name: "Maya Example", email: "maya@example.com", mobile: "0400000009" },
@@ -134,4 +137,30 @@ it("blocks approval when the picked family is no longer a match, until another c
   expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled()
   fireEvent.click(screen.getByLabelText("Create a new family"))
   expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled()
+})
+
+describe("fee payment", () => {
+  const bank = { ...reg, payment: { method: "BANK_TRANSFER" as const, status: "UNPAID" as const, feeCents: 5000 } }
+
+  it("shows no fee line for a registration from before fees existed", () => {
+    render(<RegistrationReview reg={reg} classes={classes} year={2027} />)
+    expect(screen.queryByTestId("payment-line")).not.toBeInTheDocument()
+  })
+
+  it("shows the fee, method and status, with Mark paid for an unpaid bank transfer", async () => {
+    markPaid.mockResolvedValue({ success: "Marked as paid" })
+    render(<RegistrationReview reg={bank} classes={classes} year={2027} />)
+    expect(screen.getByTestId("payment-line")).toHaveTextContent(/\$50\.00.*Bank transfer.*Not yet paid/)
+    fireEvent.click(screen.getByRole("button", { name: "Mark paid" }))
+    await waitFor(() => expect(markPaid).toHaveBeenCalledWith(9))
+    await waitFor(() => expect(refresh).toHaveBeenCalled())
+  })
+
+  it("offers no Mark paid for a card registration or a paid one", () => {
+    const { rerender } = render(<RegistrationReview reg={{ ...bank, payment: { ...bank.payment, method: "CARD" as const } }} classes={classes} year={2027} />)
+    expect(screen.queryByRole("button", { name: "Mark paid" })).not.toBeInTheDocument()
+    rerender(<RegistrationReview reg={{ ...bank, payment: { ...bank.payment, status: "PAID" as const } }} classes={classes} year={2027} />)
+    expect(screen.getByTestId("payment-line")).toHaveTextContent("Paid")
+    expect(screen.queryByRole("button", { name: "Mark paid" })).not.toBeInTheDocument()
+  })
 })

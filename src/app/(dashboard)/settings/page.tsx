@@ -4,13 +4,14 @@ import { senderAddress } from "@/lib/mailConfig"
 import { AppSettingsForm } from "@/components/settings/AppSettingsForm"
 import { ChurchInfoForm } from "@/components/settings/ChurchInfoForm"
 import { VenueUsageSettingsForm } from "@/components/settings/VenueUsageSettingsForm"
+import { SUNDAY_SCHOOL_PAYMENT_KEYS } from "@/lib/sundaySchoolPayment"
 import { readVenueUsageSettings } from "@/lib/venueUsageSettings"
 
 /** Settings → General: church identity and app-wide settings. */
 export default async function GeneralSettingsPage() {
   const { features, data: loaded } = await requireSettingsTab("/settings", () =>
     Promise.all([readVenueUsageSettings(), prisma.appSetting.findMany({
-      where: { key: { in: ["ownerNotificationEmail", "membershipSecretaryEmail", "churchName", "churchAddress", "churchABN", "churchEmail", "churchWebsite", "SESSION_IDLE_TIMEOUT_MINUTES", "cardFeePercent", "cardFeeFixed"] } },
+      where: { key: { in: ["ownerNotificationEmail", "membershipSecretaryEmail", "churchName", "churchAddress", "churchABN", "churchEmail", "churchWebsite", "SESSION_IDLE_TIMEOUT_MINUTES", "cardFeePercent", "cardFeeFixed", ...SUNDAY_SCHOOL_PAYMENT_KEYS] } },
     })]),
   )
   const [venueSettings, settings] = loaded
@@ -37,6 +38,10 @@ export default async function GeneralSettingsPage() {
         idleTimeoutMinutes={Number.parseInt(get("SESSION_IDLE_TIMEOUT_MINUTES") || "60", 10) || 60}
         cardFeePercent={get("cardFeePercent") || "1.7"}
         cardFeeFixed={get("cardFeeFixed") || "0.30"}
+        sundaySchoolFeePerChild={get("sundaySchoolFeePerChild")}
+        sundaySchoolBankBsb={get("sundaySchoolBankBsb")}
+        sundaySchoolBankAccount={get("sundaySchoolBankAccount")}
+        showSundaySchoolFee={features.has("sundaySchoolRegistration")}
         showMembership={features.has("memberships")}
         showCardFee={features.has("events")}
       />
