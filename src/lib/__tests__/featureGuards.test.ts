@@ -63,6 +63,7 @@ const GUARDED_ACTIONS: Record<string, string> = {
   "src/lib/actions/sundaySchool.ts": "sundaySchool",
   "src/lib/actions/sundaySchoolAttendance.ts": "sundaySchool",
   "src/lib/actions/sundaySchoolExam.ts": "sundaySchool",
+  "src/lib/actions/sundaySchoolTeacherLink.ts": "sundaySchool",
   "src/lib/actions/sundaySchoolRegistration.ts": "sundaySchoolRegistration",
   "src/lib/actions/clearance.ts": "clearances",
   "src/lib/actions/familyUpdate.ts": "familyUpdates",
