@@ -1,0 +1,59 @@
+"use client"
+
+import { useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
+import { markSundaySchoolRegistrationPaid } from "@/lib/actions/sundaySchoolRegistration"
+import { Button } from "@/components/ui/button"
+import { FormFeedback } from "@/components/ui/FormFeedback"
+import { toastResult } from "@/lib/toastResult"
+import { fmtAUD, centsToNumber } from "@/lib/formatting"
+import { paymentReference } from "@/lib/sundaySchoolPayment"
+
+export type AwaitingRow = { id: number; parentName: string; feeCents: number | null; submitted: string }
+
+/**
+ * Approved registrations whose bank-transfer fee has not been marked received. Approval and payment are separate
+ * decisions, so an approved request leaves the review queue while its fee may still be outstanding: this is where
+ * staff record the transfer when it arrives.
+ * @param rows approved, unpaid bank-transfer requests (parent name is the plain review-list name, no contact details)
+ */
+export function AwaitingBankTransfer({ rows }: Readonly<{ rows: AwaitingRow[] }>) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+  if (rows.length === 0) return null
+
+  function markPaid(id: number) {
+    setError(null)
+    startTransition(async () => {
+      try {
+        const res = await markSundaySchoolRegistrationPaid(id)
+        if (res && "error" in res) setError(res.error)
+        else {
+          if (res) toastResult(res)
+          router.refresh()
+        }
+      } catch {
+        setError("Something went wrong. Please try again.")
+      }
+    })
+  }
+
+  return (
+    <section className="space-y-2 rounded-lg border bg-card p-4" aria-labelledby="awaiting-bank-heading">
+      <h3 id="awaiting-bank-heading" className="font-semibold">Approved, awaiting bank transfer</h3>
+      <FormFeedback state={{ error }} />
+      <ul className="divide-y rounded-md border">
+        {rows.map((r) => (
+          <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+            <span>
+              <span className="font-medium">{r.parentName}</span>
+              <span className="text-muted-foreground"> · {paymentReference(r.id)} · {r.feeCents == null ? "n/a" : fmtAUD(centsToNumber(r.feeCents))} · submitted {r.submitted}</span>
+            </span>
+            <Button type="button" variant="outline" size="sm" disabled={pending} onClick={() => markPaid(r.id)}>Mark paid</Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}

@@ -118,6 +118,9 @@ automatically each day.
 - **Card processing fee (%  and fixed)** — the percentage and fixed
   cost-of-acceptance surcharge passed on for card-paid event tickets, when
   card payments are enabled (see [Card Payments (Stripe)](/parishcrm/docs/card-payments-stripe/)).
+- **Sunday School fee per child, bank BSB and bank account number** — shown when
+  Sunday School parent registration is on. A fee makes the public form ask for card
+  or bank-transfer payment; blank means no fee (see [Sunday School](/parishcrm/docs/sunday-school/)).
 
 ### Email tab: Email Templates
 
