@@ -75,7 +75,7 @@ test(" already sent today (claim collision on every recipient) is reported, not 
   create.mockRejectedValue(Object.assign(new Error("Unique constraint failed"), { code: "P2002" }))
   updateMany.mockResolvedValue({ count: 0 }) // no FAILED slot to reclaim — already SENT/PENDING
   const res = await sendAnniversaryEmail(10)
-  expect(res).toEqual({ error: "Anniversary email already sent to Sam and Pat today" })
+  expect(res).toEqual({ error: "Anniversary email already sent to Sam and Pat for this anniversary" })
   expect(sendEmail).not.toHaveBeenCalled()
 })
 
@@ -129,4 +129,21 @@ describe("sendAnniversaryEmailsBulk is due-today only", () => {
     expect(res).toEqual({ sent: 0, skipped: 0, failed: 0 })
     expect(sendEmail).not.toHaveBeenCalled()
   })
+})
+
+test("AUD-5-48: an early single send claims the anniversary's own day, so the sweep on the day finds it sent", async () => {
+  jest.useFakeTimers({ now: new Date("2026-06-01T00:00:00Z") })
+  try {
+    ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({
+      id: 10, archivedAt: null, marriageDate: new Date("2020-06-15T00:00:00.000Z"),
+      people: [
+        { id: 1, firstName: "Sam", role: "HEAD", email: "enc:sam@x.com", emailConsent: true },
+        { id: 2, firstName: "Pat", role: "SPOUSE", email: "enc:pat@x.com", emailConsent: true },
+      ],
+    })
+    await sendAnniversaryEmail(10)
+    expect(create.mock.calls.map((c) => c[0].data.sendDate)).toEqual(["2026-06-15", "2026-06-15"])
+  } finally {
+    jest.useRealTimers()
+  }
 })

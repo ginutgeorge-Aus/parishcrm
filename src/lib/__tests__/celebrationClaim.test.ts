@@ -1,6 +1,5 @@
-import { claimCelebrationSend, BIRTHDAY_ACTION } from "@/lib/celebrationClaim"
+import { claimCelebrationSend, occasionSendDate, daysUntilNextOccurrence, BIRTHDAY_ACTION } from "@/lib/celebrationClaim"
 import { prisma } from "@/lib/prisma"
-import { occasionSendDate } from "@/lib/celebrationClaim"
 
 jest.mock("@/lib/prisma", () => ({
   prisma: {
@@ -70,4 +69,13 @@ test("AUD-5-48: occasionSendDate is the occasion's own Sydney day", () => {
   expect(occasionSendDate(0, today)).toBe("2026-06-15")
   expect(occasionSendDate(7, today)).toBe("2026-06-22")
   expect(occasionSendDate(30, today)).toBe("2026-07-15")
+})
+
+describe("daysUntilNextOccurrence", () => {
+  const today = new Date("2026-06-01T00:00:00.000Z")
+  it("counts to this year's occurrence, or next year's once passed", () => {
+    expect(daysUntilNextOccurrence(new Date("1990-06-01T00:00:00.000Z"), today)).toBe(0)
+    expect(daysUntilNextOccurrence(new Date("1990-06-04T00:00:00.000Z"), today)).toBe(3)
+    expect(daysUntilNextOccurrence(new Date("1990-05-31T00:00:00.000Z"), today)).toBe(364)
+  })
 })

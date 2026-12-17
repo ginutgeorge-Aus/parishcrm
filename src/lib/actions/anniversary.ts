@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma"
 import { decrypt, safeDecrypt } from "@/lib/crypto"
 import { logAudit } from "@/lib/audit"
 import { logger } from "@/lib/logger"
-import { sydneyToday, sydneyTodayYMD } from "@/lib/dates"
+import { sydneyToday } from "@/lib/dates"
 import { getAnniversaryTemplate } from "@/lib/actions/settings"
 import { renderAnniversaryEmail } from "@/lib/anniversaryTemplate"
 import { getChurchSettings } from "@/lib/churchSettings"
@@ -13,7 +13,7 @@ import {
   upcomingAnniversaries, anniversaryYears, hasBothSpouses, ANNIVERSARY_WINDOWS,
   type AnniversaryFamily, type FamilyRoleLite,
 } from "@/lib/anniversaries"
-import { claimCelebrationSend, occasionSendDate, ANNIVERSARY_ACTION } from "@/lib/celebrationClaim"
+import { claimCelebrationSend, occasionSendDate, daysUntilNextOccurrence, ANNIVERSARY_ACTION } from "@/lib/celebrationClaim"
 import { deliverCelebration } from "@/lib/celebrationDeliver"
 import type { ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
@@ -39,7 +39,8 @@ export async function sendAnniversaryEmail(familyId: number): Promise<ActionResu
 
   const couple = [...family.people].sort((a, b) => (a.role === "HEAD" ? -1 : 1) - (b.role === "HEAD" ? -1 : 1))
   const coupleNames = couple.map((p) => p.firstName).join(" and ")
-  const years = anniversaryYears(family.marriageDate, sydneyToday())
+  const today = sydneyToday()
+  const years = anniversaryYears(family.marriageDate, today)
   if (years < 1) return { error: "No anniversary email before the first wedding anniversary" }
   if (!hasBothSpouses(family.people)) return { error: "Anniversary email needs both spouses active on the family" }
 
@@ -52,7 +53,8 @@ export async function sendAnniversaryEmail(familyId: number): Promise<ActionResu
   const template = await getAnniversaryTemplate()
   const { name: churchName } = await getChurchSettings()
   const { subject, html, text } = renderAnniversaryEmail(template, { names: coupleNames, years: String(years), churchName })
-  const sendDate = sydneyTodayYMD()
+  // Claim the anniversary's own day (AUD-5-48), so an early manual send is not repeated by the sweep on the day.
+  const sendDate = occasionSendDate(daysUntilNextOccurrence(family.marriageDate, today), today)
 
   let sent = 0
   let alreadySent = 0
@@ -70,7 +72,7 @@ export async function sendAnniversaryEmail(familyId: number): Promise<ActionResu
   }
   if (sent === 0) {
     if (alreadySent > 0 && alreadySent === recipients.length) {
-      return { error: `Anniversary email already sent to ${coupleNames} today` }
+      return { error: `Anniversary email already sent to ${coupleNames} for this anniversary` }
     }
     return { error: "Email delivery failed" }
   }

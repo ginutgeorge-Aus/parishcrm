@@ -118,8 +118,28 @@ describe("sendBirthdayEmail", () => {
     create.mockRejectedValue(Object.assign(new Error("Unique constraint failed"), { code: "P2002" }))
     updateManyClaim.mockResolvedValue({ count: 0 }) // no FAILED slot to reclaim
     const res = await sendBirthdayEmail(5)
-    expect(res).toEqual({ error: "A birthday email was already sent to Jon today" })
+    expect(res).toEqual({ error: "A birthday email was already sent to Jon for this birthday" })
     expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it("AUD-5-48: an early single send claims the birthday's own day, so the sweep on the day finds it sent", async () => {
+    ;(auth as jest.Mock).mockResolvedValue(admin)
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({
+      id: 5, firstName: "Jon", email: "enc:jon@x.com", emailConsent: true, archivedAt: null, dateOfBirth: "enc:1990-06-04",
+    })
+    await sendBirthdayEmail(5)
+    expect(create.mock.calls[0][0].data).toMatchObject({ personId: 5, sendDate: "2026-06-04" })
+  })
+
+  it("AUD-5-51: a settings failure before the claim leaves no PENDING claim behind", async () => {
+    ;(auth as jest.Mock).mockResolvedValue(admin)
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({
+      id: 5, firstName: "Jon", email: "enc:jon@x.com", emailConsent: true, archivedAt: null,
+    })
+    const { getChurchSettings } = jest.requireMock("@/lib/churchSettings") as { getChurchSettings: jest.Mock }
+    getChurchSettings.mockRejectedValueOnce(new Error("db blip"))
+    await expect(sendBirthdayEmail(5)).rejects.toThrow("db blip")
+    expect(create).not.toHaveBeenCalled()
   })
 })
 

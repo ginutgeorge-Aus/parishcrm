@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma"
 import { DeliveryStatus } from "@/lib/generated/prisma/enums"
 import { isP2002 } from "@/lib/validation"
 import { logger } from "@/lib/logger"
+import { calendarDateInYear } from "@/lib/observedDate"
 
 // Recipients audited per-Person under these actions; mirrors the AuditLog
 // action names (see security.md) so the two stay obviously paired.
@@ -29,6 +30,20 @@ const CELEBRATION_LEASE_MS = 10 * 60 * 1000
  */
 export function occasionSendDate(daysUntil: number, today: Date): string {
   return new Date(today.getTime() + daysUntil * 86_400_000).toISOString().slice(0, 10)
+}
+
+/**
+ * Whole days from `today` to the next (today-or-later) occurrence of a recurring date's month/day, using the
+ * same calendar rules as upcomingBirthdays/upcomingAnniversaries (29 Feb handled by calendarDateInYear).
+ * @param date - The birth or marriage date (UTC-midnight calendar date).
+ * @param today - Sydney calendar day anchored at UTC midnight (sydneyToday()).
+ * @returns Days until the next occurrence (0 = today).
+ */
+export function daysUntilNextOccurrence(date: Date, today: Date): number {
+  const start = new Date(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate())
+  let next = calendarDateInYear(start.getFullYear(), date.getUTCMonth(), date.getUTCDate())
+  if (next < start) next = calendarDateInYear(start.getFullYear() + 1, date.getUTCMonth(), date.getUTCDate())
+  return Math.round((next.getTime() - start.getTime()) / 86_400_000)
 }
 
 /**
