@@ -34,7 +34,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { sendEmail } from "@/lib/email"
 import { decrypt } from "@/lib/crypto"
-import { sydneyTodayYMD } from "@/lib/dates"
+import { sydneyToday, sydneyTodayYMD } from "@/lib/dates"
 
 const admin = { user: { role: "ADMIN", id: "1" } }
 const create = prisma.celebrationSend.create as jest.Mock
@@ -150,6 +150,20 @@ describe("sendBirthdayEmailsBulk", () => {
     const res = await sendBirthdayEmailsBulk(7)
     expect(res).toEqual({ sent: 1, skipped: 2, failed: 0 })
     expect(sendEmail).toHaveBeenCalledTimes(1)
+  })
+
+  it("AUD-5-48: claims the slot for the birthday's own day, not today", async () => {
+    ;(auth as jest.Mock).mockResolvedValue(admin)
+    const dob = new Date(sydneyToday().getTime() + 3 * 86_400_000)
+    const iso = `${dob.getUTCFullYear() - 28}-${String(dob.getUTCMonth() + 1).padStart(2, "0")}-${String(dob.getUTCDate()).padStart(2, "0")}`
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([
+      { id: 1, firstName: "A", email: "enc:a@x.com", emailConsent: true, archivedAt: null, dateOfBirth: `enc:${iso}`, family: { name: "F" } },
+    ])
+    ;(prisma.celebrationSend.create as jest.Mock).mockResolvedValue({ id: 1 })
+    await sendBirthdayEmailsBulk(7)
+    const expected = dob.toISOString().slice(0, 10)
+    expect((prisma.celebrationSend.create as jest.Mock).mock.calls[0][0].data.sendDate).toBe(expected)
+    expect(expected).not.toBe(sydneyTodayYMD())
   })
 
   it("skips a member with an undecryptable field instead of aborting the batch", async () => {

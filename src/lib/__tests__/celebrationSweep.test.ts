@@ -3,7 +3,7 @@ jest.mock("@/lib/prisma", () => ({
   prisma: {
     person: { findMany: jest.fn(async () => []) },
     family: { findMany: jest.fn(async () => []) },
-    celebrationSend: { create: jest.fn(), updateMany: jest.fn(), update: jest.fn(), findUnique: jest.fn() },
+    celebrationSend: { create: jest.fn(), updateMany: jest.fn(), update: jest.fn(), findUnique: jest.fn(), deleteMany: jest.fn() },
   },
 }))
 jest.mock("@/lib/email", () => ({
@@ -201,7 +201,7 @@ test(" a claim collision on a previously-FAILED slot is reclaimed and resent", a
     { id: 1, firstName: "Sam", lastName: "X", dateOfBirth: "2000-06-15T00:00:00.000Z", email: "enc:sam@x.com", emailConsent: true, gender: "MALE", family: { name: "Fam" } },
   ])
   create.mockRejectedValueOnce(p2002())
-  updateMany.mockResolvedValueOnce({ count: 1 }) // reclaimed a FAILED row
+  updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 }) // no stale PENDING; reclaimed a FAILED row
   const res = await sendDueCelebrations("Bearer s3cret", NOW)
   expect(res.body).toMatchObject({ birthdays: { sent: 1, skipped: 0, failed: 0 } })
   expect(sendEmail).toHaveBeenCalledTimes(1)
@@ -307,7 +307,7 @@ describe("one-day catch-up (AUD-6-09)", () => {
     ;(prisma.person.findMany as jest.Mock).mockResolvedValue([SAM_YESTERDAY])
     findUnique.mockResolvedValue(null)
     create.mockRejectedValue(p2002())
-    updateMany.mockResolvedValue({ count: 1 }) // FAILED slot reclaimed
+    updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 }) // no stale PENDING; FAILED slot reclaimed
     const body = await runCelebrationSweep(NOW)
     expect(body).toMatchObject({ catchUp: { birthdays: { sent: 1 } } })
     expect(updateMany.mock.calls[0][0].where).toMatchObject({ personId: 1, sendDate: "2026-06-14" })
@@ -370,4 +370,15 @@ test("writes no batch audit row when nothing was sent or failed (AUD-6-18)", asy
   const actions = (logAudit as jest.Mock).mock.calls.map((c) => c[1])
   expect(actions).not.toContain("BIRTHDAY_EMAIL_BATCH_SENT")
   expect(actions).not.toContain("ANNIVERSARY_EMAIL_BATCH_SENT")
+})
+
+test("AUD-5-50: the sweep prunes send-log rows older than 7 Sydney days, and still runs if the prune fails", async () => {
+  const deleteMany = prisma.celebrationSend.deleteMany as jest.Mock
+  deleteMany.mockResolvedValueOnce({ count: 3 })
+  await runCelebrationSweep(NOW)
+  expect(deleteMany).toHaveBeenCalledWith({ where: { sendDate: { lt: "2026-06-08" } } })
+
+  deleteMany.mockRejectedValueOnce(new Error("db down"))
+  flags.mockResolvedValue({ birthday: true, anniversary: false })
+  await expect(runCelebrationSweep(NOW)).resolves.toBeDefined()
 })

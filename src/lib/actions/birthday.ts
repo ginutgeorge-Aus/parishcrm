@@ -12,7 +12,7 @@ import { getChurchSettings } from "@/lib/churchSettings"
 import { pronouns } from "@/lib/pronouns"
 import { upcomingBirthdays, BIRTHDAY_WINDOWS, type BirthdayPerson } from "@/lib/birthdays"
 import { sydneyToday, sydneyTodayYMD } from "@/lib/dates"
-import { claimCelebrationSend, BIRTHDAY_ACTION } from "@/lib/celebrationClaim"
+import { claimCelebrationSend, occasionSendDate, BIRTHDAY_ACTION } from "@/lib/celebrationClaim"
 import { deliverCelebration } from "@/lib/celebrationDeliver"
 import type { ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
@@ -113,8 +113,8 @@ async function sendBulkBirthdayEmail(
 ): Promise<"sent" | "skipped" | "failed"> {
   if (!p.emailConsent || !p.email) return "skipped"
   // Atomic delivery reservation, shared with the cron sweep and the
-  // single-recipient send — a person is never emailed twice on the same
-  // Sydney day regardless of which path triggers it.
+  // single-recipient send — a person is never emailed twice for the same
+  // occasion day regardless of which path triggers it.
   const claimed = await claimCelebrationSend(p.id, BIRTHDAY_ACTION, sendDate)
   if (!claimed) return "skipped"
   const { subject, html, text } = renderBirthdayEmail(template, { firstName: p.firstName, ...pronouns(p.gender), churchName })
@@ -147,16 +147,17 @@ export async function sendBirthdayEmailsBulk(
     if (person) people.push(person)
   }
 
-  const upcoming = upcomingBirthdays(people, windowDays, sydneyToday())
+  const today = sydneyToday()
+  const upcoming = upcomingBirthdays(people, windowDays, today)
   const template = await getBirthdayTemplate()
   const { name: churchName } = await getChurchSettings()
-  const sendDate = sydneyTodayYMD()
 
   let sent = 0
   let failed = 0
   let skipped = 0
   for (const p of upcoming) {
-    const result = await sendBulkBirthdayEmail(p, template, churchName, sendDate)
+    // Claim the birthday's own day (AUD-5-48): pressing the button again, or the daily sweep on the day, finds it sent.
+    const result = await sendBulkBirthdayEmail(p, template, churchName, occasionSendDate(p.daysUntil, today))
     if (result === "sent") sent++
     else if (result === "skipped") skipped++
     else failed++

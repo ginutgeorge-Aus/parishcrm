@@ -75,3 +75,14 @@ test(" already sent today (claim collision on every recipient) is reported, not 
   expect(res).toEqual({ error: "Anniversary email already sent to Sam and Pat today" })
   expect(sendEmail).not.toHaveBeenCalled()
 })
+
+test("AUD-5-48: a marriage date in the current year (0 years) is rejected, nothing sent", async () => {
+  const { sydneyToday } = jest.requireActual("@/lib/dates") as typeof import("@/lib/dates")
+  ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({
+    id: 12, archivedAt: null, marriageDate: sydneyToday(),
+    people: [{ id: 1, firstName: "Sam", role: "HEAD", email: "enc:sam@x.com", emailConsent: true }],
+  })
+  const res = await sendAnniversaryEmail(12)
+  expect(res).toEqual({ error: expect.stringContaining("first wedding anniversary") })
+  expect(sendEmail).not.toHaveBeenCalled()
+})
