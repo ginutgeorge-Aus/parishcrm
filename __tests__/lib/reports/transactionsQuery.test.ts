@@ -28,6 +28,12 @@ describe("buildTransactionWhere — fund filter", () => {
     expect(where).not.toHaveProperty("fundId")
   })
 
+  it("fund=general:<id> excludes internal-transfer legs; plain fund ids do not add it", () => {
+    expect(buildTransactionWhere({ fund: "general:7" }).where).toMatchObject({ account: { code: { not: "XFER" } } })
+    expect(buildTransactionWhere({ fund: "7" }).where).not.toHaveProperty("account")
+    expect(buildTransactionWhere({ fund: "none" }).where).not.toHaveProperty("account")
+  })
+
   it("fund=general:<invalid> → filter dropped", () => {
     for (const bad of ["general:0", "general:abc", "general:", "general:7x"]) {
       const { where } = buildTransactionWhere({ fund: bad })

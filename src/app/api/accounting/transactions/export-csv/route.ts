@@ -14,6 +14,7 @@ import { endOfDayUTC, sydneyTodayYMD } from "@/lib/dates"
 import { currentFYYear, fyDateRange } from "@/lib/fiscalYear"
 import { TransactionType } from "@/lib/generated/prisma/enums"
 import { parseFundParam, fundWhere, type FundParam } from "@/lib/transactionFilters"
+import { NOT_XFER } from "@/lib/xferAccount"
 import { featureNotFound } from "@/lib/featureFlags"
 
 const ID = /^\d+$/
@@ -67,6 +68,8 @@ function buildTransactionWhere(f: TransactionWhereInput) {
     ...(f.reconciled === "true" && { reconciled: true }),
     ...(f.reconciled === "false" && { reconciled: false }),
     ...fundWhere(f.fund),
+    // General drill-down matches the fund report, which excludes internal-transfer legs.
+    ...(f.fund.kind === "general" ? NOT_XFER : {}),
   }
 }
 

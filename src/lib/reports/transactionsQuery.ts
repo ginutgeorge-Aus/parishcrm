@@ -66,9 +66,12 @@ function reconciledFilter(reconciled: string | undefined) {
 /**
  * `where` fragment for the `fund` URL param: `none`, `<id>`, or `general:<id>`
  * (fund + unassigned). A malformed value is dropped, never widened or thrown.
+ * `general:<id>` also excludes internal-transfer legs (fundId null) to match
+ * the fund report's General row, which applies NOT_XFER.
  */
 function fundFilter(fund: string | undefined) {
-  return fundWhere(parseFundParam(fund))
+  const parsed = parseFundParam(fund)
+  return { ...fundWhere(parsed), ...(parsed.kind === "general" ? NOT_XFER : {}) }
 }
 
 /**

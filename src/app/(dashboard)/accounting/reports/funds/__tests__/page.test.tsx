@@ -35,7 +35,7 @@ it("links the folded General fund row to fund=general:<id> so the list includes 
     { fundId: null, type: "INCOME", _sum: { amount: "5.00" } },
     { fundId: 4, type: "INCOME", _sum: { amount: "1.00" } },
   ])
-  const { container } = render(await FundReportPage({ searchParams: Promise.resolve({}) }))
+  const { container } = render(await FundReportPage({ searchParams: Promise.resolve({ year: "2026" }) }))
   const hrefs = Array.from(container.querySelectorAll("a")).map((a) => a.getAttribute("href"))
   expect(hrefs).toContain("/accounting/transactions?fund=general:3&from=2026-07-01&to=2027-06-30")
   expect(hrefs).toContain("/accounting/transactions?fund=4&from=2026-07-01&to=2027-06-30")
@@ -43,7 +43,7 @@ it("links the folded General fund row to fund=general:<id> so the list includes 
 
 it("links the unassigned-only row to fund=none when no General fund exists", async () => {
   ;(prisma.transaction.groupBy as jest.Mock).mockResolvedValue([{ fundId: null, type: "INCOME", _sum: { amount: "5.00" } }])
-  const { container } = render(await FundReportPage({ searchParams: Promise.resolve({}) }))
+  const { container } = render(await FundReportPage({ searchParams: Promise.resolve({ year: "2026" }) }))
   expect(Array.from(container.querySelectorAll("a")).map((a) => a.getAttribute("href"))).toContain("/accounting/transactions?fund=none&from=2026-07-01&to=2027-06-30")
 })
 

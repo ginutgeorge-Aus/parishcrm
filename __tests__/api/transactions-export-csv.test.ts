@@ -128,6 +128,7 @@ it("applies fund filter — general:<id> includes unassigned rows", async () => 
   await GET(new NextRequest("http://localhost/api/accounting/transactions/export-csv?fund=general:5"))
   const where = mockFindMany.mock.calls[0][0].where
   expect(where.OR).toEqual([{ fundId: 5 }, { fundId: null }])
+  expect(where.account).toEqual({ code: { not: "XFER" } })
   expect(where).not.toHaveProperty("fundId")
 })
 
