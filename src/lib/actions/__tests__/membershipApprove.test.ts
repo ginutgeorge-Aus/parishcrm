@@ -148,6 +148,7 @@ describe("approveMembershipApplication — merge", () => {
     const patch = tx.family.update.mock.calls[0][0].data
     expect(patch.address).toBeUndefined() // existing kept
     expect(patch.suburb).toBe("enc:Sampletown") // blank filled + encrypted
+    expect(patch.state).toBe("enc:NSW")
     expect(patch.monthlyDues).toBe("80")
     // existing (encrypted) note is decrypted, appended, and re-encrypted
     expect(patch.notes).toBeUndefined() // AUD-5-09: public notes untouched
@@ -253,10 +254,27 @@ describe("approveMembershipApplication — merge", () => {
     const r = await approveMembershipApplication(1, { mode: "merge", familyId: 7 })
     expect(r).toEqual({ success: "Application approved", familyId: expect.any(Number) })
 
-    // The existing-person lookup must exclude archived rows...
-    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ familyId: 7, archivedAt: null }) }))
+    // Archived rows are loaded but never counted as "already present"...
+    // ...the lookup now also loads archived rows (to detect exact-name collisions) but filters them out by archivedAt.
     // ...so the applicant (HEAD) is created, not silently dropped as "already present".
     expect(tx.person.createMany.mock.calls[0][0].data).toHaveLength(3) // HEAD + SPOUSE + CHILD
+  })
+
+  it("returns a clear error when a seed exactly matches an ARCHIVED member of the target family", async () => {
+    ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
+    const tx = mergeTx([{ firstName: "Mary", lastName: "Miller", role: "SPOUSE", archivedAt: new Date() } as never])
+    ;(prisma.$transaction as jest.Mock).mockImplementation((cb) => cb(tx))
+    const r = await approveMembershipApplication(1, { mode: "merge", familyId: 7 })
+    expect(r).toEqual({ error: expect.stringContaining("Mary Miller is archived in that family") })
+    expect(tx.person.createMany).not.toHaveBeenCalled()
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1) // not retried as a concurrency error
+  })
+
+  it("does not block on an archived member whose name differs only in case (DB unique is case-sensitive)", async () => {
+    ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
+    const tx = mergeTx([{ firstName: "mary", lastName: "miller", role: "SPOUSE", archivedAt: new Date() } as never])
+    ;(prisma.$transaction as jest.Mock).mockImplementation((cb) => cb(tx))
+    expect(await approveMembershipApplication(1, { mode: "merge", familyId: 7 })).toEqual({ success: "Application approved", familyId: 7 })
   })
 
   it("refuses to merge into an archived family", async () => {

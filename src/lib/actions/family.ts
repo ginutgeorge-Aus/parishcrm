@@ -346,7 +346,9 @@ export async function archiveFamily(id: number): Promise<ActionResult> {
     await tx.family.update({ where: { id }, data: { archivedAt: now } })
     // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
     await tx.$queryRaw`SELECT id FROM "Person" WHERE "familyId" = ${id} ORDER BY id FOR UPDATE`
-    await tx.person.updateMany({ where: { familyId: id }, data: { archivedAt: now } })
+    // Only active members: a member archived on their own keeps their own timestamp, so
+    // unarchiveFamily can tell them apart from members archived with the family.
+    await tx.person.updateMany({ where: { familyId: id, archivedAt: null }, data: { archivedAt: now } })
     await logAuditTx(tx, gate.actor, "FAMILY_ARCHIVED", "Family", id)
   })
   revalidatePath("/families")
@@ -361,13 +363,18 @@ export async function unarchiveFamily(id: number): Promise<ActionResult> {
   const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
 
-  const family = await prisma.family.findUnique({ where: { id }, select: { id: true } })
+  const family = await prisma.family.findUnique({ where: { id }, select: { id: true, archivedAt: true } })
   if (!family) return { error: "Not found" }
 
   // Atomic with members — same rationale as archiveFamily.
   await prisma.$transaction(async (tx) => {
     await tx.family.update({ where: { id }, data: { archivedAt: null } })
-    await tx.person.updateMany({ where: { familyId: id }, data: { archivedAt: null } })
+    // Restore only members archived together with the family (same timestamp, set by
+    // archiveFamily). Individually archived members stay archived. A family that was not
+    // archived has nothing to restore.
+    if (family.archivedAt) {
+      await tx.person.updateMany({ where: { familyId: id, archivedAt: family.archivedAt }, data: { archivedAt: null } })
+    }
     await logAuditTx(tx, gate.actor, "FAMILY_UNARCHIVED", "Family", id)
   })
   revalidatePath("/families")
@@ -419,7 +426,7 @@ async function _previewMergeCore(
   const select = {
     id: true, name: true, memberNo: true, archivedAt: true,
     address: true, suburb: true, suburbHash: true, state: true, postcode: true, homePhone: true,
-    notes: true, intakeNotes: true, joinedDate: true, marriageDate: true, monthlyDues: true,
+    notes: true, intakeNotes: true, joinedDate: true, marriageDate: true, monthlyDues: true, status: true,
   } as const
   const [sourceRow, targetRow] = await Promise.all([
     prisma.family.findUnique({ where: { id: sourceId }, select }),

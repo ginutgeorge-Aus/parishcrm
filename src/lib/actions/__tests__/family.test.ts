@@ -506,7 +506,7 @@ describe("archiveFamily / unarchiveFamily", () => {
     expect(prisma.$transaction).toHaveBeenCalledTimes(1)
     expect(prisma.family.update).toHaveBeenCalled()
     expect(prisma.person.updateMany).toHaveBeenCalledWith({
-      where: { familyId: 3 },
+      where: { familyId: 3, archivedAt: null }, // individually archived members keep their own timestamp
       data: { archivedAt: expect.any(Date) },
     })
   })
@@ -531,15 +531,24 @@ describe("archiveFamily / unarchiveFamily", () => {
     expect(prisma.$transaction).not.toHaveBeenCalled()
   })
 
-  it("unarchiveFamily clears archivedAt on the family and its members", async () => {
+  it("unarchiveFamily restores only members archived together with the family", async () => {
+    const archivedAt = new Date("2026-11-01T00:00:00Z")
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
-    ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({ id: 3 })
+    ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({ id: 3, archivedAt })
     await unarchiveFamily(3)
     expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+    expect(prisma.family.update).toHaveBeenCalledWith({ where: { id: 3 }, data: { archivedAt: null } })
     expect(prisma.person.updateMany).toHaveBeenCalledWith({
-      where: { familyId: 3 },
+      where: { familyId: 3, archivedAt },
       data: { archivedAt: null },
     })
+  })
+
+  it("unarchiveFamily on a family that is not archived restores no members", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({ id: 3, archivedAt: null })
+    await unarchiveFamily(3)
+    expect(prisma.person.updateMany).not.toHaveBeenCalled()
   })
 
   // parity with updateFamily, which revalidates both the list and the
