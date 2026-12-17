@@ -167,6 +167,7 @@ export async function sendBirthdayEmailsBulk(
   }
 
   const userId = gate.actor
+  // window: 0 = due-today only (bulk send ignores the page window; windowDays only validates the input)
   await logAudit(userId, "BIRTHDAY_EMAIL_BATCH_SENT", "Person", undefined, { window: 0, sent, skipped, failed })
   return { sent, skipped, failed }
 }

@@ -139,6 +139,7 @@ export async function sendAnniversaryEmailsBulk(
       } else failed++
     }
   }
+  // window: 0 = due-today only (bulk send ignores the page window; windowDays only validates the input)
   await logAudit(gate.actor, "ANNIVERSARY_EMAIL_BATCH_SENT", "Family", undefined, { window: 0, sent, skipped, failed })
   return { sent, skipped, failed }
 }
