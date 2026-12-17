@@ -12,14 +12,22 @@ jest.mock("@/lib/prisma", () => ({
   },
 }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn(), logAuditManyTx: jest.fn() }))
-jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn(async () => true) }))
+jest.mock("@/lib/dbRateLimit", () => {
+  const dbRateLimit = jest.fn(async () => true)
+  // dbRateLimitCharge delegates to dbRateLimit so tests keep steering allow/deny through one mock.
+  const dbRateLimitCharge = async (...a: unknown[]) => {
+    const allowed = await (dbRateLimit as unknown as (...x: unknown[]) => Promise<boolean>)(...a)
+    return { allowed, windowResetAt: allowed ? new Date(5000) : null }
+  }
+  return { dbRateLimit, dbRateLimitCharge, dbRateLimitRefund: jest.fn(async () => {}), }
+})
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("@/lib/crypto", () => ({
   encrypt: jest.fn((v: string) => `enc:${v}`),
   decrypt: jest.fn((v: string) => v.replace(/^enc:/, "")),
 }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
-jest.mock("@/lib/email", () => ({ sendVenueUsageRequestEmail: jest.fn(), isAmbiguousDeliveryError: jest.fn() }))
+jest.mock("@/lib/email", () => ({ sendVenueUsageRequestEmail: jest.fn(), isAmbiguousDeliveryError: jest.fn(), EMAIL_NOT_CONFIGURED: "EMAIL_NOT_CONFIGURED" }))
 jest.mock("@/lib/churchSettings", () => ({ getChurchSettings: jest.fn(async () => ({ name: "Example Church" })) }))
 jest.mock("@/lib/venueUsageSettings", () => ({ readVenueUsageSettings: jest.fn() }))
 
@@ -461,6 +469,19 @@ describe("sendVenueUsageRequest", () => {
     const upserts = (prisma.venueUsageRequest.upsert as jest.Mock).mock.calls
     expect(upserts).toHaveLength(1)
     expect((prisma.venueUsageRequest.updateMany as jest.Mock).mock.calls[0][0].data).toEqual({ sendingAt: null })
+  })
+
+  it("refunds the charged venue-mail window when no mail transport is configured, but keeps it on a plain send failure", async () => {
+    asRole("ADMIN")
+    const { dbRateLimitRefund } = jest.requireMock("@/lib/dbRateLimit")
+    ;(sendVenueUsageRequestEmail as jest.Mock).mockRejectedValueOnce(Object.assign(new Error("Email not configured: x"), { code: "EMAIL_NOT_CONFIGURED" }))
+    expect(await sendVenueUsageRequest("2026-09")).toEqual({ error: expect.stringContaining("Could not send") })
+    expect(dbRateLimitRefund).toHaveBeenCalledTimes(1)
+    expect(dbRateLimitRefund).toHaveBeenCalledWith("venue-mail:7", new Date(5000))
+    ;(dbRateLimitRefund as jest.Mock).mockClear()
+    ;(sendVenueUsageRequestEmail as jest.Mock).mockRejectedValueOnce(new Error("smtp"))
+    await sendVenueUsageRequest("2026-09")
+    expect(dbRateLimitRefund).not.toHaveBeenCalled()
   })
 
   it("does not charge the throttle on pre-claim refusals", async () => {

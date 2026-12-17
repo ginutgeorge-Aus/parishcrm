@@ -45,6 +45,17 @@ type MailTransport = { sendMail(options: Omit<MailOptions, "html"> & { html?: st
 let cachedTransporter: MailTransport | null = null
 let cachedResend: { key: string; transport: MailTransport } | null = null
 
+/** Error `code` set when no mail transport is configured, so nothing could have been handed to a mail server. */
+export const EMAIL_NOT_CONFIGURED = "EMAIL_NOT_CONFIGURED"
+
+/**
+ * Builds the "transport not configured" error (carries `code: EMAIL_NOT_CONFIGURED`).
+ * @param detail what is missing
+ */
+function notConfiguredError(detail: string): Error {
+  return Object.assign(new Error(`Email not configured: ${detail}`), { code: EMAIL_NOT_CONFIGURED })
+}
+
 function makeTransporter(): { transporter: MailTransport; user: string } {
   // Live demo: swallow every send (OTP, receipts, registrations, owner alerts).
   // Log the fact only — never recipient, subject, or body. Not cached, so a
@@ -81,14 +92,14 @@ function makeTransporter(): { transporter: MailTransport; user: string } {
   const apiKey = process.env.RESEND_API_KEY
   if (isResendConfigured() && apiKey) {
     const from = process.env.MAIL_FROM
-    if (!from) throw new Error("Email not configured: MAIL_FROM missing (required with RESEND_API_KEY)")
+    if (!from) throw notConfiguredError("MAIL_FROM missing (required with RESEND_API_KEY)")
     if (cachedResend?.key !== apiKey) cachedResend = { key: apiKey, transport: createResendTransport(apiKey) }
     return { transporter: cachedResend.transport, user: from }
   }
 
   const user = process.env.GMAIL_USER
   const pass = process.env.GMAIL_APP_PASSWORD
-  if (!user || !pass) throw new Error("Email not configured: GMAIL_USER or GMAIL_APP_PASSWORD missing")
+  if (!user || !pass) throw notConfiguredError("GMAIL_USER or GMAIL_APP_PASSWORD missing")
   if (!cachedTransporter) {
     // Explicit SMTP deadlines (nodemailer defaults: 2 min connect, 10 min socket
     // idle). A send is at most 3 attempts + 1 owner alert, so these keep one send

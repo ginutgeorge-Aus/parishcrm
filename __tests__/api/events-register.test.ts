@@ -20,7 +20,10 @@ jest.mock("@/lib/prisma", () => ({
     $transaction: jest.fn(),
   },
 }))
-jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn(() => Promise.resolve(true)) }))
+jest.mock("@/lib/dbRateLimit", () => ({
+  dbRateLimit: jest.fn(() => Promise.resolve(true)),
+  dbRateLimitCharge: jest.fn(async () => ({ allowed: true, windowResetAt: null })),
+}))
 jest.mock("@/lib/crypto", () => ({
   encrypt: jest.fn((v: string) => `enc:${v}`),
   decrypt: jest.fn((v: string) => v.replace(/^enc:/, "")),

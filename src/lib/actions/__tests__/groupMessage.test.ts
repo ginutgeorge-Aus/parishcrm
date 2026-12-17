@@ -17,7 +17,15 @@ jest.mock("@/lib/prisma", () => {
 })
 jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn() }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
-jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn(), dbRateLimitRefund: jest.fn() }))
+jest.mock("@/lib/dbRateLimit", () => {
+  const dbRateLimit = jest.fn()
+  // dbRateLimitCharge delegates to dbRateLimit so tests keep steering allow/deny through one mock.
+  const dbRateLimitCharge = async (...a: unknown[]) => {
+    const allowed = await (dbRateLimit as unknown as (...x: unknown[]) => Promise<boolean>)(...a)
+    return { allowed, windowResetAt: allowed ? new Date(5000) : null }
+  }
+  return { dbRateLimit, dbRateLimitCharge, dbRateLimitRefund: jest.fn(async () => {}), }
+})
 jest.mock("@/lib/groupRecipients", () => ({ selectRecipients: jest.fn() }))
 jest.mock("@/lib/groupMessageDeliver", () => ({ deliverGroupMessage: jest.fn() }))
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() } }))
@@ -107,7 +115,7 @@ describe("sendGroupMessage", () => {
     p.$transaction.mockRejectedValueOnce(new Error("db down"))
     await expect(run()).rejects.toThrow("db down")
     expect(p.rateLimit.deleteMany).toHaveBeenCalledWith({ where: { key: "group-message:4", resetAt: { lte: expect.any(Date) } } })
-    expect(dbRateLimitRefund).toHaveBeenCalledWith("group-message-user:9")
+    expect(dbRateLimitRefund).toHaveBeenCalledWith("group-message-user:9", new Date(5000))
     expect(deliverGroupMessage).not.toHaveBeenCalled()
   })
 

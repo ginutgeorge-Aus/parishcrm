@@ -5,7 +5,7 @@ import { fmtAUD } from "@/lib/formatting"
 import { APP_TIMEZONE, APP_LOCALE } from "@/lib/appConfig"
 import { encrypt } from "@/lib/crypto"
 import { rateLimit, rateLimitRefund } from "@/lib/rateLimit"
-import { dbRateLimit, dbRateLimitRefund } from "@/lib/dbRateLimit"
+import { dbRateLimit, dbRateLimitCharge, dbRateLimitRefund } from "@/lib/dbRateLimit"
 import { logAudit } from "@/lib/audit"
 import { sendRegistrationConfirmationEmail } from "@/lib/email"
 import { buildIcs, googleCalendarUrl } from "@/lib/ics"
@@ -348,7 +348,7 @@ async function sendRegistrationConfirmation(
 async function withinMailBudgets(eventId: number, payment: PaymentFields): Promise<boolean> {
   if (payment.paymentStatus !== "PENDING") return true
   try {
-    const eventOk = await dbRateLimit(`regmail:event:${eventId}`, MAIL_BUDGET_EVENT.limit, MAIL_BUDGET_EVENT.windowMs)
+    const { allowed: eventOk, windowResetAt: eventWindow } = await dbRateLimitCharge(`regmail:event:${eventId}`, MAIL_BUDGET_EVENT.limit, MAIL_BUDGET_EVENT.windowMs)
     if (!eventOk) {
       warnMailBudgetOnce(`event:${eventId}`, eventId)
       return false
@@ -358,7 +358,7 @@ async function withinMailBudgets(eventId: number, payment: PaymentFields): Promi
       warnMailBudgetOnce("global")
       // Global denied: give the event slot back so a church-wide cap does not
       // also drain this event's own budget.
-      await dbRateLimitRefund(`regmail:event:${eventId}`)
+      await dbRateLimitRefund(`regmail:event:${eventId}`, eventWindow)
     }
     return globalOk
   } catch (e) {

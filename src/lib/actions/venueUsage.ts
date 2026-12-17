@@ -12,7 +12,7 @@ import { clearApprovalTx, monthOfDate, sentOrSendingMonthsTx, type SentMonths } 
 import { getChurchSettings } from "@/lib/churchSettings"
 import { sendVenueUsageRequestEmail } from "@/lib/email"
 import type { VenueUsageSettings } from "@/lib/venueUsageSettings"
-import { dbRateLimit } from "@/lib/dbRateLimit"
+import { dbRateLimitCharge, dbRateLimitRefund } from "@/lib/dbRateLimit"
 import { assertNotDemo } from "@/lib/demoMode"
 import { isP2025, isValidEmail, isValidPgId } from "@/lib/validation"
 import { bookingRecipients, deliverInvoiceRequest, loadActor, MAX_ROWS_PER_MONTH, MONTH_FULL_ERROR, prepareInvoiceRequest } from "@/lib/venueInvoice"
@@ -649,9 +649,16 @@ export async function sendVenueUsageRequest(month: string, resend = false): Prom
   }
   // Per-user throttle on outbound venue mail (stops an accidental burst of resends). Charged only once the send claim is
   // held (beforeSend), so BUSY/stale/no-op exits never burn allowance.
+  let mailWindow: Date | null = null
   const { status, errorMessage, recorded, stale } = await deliverInvoiceRequest(p, {
     month, userId, autoSent: false, resend,
-    beforeSend: async () => (await dbRateLimit(`venue-mail:${userId}`, VENUE_MAIL_USER_LIMIT, VENUE_MAIL_USER_WINDOW_MS)) ? null : VENUE_MAIL_THROTTLED_MSG,
+    beforeSend: async () => {
+      const charge = await dbRateLimitCharge(`venue-mail:${userId}`, VENUE_MAIL_USER_LIMIT, VENUE_MAIL_USER_WINDOW_MS)
+      mailWindow = charge.windowResetAt
+      return charge.allowed ? null : VENUE_MAIL_THROTTLED_MSG
+    },
+    // Transport not configured: nothing was sent, so the charged venue-mail slot goes back (fenced on the charged window).
+    onNotSent: () => dbRateLimitRefund(`venue-mail:${userId}`, mailWindow),
   })
   revalidatePath("/venue-usage")
   // Refused before sending (another send in flight or just done, or the bookings changed): nothing was sent (#528).

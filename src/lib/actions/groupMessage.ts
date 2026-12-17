@@ -13,7 +13,7 @@ import { encrypt } from "@/lib/crypto"
 import { requireRole } from "@/lib/requireRole"
 import { logAuditTx } from "@/lib/audit"
 import { assertNotDemo } from "@/lib/demoMode"
-import { dbRateLimit, dbRateLimitRefund } from "@/lib/dbRateLimit"
+import { dbRateLimit, dbRateLimitCharge, dbRateLimitRefund } from "@/lib/dbRateLimit"
 import { logger } from "@/lib/logger"
 import { prisma } from "@/lib/prisma"
 import { canEditOrOrganise, canManageGroups } from "@/lib/roleGuard"
@@ -66,8 +66,11 @@ export async function sendGroupMessage(groupId: number, _prev: ActionResult, for
     where: { key: `group-message:${groupId}`, resetAt: { lte: new Date(attemptedAt + GROUP_MESSAGE_WINDOW_MS + 60_000) } },
   }).catch(() => {})
   let userOk: boolean
+  let userWindow: Date | null = null
   try {
-    userOk = await dbRateLimit(`group-message-user:${userId}`, GROUP_MESSAGE_USER_LIMIT, GROUP_MESSAGE_USER_WINDOW_MS)
+    const userCharge = await dbRateLimitCharge(`group-message-user:${userId}`, GROUP_MESSAGE_USER_LIMIT, GROUP_MESSAGE_USER_WINDOW_MS)
+    userOk = userCharge.allowed
+    userWindow = userCharge.windowResetAt
   } catch (err) {
     // The limiter itself failed: nothing was sent, so the group must not stay charged.
     await releaseGroupSlot()
@@ -100,7 +103,7 @@ export async function sendGroupMessage(groupId: number, _prev: ActionResult, for
       .then((m) => m !== null, () => true)
     if (!committed) {
       await releaseGroupSlot()
-      await dbRateLimitRefund(`group-message-user:${userId}`).catch(() => {})
+      await dbRateLimitRefund(`group-message-user:${userId}`, userWindow).catch(() => {})
     }
     throw err
   }

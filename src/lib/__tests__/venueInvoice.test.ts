@@ -9,7 +9,7 @@ jest.mock("@/lib/prisma", () => ({
 }))
 jest.mock("@/lib/crypto", () => ({ encrypt: jest.fn((v: string) => `enc:${v}`) }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
-jest.mock("@/lib/email", () => ({ sendVenueUsageRequestEmail: jest.fn(), isAmbiguousDeliveryError: jest.fn() }))
+jest.mock("@/lib/email", () => ({ sendVenueUsageRequestEmail: jest.fn(), isAmbiguousDeliveryError: jest.fn(), EMAIL_NOT_CONFIGURED: "EMAIL_NOT_CONFIGURED" }))
 jest.mock("@/lib/churchSettings", () => ({ getChurchSettings: jest.fn() }))
 jest.mock("@/lib/venueUsageSettings", () => ({ readVenueUsageSettings: jest.fn() }))
 jest.mock("@/lib/emailTemplateStore", () => ({ getEmailTemplate: jest.fn() }))
@@ -176,6 +176,28 @@ describe("deliverInvoiceRequest beforeSend hook", () => {
     expect(r).toMatchObject({ status: "BUSY", errorMessage: "slow down", recorded: false })
     expect(sendVenueUsageRequestEmail).not.toHaveBeenCalled()
     expect(prisma.venueUsageRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { sendingAt: null } }))
+  })
+})
+
+describe("deliverInvoiceRequest onNotSent hook", () => {
+  const base = { month: "2026-09", userId: 7, autoSent: false, resend: false }
+
+  it("runs when the mail transport is not configured, and still records FAILED", async () => {
+    ;(sendVenueUsageRequestEmail as jest.Mock).mockRejectedValue(Object.assign(new Error("Email not configured: x"), { code: "EMAIL_NOT_CONFIGURED" }))
+    const onNotSent = jest.fn(async () => {})
+    const r = await deliverInvoiceRequest(await prepare(), { ...base, onNotSent })
+    expect(onNotSent).toHaveBeenCalledTimes(1)
+    expect(r.status).toBe("FAILED")
+  })
+
+  it("does not run on an ordinary send failure, and a throwing hook never breaks the outcome", async () => {
+    ;(sendVenueUsageRequestEmail as jest.Mock).mockRejectedValue(new Error("smtp down"))
+    const onNotSent = jest.fn(async () => {})
+    await deliverInvoiceRequest(await prepare(), { ...base, onNotSent })
+    expect(onNotSent).not.toHaveBeenCalled()
+    ;(sendVenueUsageRequestEmail as jest.Mock).mockRejectedValue(Object.assign(new Error("nc"), { code: "EMAIL_NOT_CONFIGURED" }))
+    const r = await deliverInvoiceRequest(await prepare(), { ...base, onNotSent: async () => { throw new Error("db") } })
+    expect(r.status).toBe("FAILED")
   })
 })
 

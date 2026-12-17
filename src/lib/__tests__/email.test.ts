@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import * as React from "react"
 import { render } from "@react-email/render"
-import { sendWelcomeEmail, sendPasswordResetEmail, sendRegistrationConfirmationEmail, sendMembershipNotificationEmail, isTransientSmtpError, isAmbiguousDeliveryError, sendEmail, appendEmailFooter } from "@/lib/email"
+import { sendWelcomeEmail, sendPasswordResetEmail, sendRegistrationConfirmationEmail, sendMembershipNotificationEmail, isTransientSmtpError, isAmbiguousDeliveryError, EMAIL_NOT_CONFIGURED, sendEmail, appendEmailFooter } from "@/lib/email"
 import { WelcomeEmail } from "@/lib/emails/WelcomeEmail"
 import { ReceiptEmail, type ReceiptData } from "@/lib/emails/ReceiptEmail"
 
@@ -127,6 +127,16 @@ describe("email", () => {
       expect(sendMailMock.mock.calls[1][0].to).toBe("owner@example.com")
       // Owner alert must say delivery is unknown, not "failed" (it may have gone out).
       expect(String(sendMailMock.mock.calls[1][0].subject).toLowerCase()).toContain("unknown")
+    })
+  })
+
+  describe("not-configured error code", () => {
+    it("rejects with code EMAIL_NOT_CONFIGURED when no SMTP creds and no Resend key", async () => {
+      delete process.env.GMAIL_USER
+      delete process.env.GMAIL_APP_PASSWORD
+      delete process.env.RESEND_API_KEY
+      await expect(sendPasswordResetEmail("user@example.com", "https://reset/x")).rejects.toMatchObject({ code: EMAIL_NOT_CONFIGURED })
+      expect(sendMailMock).not.toHaveBeenCalled()
     })
   })
 
