@@ -70,13 +70,23 @@ export async function sendAnniversaryEmail(familyId: number): Promise<ActionResu
       sent++
     }
   }
-  if (sent === 0) {
-    if (alreadySent > 0 && alreadySent === recipients.length) {
-      return { error: `Anniversary email already sent to ${coupleNames} for this anniversary` }
-    }
-    return { error: "Email delivery failed" }
+  return singleSendResult(sent, alreadySent, recipients.length, coupleNames)
+}
+
+/**
+ * Outcome message for one couple's anniversary send.
+ * @param sent recipients emailed now
+ * @param alreadySent recipients whose slot was already claimed
+ * @param total consenting recipients
+ * @param coupleNames the couple's first names, for the message
+ * @returns the action result
+ */
+function singleSendResult(sent: number, alreadySent: number, total: number, coupleNames: string): ActionResultWithSuccess {
+  if (sent > 0) return { success: `Anniversary email sent to ${coupleNames}` }
+  if (alreadySent > 0 && alreadySent === total) {
+    return { error: `Anniversary email already sent to ${coupleNames} for this anniversary` }
   }
-  return { success: `Anniversary email sent to ${coupleNames}` }
+  return { error: "Email delivery failed" }
 }
 
 /** Send anniversary emails in bulk. Editors only. */
