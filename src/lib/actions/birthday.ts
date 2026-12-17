@@ -148,7 +148,7 @@ export async function sendBirthdayEmailsBulk(
   }
 
   const today = sydneyToday()
-  const upcoming = upcomingBirthdays(people, windowDays, today)
+  const upcoming = upcomingBirthdays(people, 0, today) // PO-approved: bulk send is due-today only; the window just validates the page's range
   const template = await getBirthdayTemplate()
   const { name: churchName } = await getChurchSettings()
 

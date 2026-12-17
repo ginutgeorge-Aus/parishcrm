@@ -19,7 +19,7 @@ jest.mock("@/lib/churchSettings", () => ({
   getChurchSettings: jest.fn(async () => ({ name: "Test Church", address: "", abn: "", email: "", website: "" })),
 }))
 
-import { sendAnniversaryEmail } from "@/lib/actions/anniversary"
+import { sendAnniversaryEmail, sendAnniversaryEmailsBulk } from "@/lib/actions/anniversary"
 import { prisma } from "@/lib/prisma"
 import { sendEmail } from "@/lib/email"
 
@@ -49,7 +49,10 @@ test("sends to both consenting spouses, names both", async () => {
 test("error when no spouse has a consented email", async () => {
   ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({
     id: 11, archivedAt: null, marriageDate: new Date("2020-06-15T00:00:00.000Z"),
-    people: [{ id: 3, firstName: "Sam", role: "HEAD", email: null, emailConsent: false }],
+    people: [
+      { id: 3, firstName: "Sam", role: "HEAD", email: null, emailConsent: false },
+      { id: 4, firstName: "Pat", role: "SPOUSE", email: null, emailConsent: false },
+    ],
   })
   const res = await sendAnniversaryEmail(11)
   expect(res).toEqual({ error: expect.stringContaining("consented email") })
@@ -85,4 +88,45 @@ test("AUD-5-48: a marriage date in the current year (0 years) is rejected, nothi
   const res = await sendAnniversaryEmail(12)
   expect(res).toEqual({ error: expect.stringContaining("first wedding anniversary") })
   expect(sendEmail).not.toHaveBeenCalled()
+})
+
+test("AUD-5-49: single send refused when only one spouse is active, nothing sent", async () => {
+  ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({
+    id: 13, archivedAt: null, marriageDate: new Date("2020-06-15T00:00:00.000Z"),
+    people: [{ id: 1, firstName: "Sam", role: "HEAD", email: "enc:sam@x.com", emailConsent: true }],
+  })
+  const res = await sendAnniversaryEmail(13)
+  expect(res).toEqual({ error: expect.stringContaining("both spouses") })
+  expect(sendEmail).not.toHaveBeenCalled()
+})
+
+describe("sendAnniversaryEmailsBulk is due-today only", () => {
+  const spouses = (id: number) => [
+    { id: id * 10 + 1, firstName: "Sam", role: "HEAD", email: "enc:s@x.com", emailConsent: true },
+    { id: id * 10 + 2, firstName: "Pat", role: "SPOUSE", email: "enc:p@x.com", emailConsent: true },
+  ]
+  const onDay = (offsetDays: number) => {
+    const { sydneyToday } = jest.requireActual("@/lib/dates") as typeof import("@/lib/dates")
+    const d = new Date(sydneyToday().getTime() + offsetDays * 86_400_000)
+    return new Date(Date.UTC(d.getUTCFullYear() - 6, d.getUTCMonth(), d.getUTCDate()))
+  }
+
+  test("emails today's couple, not one 3 days out, though inside the 7-day window", async () => {
+    ;(prisma.family.findMany as jest.Mock).mockResolvedValue([
+      { id: 1, name: "Today", marriageDate: onDay(0), people: spouses(1) },
+      { id: 2, name: "Soon", marriageDate: onDay(3), people: spouses(2) },
+    ])
+    const res = await sendAnniversaryEmailsBulk(7)
+    expect(res).toEqual({ sent: 2, skipped: 0, failed: 0 })
+    expect(sendEmail).toHaveBeenCalledTimes(2)
+  })
+
+  test("AUD-5-49: a widowed family due today is not emailed", async () => {
+    ;(prisma.family.findMany as jest.Mock).mockResolvedValue([
+      { id: 3, name: "Widow", marriageDate: onDay(0), people: [spouses(3)[0]] },
+    ])
+    const res = await sendAnniversaryEmailsBulk(7)
+    expect(res).toEqual({ sent: 0, skipped: 0, failed: 0 })
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
 })

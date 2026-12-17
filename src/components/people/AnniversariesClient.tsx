@@ -22,6 +22,7 @@ type Row = {
   family: string
   date: string
   years: number
+  daysUntil: number
   hasEmail: boolean
   emailConsent: boolean
 }
@@ -47,6 +48,8 @@ export function AnniversariesClient({
 
   const isSent = (r: Row) => sentIds.has(r.familyId)
   const eligible = (r: Row) => r.hasEmail && r.emailConsent && !isSent(r)
+  // Bulk send covers anniversaries due today only (PO-approved).
+  const bulkEligible = (r: Row) => eligible(r) && r.daysUntil === 0
   const reason = (r: Row) =>
     isSent(r) ? "Sent" : !r.hasEmail ? "No email" : !r.emailConsent ? "No consent" : "Ready"
 
@@ -72,7 +75,7 @@ export function AnniversariesClient({
 
   const sendAll = () => {
     setMessage(null)
-    const targetIds = rows.filter(eligible).map((r) => r.familyId)
+    const targetIds = rows.filter(bulkEligible).map((r) => r.familyId)
     startTransition(async () => {
       try {
         const res = await sendAnniversaryEmailsBulk(windowDays)
@@ -93,7 +96,7 @@ export function AnniversariesClient({
     })
   }
 
-  const eligibleCount = rows.filter(eligible).length
+  const eligibleCount = rows.filter(bulkEligible).length
 
   return (
     <div className="space-y-4">
@@ -101,7 +104,7 @@ export function AnniversariesClient({
         <h2 className="text-2xl font-semibold text-foreground">💍 Upcoming Anniversaries</h2>
         {canEdit && (
           <Button size="sm" onClick={sendAll} disabled={pending || eligibleCount === 0}>
-            Send all ({eligibleCount})
+            Send all due today ({eligibleCount})
           </Button>
         )}
       </div>

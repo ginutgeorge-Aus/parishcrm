@@ -10,7 +10,7 @@ import { getAnniversaryTemplate } from "@/lib/actions/settings"
 import { renderAnniversaryEmail } from "@/lib/anniversaryTemplate"
 import { getChurchSettings } from "@/lib/churchSettings"
 import {
-  upcomingAnniversaries, anniversaryYears, ANNIVERSARY_WINDOWS,
+  upcomingAnniversaries, anniversaryYears, hasBothSpouses, ANNIVERSARY_WINDOWS,
   type AnniversaryFamily, type FamilyRoleLite,
 } from "@/lib/anniversaries"
 import { claimCelebrationSend, occasionSendDate, ANNIVERSARY_ACTION } from "@/lib/celebrationClaim"
@@ -41,6 +41,7 @@ export async function sendAnniversaryEmail(familyId: number): Promise<ActionResu
   const coupleNames = couple.map((p) => p.firstName).join(" and ")
   const years = anniversaryYears(family.marriageDate, sydneyToday())
   if (years < 1) return { error: "No anniversary email before the first wedding anniversary" }
+  if (!hasBothSpouses(family.people)) return { error: "Anniversary email needs both spouses active on the family" }
 
   const recipients = couple
     .filter((p) => p.emailConsent && p.email)
@@ -104,7 +105,8 @@ export async function sendAnniversaryEmailsBulk(
   }))
 
   const today = sydneyToday()
-  const due = upcomingAnniversaries(families, windowDays, today)
+  // PO-approved: bulk send is for anniversaries due today only; the window just validates the page's range.
+  const due = upcomingAnniversaries(families, 0, today)
   const template = await getAnniversaryTemplate()
   const { name: churchName } = await getChurchSettings()
 

@@ -38,7 +38,7 @@ export default async function AnniversariesPage(props: Readonly<{ searchParams: 
   const clientRows = upcoming.map((d) => {
     const hasEmail = d.recipients.some((r) => r.email && r.email !== "[decryption error]")
     const emailConsent = d.recipients.some((r) => r.emailConsent && r.email && r.email !== "[decryption error]")
-    return { familyId: d.familyId, names: d.coupleNames, family: d.familyName, date: d.dateLabel, years: d.yearsMarried, hasEmail, emailConsent }
+    return { familyId: d.familyId, names: d.coupleNames, family: d.familyName, date: d.dateLabel, years: d.yearsMarried, daysUntil: d.daysUntil, hasEmail, emailConsent }
   })
 
   return <AnniversariesClient rows={clientRows} windowDays={windowDays} canEdit={canEdit(session.user.role)} truncated={truncated} />

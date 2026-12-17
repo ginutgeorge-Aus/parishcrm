@@ -20,6 +20,7 @@ const eligibleRow = {
   family: "Smith",
   dob: "1980-06-15",
   ageTurning: 46,
+  daysUntil: 0,
   hasEmail: true,
   emailConsent: true,
 }
@@ -30,6 +31,7 @@ const ineligibleRow = {
   family: "Jones",
   dob: "1990-07-20",
   ageTurning: 36,
+  daysUntil: 0,
   hasEmail: false,
   emailConsent: false,
 }
@@ -60,6 +62,11 @@ describe("BirthdaysClient", () => {
       )
       const sendAllBtn = screen.getByRole("button", { name: /send all/i })
       expect(sendAllBtn).not.toBeDisabled()
+    })
+
+    it("is disabled when the only eligible row is not due today (bulk is due-today only)", () => {
+      render(<BirthdaysClient rows={[{ ...eligibleRow, daysUntil: 3 }]} windowDays={7} canEdit={true} />)
+      expect(screen.getByRole("button", { name: /send all/i })).toBeDisabled()
     })
 
     it("is not rendered when canEdit is false", () => {
