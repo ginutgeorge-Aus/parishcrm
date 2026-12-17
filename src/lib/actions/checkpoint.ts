@@ -54,7 +54,8 @@ export async function markBroken(
   if (!parsedNote.success) return { error: parsedNote.error.issues[0].message }
   const cleanNote = parsedNote.data
 
-  const reporter = `${escapeMarkdown(session!.user!.name ?? "Unknown")} (${session!.user!.role}, user #${userId})`
+  // AUD-5-54: only `user #<id>` goes to GitHub (no name, email or role).
+  const reporter = `user #${userId}`
   const submittedAt = new Date()
   const timestamp = new Intl.DateTimeFormat(APP_LOCALE, {
     timeZone: APP_TIMEZONE,
