@@ -3,11 +3,12 @@
 import { useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
-import { approveSundaySchoolRegistration, rejectSundaySchoolRegistration, type RegistrationMatch } from "@/lib/actions/sundaySchoolRegistration"
+import { approveSundaySchoolRegistration, markSundaySchoolRegistrationPaid, rejectSundaySchoolRegistration, type RegistrationMatch } from "@/lib/actions/sundaySchoolRegistration"
 import { Button } from "@/components/ui/button"
 import { FormFeedback } from "@/components/ui/FormFeedback"
 import { Textarea } from "@/components/ui/textarea"
 import { toastResult } from "@/lib/toastResult"
+import { fmtAUD, centsToNumber } from "@/lib/formatting"
 
 type Reg = {
   id: number
@@ -16,6 +17,8 @@ type Reg = {
   unreadable?: false
   parent: { name: string; email: string; mobile: string }
   emergency: { name: string; phone: string }
+  /** Fee and how it is paid; method null on registrations from before fees existed. */
+  payment: { method: "CARD" | "BANK_TRANSFER" | null; status: "UNPAID" | "PAID"; feeCents: number | null }
   photoConsent: boolean
   notes: string | null
   children: { name: string; dateOfBirth: string; grade: string; medicalNotes: string | null; medicalWithheld?: boolean }[]
@@ -102,6 +105,20 @@ function ReadableRegistration({ reg, classes, yearLocked }: Readonly<{ reg: Reg;
         <p className="text-sm text-muted-foreground">{reg.parent.email} · {reg.parent.mobile} · submitted {reg.submitted}</p>
         <p className="text-sm text-muted-foreground">Emergency contact: {reg.emergency.name}, {reg.emergency.phone} · Photo consent: {reg.photoConsent ? "yes" : "no"}</p>
         {reg.notes && <p className="mt-1 text-sm">Note: {reg.notes}</p>}
+        {reg.payment.method && (
+          <p className="mt-1 text-sm" data-testid="payment-line">
+            Fee: {reg.payment.feeCents == null ? "n/a" : fmtAUD(centsToNumber(reg.payment.feeCents))} ·{" "}
+            {reg.payment.method === "CARD" ? "Card" : "Bank transfer"} ·{" "}
+            <span className={reg.payment.status === "PAID" ? "font-medium text-income" : "font-medium"}>
+              {reg.payment.status === "PAID" ? "Paid" : "Not yet paid"}
+            </span>
+            {reg.payment.method === "BANK_TRANSFER" && reg.payment.status === "UNPAID" && (
+              <Button type="button" variant="outline" size="sm" className="ml-2" disabled={pending} onClick={() => run(() => markSundaySchoolRegistrationPaid(reg.id))}>
+                Mark paid
+              </Button>
+            )}
+          </p>
+        )}
       </div>
 
       {yearLocked && (
