@@ -25,6 +25,11 @@ import { featureGuard } from "@/lib/featureFlags"
 import { guardedAction, pgIdArg } from "@/lib/guardedAction"
 import { PUBLIC_FEATURE_OFF_MESSAGE } from "@/lib/features"
 import { sydneyToday } from "@/lib/dates"
+import { stripeConfigured, getStripe } from "@/lib/stripe"
+import { trustedBaseUrl } from "@/lib/trustedBaseUrl"
+import { createSundaySchoolCheckoutSession } from "@/lib/sundaySchoolCheckout"
+import { readSundaySchoolPaymentSettings } from "@/lib/sundaySchoolPaymentSettings"
+import { SUNDAY_SCHOOL_PAYMENT_METHODS, paymentReference, registrationFeeCents } from "@/lib/sundaySchoolPayment"
 import { currentSchoolYear } from "@/lib/sundaySchool"
 import {
   MAX_REGISTRATION_CHILDREN, personNameKey, sundaySchoolRegistrationSchema, type SundaySchoolRegistrationPayload,
@@ -65,26 +70,102 @@ class NotesTooLongError extends Error {}
 const NOTES_MAX = 2000
 const PASTORAL_NOTES_MAX = 5000
 
-type SubmitResult = ActionResultWithSuccess | { error: string; field: string }
+/** `next` is where the form sends the parent after a successful submit: a Stripe checkout URL or a same-site path. */
+type SubmitResult = ActionResultWithSuccess | { error: string; field: string } | { success: string; next: string }
 /** Random client key (UUID-like): letters, digits and dashes only, so it is safe to store and compare as-is. */
 const idempotencyKeyArg = z.string().regex(/^[A-Za-z0-9-]{16,64}$/)
 const submitInputArg = z.object({
   payload: z.unknown(), turnstileToken: z.string().max(4096).optional(), website: z.string().max(500).optional(),
   idempotencyKey: idempotencyKeyArg.optional(),
+  paymentMethod: z.enum(SUNDAY_SCHOOL_PAYMENT_METHODS).optional(),
 })
 type SubmitInput = z.infer<typeof submitInputArg>
 
 const SUBMIT_SUCCESS = "Thank you — your registration has been received. The Sunday School team will be in touch."
 
 /**
- * Whether a registration with this idempotency key was already stored for the same parent email. A key that
+ * The registration already stored under this idempotency key for the same parent email, or null. A key that
  * belongs to a different email is not a replay (a reused key must not swallow someone else's submission).
  * @param key client idempotency key
  * @param parentEmail submitted parent email
  */
-async function hasStoredSubmit(key: string, parentEmail: string): Promise<boolean> {
-  const prior = await prisma.sundaySchoolRegistration.findUnique({ where: { idempotencyKey: key }, select: { emailHash: true } })
-  return prior !== null && prior.emailHash === hmacEmail(parentEmail)
+async function findStoredSubmit(key: string, parentEmail: string): Promise<StoredSubmit | null> {
+  const prior = await prisma.sundaySchoolRegistration.findUnique({
+    where: { idempotencyKey: key },
+    select: { id: true, emailHash: true, paymentMethod: true, paymentStatus: true, feeCents: true, stripeSessionId: true },
+  })
+  return prior !== null && prior.emailHash === hmacEmail(parentEmail) ? prior : null
+}
+
+type StoredSubmit = {
+  id: number
+  paymentMethod: "CARD" | "BANK_TRANSFER" | null
+  paymentStatus: "UNPAID" | "PAID"
+  feeCents: number | null
+  stripeSessionId: string | null
+}
+
+/** Same-site success path for a bank-transfer registration: shows the amount, reference and bank details. */
+function bankTransferPath(reg: { id: number; feeCents: number | null }): string {
+  return `/sundayschoolform/success?method=bank&ref=${encodeURIComponent(paymentReference(reg.id))}&amt=${reg.feeCents ?? 0}`
+}
+
+/**
+ * Answer a retry of a stored submit. An unpaid card registration gets its still-open checkout URL back so the parent
+ * can finish paying; everything else just repeats the first success.
+ * @param stored the registration stored under the retry's idempotency key
+ */
+async function replaySubmit(stored: StoredSubmit): Promise<SubmitResult> {
+  if (stored.paymentMethod === "BANK_TRANSFER" && stored.paymentStatus === "UNPAID") return { success: SUBMIT_SUCCESS, next: bankTransferPath(stored) }
+  if (stored.paymentMethod === "CARD" && stored.paymentStatus === "UNPAID" && stored.stripeSessionId && stripeConfigured()) {
+    try {
+      const sess = await getStripe().checkout.sessions.retrieve(stored.stripeSessionId)
+      if (sess.status === "open" && sess.url) return { success: SUBMIT_SUCCESS, next: sess.url }
+    } catch (e) {
+      logger.warn("[ss-registration] could not reopen checkout on retry", { error: e instanceof Error ? e.message : String(e) })
+    }
+  }
+  return { success: SUBMIT_SUCCESS }
+}
+
+/**
+ * Trusted origin (scheme + host) for Stripe's return URLs, from server config only: Stripe redirects the parent
+ * there after a real charge, so a request header would be an open redirect. Empty when unusable.
+ */
+function returnOrigin(): string {
+  try {
+    const { origin } = new URL(trustedBaseUrl() ?? "")
+    return origin === "null" ? "" : origin
+  } catch {
+    return ""
+  }
+}
+
+/**
+ * After the PENDING row exists: open the Stripe checkout (card) or point at the bank-transfer instructions. A card
+ * session that cannot be created deletes the unpaid row, so the parent's retry starts clean instead of leaving a
+ * registration that claims a card payment that never began.
+ * @param row the stored row
+ * @param perChildCents server-computed fee per child
+ * @param childCount children on the request
+ */
+async function startPayment(row: { id: number; paymentMethod: "CARD" | "BANK_TRANSFER" | null; feeCents: number | null }, perChildCents: number, childCount: number): Promise<SubmitResult> {
+  if (row.paymentMethod === "BANK_TRANSFER") return { success: SUBMIT_SUCCESS, next: bankTransferPath(row) }
+  if (row.paymentMethod !== "CARD") return { success: SUBMIT_SUCCESS }
+  const origin = returnOrigin()
+  const fail = async (): Promise<SubmitResult> => {
+    await prisma.sundaySchoolRegistration.deleteMany({ where: { id: row.id, paymentStatus: "UNPAID", stripeSessionId: null } })
+    return { error: "Card payment could not be started. Please try again, or choose bank transfer." }
+  }
+  if (!origin) return fail()
+  try {
+    const session = await createSundaySchoolCheckoutSession({ id: row.id, perChildCents, childCount }, origin)
+    await prisma.sundaySchoolRegistration.update({ where: { id: row.id }, data: { stripeSessionId: session.id } })
+    return { success: SUBMIT_SUCCESS, next: session.url }
+  } catch (e) {
+    logger.error("[ss-registration] card checkout could not be started", { error: e instanceof Error ? e.message : String(e) })
+    return fail()
+  }
 }
 
 /**
@@ -105,11 +186,22 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
     if (!parsed.success) return firstIssueMessage(parsed.error)
 
     const p = parsed.data
+    // The fee and the allowed methods come from the server's settings, never from the client.
+    const pay = await readSundaySchoolPaymentSettings()
+    const method = pay.paymentRequired ? input.paymentMethod : undefined
+    if (pay.paymentRequired) {
+      const allowed = method === "CARD" ? pay.cardAvailable : method === "BANK_TRANSFER" ? pay.bankAvailable : false
+      if (!allowed) return { error: "Choose how you will pay the registration fee.", field: "paymentMethod" }
+    }
+    const feeCents = pay.paymentRequired ? registrationFeeCents(pay.feePerChildCents, p.children.length) : null
     const email = p.parent.email.toLowerCase()
     // A retry of a submit whose response was lost: answer with the first row's success. Checked before
     // Turnstile (its token is single-use, so a retry's token may be spent) and before the quotas (a retry is not a new request).
     const key = input.idempotencyKey
-    if (key && (await hasStoredSubmit(key, p.parent.email))) return { success: SUBMIT_SUCCESS }
+    if (key) {
+      const stored = await findStoredSubmit(key, p.parent.email)
+      if (stored) return replaySubmit(stored)
+    }
 
     if (!(await verifyTurnstile(input.turnstileToken, ip))) return { error: "Verification failed. Please try again." }
     // Keyed on the blind index so the parent's address is not stored in plain text in RateLimit.
@@ -124,16 +216,22 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
       emailHash: hmacEmail(p.parent.email),
       mobile: encrypt(p.parent.mobile),
       mobileHash: hmacMobile(p.parent.mobile),
+      paymentMethod: method ?? null,
+      feeCents,
     }
+    const select = { id: true, paymentMethod: true, feeCents: true } as const
+    let row: { id: number; paymentMethod: "CARD" | "BANK_TRANSFER" | null; feeCents: number | null }
     try {
-      await prisma.sundaySchoolRegistration.create({ data: { ...data, idempotencyKey: key ?? null } })
+      row = await prisma.sundaySchoolRegistration.create({ data: { ...data, idempotencyKey: key ?? null }, select })
     } catch (e) {
       if (!key || !isP2002(e)) throw e
       // The key is taken. Same parent: a concurrent twin already stored this request. Another parent
       // (e.g. a corrected email on a resubmit): store this one without the key so it is never dropped.
-      if (!(await hasStoredSubmit(key, p.parent.email))) await prisma.sundaySchoolRegistration.create({ data: { ...data, idempotencyKey: null } })
+      const twin = await findStoredSubmit(key, p.parent.email)
+      if (twin) return replaySubmit(twin)
+      row = await prisma.sundaySchoolRegistration.create({ data: { ...data, idempotencyKey: null }, select })
     }
-    return { success: SUBMIT_SUCCESS }
+    return startPayment(row, pay.feePerChildCents, p.children.length)
   })
 }
 
@@ -602,6 +700,39 @@ async function approveImpl(
     ? `Registration approved. Existing child updated: ${outcome.updatedChildren.join(", ")}.`
     : "Registration approved"
   return { success, familyId: outcome.familyId }
+}
+
+/**
+ * Mark a bank-transfer registration fee as received. canEdit. Only an UNPAID bank-transfer row moves: card payments
+ * are settled by the Stripe webhook alone, so staff cannot mark a card row paid by hand.
+ * @param id registration id
+ */
+export async function markSundaySchoolRegistrationPaid(id: number): Promise<ActionResultWithSuccess> {
+  return guardedAction(
+    { guard: canEdit, feature: "sundaySchoolRegistration", args: z.tuple([pgIdArg]) },
+    [id],
+    async ({ session }, [rid]): Promise<ActionResultWithSuccess> => {
+      const reviewerId = actorId(session)
+      let marked: { count: number }
+      try {
+        marked = await prisma.$transaction(async (tx) => {
+          const res = await tx.sundaySchoolRegistration.updateMany({
+            where: { id: rid, paymentMethod: "BANK_TRANSFER", paymentStatus: "UNPAID" },
+            data: { paymentStatus: "PAID" },
+          })
+          if (res.count > 0) await logAuditGuardedTx(tx, reviewerId, "SS_REGISTRATION_MARKED_PAID", ENTITY, rid, { method: "BANK_TRANSFER" })
+          return res
+        })
+      } catch (e) {
+        const audited = auditTxErrorResult(e, "markSundaySchoolRegistrationPaid", "Another change was in progress. Please try again.")
+        if (audited) return audited
+        throw e
+      }
+      if (marked.count === 0) return { error: "This registration is not an unpaid bank transfer." }
+      revalidatePath("/sunday-school/registrations")
+      return { success: "Marked as paid" }
+    },
+  )
 }
 
 /** Reject a registration. canEdit. The note is stored encrypted and never shown to the parent. */

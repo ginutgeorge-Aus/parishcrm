@@ -30,7 +30,7 @@ export default async function SundaySchoolRegistrationsPage() {
       where: { status: "PENDING", anonymizedAt: null },
       orderBy: { createdAt: "asc" },
       take: PAGE_CAP + 1,
-      select: { id: true, payload: true, createdAt: true },
+      select: { id: true, payload: true, createdAt: true, paymentMethod: true, paymentStatus: true, feeCents: true },
     }),
     prisma.sundaySchoolClass.findMany({
       where: { year, archivedAt: null },
@@ -58,6 +58,7 @@ export default async function SundaySchoolRegistrationsPage() {
         unreadable: false as const,
         id: r.id,
         submitted,
+        payment: { method: r.paymentMethod, status: r.paymentStatus, feeCents: r.feeCents },
         parent: { name: `${p.parent.firstName} ${p.parent.lastName}`, email: p.parent.email, mobile: p.parent.mobile },
         emergency: p.emergencyContact,
         photoConsent: p.photoConsent,
