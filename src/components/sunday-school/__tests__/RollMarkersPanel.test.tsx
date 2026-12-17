@@ -1,10 +1,11 @@
 import { render, screen } from "@testing-library/react"
 
 jest.mock("@/lib/actions/sundaySchoolAttendance", () => ({ addRollMarker: jest.fn(), removeRollMarker: jest.fn() }))
+jest.mock("@/lib/actions/sundaySchoolTeacherLink", () => ({ linkLoginToPerson: jest.fn() }))
 
 import { RollMarkersPanel } from "@/components/sunday-school/RollMarkersPanel"
 
-const markers = [{ id: 1, name: "Volunteer One", email: "volunteer@example.com", active: true }]
+const markers = [{ id: 1, name: "Volunteer One", email: "volunteer@example.com", active: true, personId: null, warning: null as string | null }]
 const assignable = [{ id: 2, name: "Volunteer Two", email: "volunteer2@example.com" }]
 
 describe("RollMarkersPanel", () => {
@@ -19,5 +20,18 @@ describe("RollMarkersPanel", () => {
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull()
     expect(screen.queryByRole("button", { name: "Add" })).toBeNull()
     expect(screen.queryByText(/No unassigned Teacher logins/)).toBeNull()
+  })
+  it("shows the clearance warning but still lists the marker (warn, never block)", () => {
+    const warned = [{ ...markers[0], warning: "Working With Children Check has expired." }]
+    render(<RollMarkersPanel classId={1} markers={warned} assignable={assignable} />)
+    expect(screen.getByRole("alert")).toHaveTextContent("Working With Children Check has expired.")
+    expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument()
+  })
+  it("offers the person link only when people are supplied and editable", () => {
+    const people = [{ id: 7, name: "Tina Teacher" }]
+    const { rerender } = render(<RollMarkersPanel classId={1} markers={markers} assignable={assignable} people={people} />)
+    expect(screen.getByLabelText("Person record for Volunteer One")).toBeInTheDocument()
+    rerender(<RollMarkersPanel classId={1} markers={markers} assignable={assignable} people={people} readOnly />)
+    expect(screen.queryByLabelText("Person record for Volunteer One")).toBeNull()
   })
 })

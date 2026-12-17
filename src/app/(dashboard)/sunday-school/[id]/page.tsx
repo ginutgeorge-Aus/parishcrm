@@ -7,6 +7,7 @@ import { canBrowseSundaySchool, canManageSundaySchool, canViewClearanceStatus, c
 import { parseRouteId } from "@/lib/validation"
 import { isFeatureOn } from "@/lib/featureFlags"
 import { clearanceStatus } from "@/lib/clearanceStatus"
+import { teacherClearanceWarning } from "@/lib/teacherClearance"
 import { sydneyToday } from "@/lib/dates"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -92,11 +93,18 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
       adultsAllowed ? enrolQuery({ not: "CHILD" }) : Promise.resolve([]),
     ])
     : [[], [], []]
-  const [rollMarkers, assignableMarkers, sessions] = await Promise.all([
+  const [rollMarkers, assignableMarkers, sessions, linkablePeople] = await Promise.all([
     markerViewer
       ? prisma.sundaySchoolRollMarker.findMany({
         where: { classId: id, user: { archivedAt: null } },
-        select: { user: { select: { id: true, name: true, email: true, role: true } } },
+        select: {
+          user: {
+            select: {
+              id: true, name: true, email: true, role: true, personId: true,
+              person: { select: { id: true, clearances: { where: { type: "WWCC" }, take: showWwcc ? undefined : 0, select: { verifiedAt: true, expiresAt: true } } } },
+            },
+          },
+        },
         orderBy: { user: { name: "asc" } },
       })
       : [],
@@ -114,6 +122,14 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
       take: 10,
       select: { date: true, attendance: { select: { status: true } } },
     }),
+    // AUD-5-37: people a teacher login can be linked to (live, tagged teachers; names only).
+    editor
+      ? prisma.person.findMany({
+        where: { archivedAt: null, ministryRoles: { has: "SUNDAY_SCHOOL_TEACHER" } },
+        select: { id: true, firstName: true, lastName: true },
+        orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+      })
+      : [],
   ])
   const enrolCandidates = [...childCandidates, ...otherCandidates]
     .sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName))
@@ -212,7 +228,13 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
         <Card>
           <CardHeader><CardTitle>Roll markers</CardTitle></CardHeader>
           <CardContent>
-            <RollMarkersPanel classId={cls.id} markers={rollMarkers.map(({ user: { role, ...u } }) => ({ ...u, active: role === UserRole.TEACHER || role === UserRole.EVENT_ORGANISER }))} assignable={assignableMarkers} readOnly={!editor} />
+            <RollMarkersPanel classId={cls.id} markers={rollMarkers.map(({ user: { role, person, personId, ...u } }) => ({
+              ...u,
+              active: role === UserRole.TEACHER || role === UserRole.EVENT_ORGANISER,
+              personId,
+              // Clearance detail only for roles that may see clearance status; the unlinked notice leaks none.
+              warning: personId === null || showWwcc ? teacherClearanceWarning(personId !== null, person?.clearances[0] ?? null, today) : null,
+            }))} assignable={assignableMarkers} people={linkablePeople.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}` }))} readOnly={!editor} />
           </CardContent>
         </Card>
       )}
