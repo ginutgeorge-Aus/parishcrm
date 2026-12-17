@@ -402,7 +402,7 @@ describe("FIELDS map", () => {
   // Changing FIELDS without updating this list (or vice-versa) fails CI, so a
   // newly-encrypted column can never be silently omitted from key rotation.
   const CANONICAL: Record<string, string[]> = {
-    family: ["address", "suburb", "state", "postcode", "homePhone", "notes"],
+    family: ["address", "suburb", "state", "postcode", "homePhone", "notes", "intakeNotes"],
     // notes added: Person.notes is now encrypted on write, same as
     // Family.notes — previously it rode through unencrypted entirely.
     person: [

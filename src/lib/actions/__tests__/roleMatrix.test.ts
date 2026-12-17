@@ -634,6 +634,7 @@ paymentAccount.createPaymentAccount:isAdmin
 paymentAccount.renamePaymentAccount:isAdmin
 paymentAccount.setDefaultAccount:isAdmin
 paymentAccount.setAccountActive:isAdmin
+person.archivePerson:isAdmin
 person.createPerson:canEdit
 person.updatePerson:canEdit
 person.deletePerson:isAdmin
