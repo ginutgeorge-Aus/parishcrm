@@ -74,3 +74,11 @@ describe("ExamPanel create feedback", () => {
     expect(name.value).toBe("")
   })
 })
+
+describe("ExamPanel archive button (AUD-5-33)", () => {
+  it("is hidden when canArchive is false but Edit stays", () => {
+    render(<ExamPanel classId={1} year={2026} exams={exams} enrolledCount={3} hrefBase="/my-classes/1/exams" readOnly={false} canArchive={false} />)
+    expect(screen.queryByRole("button", { name: "Archive" })).toBeNull()
+    expect(screen.getAllByRole("button", { name: "Edit" }).length).toBeGreaterThan(0)
+  })
+})

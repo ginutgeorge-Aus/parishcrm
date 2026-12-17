@@ -123,14 +123,28 @@ export async function withAuditedLiveClass<T>(
  * @param tx the caller's transaction
  * @param classId the class
  * @param personIds restrict to these children; omitted = whole class
+ * @param joinedOnOrBefore Sydney YYYY-MM-DD; whole-class only. Skips children enrolled after that
+ *   date, so a bulk mark on a past roll date does not cover children who had not joined yet (AUD-5-29)
  */
-export async function lockEnrolled(tx: Prisma.TransactionClient, classId: number, personIds?: number[]): Promise<number[]> {
+export async function lockEnrolled(
+  tx: Prisma.TransactionClient,
+  classId: number,
+  personIds?: number[],
+  joinedOnOrBefore?: string,
+): Promise<number[]> {
   // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
   const rows = personIds
     ? await tx.$queryRaw<{ personId: number }[]>`
         SELECT e."personId" FROM "SundaySchoolEnrolment" e JOIN "Person" p ON p.id = e."personId"
         WHERE e."classId" = ${classId} AND e."personId" = ANY(${personIds}) AND p."archivedAt" IS NULL FOR SHARE`
-    : await tx.$queryRaw<{ personId: number }[]>`
+    : joinedOnOrBefore
+      // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
+      ? await tx.$queryRaw<{ personId: number }[]>`
+        SELECT e."personId" FROM "SundaySchoolEnrolment" e JOIN "Person" p ON p.id = e."personId"
+        WHERE e."classId" = ${classId} AND p."archivedAt" IS NULL
+          AND (e."enrolledAt" AT TIME ZONE 'Australia/Sydney')::date <= ${joinedOnOrBefore}::date FOR SHARE`
+      // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
+      : await tx.$queryRaw<{ personId: number }[]>`
         SELECT e."personId" FROM "SundaySchoolEnrolment" e JOIN "Person" p ON p.id = e."personId"
         WHERE e."classId" = ${classId} AND p."archivedAt" IS NULL FOR SHARE`
   return rows.map((r) => r.personId)

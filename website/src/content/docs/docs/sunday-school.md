@@ -23,6 +23,7 @@ VIEWER can look but not change anything. **Teacher** logins only see the classes
 - **Roll over to next year** — on the class list, once per year: copies every active class and its
   still-tagged teachers into next year and moves each child up one level at the same location. Children in the
   top class, or where two next-level classes exist at the same location, are left for you to place.
+  Only this school year or last year can be rolled over.
   Rolling over **locks the year you rolled from**: its classes, teachers, enrolments, roll markers and
   rolls become read-only (a *Locked* badge shows, and edit controls are hidden), so history can't drift
   after children have moved on. An **admin** can reopen a locked year with **Unlock year** on the class list, and can lock an open past year that has classes with **Lock year**; both ask to confirm. Roll over into a locked year is refused. Locking blocks edits to that year's classes, enrolments and rolls until an admin unlocks it, and a person with Sunday School history in a locked year can't be permanently deleted (archive their family instead). Years rolled over before this feature arrived aren't locked automatically — use **Lock year** to close them.
@@ -42,7 +43,7 @@ land on **Classes** (`/my-classes`) and see only the classes they're assigned to
 assigned to any number of classes, and a class can have several. VIEWER accounts can see rolls but not
 change them. (Older Event organiser logins that were assigned to classes keep working; the upgrade
 converted the ones used only for rolls to Teacher.) Rolls for archived classes, and for a year that has been rolled over, are read-only. Future dates, and dates outside the class's
-year, are refused.
+year, are refused. **Mark everyone present** on a past date skips children who joined the class after that date. A roll marker can still be removed from an archived class or a locked year.
 
 ### Exams
 
@@ -50,8 +51,8 @@ Open a class and press **Exams** (`/sunday-school/[id]/exams`). *Add an exam* ta
 Bible"), a date and **total marks**. A class can have any number of exams in its year; use a
 separate exam for each subject. Press **Edit** beside an exam to change its name, date or total
 marks, or **Archive** to remove it from the list (its scores are kept). Headmasters, editors
-(ADMIN, PASTOR, OFFICE_ADMIN) and teachers assigned to the class see Edit and Archive; read-only
-roles such as VIEWER do not.
+(ADMIN, PASTOR, OFFICE_ADMIN) see Edit and Archive; teachers assigned to the class see Edit only (there
+is no restore, so archiving is for managers); read-only roles such as VIEWER see neither.
 
 An exam cannot repeat another's name and date, and the total cannot go below a score already
 entered.

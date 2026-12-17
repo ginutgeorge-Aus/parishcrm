@@ -10,7 +10,7 @@ import { createServiceType } from "@/lib/actions/serviceType"
 
 export default async function ServiceTypesPage() {
   const session = await auth()
-  if (!isAdmin(session?.user?.role)) redirect("/accounting/petty-cash")
+  if (!isAdmin(session?.user?.role)) redirect("/attendance")
 
   const serviceTypes = await prisma.serviceType.findMany({ orderBy: { name: "asc" } })
 

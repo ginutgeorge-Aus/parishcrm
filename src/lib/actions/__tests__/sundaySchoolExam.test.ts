@@ -270,6 +270,18 @@ describe("createExam / updateExam / archiveExam", () => {
     expect(p.sundaySchoolExam.updateMany).not.toHaveBeenCalled()
     expect(logAuditTx).not.toHaveBeenCalled()
   })
+  it("AUD-5-33: a TEACHER or EVENT_ORGANISER cannot archive an exam, managers and HEADMASTER can", async () => {
+    for (const role of [UserRole.TEACHER, UserRole.EVENT_ORGANISER]) {
+      as(role)
+      expect(await archiveExam(9)).toEqual({ error: "Unauthorized" })
+    }
+    expect(p.sundaySchoolExam.updateMany).not.toHaveBeenCalled()
+    for (const role of [UserRole.OFFICE_ADMIN, UserRole.HEADMASTER]) {
+      as(role)
+      expect(await archiveExam(9)).toBeUndefined()
+    }
+    expect(p.sundaySchoolExam.updateMany).toHaveBeenCalledTimes(2)
+  })
   it("update and archive succeed and audit; locked year refused", async () => {
     expect(await updateExam(9, undefined, form())).toBeUndefined()
     expect(await archiveExam(9)).toBeUndefined()

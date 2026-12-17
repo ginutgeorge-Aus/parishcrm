@@ -9,7 +9,6 @@ import { isAdmin } from "@/lib/roleGuard"
 import { isValidPgId, isP2002 } from "@/lib/validation"
 import type { ActionResult } from "./types"
 import { assertNotDemo } from "@/lib/demoMode"
-import { featureGuard } from "@/lib/featureFlags"
 import { logAuditGuardedTx, auditTxErrorResult, runAuditedWrite } from "@/lib/auditGuard"
 
 // --- Service types ---
@@ -18,7 +17,7 @@ const ServiceTypeSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(100, "Name is too long"),
 })
 
-/** Add a petty cash service type. ADMIN; blocked in demo mode and while Petty cash is off. */
+/** Add a petty cash service type. ADMIN; blocked in demo mode. Not feature-gated: attendance uses service types even with Petty cash off. */
 export async function createServiceType(
   _prev: ActionResult,
   formData: FormData
@@ -27,8 +26,6 @@ export async function createServiceType(
   if (demo) return demo
   const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
-  const off = await featureGuard("pettyCash")
-  if (off) return off
   const parsed = ServiceTypeSchema.safeParse(Object.fromEntries(formData))
   if (!parsed.success) return { error: parsed.error.issues[0].message }
   // Compare trimmed + case-folded on both sides in JS (Prisma `equals` cannot trim the stored value),
@@ -51,18 +48,16 @@ export async function createServiceType(
     if (isP2002(e)) return { error: "Service type already exists" }
     throw e
   }
-  revalidatePath("/accounting/petty-cash/service-types")
-  redirect("/accounting/petty-cash/service-types")
+  revalidatePath("/attendance/service-types")
+  redirect("/attendance/service-types")
 }
 
-/** Flip a service type's active flag. ADMIN; blocked in demo mode and while Petty cash is off. */
+/** Flip a service type's active flag. ADMIN; blocked in demo mode. Not feature-gated: attendance uses service types even with Petty cash off. */
 export async function toggleServiceTypeActive(id: number): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
   const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
-  const off = await featureGuard("pettyCash")
-  if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
   const existing = await prisma.serviceType.findUnique({ where: { id } })
   if (!existing) return { error: "Service type not found" }
@@ -71,17 +66,15 @@ export async function toggleServiceTypeActive(id: number): Promise<ActionResult>
     await logAuditGuardedTx(tx, gate.actor, "SERVICE_TYPE_TOGGLED", "ServiceType", id, { isActive: !existing.isActive })
   }))
   if (failed) return failed
-  revalidatePath("/accounting/petty-cash/service-types")
+  revalidatePath("/attendance/service-types")
 }
 
-/** Delete an unused service type. ADMIN; blocked in demo mode and while Petty cash is off. */
+/** Delete an unused service type. ADMIN; blocked in demo mode. Not feature-gated: attendance uses service types even with Petty cash off. */
 export async function deleteServiceType(id: number): Promise<ActionResult> {
   const demo = assertNotDemo()
   if (demo) return demo
   const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
-  const off = await featureGuard("pettyCash")
-  if (off) return off
   if (!isValidPgId(id)) return { error: "Invalid ID" }
   const count = await prisma.pettyCashReceipt.count({ where: { serviceTypeId: id } })
   if (count > 0) return { error: `Cannot delete — ${count} receipt(s) use this service type` }
@@ -103,5 +96,5 @@ export async function deleteServiceType(id: number): Promise<ActionResult> {
       return { error: "Cannot delete — records use this service type" }
     throw e
   }
-  revalidatePath("/accounting/petty-cash/service-types")
+  revalidatePath("/attendance/service-types")
 }
