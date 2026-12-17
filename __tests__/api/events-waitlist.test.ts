@@ -7,6 +7,8 @@ import { NextRequest } from "next/server"
 import { verifyTurnstile } from "@/lib/turnstile"
 import { featureNotFound } from "@/lib/featureFlags"
 import { rateLimit } from "@/lib/rateLimit"
+import { verifyFormToken } from "@/lib/formToken"
+import { spendFormNonce, releaseFormNonce } from "@/lib/formNonce"
 
 jest.mock("@/lib/prisma", () => ({
   prisma: {
@@ -24,6 +26,11 @@ jest.mock("@/lib/rateLimit", () => ({
 }))
 jest.mock("@/lib/formToken", () => ({
   verifyFormToken: jest.fn(() => "ok"),
+  formTokenNonce: jest.fn(() => "nonce-1"),
+}))
+jest.mock("@/lib/formNonce", () => ({
+  spendFormNonce: jest.fn(async () => true),
+  releaseFormNonce: jest.fn(),
 }))
 jest.mock("@/lib/turnstile", () => ({
   verifyTurnstile: jest.fn(() => Promise.resolve(true)),
@@ -70,6 +77,56 @@ describe("POST /api/events/[slug]/waitlist", () => {
     )
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(200)
+  })
+
+  describe("single-use form nonce (#1193)", () => {
+    const join = () => POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
+
+    it("verifies the token under the waitlist scope and requires a nonce", async () => {
+      soldOut()
+      await join()
+      expect(verifyFormToken).toHaveBeenCalledWith("t", expect.any(Number), "event:camp:waitlist", { requireNonce: true })
+    })
+
+    it("spends the nonce when joining", async () => {
+      soldOut()
+      expect((await join()).status).toBe(200)
+      expect(spendFormNonce).toHaveBeenCalledWith(prisma, "nonce-1")
+    })
+
+    it("refuses a second join with the same token and writes nothing", async () => {
+      soldOut()
+      ;(spendFormNonce as jest.Mock).mockResolvedValueOnce(false)
+      const res = await join()
+      expect(res.status).toBe(400)
+      expect((await res.json()).error).toMatch(/already submitted/i)
+      expect(prisma.waitlist.create).not.toHaveBeenCalled()
+    })
+
+    it("does not spend the nonce when an earlier gate rejects (bad token, seats still available)", async () => {
+      soldOut()
+      ;(verifyFormToken as jest.Mock).mockReturnValueOnce("bad")
+      expect((await join()).status).toBe(400)
+      ;(prisma.registrationItem.aggregate as jest.Mock).mockResolvedValueOnce({ _sum: { quantity: 3 } })
+      expect((await join()).status).toBe(400)
+      expect(spendFormNonce).not.toHaveBeenCalled()
+    })
+
+    it("keeps the nonce spent on a repeat join (P2002)", async () => {
+      soldOut()
+      ;(prisma.waitlist.create as jest.Mock).mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError("dup", { code: "P2002", clientVersion: "x" }),
+      )
+      expect((await join()).status).toBe(200)
+      expect(releaseFormNonce).not.toHaveBeenCalled()
+    })
+
+    it("releases the nonce when the write fails for another reason, so the form can be resubmitted", async () => {
+      soldOut()
+      ;(prisma.waitlist.create as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+      await expect(join()).rejects.toThrow("db down")
+      expect(releaseFormNonce).toHaveBeenCalledWith("nonce-1")
+    })
   })
 
   it("rejects an unknown ticket type with 400", async () => {

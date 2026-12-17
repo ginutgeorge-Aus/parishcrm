@@ -14,7 +14,7 @@ jest.mock("@/lib/prisma", () => ({ prisma: { checkoutSession: { create: jest.fn(
 // ENCRYPTION_KEY) — the assertion below needs genuine ciphertext, not a
 // mock that merely prefixes the plaintext.
 
-import { requireEventSlug, createEventCheckoutSession } from "@/lib/stripeCheckout"
+import { requireEventSlug, createEventCheckoutSession, leftNoPayableSession } from "@/lib/stripeCheckout"
 import type { EventWithTickets, PricedRegistration } from "@/lib/eventRegistrationPricing"
 
 function makeEventWithTickets(overrides: Record<string, unknown> = {}): EventWithTickets {
@@ -136,6 +136,35 @@ describe("staging insert failure", () => {
     expire.mockResolvedValue({})
     await expect(createEventCheckoutSession(event(), priced, "https://app.test")).rejects.toThrow("db down")
     expect(expire).toHaveBeenCalledWith("cs_orphan")
+  })
+
+  it("marks the error as leaving no payable session once the expire succeeded", async () => {
+    create.mockResolvedValue({ id: "cs_orphan3", url: "https://stripe/pay/cs_orphan3" })
+    const { prisma } = jest.requireMock("@/lib/prisma")
+    prisma.checkoutSession.create.mockRejectedValueOnce(new Error("db down"))
+    expire.mockResolvedValue({})
+    const err = await createEventCheckoutSession(event(), priced, "https://app.test").catch((e: unknown) => e)
+    expect(leftNoPayableSession(err)).toBe(true)
+  })
+
+  it("does not mark the error when the expire failed (a payable session may remain)", async () => {
+    create.mockResolvedValue({ id: "cs_orphan4", url: "https://stripe/pay/cs_orphan4" })
+    const { prisma } = jest.requireMock("@/lib/prisma")
+    prisma.checkoutSession.create.mockRejectedValueOnce(new Error("db down"))
+    expire.mockRejectedValue(new Error("stripe down"))
+    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
+    const err = await createEventCheckoutSession(event(), priced, "https://app.test").catch((e: unknown) => e)
+    errSpy.mockRestore()
+    expect(leftNoPayableSession(err)).toBe(false)
+  })
+
+  it("marks a no-checkout-URL failure after the session was expired", async () => {
+    create.mockResolvedValue({ id: "cs_nourl", url: null })
+    expire.mockResolvedValue({})
+    const err = await createEventCheckoutSession(event(), priced, "https://app.test").catch((e: unknown) => e)
+    expect((err as Error).message).toBe("Stripe returned no checkout URL")
+    expect(expire).toHaveBeenCalledWith("cs_nourl")
+    expect(leftNoPayableSession(err)).toBe(true)
   })
 
   it("an expire failure does not mask the original error", async () => {
