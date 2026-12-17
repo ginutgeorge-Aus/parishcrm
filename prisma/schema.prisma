@@ -22,6 +22,7 @@ model Family {
   marriageDate           DateTime?
   monthlyDues            Decimal?                 @db.Decimal(10, 2)
   notes                  String?
+  intakeNotes            String? // encrypted at rest; staff-only (AUD-5-09): membership intake block, never shown to VIEWER
   createdAt              DateTime                 @default(now())
   updatedAt              DateTime                 @updatedAt
   archivedAt             DateTime?

@@ -114,6 +114,16 @@ describe("mergeFamilies", () => {
     expect(await mergeFamilies(1, 2)).toEqual({ conflicts: ["John Smith"] })
   })
 
+  it("lists source details the merge will drop (AUD-5-03)", async () => {
+    mockFamilyFindUnique
+      .mockResolvedValueOnce({ id: 1, name: "A", memberNo: "C1", address: "1 A St", suburb: "Kept", monthlyDues: "50" })
+      .mockResolvedValueOnce({ id: 2, name: "B", memberNo: null, address: "9 B St", suburb: null, monthlyDues: null })
+    mockPersonFindMany.mockResolvedValue([])
+    mockTransactionCount.mockResolvedValue(0)
+    const r = await previewMerge(1, 2)
+    expect(r).toMatchObject({ droppedFields: ["Address", "Member number"] }) // suburb + dues fill blanks
+  })
+
   it("blocks the merge when the source family has pending self-update submissions", async () => {
     mockFamilyFindUnique
       .mockResolvedValueOnce({ id: 1, name: "Source", memberNo: null })

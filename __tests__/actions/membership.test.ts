@@ -81,7 +81,7 @@ beforeEach(() => {
 describe("approveMembershipApplication — merge notes encryption", () => {
   it("decrypts existing family notes, appends the new note, and re-encrypts the result", async () => {
     tx.family.findUnique.mockResolvedValue({
-      id: 42, notes: "enc:old note",
+      id: 42, intakeNotes: "enc:old note",
       address: "1 St", suburb: "Town", state: "NSW", postcode: "2000",
       marriageDate: new Date("2000-01-01"), monthlyDues: 10,
     })
@@ -93,12 +93,12 @@ describe("approveMembershipApplication — merge notes encryption", () => {
     // …and the merged plaintext block was re-encrypted as a whole.
     expect(encrypt).toHaveBeenCalledWith("old note\n\nnew note")
     const updateArg = tx.family.update.mock.calls[0][0]
-    expect(updateArg.data.notes).toBe("enc:old note\n\nnew note")
+    expect(updateArg.data.intakeNotes).toBe("enc:old note\n\nnew note")
   })
 
   it("encrypts the new note even when the family had no prior notes", async () => {
     tx.family.findUnique.mockResolvedValue({
-      id: 42, notes: null,
+      id: 42, intakeNotes: null,
       address: "1 St", suburb: "Town", state: "NSW", postcode: "2000",
       marriageDate: new Date("2000-01-01"), monthlyDues: 10,
     })
@@ -107,6 +107,6 @@ describe("approveMembershipApplication — merge notes encryption", () => {
 
     expect(encrypt).toHaveBeenCalledWith("new note")
     const updateArg = tx.family.update.mock.calls[0][0]
-    expect(updateArg.data.notes).toBe("enc:new note")
+    expect(updateArg.data.intakeNotes).toBe("enc:new note")
   })
 })

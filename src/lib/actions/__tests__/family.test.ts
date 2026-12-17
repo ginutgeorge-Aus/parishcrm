@@ -675,7 +675,7 @@ describe("previewMerge / mergeFamilies", () => {
     stubPreview()
     familyNameTx.mockResolvedValue({ name: "Renamed" })
     await mergeFamilies(1, 2)
-    expect(familyNameTx).toHaveBeenCalledWith({ where: { id: 1 }, select: { name: true } })
+    expect(familyNameTx).toHaveBeenCalledWith({ where: { id: 1 } })
     expect(reassignFundraiserEntriesTx).toHaveBeenCalledWith(expect.anything(), 1, 2, "Renamed", 1)
     expect(logAuditTx).toHaveBeenCalledWith(
       expect.anything(), 1, "FAMILY_MERGED", "Family", 2, expect.not.objectContaining({ sourceName: expect.anything() }),

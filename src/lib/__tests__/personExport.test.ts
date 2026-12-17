@@ -93,6 +93,12 @@ describe("decryptFamilyScalars", () => {
     })
   })
 
+  it("decrypts the staff-only intakeNotes too (AUD-5-09), never exporting ciphertext", () => {
+    const base = { address: null, suburb: null, state: null, postcode: null, homePhone: null, notes: null }
+    expect(decryptFamilyScalars({ ...base, intakeNotes: encrypt("Relatives: Ann") }).intakeNotes).toBe("Relatives: Ann")
+    expect(decryptFamilyScalars({ ...base, intakeNotes: null }).intakeNotes).toBeNull()
+  })
+
   it("passes null fields through as null", () => {
     const family = { address: null, suburb: null, state: null, postcode: null, homePhone: null, notes: null }
     expect(decryptFamilyScalars(family)).toEqual(family)
