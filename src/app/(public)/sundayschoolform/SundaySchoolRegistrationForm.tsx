@@ -226,10 +226,10 @@ function ParentFields({ legend, idPrefix, value, onChange }: Readonly<{ legend: 
     <fieldset className="space-y-4">
       <legend className="text-lg font-semibold">{legend}</legend>
       <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-1.5"><Label htmlFor={`${idPrefix}-first`}>First name</Label><Input id={`${idPrefix}-first`} required maxLength={100} autoComplete="given-name" value={value.firstName} onChange={(e) => onChange({ ...value, firstName: e.target.value })} /></div>
-        <div className="space-y-1.5"><Label htmlFor={`${idPrefix}-last`}>Last name</Label><Input id={`${idPrefix}-last`} required maxLength={100} autoComplete="family-name" value={value.lastName} onChange={(e) => onChange({ ...value, lastName: e.target.value })} /></div>
-        <div className="space-y-1.5"><Label htmlFor={`${idPrefix}-email`}>Email</Label><Input id={`${idPrefix}-email`} type="email" required maxLength={255} autoComplete="email" value={value.email} onChange={(e) => onChange({ ...value, email: e.target.value })} /></div>
-        <div className="space-y-1.5"><Label htmlFor={`${idPrefix}-mobile`}>Mobile</Label><Input id={`${idPrefix}-mobile`} type="tel" required maxLength={50} autoComplete="tel" value={value.mobile} onChange={(e) => onChange({ ...value, mobile: e.target.value })} /></div>
+        <div className="space-y-1.5"><Label htmlFor={`${idPrefix}-first`}>First name</Label><Input id={`${idPrefix}-first`} required maxLength={100} autoComplete={`section-${idPrefix} given-name`} value={value.firstName} onChange={(e) => onChange({ ...value, firstName: e.target.value })} /></div>
+        <div className="space-y-1.5"><Label htmlFor={`${idPrefix}-last`}>Last name</Label><Input id={`${idPrefix}-last`} required maxLength={100} autoComplete={`section-${idPrefix} family-name`} value={value.lastName} onChange={(e) => onChange({ ...value, lastName: e.target.value })} /></div>
+        <div className="space-y-1.5"><Label htmlFor={`${idPrefix}-email`}>Email</Label><Input id={`${idPrefix}-email`} type="email" required maxLength={255} autoComplete={`section-${idPrefix} email`} value={value.email} onChange={(e) => onChange({ ...value, email: e.target.value })} /></div>
+        <div className="space-y-1.5"><Label htmlFor={`${idPrefix}-mobile`}>Mobile</Label><Input id={`${idPrefix}-mobile`} type="tel" required maxLength={50} autoComplete={`section-${idPrefix} tel`} value={value.mobile} onChange={(e) => onChange({ ...value, mobile: e.target.value })} /></div>
       </div>
     </fieldset>
   )
