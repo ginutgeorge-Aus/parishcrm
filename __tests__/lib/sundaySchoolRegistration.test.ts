@@ -83,6 +83,23 @@ describe("custom issue messages", () => {
   })
 })
 
+describe("custom issue messages are static", () => {
+  it("never echo submitted values (trustCustom shows them verbatim)", () => {
+    const S = "ZZSENTINEL"
+    const r = sundaySchoolRegistrationSchema.safeParse({
+      ...valid,
+      parent: { firstName: S, lastName: S, email: "zz@example.com", mobile: S },
+      children: [{ ...child, firstName: S, lastName: S, grade: S }, { ...child, firstName: S, lastName: S, grade: S }],
+      emergencyContact: { name: S, phone: S },
+      notes: S,
+    })
+    if (r.success) throw new Error("expected failure")
+    const custom = r.error.issues.filter((i) => i.code === "custom")
+    expect(custom.length).toBeGreaterThan(0)
+    for (const i of custom) expect(i.message).not.toContain(S)
+  })
+})
+
 describe("payload encryption round trip", () => {
   it("still reads a pending registration stored before gender became required", () => {
     const legacy = { ...valid, children: [{ ...child, gender: null }, { ...child, firstName: "Kim", gender: "OTHER" }] }

@@ -382,13 +382,23 @@ function parentData(familyId: number, p: SundaySchoolRegistrationPayload, role: 
   return data
 }
 
+/**
+ * Gender to store on a child. A pending row saved before the male/female rule may carry OTHER (or null): those
+ * leave the gender empty for staff to set, rather than recording a value the form no longer offers.
+ * @param g the payload child's gender
+ */
+function approvedGender(g: string | null | undefined): "MALE" | "FEMALE" | null {
+  return g === "MALE" || g === "FEMALE" ? g : null
+}
+
 function childData(familyId: number, p: SundaySchoolRegistrationPayload, c: SundaySchoolRegistrationPayload["children"][number]) {
   const data: Record<string, unknown> = {
     familyId, firstName: c.firstName, lastName: c.lastName, role: "CHILD", classification: "STUDENT",
     dateOfBirth: c.dateOfBirth, notes: buildChildNotes(p, c),
     emergencyContactName: p.emergencyContact.name, emergencyContactPhone: p.emergencyContact.phone,
   }
-  if (c.gender) data.gender = c.gender
+  const gender = approvedGender(c.gender)
+  if (gender) data.gender = gender
   // Health data goes to the role-gated pastoral field, not the general notes every viewer can read.
   const health = buildChildHealthNotes(c)
   if (health) data.pastoralNotes = health
@@ -487,7 +497,8 @@ function matchedChildData(e: ExistingPerson, p: SundaySchoolRegistrationPayload,
   if (health) data.pastoralNotes = appendNote(e.pastoralNotes, health, PASTORAL_NOTES_MAX)
   if (!storedDob) data.dateOfBirth = c.dateOfBirth
   // Fill an empty gender only: a value staff already recorded is never overwritten.
-  if (!e.gender && c.gender) data.gender = c.gender
+  const gender = approvedGender(c.gender)
+  if (!e.gender && gender) data.gender = gender
   Object.assign(data, emergencyContactFill(e, p.emergencyContact))
   encryptPersonFields(data)
   return data
