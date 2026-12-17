@@ -1374,6 +1374,17 @@ enum SundaySchoolRegistrationStatus {
   REJECTED
 }
 
+// How a parent chose to pay the Sunday School registration fee (null on rows from before fees existed).
+enum SundaySchoolPaymentMethod {
+  CARD
+  BANK_TRANSFER
+}
+
+enum SundaySchoolPaymentStatus {
+  UNPAID
+  PAID
+}
+
 // A parent's public request to enrol children in Sunday School. Nothing here is a
 // live Person or enrolment: staff review the row, then approval creates or merges
 // the family, the parent and child Persons, and the enrolments.
@@ -1398,6 +1409,12 @@ model SundaySchoolRegistration {
   anonymizedAt   DateTime?
   // Client-generated random key: a retry of a submit whose response was lost returns the first row's success.
   idempotencyKey String?                        @unique
+  // Fee for this request (per-child fee x childCount, in cents) and how/whether it was paid. All null/UNPAID when no fee was set at submit.
+  paymentMethod   SundaySchoolPaymentMethod?
+  paymentStatus   SundaySchoolPaymentStatus      @default(UNPAID)
+  feeCents        Int?
+  stripeSessionId String?                        @unique // card checkout session, set at submit
+  paymentRef      String?                        @unique // Stripe PaymentIntent id once a card payment settles
 
   @@index([status])
   @@index([emailHash])
