@@ -97,9 +97,13 @@ export async function resolveGroupRecipient(id: number, status: Status): Promise
  * @param body the message text
  * @param groupName the group's name
  * @param churchName church name from settings
+ * @param contactEmail church contact address (the reply-to); when set, an opt-out line points to it
  */
-export function renderGroupMessageText(firstName: string, body: string, groupName: string, churchName: string): string {
-  return `Hello ${firstName},\n\n${body.trim()}\n\n—\n${groupName}\n${churchName}`
+export function renderGroupMessageText(firstName: string, body: string, groupName: string, churchName: string, contactEmail?: string): string {
+  const optOut = contactEmail
+    ? `\n\nYou receive this because you are a member of ${groupName}. To stop group emails, reply to this message or write to ${contactEmail}.`
+    : ""
+  return `Hello ${firstName},\n\n${body.trim()}\n\n—\n${groupName}\n${churchName}${optOut}`
 }
 
 /**
@@ -110,7 +114,7 @@ function textToHtml(text: string): string {
   return `<div style="white-space:pre-wrap;font-family:sans-serif;font-size:14px;line-height:1.5">${escapeHtml(text)}</div>`
 }
 
-type MessageCtx = { groupId: number; subject: string; body: string; groupName: string; churchName: string }
+type MessageCtx = { groupId: number; subject: string; body: string; groupName: string; churchName: string; contactEmail?: string }
 
 /** Recipients claimed and sent at once within a pass (bounded so a big group does not open a flood of SMTP connections). */
 export const SEND_CONCURRENCY = 3
@@ -157,9 +161,9 @@ async function sendClaimed(
     }
     return "SKIPPED"
   }
-  const text = renderGroupMessageText(person.firstName, ctx.body, ctx.groupName, ctx.churchName)
+  const text = renderGroupMessageText(person.firstName, ctx.body, ctx.groupName, ctx.churchName, ctx.contactEmail)
   try {
-    await sendEmail(to, ctx.subject, textToHtml(text), text, undefined, { alertOwner: false })
+    await sendEmail(to, ctx.subject, textToHtml(text), text, undefined, { alertOwner: false, replyTo: ctx.contactEmail })
   } catch (err) {
     const ambiguous = isAmbiguousDeliveryError(err)
     onError(err, ambiguous)
@@ -213,13 +217,15 @@ async function loadMailable(ids: number[], groupId: number): Promise<Map<number,
 export async function deliverGroupMessage(messageId: number): Promise<DeliverCounts & { aborted?: boolean }> {
   const counts: DeliverCounts & { aborted?: boolean } = { sent: 0, failed: 0, unknown: 0, inFlight: 0 }
   let streak = 0
+  // Recipients behind the current failure streak, refunded if the pass aborts on it (an outage, not their fault).
+  let streakIds: number[] = []
   const msg = await prisma.groupMessage.findUnique({
     where: { id: messageId },
     select: { groupId: true, subject: true, body: true, group: { select: { name: true } } },
   })
   if (!msg) return counts
-  const { name: churchName } = await getChurchSettings()
-  const ctx: MessageCtx = { groupId: msg.groupId, subject: msg.subject, body: decrypt(msg.body), groupName: msg.group.name, churchName }
+  const { name: churchName, email: contactEmail } = await getChurchSettings()
+  const ctx: MessageCtx = { groupId: msg.groupId, subject: msg.subject, body: decrypt(msg.body), groupName: msg.group.name, churchName, contactEmail: contactEmail?.trim() || undefined }
 
   const open = await prisma.groupMessageRecipient.findMany({
     where: { messageId, ...openRecipientWhere(new Date()) },
@@ -254,7 +260,7 @@ export async function deliverGroupMessage(messageId: number): Promise<DeliverCou
       }
       return sendClaimed(r.id, byId.get(r.personId), ctx, onError)
     }))
-    for (const s of settled) {
+    for (const [idx, s] of settled.entries()) {
       if (s.status === "rejected") { thrown ??= { reason: s.reason }; continue }
       const outcome = s.value
       if (outcome === "STALE") { counts.unknown++; continue }
@@ -264,12 +270,22 @@ export async function deliverGroupMessage(messageId: number): Promise<DeliverCou
       else counts.failed++
       // Only a real send failure counts toward the streak (a skipped, no-longer-mailable person is not an SMTP problem).
       streak = outcome === DeliveryStatus.FAILED ? streak + 1 : outcome === "SKIPPED" ? streak : 0
+      if (outcome === DeliveryStatus.FAILED) streakIds.push(chunk[idx].id)
+      else if (outcome !== "SKIPPED") streakIds = []
       // Record the crossing here: a later SENT in the same chunk resets the streak before the post-chunk check.
       if (streak >= MAX_CONSECUTIVE_FAILURES) crossed = true
     }
     // A DB error (claim or terminal write) stops the pass only after its siblings settled and were tallied.
     if (thrown) break
     if (crossed) { counts.aborted = true; break }
+  }
+  if (counts.aborted && streakIds.length > 0) {
+    // The pass stopped on an outage: give back the attempt those failures used, so repeated outage passes do not
+    // permanently fail the same first recipients. Best-effort; a lost refund only costs an attempt.
+    await prisma.groupMessageRecipient.updateMany({
+      where: { id: { in: streakIds }, status: DeliveryStatus.FAILED, attempts: { gt: 0 } },
+      data: { attempts: { decrement: 1 } },
+    }).catch(() => {})
   }
   if (firstSendError !== undefined) {
     // One alert per pass, never per recipient. Counts only, never an address.

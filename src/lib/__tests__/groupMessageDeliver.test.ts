@@ -14,6 +14,7 @@ jest.mock("@/lib/email", () => ({ sendEmail: jest.fn(), isAmbiguousDeliveryError
 import { prisma } from "@/lib/prisma"
 import { logger } from "@/lib/logger"
 import { sendEmail, isAmbiguousDeliveryError, alertOwnerEmailFailure } from "@/lib/email"
+import { getChurchSettings } from "@/lib/churchSettings"
 import {
   claimGroupRecipient, deliverGroupMessage, renderGroupMessageText, runGroupMessageSweep, MAX_DELIVERY_ATTEMPTS, SEND_CONCURRENCY,
   GROUP_MESSAGE_LEASE_MS, RETRY_WINDOW_MS,
@@ -156,6 +157,28 @@ describe("deliverGroupMessage", () => {
     const c = await deliverGroupMessage(1)
     expect(send).toHaveBeenCalledTimes(3)
     expect(c).toMatchObject({ failed: 3, aborted: true })
+  })
+
+  it("refunds the attempt of the failures that aborted the pass (outage), so retries do not exhaust them", async () => {
+    p.groupMessageRecipient.findMany.mockResolvedValue([1, 2, 3, 4, 5].map((i) => ({ id: i, personId: i })))
+    send.mockRejectedValue(new Error("connect refused"))
+    await deliverGroupMessage(1)
+    const refund = p.groupMessageRecipient.updateMany.mock.calls.find((c) => c[0].data.attempts?.decrement === 1)
+    expect(refund?.[0].where).toEqual({ id: { in: [1, 2, 3] }, status: "FAILED", attempts: { gt: 0 } })
+  })
+
+  it("does not refund when the pass completes without aborting", async () => {
+    send.mockRejectedValueOnce(new Error("bad address"))
+    await deliverGroupMessage(1)
+    expect(p.groupMessageRecipient.updateMany.mock.calls.some((c) => c[0].data.attempts?.decrement)).toBe(false)
+  })
+
+  it("sets Reply-To and an opt-out line from the church contact email", async () => {
+    ;(getChurchSettings as jest.Mock).mockResolvedValueOnce({ name: "Test Church", email: "office@church.test" })
+    await deliverGroupMessage(1)
+    const [, , , text, , opts] = send.mock.calls[0]
+    expect(opts).toEqual({ alertOwner: false, replyTo: "office@church.test" })
+    expect(text).toContain("To stop group emails, reply to this message or write to office@church.test")
   })
 
   it("a success resets the failure streak", async () => {

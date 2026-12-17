@@ -259,7 +259,7 @@ async function sendMailWithRetry(
  * @param html HTML body
  * @param text plain-text body
  * @param attachments optional attachments
- * @param opts `alertOwner: false` skips the owner failure alert, for bulk sends that report failures per recipient themselves
+ * @param opts `alertOwner: false` skips the owner failure alert, for bulk sends that report failures per recipient themselves; `replyTo` sets the Reply-To header
  */
 export async function sendEmail(
   to: string,
@@ -267,7 +267,7 @@ export async function sendEmail(
   html: string,
   text: string,
   attachments?: EmailAttachment[],
-  opts?: { alertOwner?: boolean }
+  opts?: { alertOwner?: boolean; replyTo?: string }
 ): Promise<void> {
   const { transporter, user } = makeTransporter()
   const churchName = await getChurchName()
@@ -278,6 +278,7 @@ export async function sendEmail(
     html,
     text,
     ...(attachments?.length ? { attachments } : {}),
+    ...(opts?.replyTo ? { replyTo: opts.replyTo } : {}),
   }, opts)
 }
 
