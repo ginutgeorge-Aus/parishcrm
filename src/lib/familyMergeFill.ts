@@ -12,6 +12,7 @@ type MergeSide = {
   postcode?: string | null
   homePhone?: string | null
   notes?: string | null
+  intakeNotes?: string | null
   joinedDate?: Date | null
   marriageDate?: Date | null
   monthlyDues?: { toString(): string } | null
@@ -63,6 +64,14 @@ export function planFamilyMergeFill(source: MergeSide, target: MergeSide): { pat
     const combined = tgtNotes ? `${tgtNotes}\n\n${srcNotes}` : srcNotes
     if (combined !== tgtNotes) patch.notes = encrypt(combined.slice(0, FAMILY_NOTES_MAX))
     if (combined.length > FAMILY_NOTES_MAX) dropped.push("Notes (part of the source notes will be cut off at 2000 characters)")
+  }
+  // AUD-5-09: the staff-only intake block travels the same way, into the same staff-only column.
+  const srcIntake = source.intakeNotes ? safeDecrypt(source.intakeNotes) : ""
+  if (srcIntake) {
+    const tgtIntake = target.intakeNotes ? safeDecrypt(target.intakeNotes) : ""
+    const combined = tgtIntake ? `${tgtIntake}\n\n${srcIntake}` : srcIntake
+    if (combined !== tgtIntake) patch.intakeNotes = encrypt(combined.slice(0, FAMILY_NOTES_MAX))
+    if (combined.length > FAMILY_NOTES_MAX) dropped.push("Membership intake notes (part of the source notes will be cut off at 2000 characters)")
   }
   return { patch, dropped }
 }

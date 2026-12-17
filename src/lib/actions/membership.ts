@@ -283,6 +283,7 @@ type MergeableFamily = {
   marriageDate: Date | null
   monthlyDues: Prisma.Decimal | null
   notes: string | null
+  intakeNotes: string | null
 }
 
 // Build the Family.update patch for a merge approval: fill only blank contact
@@ -310,9 +311,10 @@ function buildFamilyPatch(
   // corrupts the existing note and leaks the new PII in cleartext.
   // An empty intake block (no note-worthy fields) leaves the existing note untouched.
   if (notes) {
-    const existingNotes = fam.notes ? safeDecrypt(fam.notes) : ""
+    // AUD-5-09: the intake block goes to the staff-only column, not the VIEWER-visible notes.
+    const existingNotes = fam.intakeNotes ? safeDecrypt(fam.intakeNotes) : ""
     // AUD-5-12: cap to the family edit form's limit so the next save can't fail on length.
-    patch.notes = encrypt((existingNotes ? `${existingNotes}\n\n${notes}` : notes).slice(0, FAMILY_NOTES_MAX))
+    patch.intakeNotes = encrypt((existingNotes ? `${existingNotes}\n\n${notes}` : notes).slice(0, FAMILY_NOTES_MAX))
   }
   return patch
 }
@@ -349,7 +351,7 @@ async function createApprovedFamily(
   const name = await uniqueFamilyName(tx as never, deriveFamilyName(p), seeds[0].firstName)
   const famData: Record<string, unknown> = {
     name, address: p.personal.address, suburb: p.personal.suburb, state: p.personal.state, postcode: p.personal.postcode,
-    marriageDate, monthlyDues: dues, notes: notes || null,
+    marriageDate, monthlyDues: dues, intakeNotes: notes || null,
     // Approval date is the membership start (AUD-9-17).
     joinedDate: sydneyToday(),
   }

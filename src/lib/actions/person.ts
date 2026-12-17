@@ -2,6 +2,8 @@
 
 import { requireRole } from "@/lib/requireRole"
 import { revalidatePath } from "next/cache"
+import { actorId } from "@/lib/actor"
+import { guardedAction, pgIdArg } from "@/lib/guardedAction"
 import { redirect } from "next/navigation"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
@@ -224,7 +226,33 @@ export async function updatePerson(
 }
 
 /**
- * Permanently delete a person (ADMIN only) unless giving/receipt or sacramental
+ * Archive a person (ADMIN only). AUD-5-07: the first, reversible step before any
+ * permanent delete — mirrors archiveFamily. Hidden from lists/pages, nothing cascades.
+ * @param id Person.id
+ * @param familyId expected family (IDOR guard)
+ */
+export async function archivePerson(id: number, familyId: number): Promise<ActionResult> {
+  return guardedAction(
+    { guard: isAdmin, args: z.tuple([pgIdArg, pgIdArg]) },
+    [id, familyId],
+    async ({ session }, [id, familyId]): Promise<ActionResult> => {
+      const person = await prisma.person.findUnique({ where: { id }, select: { familyId: true, archivedAt: true } })
+      if (person?.familyId !== familyId) return { error: "Person not found" }
+      if (person.archivedAt) return { error: "Person is already archived" }
+
+      await prisma.$transaction(async (tx) => {
+        await tx.person.update({ where: { id }, data: { archivedAt: new Date() } })
+        await logAuditTx(tx, actorId(session), "PERSON_ARCHIVED", "Person", id, { familyId })
+      })
+      revalidatePath(`/families/${familyId}`)
+      revalidatePath("/people")
+      redirect(`/families/${familyId}`)
+    },
+  )
+}
+
+/**
+ * Permanently delete an already-archived person (ADMIN only; AUD-5-07: archive first) unless giving/receipt or sacramental
  * register records link to them. Clearances cascade with the person, so each is audited as
  * CLEARANCE_REMOVED (cascade) in the same transaction as the delete.
  * @param id Person.id
@@ -236,8 +264,9 @@ export async function deletePerson(id: number, familyId: number): Promise<Action
 
   // IDOR guard: supplied familyId must scope the delete, not just
   // drive revalidate/redirect.
-  const person = await prisma.person.findUnique({ where: { id }, select: { familyId: true } })
+  const person = await prisma.person.findUnique({ where: { id }, select: { familyId: true, archivedAt: true } })
   if (person?.familyId !== familyId) return { error: "Person not found" }
+  if (!person.archivedAt) return { error: "Archive this person first — only archived people can be permanently deleted." }
 
   // Transaction.personId, PettyCashReceipt.personId, DgrReceipt.personId are
   // all SetNull on delete — deleting an active donor would silently sever the

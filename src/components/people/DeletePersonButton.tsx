@@ -1,7 +1,7 @@
 "use client"
 
 import { DeleteConfirmButton } from "@/components/shared/DeleteConfirmButton"
-import { deletePerson } from "@/lib/actions/person"
+import { archivePerson } from "@/lib/actions/person"
 
 export function DeletePersonButton({
   personId,
@@ -14,12 +14,13 @@ export function DeletePersonButton({
 }>) {
   return (
     <DeleteConfirmButton
-      onConfirm={() => deletePerson(personId, familyId)}
-      title={`Delete ${personName}?`}
-      description="This will permanently remove this person. This cannot be undone."
+      onConfirm={() => archivePerson(personId, familyId)}
+      title={`Archive ${personName}?`}
+      description="This hides the person from lists and the family page. Nothing is deleted."
       triggerVariant="destructive"
       triggerSize="sm"
-      triggerLabel="Delete"
+      triggerLabel="Archive"
+      confirmLabel="Archive"
     />
   )
 }

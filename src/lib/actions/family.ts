@@ -419,7 +419,7 @@ async function _previewMergeCore(
   const select = {
     id: true, name: true, memberNo: true, archivedAt: true,
     address: true, suburb: true, suburbHash: true, state: true, postcode: true, homePhone: true,
-    notes: true, joinedDate: true, marriageDate: true, monthlyDues: true,
+    notes: true, intakeNotes: true, joinedDate: true, marriageDate: true, monthlyDues: true,
   } as const
   const [sourceRow, targetRow] = await Promise.all([
     prisma.family.findUnique({ where: { id: sourceId }, select }),

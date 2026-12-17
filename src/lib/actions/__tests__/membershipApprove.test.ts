@@ -68,7 +68,8 @@ describe("approveMembershipApplication — create", () => {
     const fam = tx.family.create.mock.calls[0][0].data
     expect(fam.name).toBe("Miller")
     expect(fam.address).toBe("enc:1 Example St") // encrypted
-    expect(fam.notes).toContain("enc:") // notes block encrypted
+    expect(fam.notes).toBeUndefined() // AUD-5-09: VIEWER-visible notes stay clear of the intake block
+    expect(fam.intakeNotes).toContain("enc:") // staff-only intake block, encrypted
     expect(fam.monthlyDues).toBe("80")
     expect(fam.joinedDate).toBeInstanceOf(Date) // approval date = membership start
     // Sydney calendar date at UTC midnight (storage convention), not the raw instant
@@ -130,7 +131,7 @@ describe("approveMembershipApplication — merge", () => {
     const tx = {
       $queryRaw: jest.fn().mockResolvedValue([{ id: 7 }]),
       family: {
-        findUnique: jest.fn().mockResolvedValue({ id: 7, address: "enc:existing", suburb: null, state: null, postcode: null, marriageDate: null, monthlyDues: null, notes: "enc:old note" }),
+        findUnique: jest.fn().mockResolvedValue({ id: 7, address: "enc:existing", suburb: null, state: null, postcode: null, marriageDate: null, monthlyDues: null, intakeNotes: "enc:old note" }),
         update: jest.fn().mockResolvedValue({}),
       },
       person: {
@@ -149,8 +150,9 @@ describe("approveMembershipApplication — merge", () => {
     expect(patch.suburb).toBe("enc:Sampletown") // blank filled + encrypted
     expect(patch.monthlyDues).toBe("80")
     // existing (encrypted) note is decrypted, appended, and re-encrypted
-    expect(patch.notes.startsWith("enc:")).toBe(true) // stored encrypted at rest
-    expect(patch.notes.replace(/^enc:/, "").startsWith("old note\n\n")).toBe(true) // appended, not clobbered
+    expect(patch.notes).toBeUndefined() // AUD-5-09: public notes untouched
+    expect(patch.intakeNotes.startsWith("enc:")).toBe(true) // stored encrypted at rest
+    expect(patch.intakeNotes.replace(/^enc:/, "").startsWith("old note\n\n")).toBe(true) // appended, not clobbered
 
     expect(tx.person.createMany).toHaveBeenCalledTimes(1)
     expect(tx.person.createMany.mock.calls[0][0].data).toHaveLength(2) // SPOUSE + CHILD (HEAD skipped)
@@ -161,7 +163,7 @@ describe("approveMembershipApplication — merge", () => {
     const tx = {
       $queryRaw: jest.fn().mockResolvedValue([{ id: 7 }]),
       family: {
-        findUnique: jest.fn().mockResolvedValue({ id: 7, address: null, suburb: null, state: null, postcode: null, marriageDate: null, monthlyDues: null, notes: `enc:${"x".repeat(1990)}`, archivedAt: null }),
+        findUnique: jest.fn().mockResolvedValue({ id: 7, address: null, suburb: null, state: null, postcode: null, marriageDate: null, monthlyDues: null, intakeNotes: `enc:${"x".repeat(1990)}`, archivedAt: null }),
         update: jest.fn().mockResolvedValue({}),
       },
       person: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn().mockResolvedValue({ count: 3 }) },
@@ -169,7 +171,7 @@ describe("approveMembershipApplication — merge", () => {
     }
     ;(prisma.$transaction as jest.Mock).mockImplementation((cb) => cb(tx))
     await approveMembershipApplication(1, { mode: "merge", familyId: 7 })
-    expect(tx.family.update.mock.calls[0][0].data.notes.replace(/^enc:/, "")).toHaveLength(2000)
+    expect(tx.family.update.mock.calls[0][0].data.intakeNotes.replace(/^enc:/, "")).toHaveLength(2000)
   })
 
   it("returns a clear error when two people share a name (AUD-5-11)", async () => {
