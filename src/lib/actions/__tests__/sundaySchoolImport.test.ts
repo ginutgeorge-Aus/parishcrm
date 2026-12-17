@@ -7,13 +7,16 @@ jest.mock("@/lib/prisma", () => {
   const m = {
     sundaySchoolClass: { findMany: jest.fn() },
     family: { findMany: jest.fn() },
+    person: { count: jest.fn() },
     sundaySchoolEnrolment: { findMany: jest.fn(), updateMany: jest.fn(), createMany: jest.fn() },
     sundaySchoolYearLock: { findUnique: jest.fn() },
     $transaction: jest.fn(),
     $queryRaw: jest.fn(),
   }
-  m.$transaction.mockImplementation((fn: (tx: typeof m) => unknown) => fn(m))
-  return { prisma: m }
+  // A distinct client, so tests can tell work done on the tx from work done on prisma.
+  const tx = { ...m }
+  m.$transaction.mockImplementation((fn: (tx: typeof m) => unknown) => fn(tx))
+  return { prisma: m, __tx: tx }
 })
 jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn() }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
@@ -22,8 +25,10 @@ jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { logAuditTx } from "@/lib/audit"
+import * as prismaMod from "@/lib/prisma"
 import { commitEnrolmentImport, previewEnrolmentImport } from "@/lib/actions/sundaySchoolImport"
 
+const txClient = (prismaMod as unknown as { __tx: unknown }).__tx
 const as = (role: UserRole) => (auth as jest.Mock).mockResolvedValue({ user: { id: "1", role } })
 const file = (csv: string) => {
   const fd = new FormData()
@@ -53,6 +58,7 @@ beforeEach(() => {
   ;(prisma.family.findMany as jest.Mock).mockResolvedValue([
     { id: 1, name: "Smith", people: [{ id: 10, firstName: "Ava", lastName: "Smith" }, { id: 11, firstName: "Ben", lastName: "Smith" }] },
   ])
+  ;(prisma.person.count as jest.Mock).mockResolvedValue(2)
   ;(prisma.sundaySchoolEnrolment.findMany as jest.Mock).mockResolvedValue([])
   ;(prisma.sundaySchoolEnrolment.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
   ;(prisma.sundaySchoolEnrolment.createMany as jest.Mock).mockResolvedValue({ count: 2 })
@@ -81,6 +87,27 @@ describe("previewEnrolmentImport", () => {
     expect(r.preview.errorCount).toBe(2)
     expect(prisma.sundaySchoolEnrolment.createMany).not.toHaveBeenCalled()
   })
+  it("matches the family name case-insensitively with an insensitive DB lookup", async () => {
+    const r = await previewEnrolmentImport(2026, file("family_name,first_name,last_name,class_name\nsMITH,ava,SMITH,kindy"))
+    if (!("preview" in r)) throw new Error("expected preview")
+    expect(r.preview.rows.map((x) => x.status)).toEqual(["enrol"])
+    expect(prisma.family.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { archivedAt: null, OR: [{ name: { equals: "smith", mode: "insensitive" } }] },
+    }))
+  })
+  it("limits HEADMASTER to child records in the person lookup", async () => {
+    as(UserRole.HEADMASTER)
+    await previewEnrolmentImport(2026, file(CSV))
+    expect(prisma.family.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      select: expect.objectContaining({ people: expect.objectContaining({ where: { archivedAt: null, role: "CHILD" } }) }),
+    }))
+  })
+  it("a blank location picks the blank-location class among same-name classes", async () => {
+    ;(prisma.sundaySchoolClass.findMany as jest.Mock).mockResolvedValue([{ id: 5, name: "Kindy", location: "" }, { id: 6, name: "Kindy", location: "Main" }])
+    const r = await previewEnrolmentImport(2026, file(CSV))
+    if (!("preview" in r)) throw new Error("expected preview")
+    expect(r.preview.rows.map((x) => x.status)).toEqual(["enrol", "enrol"])
+  })
   it("flags a class name shared across locations", async () => {
     ;(prisma.sundaySchoolClass.findMany as jest.Mock).mockResolvedValue([{ id: 5, name: "Kindy", location: "A" }, { id: 6, name: "Kindy", location: "B" }])
     const r = await previewEnrolmentImport(2026, file(CSV))
@@ -101,8 +128,22 @@ describe("commitEnrolmentImport", () => {
       data: [{ classId: 5, personId: 10, year: 2026 }, { classId: 5, personId: 11, year: 2026 }],
       skipDuplicates: true,
     })
-    expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "SS_ENROL_IMPORTED", "SundaySchoolClass", undefined,
+    expect(logAuditTx).toHaveBeenCalledWith(txClient, 1, "SS_ENROL_IMPORTED", "SundaySchoolClass", undefined,
       expect.objectContaining({ year: 2026, enrolled: 2, moved: 0 }))
+  })
+  it("takes per-person advisory and enrolment row locks, and rechecks child scope for HEADMASTER", async () => {
+    as(UserRole.HEADMASTER)
+    expect(await commitEnrolmentImport(2026, file(CSV))).toEqual({ success: "Enrolled 2, moved 0, unchanged 0" })
+    const sqls = (prisma.$queryRaw as jest.Mock).mock.calls.map((c) => (c[0] as TemplateStringsArray).join("?"))
+    expect(sqls.filter((q) => q.includes("pg_advisory_xact_lock(?::bigint)"))).toHaveLength(2)
+    expect(sqls.some((q) => q.includes('FROM "SundaySchoolEnrolment"') && q.includes("FOR UPDATE"))).toBe(true)
+    expect(prisma.person.count).toHaveBeenCalledWith({ where: { id: { in: [10, 11] }, archivedAt: null, role: "CHILD" } })
+  })
+  it("refuses a HEADMASTER import when a person is no longer a child at commit", async () => {
+    as(UserRole.HEADMASTER)
+    ;(prisma.person.count as jest.Mock).mockResolvedValue(1)
+    expect(await commitEnrolmentImport(2026, file(CSV))).toEqual({ error: "A student was archived while importing — try again" })
+    expect(prisma.sundaySchoolEnrolment.createMany).not.toHaveBeenCalled()
   })
   it("is idempotent: re-import of enrolled students writes nothing new", async () => {
     ;(prisma.sundaySchoolEnrolment.findMany as jest.Mock).mockResolvedValue([{ personId: 10, classId: 5 }, { personId: 11, classId: 5 }])

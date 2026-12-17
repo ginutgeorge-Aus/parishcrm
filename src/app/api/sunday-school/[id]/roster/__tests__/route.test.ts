@@ -7,12 +7,12 @@ jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({ prisma: { sundaySchoolClass: { findUnique: jest.fn() } } }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
 jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn(() => true) }))
-jest.mock("@/lib/featureFlags", () => ({ featureNotFound: jest.fn(() => Promise.resolve(null)) }))
 
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { logAudit } from "@/lib/audit"
 import { rateLimit } from "@/lib/rateLimit"
+import { featureNotFound } from "@/lib/featureFlags"
 import { GET } from "../route"
 
 const call = (id = "3") => GET(new NextRequest(`http://localhost/api/sunday-school/${id}/roster`), { params: Promise.resolve({ id }) })
@@ -28,6 +28,13 @@ beforeEach(() => {
 })
 
 describe("GET /api/sunday-school/[id]/roster", () => {
+  it("404s with no lookup or audit when Sunday School is off", async () => {
+    as(UserRole.ADMIN)
+    ;(featureNotFound as jest.Mock).mockResolvedValueOnce(new Response(null, { status: 404 }))
+    expect((await call()).status).toBe(404)
+    expect(prisma.sundaySchoolClass.findUnique).not.toHaveBeenCalled()
+    expect(logAudit).not.toHaveBeenCalled()
+  })
   it("401 without a session", async () => {
     ;(auth as jest.Mock).mockResolvedValue(null)
     expect((await call()).status).toBe(401)

@@ -1,13 +1,15 @@
 // Sunday School enrolment import: plan (validate + match against the DB) and
 // apply. Matching follows the family/person importer: family by exact
-// (live) name, person by (familyId, firstName, lastName) — the DB unique — here
+// (live) name, person by (familyId, firstName, lastName) — the DB unique — both
 // compared case-insensitively. Class: by name within the year (+ location when
 // two share a name). Both functions run on the caller's transaction client.
 
 import type { Prisma } from "@/lib/generated/prisma/client"
+import type { UserRole } from "@/lib/generated/prisma/enums"
+import { enrolCandidateWhere } from "@/lib/sundaySchoolAccess"
 import { parseEnrolmentCsv, type EnrolCsvRow } from "@/lib/sundaySchoolCsv"
 
-export type EnrolPlanStatus = "enrol" | "move" | "unchanged" | "error"
+type EnrolPlanStatus = "enrol" | "move" | "unchanged" | "error"
 
 /** One previewed row. `message` is set for errors and moves. */
 export type EnrolPlanRow = {
@@ -39,16 +41,18 @@ const low = (s: string) => s.toLowerCase()
  * @param tx a transaction client (or prisma)
  * @param year school year the classes belong to
  * @param content raw CSV text
+ * @param role the caller's role; restricted roles (HEADMASTER) only match children, as in enrolChildren
  */
-export async function planEnrolmentImport(tx: Prisma.TransactionClient, year: number, content: string): Promise<EnrolPlan> {
+export async function planEnrolmentImport(tx: Prisma.TransactionClient, year: number, content: string, role?: UserRole): Promise<EnrolPlan> {
   const parsed = parseEnrolmentCsv(content)
   const classes = await tx.sundaySchoolClass.findMany({
     where: { year, archivedAt: null },
     select: { id: true, name: true, location: true },
   })
   const families = parsed.rows.length === 0 ? [] : await tx.family.findMany({
-    where: { archivedAt: null, name: { in: [...new Set(parsed.rows.map((r) => r.familyName))] } },
-    select: { id: true, name: true, people: { where: { archivedAt: null }, select: { id: true, firstName: true, lastName: true } } },
+    // Case-insensitive: Prisma's `in` has no insensitive mode, so OR of equals.
+    where: { archivedAt: null, OR: [...new Set(parsed.rows.map((r) => low(r.familyName)))].map((name) => ({ name: { equals: name, mode: "insensitive" as const } })) },
+    select: { id: true, name: true, people: { where: { archivedAt: null, ...enrolCandidateWhere(role) }, select: { id: true, firstName: true, lastName: true } } },
   })
   const people = new Map<string, Array<{ id: number }>>()
   for (const f of families) {
@@ -85,7 +89,12 @@ function matchRow(
   if (p.length === 0) return fail("No matching person in that family")
   if (p.length > 1) return fail("More than one matching person")
   const named = classes.filter((c) => low(c.name) === low(r.className))
-  const hits = r.location === undefined ? named : named.filter((c) => low(c.location) === low(r.location ?? ""))
+  let hits = r.location === undefined ? named : named.filter((c) => low(c.location) === low(r.location ?? ""))
+  // A blank CSV location picks the blank-location class when several share the name.
+  if (r.location === undefined && hits.length > 1) {
+    const blank = hits.filter((c) => c.location === "")
+    if (blank.length === 1) hits = blank
+  }
   if (hits.length === 0) return fail("No matching class in this year")
   if (hits.length > 1) return fail("Several classes share this name — add a location column")
   return { ...base, status: "enrol", personId: p[0].id, classId: hits[0].id }

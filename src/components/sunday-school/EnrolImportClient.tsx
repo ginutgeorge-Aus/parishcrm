@@ -13,7 +13,7 @@ const LABEL = { enrol: "Enrol", move: "Move", unchanged: "Already in class", err
 /**
  * Upload, preview and commit an enrolment CSV for one school year. The previewed
  * File is the one committed; any error row blocks the import. Rows render as
- * stacked cards below `sm`, a table above.
+ * stacked cards below `xl`, a table above.
  */
 export function EnrolImportClient({ year }: Readonly<{ year: number }>) {
   const router = useRouter()
@@ -90,9 +90,17 @@ export function EnrolImportClient({ year }: Readonly<{ year: number }>) {
             accept=".csv,text/csv"
             aria-label="CSV file"
             className="hidden"
-            onChange={(e) => { setFile(e.target.files?.[0] ?? null); setPreview(null); setChecked(null); setError(null) }}
+            disabled={busy}
+            onChange={(e) => {
+              setFile(e.target.files?.[0] ?? null)
+              setPreview(null)
+              setChecked(null)
+              setError(null)
+              // Clear so re-picking a corrected file with the same name fires onChange again.
+              e.target.value = ""
+            }}
           />
-          <Button type="button" variant="outline" className="min-h-11 sm:min-h-0" onClick={() => fileRef.current?.click()}>Browse…</Button>
+          <Button type="button" variant="outline" className="min-h-11 sm:min-h-0" disabled={busy} onClick={() => fileRef.current?.click()}>Browse…</Button>
           <span className="text-sm text-muted-foreground break-all">{file ? file.name : "No file chosen"}</span>
         </div>
         <div className="flex flex-wrap gap-3">
@@ -110,7 +118,7 @@ export function EnrolImportClient({ year }: Readonly<{ year: number }>) {
               {p.row > 0 ? `Row ${p.row}: ` : ""}{p.message}
             </p>
           ))}
-          <ul className="divide-y divide-border rounded-md border border-border">
+          <ul className="divide-y divide-border rounded-md border border-border xl:hidden">
             {preview.rows.map((r) => (
               <li key={r.row} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2 text-sm">
                 <span className="font-medium text-foreground">{r.student} <span className="font-normal text-muted-foreground">({r.familyName})</span></span>
@@ -122,6 +130,35 @@ export function EnrolImportClient({ year }: Readonly<{ year: number }>) {
               </li>
             ))}
           </ul>
+          <div className="hidden xl:block rounded-md border border-border">
+            <table className="w-full text-sm">
+              <thead className="text-left text-muted-foreground">
+                <tr className="border-b border-border">
+                  <th scope="col" className="px-3 py-2 font-medium">Row</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Student</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Family</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Class</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Result</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {preview.rows.map((r) => (
+                  <tr key={r.row}>
+                    <td className="px-3 py-2 text-muted-foreground">{r.row}</td>
+                    <td className="px-3 py-2 font-medium text-foreground">{r.student}</td>
+                    <td className="px-3 py-2 text-muted-foreground">{r.familyName}</td>
+                    <td className="px-3 py-2 text-muted-foreground">{r.className}</td>
+                    <td className="px-3 py-2">
+                      <span className="flex items-center gap-2">
+                        <Badge variant={r.status === "error" ? "destructive" : "secondary"}>{LABEL[r.status]}</Badge>
+                        {r.message && <span className="text-xs text-muted-foreground">{r.message}</span>}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           {preview.errorCount > 0 ? (
             <p role="alert" className="text-sm text-destructive">
               {preview.errorCount} error{preview.errorCount === 1 ? "" : "s"}. Fix the file and check again — nothing is imported until every row is valid.
