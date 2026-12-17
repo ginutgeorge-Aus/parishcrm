@@ -115,13 +115,13 @@ function firstValidEmail(text: string): string | null {
   return null
 }
 
-const SECTION_LABELS: Record<string, string> = { personal: "Your", spouse: "Spouse", children: "Child", dependents: "Dependent", relativesInAustralia: "Relative" }
+const SECTION_LABELS: Record<string, string> = { personal: "Your", spouse: "Spouse", children: "Child", parent: "Parent", emergencyContact: "Emergency contact", dependents: "Dependent", relativesInAustralia: "Relative" }
 const FIELD_LABELS: Record<string, string> = {
   name: "Name", gender: "Sex", dateOfBirth: "Date of birth", email: "Email", mobile: "Mobile", address: "Address", suburb: "Suburb",
   state: "State", postcode: "Postcode", qualificationProfession: "Profession", motherParish: "Mother parish",
   addressInIndia: "Address in India", dateOfArrivalNsw: "Date of arrival", maritalStatus: "Marital status",
   transferCertFurnished: "Transfer certificate", dateOfMarriage: "Date of marriage", parish: "Parish", working: "Working",
-  firstName: "First name", lastName: "Last name", grade: "School grade", medicalNotes: "Medical notes",
+  phone: "Phone", firstName: "First name", lastName: "Last name", grade: "School grade", medicalNotes: "Medical notes",
   sex: "Sex", occupation: "Occupation", phoneEmail: "Phone / Email", relationship: "Relationship", place: "Place",
   monthlyAmount: "Monthly subscription", date: "Declaration date",
 }
@@ -142,15 +142,19 @@ export function labelForPath(path: ReadonlyArray<PropertyKey>): string {
   return `${who}${n} ${fieldLabel.toLowerCase()}`.replace(/^(\w)/, (c) => c.toUpperCase())
 }
 
-/** First Zod issue as a public-safe message plus its dotted path. Never echoes the submitted value. */
-export function firstIssueMessage(error: z.ZodError): { error: string; field: string } {
+/**
+ * First Zod issue as a public-safe message plus its dotted path. Never echoes the submitted value.
+ * @param error the failed parse
+ * @param opts `trustCustom`: show `custom` issue messages as written. Only pass it for a schema whose refine
+ *   rules all use our own fixed messages; otherwise a `custom` issue shows "Check this value".
+ */
+export function firstIssueMessage(error: z.ZodError, opts: { trustCustom?: boolean } = {}): { error: string; field: string } {
   const issue = error.issues[0]
   const field = issue.path.join(".")
   const label = labelForPath(issue.path)
   // Our own messages (EMAIL_MSG, DATE_MSG) are plain; anything else is mapped from the issue code.
   let reason: string
-  // `custom` issues come only from our own refine/superRefine rules, so their message is safe to show.
-  if (issue.message === EMAIL_MSG || issue.message === DATE_MSG || issue.message === GENDER_MSG || issue.code === "custom") reason = issue.message
+  if (issue.message === EMAIL_MSG || issue.message === DATE_MSG || issue.message === GENDER_MSG || (opts.trustCustom && issue.code === "custom")) reason = issue.message
   else if (issue.code === "too_big") reason = "Too long"
   else if (issue.code === "too_small") reason = "This field is required"
   else if (issue.code === "invalid_type" && issue.input === undefined) reason = "This field is required"

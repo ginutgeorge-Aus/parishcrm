@@ -305,6 +305,20 @@ describe("approveSundaySchoolRegistration", () => {
     for (const k of absent as string[]) expect(sam).not.toHaveProperty(k)
   })
 
+  it.each([
+    ["has no gender: writes the submitted one", null, "MALE"],
+    ["already has a gender: keeps it", "FEMALE", undefined],
+  ])("matched child that %s", async (_n, stored, expected) => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([
+      { id: 101, firstName: "Sam", lastName: "Example", archivedAt: null, role: "CHILD", notes: null, pastoralNotes: null, dateOfBirth: null, gender: stored, emergencyContactName: null, emergencyContactPhone: null },
+    ])
+    await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])
+    const sam = tx.person.updateMany.mock.calls.find((c) => c[0].where.id === 101)?.[0].data
+    if (expected) expect(sam.gender).toBe(expected)
+    else expect(sam).not.toHaveProperty("gender")
+  })
+
   it("treats a stored timestamp for the same day as the same date of birth", async () => {
     tx.family.findUnique.mockResolvedValue({ archivedAt: null })
     tx.person.findMany.mockResolvedValue([

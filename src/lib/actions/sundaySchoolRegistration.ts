@@ -215,7 +215,7 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
           if (stored) return replaySubmit(stored)
         }
       }
-      return firstIssueMessage(parsed.error)
+      return firstIssueMessage(parsed.error, { trustCustom: true })
     }
 
     const p = parsed.data
@@ -340,7 +340,7 @@ type ApproveOpts = z.infer<typeof approveOptsArg>
 
 type ExistingPerson = {
   id: number; firstName: string; lastName: string; role: FamilyRole; archivedAt: Date | null
-  notes?: string | null; pastoralNotes?: string | null; dateOfBirth?: string | null
+  notes?: string | null; pastoralNotes?: string | null; dateOfBirth?: string | null; gender?: string | null
   emergencyContactName?: string | null; emergencyContactPhone?: string | null
   updatedAt?: Date
 }
@@ -472,7 +472,7 @@ function emergencyContactFill(e: ExistingPerson, contact: SundaySchoolRegistrati
 
 /**
  * Update data for a child already in the family: the registration's grade/photo line and health notes are
- * appended (never replace), date of birth fills only an empty field, and the emergency contact follows
+ * appended (never replace), date of birth and gender fill only an empty field, and the emergency contact follows
  * {@link emergencyContactFill}. A stored date of birth on a different day means a different child with the
  * same name, so approval stops instead of merging them.
  * @param e the matched existing child
@@ -486,6 +486,8 @@ function matchedChildData(e: ExistingPerson, p: SundaySchoolRegistrationPayload,
   const health = buildChildHealthNotes(c)
   if (health) data.pastoralNotes = appendNote(e.pastoralNotes, health, PASTORAL_NOTES_MAX)
   if (!storedDob) data.dateOfBirth = c.dateOfBirth
+  // Fill an empty gender only: a value staff already recorded is never overwritten.
+  if (!e.gender && c.gender) data.gender = c.gender
   Object.assign(data, emergencyContactFill(e, p.emergencyContact))
   encryptPersonFields(data)
   return data
@@ -566,7 +568,7 @@ async function runApproval(
     where: { familyId },
     select: {
       id: true, firstName: true, lastName: true, role: true, archivedAt: true,
-      notes: true, pastoralNotes: true, dateOfBirth: true, emergencyContactName: true, emergencyContactPhone: true, updatedAt: true,
+      notes: true, pastoralNotes: true, dateOfBirth: true, gender: true, emergencyContactName: true, emergencyContactPhone: true, updatedAt: true,
     },
   })
   const active = existing.filter((e) => e.archivedAt === null)
