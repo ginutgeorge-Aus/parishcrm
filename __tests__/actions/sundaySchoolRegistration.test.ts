@@ -259,8 +259,9 @@ describe("approveSundaySchoolRegistration", () => {
   })
 
   it("approves a registration stored before two parents were collected (single `parent`) with one parent", async () => {
+    // The raw legacy object, as stored then (mocked crypto prefixes "enc:"): read-time normalisation must handle it.
     const { father, mother: _mother, ...rest } = payload
-    regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: encryptRegistrationPayload(sundaySchoolRegistrationSchema.parse({ ...rest, parent: father })), linkedFamilyId: null })
+    regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: `enc:${JSON.stringify({ ...rest, parent: father })}`, linkedFamilyId: null })
     expect(await approveSundaySchoolRegistration(9, { mode: "create" }, [])).toEqual({ success: "Registration approved", familyId: 50 })
     // Pat + 2 children, no second parent invented.
     expect(tx.person.create.mock.calls.map((c) => c[0].data.firstName)).toEqual(["Pat", "Sam", "Kim"])

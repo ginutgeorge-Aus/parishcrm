@@ -33,12 +33,12 @@ const REASON: Record<RegistrationMatch["reason"], string> = { email: "same email
 
 /** One pending registration: details, a family choice (new or existing), a class per child, approve or reject. */
 export function RegistrationReview({ reg, classes, yearLocked = false, year }: Readonly<{ reg: Reg | UnreadableReg; classes: ClassOpt[]; yearLocked?: boolean; year: number }>) {
-  if (reg.unreadable) return <UnreadableRegistration reg={reg} />
+  if (reg.unreadable) return <UnreadableRegistration reg={reg} year={year} />
   return <ReadableRegistration reg={reg} classes={classes} yearLocked={yearLocked} year={year} />
 }
 
 /** A pending row whose stored payload cannot be read. Staff can only reject it. */
-function UnreadableRegistration({ reg }: Readonly<{ reg: UnreadableReg }>) {
+function UnreadableRegistration({ reg, year }: Readonly<{ reg: UnreadableReg; year: number }>) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
@@ -60,7 +60,7 @@ function UnreadableRegistration({ reg }: Readonly<{ reg: UnreadableReg }>) {
   }
   return (
     <section className="space-y-3 rounded-lg border border-destructive/40 bg-card p-4">
-      <h3 className="font-semibold">Unreadable registration (submitted {reg.submitted})</h3>
+      <h3 className="font-semibold">Unreadable Sunday School {year} registration (submitted {reg.submitted})</h3>
       <p className="text-sm text-muted-foreground">This request could not be decrypted or read, so it cannot be approved. Reject it; the parent can submit the form again.</p>
       <FormFeedback state={{ error }} />
       <Button variant="destructive" disabled={pending} onClick={reject}>Reject</Button>

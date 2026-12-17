@@ -110,6 +110,7 @@ it("an unreadable registration offers reject only", async () => {
   reject.mockResolvedValue({ success: "Registration rejected" })
   render(<RegistrationReview reg={{ id: 9, submitted: "2026-12-12", unreadable: true }} classes={classes} year={2027} />)
   expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument()
+  expect(screen.getByText(/Unreadable Sunday School 2027 registration/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole("button", { name: "Reject" }))
   await waitFor(() => expect(reject).toHaveBeenCalledWith(9, "Unreadable submission"))
   await waitFor(() => expect(refresh).toHaveBeenCalled())

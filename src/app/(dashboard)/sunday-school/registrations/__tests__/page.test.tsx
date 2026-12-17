@@ -64,7 +64,11 @@ it("passes both parents, father first, and the registration year to the review",
 
 it("passes a legacy single-parent registration through as one parent", async () => {
   regFind.mockResolvedValue([row(1)])
-  ;(readRegistrationPayload as jest.Mock).mockReturnValue({ ...payload, parents: [payload.parents[0]] })
+  // The raw stored shape (`parent`, not `parents`) goes through the real schema, so a normalisation regression fails here.
+  const { sundaySchoolRegistrationSchema } = jest.requireActual("@/lib/sundaySchoolRegistrationSchema")
+  const { parents, ...rest } = payload
+  const legacy = { ...rest, privacyConsent: true, parent: parents[0], children: rest.children.map((c) => ({ ...c, gender: "MALE" })) }
+  ;(readRegistrationPayload as jest.Mock).mockImplementation(() => sundaySchoolRegistrationSchema.parse(legacy))
   expect(await render()).toContain("parents=Pat Example&gt;")
 })
 
