@@ -56,6 +56,14 @@ describe("duplicate-name error message", () => {
   })
 })
 
+describe("gender error message", () => {
+  it.each([["OTHER"], [null]])("shows the selection prompt for gender %s", (gender) => {
+    const r = sundaySchoolRegistrationSchema.safeParse({ ...valid, children: [{ ...child, gender }] })
+    if (r.success) throw new Error("expected failure")
+    expect(firstIssueMessage(r.error).error).toBe("Child 1 sex: Select male or female")
+  })
+})
+
 describe("payload encryption round trip", () => {
   it("still reads a pending registration stored before gender became required", () => {
     const legacy = { ...valid, children: [{ ...child, gender: null }, { ...child, firstName: "Kim", gender: "OTHER" }] }

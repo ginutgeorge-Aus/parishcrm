@@ -1,6 +1,6 @@
 // Client-safe: no server-only imports, so the public form can use MAX_REGISTRATION_CHILDREN.
 import { z } from "zod"
-import { isRealCalendarDate, isValidEmail, EMAIL_MSG } from "@/lib/validation"
+import { isRealCalendarDate, isValidEmail, EMAIL_MSG, GENDER_MSG } from "@/lib/validation"
 import { sydneyTodayYMD } from "@/lib/dates"
 
 /** Most children one submission may carry (bounds the encrypt + review-screen work). */
@@ -34,10 +34,10 @@ const nameKey = (p: { firstName: string; lastName: string }) => personNameKey(p.
 
 // Submit accepts only MALE/FEMALE. Rows stored before that rule may hold null or OTHER, so
 // readRegistrationPayload parses with the legacy rule or a pending review would throw.
-const strictGender = z.enum(["MALE", "FEMALE"], { error: "Select male or female" })
+const strictGender = z.enum(["MALE", "FEMALE"], { error: GENDER_MSG })
 const legacyGender = z.enum(["MALE", "FEMALE", "OTHER"]).nullable()
 
-const buildChild = (gender: typeof strictGender | typeof legacyGender) => z.object({
+const buildChild = <G extends z.ZodType>(gender: G) => z.object({
   firstName: text(100),
   lastName: text(100),
   // Calendar-checked: a crafted POST must not store a date that later breaks age maths.
@@ -50,7 +50,7 @@ const buildChild = (gender: typeof strictGender | typeof legacyGender) => z.obje
   medicalNotes: optionalText(1000),
 })
 
-const buildSchema = (gender: typeof strictGender | typeof legacyGender) => z.object({
+const buildSchema = <G extends z.ZodType>(gender: G) => z.object({
   parent: z.object({
     firstName: text(100),
     lastName: text(100),
@@ -76,4 +76,7 @@ export const sundaySchoolRegistrationSchema = buildSchema(strictGender)
 /** Schema for rows already stored: tolerates the pre-rule null/OTHER gender. Never use for new submissions. */
 export const storedSundaySchoolRegistrationSchema = buildSchema(legacyGender)
 
+/** Payload of a new submission: gender is strictly MALE/FEMALE. Use for anything that writes. */
+export type SubmittedSundaySchoolRegistrationPayload = z.infer<typeof sundaySchoolRegistrationSchema>
+/** Payload as stored: may hold the pre-rule null/OTHER gender. Assignable from the submitted type. */
 export type SundaySchoolRegistrationPayload = z.infer<typeof storedSundaySchoolRegistrationSchema>

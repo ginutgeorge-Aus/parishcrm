@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { encrypt, decrypt } from "@/lib/crypto"
-import { isRealCalendarDate, isValidEmail, EMAIL_MSG } from "@/lib/validation"
+import { isRealCalendarDate, isValidEmail, EMAIL_MSG, GENDER_MSG } from "@/lib/validation"
 
 // Same isValidEmail the client form uses, so "mary@bad" is caught before submit.
 const emailRule = z.string().trim().max(255, EMAIL_MSG).refine(isValidEmail, EMAIL_MSG)
@@ -147,7 +147,7 @@ export function firstIssueMessage(error: z.ZodError): { error: string; field: st
   // Our own messages (EMAIL_MSG, DATE_MSG) are plain; anything else is mapped from the issue code.
   let reason: string
   // `custom` issues come only from our own refine/superRefine rules, so their message is safe to show.
-  if (issue.message === EMAIL_MSG || issue.message === DATE_MSG || issue.code === "custom") reason = issue.message
+  if (issue.message === EMAIL_MSG || issue.message === DATE_MSG || issue.message === GENDER_MSG || issue.code === "custom") reason = issue.message
   else if (issue.code === "too_big") reason = "Too long"
   else if (issue.code === "too_small") reason = "This field is required"
   else if (issue.code === "invalid_type" && issue.input === undefined) reason = "This field is required"

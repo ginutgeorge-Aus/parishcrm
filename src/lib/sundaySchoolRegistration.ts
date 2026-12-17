@@ -1,10 +1,10 @@
 import { encrypt, decrypt } from "@/lib/crypto"
 import {
-  storedSundaySchoolRegistrationSchema, type SundaySchoolRegistrationPayload,
+  storedSundaySchoolRegistrationSchema, type SundaySchoolRegistrationPayload, type SubmittedSundaySchoolRegistrationPayload,
 } from "@/lib/sundaySchoolRegistrationSchema"
 
 /** Encrypt the validated payload for the `payload` Json column. */
-export function encryptRegistrationPayload(p: SundaySchoolRegistrationPayload): string {
+export function encryptRegistrationPayload(p: SubmittedSundaySchoolRegistrationPayload): string {
   return encrypt(JSON.stringify(p))
 }
 

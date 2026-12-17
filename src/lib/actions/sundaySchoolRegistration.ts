@@ -32,7 +32,7 @@ import { readSundaySchoolPaymentSettings } from "@/lib/sundaySchoolPaymentSettin
 import { SUNDAY_SCHOOL_PAYMENT_METHODS, paymentReference, registrationFeeCents } from "@/lib/sundaySchoolPayment"
 import { currentSchoolYear } from "@/lib/sundaySchool"
 import {
-  MAX_REGISTRATION_CHILDREN, personNameKey, sundaySchoolRegistrationSchema, type SundaySchoolRegistrationPayload,
+  MAX_REGISTRATION_CHILDREN, personNameKey, sundaySchoolRegistrationSchema, storedSundaySchoolRegistrationSchema, type SundaySchoolRegistrationPayload,
 } from "@/lib/sundaySchoolRegistrationSchema"
 import { encryptRegistrationPayload, readRegistrationPayload, buildChildNotes, buildChildHealthNotes } from "@/lib/sundaySchoolRegistration"
 import type { Prisma } from "@/lib/generated/prisma/client"
@@ -205,7 +205,18 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
     if (await featureGuard("sundaySchoolRegistration")) return { error: PUBLIC_FEATURE_OFF_MESSAGE }
 
     const parsed = sundaySchoolRegistrationSchema.safeParse(input.payload)
-    if (!parsed.success) return firstIssueMessage(parsed.error)
+    if (!parsed.success) {
+      // A retry of a registration stored before the male/female rule may carry the legacy gender. Replay it
+      // (read-only lookup) rather than reject it, so a rolling deploy does not strand the client.
+      if (input.idempotencyKey) {
+        const legacy = storedSundaySchoolRegistrationSchema.safeParse(input.payload)
+        if (legacy.success) {
+          const stored = await findStoredSubmit(input.idempotencyKey, legacy.data.parent.email)
+          if (stored) return replaySubmit(stored)
+        }
+      }
+      return firstIssueMessage(parsed.error)
+    }
 
     const p = parsed.data
     const email = p.parent.email.toLowerCase()
