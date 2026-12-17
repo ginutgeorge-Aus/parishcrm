@@ -43,8 +43,9 @@ sharing an address.
   automatically, up to 3 tries, for 7 days after the message was written. A person who is no
   longer eligible when the email goes out (left the group, archived, opted out, or no address) is
   marked *Failed* and is not retried. If 3 sends in a row fail because the mail server is
-  unreachable, the pass stops early and those 3 tries are not counted, so an outage does not use
-  up anyone's retries. An address the mail server rejects (for example "no such user") counts as
+  unreachable, the pass stops early and the app gives those 3 tries back (best effort: if the
+  database is also failing at that moment, the tries stay used), so an outage does not normally
+  use up anyone's retries. An address the mail server rejects (for example "no such user") counts as
   a normal failed try and does not stop the pass. Anyone still *Queued* after 7 days is marked *Failed* if the app never tried to send, or
   *Unconfirmed* if a send started but never finished.
 - When a send fails, the owner notification address gets one alert per delivery pass, not one

@@ -115,7 +115,7 @@ function textToHtml(text: string): string {
 }
 
 /**
- * True when the mail server reachably rejected this one recipient (SMTP 5xx at RCPT TO, nodemailer EENVELOPE,
+ * True when the mail server reachably and permanently rejected this one recipient (SMTP 5xx at RCPT TO, nodemailer EENVELOPE without a 4xx code,
  * or a Resend 422 validation error). Proves the transport is up, so it must not count toward the outage streak.
  * @param err the send error
  * @returns whether the failure is specific to the recipient, not an outage
@@ -123,8 +123,10 @@ function textToHtml(text: string): string {
 export function isRecipientRejection(err: unknown): boolean {
   const e = err as { code?: unknown; command?: unknown; responseCode?: unknown; name?: unknown; status?: unknown } | null
   if (!e || typeof e !== "object") return false
-  if (e.code === "EENVELOPE") return true
-  if (e.command === "RCPT TO" && typeof e.responseCode === "number" && e.responseCode >= 500) return true
+  // A 4xx reply is temporary (greylisting, mailbox busy): not a recipient fault, so it stays outage-like.
+  const temporary = typeof e.responseCode === "number" && e.responseCode < 500
+  if (e.code === "EENVELOPE") return !temporary
+  if (e.command === "RCPT TO" && typeof e.responseCode === "number") return !temporary
   return e.name === "ResendError" && e.status === 422
 }
 

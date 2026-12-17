@@ -409,6 +409,7 @@ describe("isRecipientRejection", () => {
     expect(isRecipientRejection(Object.assign(new Error("x"), { command: "RCPT TO", responseCode: 550 }))).toBe(true)
     expect(isRecipientRejection(Object.assign(new Error("x"), { name: "ResendError", status: 422 }))).toBe(true)
     expect(isRecipientRejection(Object.assign(new Error("x"), { command: "RCPT TO", responseCode: 450 }))).toBe(false)
+    expect(isRecipientRejection(Object.assign(new Error("x"), { code: "EENVELOPE", command: "RCPT TO", responseCode: 451 }))).toBe(false)
     expect(isRecipientRejection(Object.assign(new Error("x"), { code: "ECONNREFUSED" }))).toBe(false)
     expect(isRecipientRejection(Object.assign(new Error("x"), { command: "AUTH", responseCode: 535 }))).toBe(false)
     expect(isRecipientRejection(null)).toBe(false)
