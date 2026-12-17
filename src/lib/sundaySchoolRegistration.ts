@@ -1,6 +1,6 @@
 import { encrypt, decrypt } from "@/lib/crypto"
 import {
-  sundaySchoolRegistrationSchema, type SundaySchoolRegistrationPayload,
+  storedSundaySchoolRegistrationSchema, type SundaySchoolRegistrationPayload,
 } from "@/lib/sundaySchoolRegistrationSchema"
 
 /** Encrypt the validated payload for the `payload` Json column. */
@@ -13,7 +13,7 @@ export function encryptRegistrationPayload(p: SundaySchoolRegistrationPayload): 
  * clean ZodError at the boundary instead of a TypeError deep in the approval.
  */
 export function readRegistrationPayload(encrypted: string): SundaySchoolRegistrationPayload {
-  return sundaySchoolRegistrationSchema.parse(JSON.parse(decrypt(encrypted)))
+  return storedSundaySchoolRegistrationSchema.parse(JSON.parse(decrypt(encrypted)))
 }
 
 /** General (non-health) notes on each child's Person.notes at approval: grade and photo consent. */

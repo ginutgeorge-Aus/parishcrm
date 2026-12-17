@@ -121,6 +121,7 @@ const FIELD_LABELS: Record<string, string> = {
   state: "State", postcode: "Postcode", qualificationProfession: "Profession", motherParish: "Mother parish",
   addressInIndia: "Address in India", dateOfArrivalNsw: "Date of arrival", maritalStatus: "Marital status",
   transferCertFurnished: "Transfer certificate", dateOfMarriage: "Date of marriage", parish: "Parish", working: "Working",
+  firstName: "First name", lastName: "Last name", grade: "School grade", medicalNotes: "Medical notes",
   sex: "Sex", occupation: "Occupation", phoneEmail: "Phone / Email", relationship: "Relationship", place: "Place",
   monthlyAmount: "Monthly subscription", date: "Declaration date",
 }
@@ -145,7 +146,8 @@ export function firstIssueMessage(error: z.ZodError): { error: string; field: st
   const label = labelForPath(issue.path)
   // Our own messages (EMAIL_MSG, DATE_MSG) are plain; anything else is mapped from the issue code.
   let reason: string
-  if (issue.message === EMAIL_MSG || issue.message === DATE_MSG) reason = issue.message
+  // `custom` issues come only from our own refine/superRefine rules, so their message is safe to show.
+  if (issue.message === EMAIL_MSG || issue.message === DATE_MSG || issue.code === "custom") reason = issue.message
   else if (issue.code === "too_big") reason = "Too long"
   else if (issue.code === "too_small") reason = "This field is required"
   else if (issue.code === "invalid_type" && issue.input === undefined) reason = "This field is required"

@@ -32,12 +32,17 @@ export function personNameKey(firstName: string, lastName: string): string {
 
 const nameKey = (p: { firstName: string; lastName: string }) => personNameKey(p.firstName, p.lastName)
 
-const child = z.object({
+// Submit accepts only MALE/FEMALE. Rows stored before that rule may hold null or OTHER, so
+// readRegistrationPayload parses with the legacy rule or a pending review would throw.
+const strictGender = z.enum(["MALE", "FEMALE"], { error: "Select male or female" })
+const legacyGender = z.enum(["MALE", "FEMALE", "OTHER"]).nullable()
+
+const buildChild = (gender: typeof strictGender | typeof legacyGender) => z.object({
   firstName: text(100),
   lastName: text(100),
   // Calendar-checked: a crafted POST must not store a date that later breaks age maths.
   dateOfBirth: z.string().max(30).refine(isRealCalendarDate, DATE_MSG).refine(plausibleBirthDate, "Enter a realistic date of birth"),
-  gender: z.enum(["MALE", "FEMALE", "OTHER"]).nullable(),
+  gender,
   // School grade this year, free text ("Prep", "Year 3"): staff map it to a class.
   grade: text(50),
   // Allergies / medical needs. Health data: encrypted inside the payload, then
@@ -45,14 +50,14 @@ const child = z.object({
   medicalNotes: optionalText(1000),
 })
 
-export const sundaySchoolRegistrationSchema = z.object({
+const buildSchema = (gender: typeof strictGender | typeof legacyGender) => z.object({
   parent: z.object({
     firstName: text(100),
     lastName: text(100),
     email: emailRule,
     mobile: text(50),
   }),
-  children: z.array(child).min(1, "Add at least one child").max(MAX_REGISTRATION_CHILDREN),
+  children: z.array(buildChild(gender)).min(1, "Add at least one child").max(MAX_REGISTRATION_CHILDREN),
   emergencyContact: z.object({ name: text(EMERGENCY_NAME_MAX), phone: text(50) }),
   photoConsent: z.boolean(),
   privacyConsent: z.literal(true, { error: "You must accept the privacy notice" }),
@@ -67,4 +72,8 @@ export const sundaySchoolRegistrationSchema = z.object({
   })
 })
 
-export type SundaySchoolRegistrationPayload = z.infer<typeof sundaySchoolRegistrationSchema>
+export const sundaySchoolRegistrationSchema = buildSchema(strictGender)
+/** Schema for rows already stored: tolerates the pre-rule null/OTHER gender. Never use for new submissions. */
+export const storedSundaySchoolRegistrationSchema = buildSchema(legacyGender)
+
+export type SundaySchoolRegistrationPayload = z.infer<typeof storedSundaySchoolRegistrationSchema>

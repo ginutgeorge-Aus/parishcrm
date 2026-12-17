@@ -67,7 +67,7 @@ const regDb = prisma.sundaySchoolRegistration as unknown as Record<string, jest.
 const payload = {
   parent: { firstName: "Pat", lastName: "Example", email: "Pat@Example.com", mobile: "0400000000" },
   children: [
-    { firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: null, grade: "Year 2", medicalNotes: "Peanut allergy" },
+    { firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: "MALE", grade: "Year 2", medicalNotes: "Peanut allergy" },
     { firstName: "Kim", lastName: "Example", dateOfBirth: "2020-05-06", gender: "FEMALE", grade: "Prep", medicalNotes: null },
   ],
   emergencyContact: { name: "Alex Example", phone: "0400000001" },

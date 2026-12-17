@@ -1,9 +1,10 @@
 /** @jest-environment node */
 // Real AES-GCM on purpose: a mocked crypto would let a plaintext regression pass these security tests.
 import { encryptRegistrationPayload, readRegistrationPayload, buildChildNotes, buildChildHealthNotes } from "@/lib/sundaySchoolRegistration"
+import { firstIssueMessage } from "@/lib/membership"
 import { sundaySchoolRegistrationSchema, MAX_REGISTRATION_CHILDREN } from "@/lib/sundaySchoolRegistrationSchema"
 
-const child = { firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: null, grade: "Year 2", medicalNotes: null }
+const child = { firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: "MALE" as const, grade: "Year 2", medicalNotes: null }
 const valid = {
   parent: { firstName: "Pat", lastName: "Example", email: "pat@example.com", mobile: "0400 000 000" },
   children: [child],
@@ -33,6 +34,8 @@ describe("sundaySchoolRegistrationSchema", () => {
     ["privacy not accepted", { ...valid, privacyConsent: false }],
     ["oversized medical note", { ...valid, children: [{ ...child, medicalNotes: "x".repeat(1001) }] }],
     ["unknown gender", { ...valid, children: [{ ...child, gender: "X" }] }],
+    ["blank gender", { ...valid, children: [{ ...child, gender: null }] }],
+    ["gender OTHER", { ...valid, children: [{ ...child, gender: "OTHER" }] }],
   ])("rejects %s", (_name, input) => {
     expect(sundaySchoolRegistrationSchema.safeParse(input).success).toBe(false)
   })
@@ -44,7 +47,22 @@ describe("sundaySchoolRegistrationSchema", () => {
   })
 })
 
+describe("duplicate-name error message", () => {
+  it("shows the real reason and a field label, not 'Check this value'", () => {
+    const r = sundaySchoolRegistrationSchema.safeParse({ ...valid, children: [{ ...child, firstName: "Pat", lastName: "Example" }] })
+    if (r.success) throw new Error("expected failure")
+    const { error } = firstIssueMessage(r.error)
+    expect(error).toMatch(/^Child 1 first name: Each child needs a different name/)
+  })
+})
+
 describe("payload encryption round trip", () => {
+  it("still reads a pending registration stored before gender became required", () => {
+    const legacy = { ...valid, children: [{ ...child, gender: null }, { ...child, firstName: "Kim", gender: "OTHER" }] }
+    const stored = encryptRegistrationPayload(legacy as never)
+    expect(readRegistrationPayload(stored).children.map((c) => c.gender)).toEqual([null, "OTHER"])
+  })
+
   it("leaves no plaintext in the stored string and reads back equal", () => {
     const p = sundaySchoolRegistrationSchema.parse({ ...valid, children: [{ ...child, medicalNotes: "Peanut allergy" }] })
     const stored = encryptRegistrationPayload(p)

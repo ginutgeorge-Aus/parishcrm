@@ -21,6 +21,7 @@ function fillRequired() {
   fireEvent.change(document.getElementById("c0-first")!, { target: { value: "Sam" } })
   fireEvent.change(document.getElementById("c0-last")!, { target: { value: "Example" } })
   fireEvent.change(document.getElementById("c0-dob")!, { target: { value: "2018-03-04" } })
+  fireEvent.change(document.getElementById("c0-gender")!, { target: { value: "MALE" } })
   fireEvent.change(document.getElementById("c0-grade")!, { target: { value: "Year 2" } })
   fireEvent.change(document.getElementById("e-name")!, { target: { value: "Alex Example" } })
   fireEvent.change(document.getElementById("e-phone")!, { target: { value: "0400000001" } })
@@ -39,7 +40,7 @@ it("submits the typed details and goes to the thank-you page", async () => {
   expect(arg.website).toBe("")
   expect(arg.payload).toMatchObject({
     parent: { firstName: "Pat", lastName: "Example", email: "pat@example.com", mobile: "0400000000" },
-    children: [{ firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: null, grade: "Year 2", medicalNotes: null }],
+    children: [{ firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: "MALE", grade: "Year 2", medicalNotes: null }],
     emergencyContact: { name: "Alex Example", phone: "0400000001" },
     photoConsent: false,
     privacyConsent: true,
