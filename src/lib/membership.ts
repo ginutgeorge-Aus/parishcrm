@@ -131,7 +131,10 @@ export function labelForPath(path: ReadonlyArray<PropertyKey>): string {
   const [section, ...rest] = path.map(String)
   const field = rest.filter((k) => !/^\d+$/.test(k)).pop() ?? section
   const idx = rest.find((k) => /^\d+$/.test(k))
-  const fieldLabel = section === "declaration" && field === "place" ? "Place signed" : FIELD_LABELS[field] ?? "Field"
+  // Sunday School child form labels the select "Gender" (membership form says "Sex"): match what the user sees.
+  const fieldLabel = section === "declaration" && field === "place" ? "Place signed"
+    : section === "children" && field === "gender" ? "Gender"
+    : FIELD_LABELS[field] ?? "Field"
   if (section === "personal") return fieldLabel
   if (section === "subscription" || section === "declaration") return fieldLabel
   const who = SECTION_LABELS[section] ?? "Entry"

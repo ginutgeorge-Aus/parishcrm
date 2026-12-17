@@ -60,7 +60,7 @@ describe("gender error message", () => {
   it.each([["OTHER"], [null]])("shows the selection prompt for gender %s", (gender) => {
     const r = sundaySchoolRegistrationSchema.safeParse({ ...valid, children: [{ ...child, gender }] })
     if (r.success) throw new Error("expected failure")
-    expect(firstIssueMessage(r.error).error).toBe("Child 1 sex: Select male or female")
+    expect(firstIssueMessage(r.error).error).toBe("Child 1 gender: Select male or female")
   })
 })
 
