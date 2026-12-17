@@ -445,3 +445,48 @@ describe("audit failure inside the settings transaction", () => {
     expect(res).toEqual({ error: expect.stringContaining("audit log") })
   })
 })
+
+describe("upsertSetting Sunday School fee keys", () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
+    // The keys belong to the Sunday School registration feature (and its parent), which is off by default.
+    mockFindUnique.mockResolvedValue({ value: JSON.stringify({ sundaySchool: true, sundaySchoolRegistration: true }) })
+  })
+
+  it("is refused while the Sunday School registration feature is off", async () => {
+    mockFindUnique.mockResolvedValue(null)
+    expect(await upsertSetting(undefined, makeFormData("sundaySchoolFeePerChild", "25"))).toHaveProperty("error")
+    expect(mockUpsert).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["25", "25.00"],
+    ["$25.5", "25.50"],
+    ["", ""],
+  ])("saves fee %p as %p", async (input, stored) => {
+    expect(await upsertSetting(undefined, makeFormData("sundaySchoolFeePerChild", input))).toEqual({ success: "Settings saved" })
+    expect(mockUpsert).toHaveBeenCalledWith({ where: { key: "sundaySchoolFeePerChild" }, create: { key: "sundaySchoolFeePerChild", value: stored }, update: { value: stored } })
+  })
+
+  it.each(["abc", "-5", "1.234", "1000.01", "1e3"])("rejects fee %p", async (input) => {
+    expect(await upsertSetting(undefined, makeFormData("sundaySchoolFeePerChild", input))).toHaveProperty("error")
+    expect(mockUpsert).not.toHaveBeenCalled()
+  })
+
+  it("saves a bank BSB and account number", async () => {
+    expect(await upsertSetting(undefined, makeFormData("sundaySchoolBankBsb", "062-000"))).toEqual({ success: "Settings saved" })
+    expect(await upsertSetting(undefined, makeFormData("sundaySchoolBankAccount", "1234 5678"))).toEqual({ success: "Settings saved" })
+  })
+
+  it.each(["<b>x</b>", "12345678901234567890123"])("rejects bank field %p", async (input) => {
+    expect(await upsertSetting(undefined, makeFormData("sundaySchoolBankAccount", input))).toHaveProperty("error")
+    expect(mockUpsert).not.toHaveBeenCalled()
+  })
+
+  it("is ADMIN only", async () => {
+    mockAuth.mockResolvedValue({ user: { role: "PASTOR", id: "1" } })
+    expect(await upsertSetting(undefined, makeFormData("sundaySchoolFeePerChild", "25"))).toHaveProperty("error")
+    expect(mockUpsert).not.toHaveBeenCalled()
+  })
+})

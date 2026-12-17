@@ -25,6 +25,12 @@ type Props = {
   idleTimeoutMinutes: number
   cardFeePercent: string
   cardFeeFixed: string
+  /** Sunday School fee per child in dollars ("" = no fee) and the bank details parents transfer to. */
+  sundaySchoolFeePerChild?: string
+  sundaySchoolBankBsb?: string
+  sundaySchoolBankAccount?: string
+  /** Sunday School fee rows (Sunday School parent registration on). Default false. */
+  showSundaySchoolFee?: boolean
   /** Membership Applications row (Membership forms on). Default true. */
   showMembership?: boolean
   /** Card Processing Fee rows (Events on). Default true. */
@@ -99,6 +105,7 @@ function SettingRow({
  */
 export function AppSettingsForm({
   ownerNotificationEmail, membershipSecretaryEmail, idleTimeoutMinutes, cardFeePercent, cardFeeFixed,
+  sundaySchoolFeePerChild = "", sundaySchoolBankBsb = "", sundaySchoolBankAccount = "", showSundaySchoolFee = false,
   showMembership = true, showCardFee = true,
 }: Readonly<Props>) {
   return (
@@ -203,6 +210,37 @@ export function AppSettingsForm({
                 placeholder="0.30"
                 className="md:w-32"
               />
+            )}
+          />
+        </>
+      )}
+      {showSundaySchoolFee && (
+        <>
+          <SettingRow
+            settingKey="sundaySchoolFeePerChild"
+            label={`Sunday School fee per child (${APP_CURRENCY})`}
+            htmlFor="ss-fee"
+            description="Charged per child on the public registration form; parents then choose card or bank transfer. Leave blank for no fee (the form asks for no payment)."
+            control={(keep, describedBy) => (
+              <Input id="ss-fee" aria-describedby={describedBy} name="value" inputMode="decimal" defaultValue={keep("value", sundaySchoolFeePerChild)} placeholder="25.00" className="md:w-32" />
+            )}
+          />
+          <SettingRow
+            settingKey="sundaySchoolBankBsb"
+            label="Sunday School bank BSB"
+            htmlFor="ss-bsb"
+            description="Shown to parents who choose bank transfer. Bank transfer needs both a BSB and an account number."
+            control={(keep, describedBy) => (
+              <Input id="ss-bsb" aria-describedby={describedBy} name="value" maxLength={20} defaultValue={keep("value", sundaySchoolBankBsb)} placeholder="000-000" className="md:w-40" />
+            )}
+          />
+          <SettingRow
+            settingKey="sundaySchoolBankAccount"
+            label="Sunday School bank account number"
+            htmlFor="ss-account"
+            description="The account parents transfer the fee to."
+            control={(keep, describedBy) => (
+              <Input id="ss-account" aria-describedby={describedBy} name="value" maxLength={20} defaultValue={keep("value", sundaySchoolBankAccount)} placeholder="12345678" className="md:w-48" />
             )}
           />
         </>

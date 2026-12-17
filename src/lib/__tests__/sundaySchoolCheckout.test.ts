@@ -1,0 +1,132 @@
+/** @jest-environment node */
+jest.mock("@/lib/prisma", () => {
+  const sundaySchoolRegistration = { findUnique: jest.fn(), updateMany: jest.fn() }
+  // A DISTINCT delegate inside the transaction, so a write that escapes it is detectable.
+  const txRegistration = { updateMany: jest.fn() }
+  return { prisma: { sundaySchoolRegistration, txRegistration, $transaction: jest.fn((fn: (t: unknown) => unknown) => fn({ sundaySchoolRegistration: txRegistration })) } }
+})
+jest.mock("@/lib/notifications", () => ({ notifyStripeAlert: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn() }))
+const create = jest.fn()
+jest.mock("@/lib/stripe", () => ({ getStripe: () => ({ checkout: { sessions: { create } } }), stripeConfigured: () => true }))
+
+import { prisma } from "@/lib/prisma"
+import { notifyStripeAlert } from "@/lib/notifications"
+import { logAuditTx } from "@/lib/audit"
+import { STRIPE_CURRENCY } from "@/lib/stripeAmount"
+import { checkoutIdempotencyKey, completeSundaySchoolPayment, createSundaySchoolCheckoutSession, isSundaySchoolSession } from "@/lib/sundaySchoolCheckout"
+
+const reg = prisma.sundaySchoolRegistration as unknown as Record<string, jest.Mock>
+const txReg = (prisma as unknown as { txRegistration: Record<string, jest.Mock> }).txRegistration
+
+beforeEach(() => {
+  jest.clearAllMocks()
+  jest.spyOn(console, "error").mockImplementation(() => {})
+})
+
+const session = (over: Record<string, unknown> = {}) => ({
+  id: "cs_1", amount_total: 5000, currency: STRIPE_CURRENCY, payment_intent: "pi_1",
+  metadata: { sundaySchoolRegistrationId: "41" }, ...over,
+}) as never
+
+describe("isSundaySchoolSession", () => {
+  it("is true only with the registration metadata", () => {
+    expect(isSundaySchoolSession({ metadata: { sundaySchoolRegistrationId: "1" } })).toBe(true)
+    expect(isSundaySchoolSession({ metadata: { eventId: "1" } })).toBe(false)
+    expect(isSundaySchoolSession({ metadata: null })).toBe(false)
+  })
+})
+
+describe("checkoutIdempotencyKey", () => {
+  it("is shared by the first session and its retries, and keyed on the expired session for a replacement", () => {
+    expect(checkoutIdempotencyKey(41)).toBe(checkoutIdempotencyKey(41))
+    expect(checkoutIdempotencyKey(41, "cs_old")).toBe(checkoutIdempotencyKey(41, "cs_old"))
+    expect(checkoutIdempotencyKey(41, "cs_old")).not.toBe(checkoutIdempotencyKey(41))
+    expect(checkoutIdempotencyKey(41, "cs_old")).not.toBe(checkoutIdempotencyKey(41, "cs_other"))
+  })
+})
+
+describe("createSundaySchoolCheckoutSession", () => {
+  it("charges per-child price x child count with return URLs on the given origin and the metadata on both objects", async () => {
+    create.mockResolvedValue({ id: "cs_9", url: "https://checkout.stripe.com/c/pay/cs_9" })
+    const out = await createSundaySchoolCheckoutSession({ id: 41, perChildCents: 2500, childCount: 2 }, "https://crm.example.com", "key-1")
+    expect(out).toEqual({ id: "cs_9", url: "https://checkout.stripe.com/c/pay/cs_9" })
+    const args = create.mock.calls[0][0]
+    expect(args.line_items[0]).toMatchObject({ quantity: 2, price_data: { unit_amount: 2500 } })
+    expect(args.success_url).toBe("https://crm.example.com/sundayschoolform/success?paid=1")
+    expect(args.cancel_url).toBe("https://crm.example.com/sundayschoolform/success?paid=0&ref=SS-41&amt=5000")
+    expect(args.allowed_payment_method_types).toEqual(["card"])
+    expect(args.expires_at).toBeUndefined()
+    expect(create.mock.calls[0][1]).toEqual({ idempotencyKey: "key-1" })
+    expect(args.metadata).toEqual({ sundaySchoolRegistrationId: "41" })
+    expect(args.payment_intent_data.metadata).toEqual({ sundaySchoolRegistrationId: "41" })
+  })
+
+  it("throws when Stripe returns no URL", async () => {
+    create.mockResolvedValue({ id: "cs_9", url: null })
+    await expect(createSundaySchoolCheckoutSession({ id: 1, perChildCents: 100, childCount: 1 }, "https://x.example", "key-2")).rejects.toThrow("no checkout URL")
+  })
+})
+
+describe("completeSundaySchoolPayment", () => {
+  const row = { id: 41, paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: "cs_1" }
+
+  it("marks the registration PAID once with the PaymentIntent and an audit row", async () => {
+    reg.findUnique.mockResolvedValue(row)
+    txReg.updateMany.mockResolvedValue({ count: 1 })
+    expect(await completeSundaySchoolPayment(session())).toEqual({ status: 200 })
+    expect(txReg.updateMany).toHaveBeenCalledWith({
+      where: { id: 41, paymentStatus: "UNPAID" }, data: { paymentStatus: "PAID", paymentMethod: "CARD", paymentRef: "pi_1" },
+    })
+    expect(reg.updateMany).not.toHaveBeenCalled() // the write went through the transaction client, not the root one
+    expect(logAuditTx).toHaveBeenCalledWith({ sundaySchoolRegistration: txReg }, null, "SS_REGISTRATION_PAID_CARD", "SundaySchoolRegistration", 41, { feeCents: 5000 })
+  })
+
+  it("rolls the PAID flip back with its audit row when the audit write fails, so a retry re-runs both", async () => {
+    reg.findUnique.mockResolvedValue(row)
+    txReg.updateMany.mockResolvedValue({ count: 1 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("audit fail"))
+    await expect(completeSundaySchoolPayment(session())).rejects.toThrow("audit fail")
+  })
+
+  it("is a no-op for an already-paid registration", async () => {
+    reg.findUnique.mockResolvedValue({ ...row, paymentStatus: "PAID" })
+    expect(await completeSundaySchoolPayment(session())).toEqual({ status: 200 })
+    expect(txReg.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("writes no second audit row when a concurrent delivery already won", async () => {
+    reg.findUnique.mockResolvedValue(row)
+    txReg.updateMany.mockResolvedValue({ count: 0 })
+    await completeSundaySchoolPayment(session())
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+
+  it("alerts and does not mark paid when the amount differs", async () => {
+    reg.findUnique.mockResolvedValue(row)
+    expect(await completeSundaySchoolPayment(session({ amount_total: 100 }))).toEqual({ status: 200 })
+    expect(txReg.updateMany).not.toHaveBeenCalled()
+    expect(notifyStripeAlert).toHaveBeenCalledWith(expect.stringContaining("amount mismatch"), expect.any(String))
+  })
+
+  it("alerts and does not mark paid when the currency differs", async () => {
+    reg.findUnique.mockResolvedValue(row)
+    await completeSundaySchoolPayment(session({ currency: "xxx" }))
+    expect(txReg.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("alerts when the session id is not the one stored on the registration", async () => {
+    reg.findUnique.mockResolvedValue({ ...row, stripeSessionId: "cs_other" })
+    await completeSundaySchoolPayment(session())
+    expect(txReg.updateMany).not.toHaveBeenCalled()
+    expect(notifyStripeAlert).toHaveBeenCalledWith(expect.stringContaining("no matching registration"), expect.any(String))
+  })
+
+  it("alerts when the registration is gone or the id is not a number", async () => {
+    reg.findUnique.mockResolvedValue(null)
+    await completeSundaySchoolPayment(session())
+    await completeSundaySchoolPayment(session({ metadata: { sundaySchoolRegistrationId: "abc" } }))
+    expect(notifyStripeAlert).toHaveBeenCalledTimes(2)
+    expect(txReg.updateMany).not.toHaveBeenCalled()
+  })
+})

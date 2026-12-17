@@ -8,6 +8,8 @@ import { EMERGENCY_NAME_MAX, MAX_REGISTRATION_CHILDREN } from "@/lib/sundaySchoo
 import { TURNSTILE_SITE_KEY } from "@/lib/appConfig"
 import { sydneyTodayYMD } from "@/lib/dates"
 import { randomUuid } from "@/lib/randomUuid"
+import { fmtAUD, centsToNumber } from "@/lib/formatting"
+import { registrationFeeCents, type SundaySchoolPaymentMethodValue } from "@/lib/sundaySchoolPayment"
 import { TurnstileWidget } from "@/components/public/TurnstileWidget"
 import { Button } from "@/components/ui/button"
 import { FormFeedback } from "@/components/ui/FormFeedback"
@@ -17,14 +19,25 @@ import { Textarea } from "@/components/ui/textarea"
 
 type ChildRow = { firstName: string; lastName: string; dateOfBirth: string; gender: string; grade: string; medicalNotes: string }
 const emptyChild: ChildRow = { firstName: "", lastName: "", dateOfBirth: "", gender: "", grade: "", medicalNotes: "" }
+/** Fee settings the server read for this page; the server re-reads them on submit, so these only drive the display. */
+export type RegistrationPaymentOptions = { paymentRequired: boolean; feePerChildCents: number; cardAvailable: boolean; bankAvailable: boolean }
+const NO_PAYMENT: RegistrationPaymentOptions = { paymentRequired: false, feePerChildCents: 0, cardAvailable: false, bankAvailable: false }
+
+/** Where a successful submit may send the browser: a same-site path or the hosted Stripe checkout, nothing else. */
+function isSafeNext(next: string): boolean {
+  return (next.startsWith("/") && !next.startsWith("//")) || next.startsWith("https://checkout.stripe.com/")
+}
+
 const selectClass = "h-9 w-full rounded-md border bg-background px-3 text-sm"
 
 /**
  * Public Sunday School registration: parent details, one or more children, an emergency contact and
  * consents. Submitting creates a pending request that staff review; nothing is enrolled automatically.
+ * When a fee is set, the parent also picks card or bank transfer; card goes on to Stripe, bank transfer to a page with the details.
  * @param churchName shown in the heading
+ * @param payment fee and the payment methods on offer (omitted = no fee, no payment step)
  */
-export function SundaySchoolRegistrationForm({ churchName }: Readonly<{ churchName: string }>) {
+export function SundaySchoolRegistrationForm({ churchName, payment = NO_PAYMENT }: Readonly<{ churchName: string; payment?: RegistrationPaymentOptions }>) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
@@ -34,6 +47,7 @@ export function SundaySchoolRegistrationForm({ churchName }: Readonly<{ churchNa
   const [photoConsent, setPhotoConsent] = useState(false)
   const [privacyConsent, setPrivacyConsent] = useState(false)
   const [notes, setNotes] = useState("")
+  const [paymentMethod, setPaymentMethod] = useState<SundaySchoolPaymentMethodValue | "">("")
   const [website, setWebsite] = useState("")
   const [turnstileToken, setTurnstileToken] = useState("")
   // Turnstile tokens are single-use: after any failed submit the widget is remounted for a fresh one.
@@ -65,7 +79,12 @@ export function SundaySchoolRegistrationForm({ churchName }: Readonly<{ churchNa
       privacyConsent,
       notes: notes.trim() || null,
     }
-    const fingerprint = JSON.stringify(payload)
+    if (payment.paymentRequired && !paymentMethod) {
+      setError("Choose how you will pay the registration fee.")
+      return
+    }
+    const method = payment.paymentRequired ? paymentMethod : ""
+    const fingerprint = JSON.stringify({ payload, method })
     if (submitKey.current?.fingerprint !== fingerprint) submitKey.current = { fingerprint, key: randomUuid() }
     const idempotencyKey = submitKey.current.key
     startTransition(async () => {
@@ -75,10 +94,19 @@ export function SundaySchoolRegistrationForm({ churchName }: Readonly<{ churchNa
           turnstileToken,
           website,
           idempotencyKey,
+          ...(method ? { paymentMethod: method } : {}),
         })
         if (res && "error" in res) {
-          setError(res.error)
+          // A fee switched on after this page loaded: re-read the page's server props (typed details are kept) so the payment choices appear.
+          if ("field" in res && res.field === "paymentMethod" && !payment.paymentRequired) {
+            router.refresh()
+            setError("A registration fee now applies. Choose how you will pay below, then send again.")
+          } else setError(res.error)
           resetVerification()
+        } else if (res && "next" in res && isSafeNext(res.next)) {
+          // Stripe checkout is a different origin: a full navigation, not a router push.
+          if (res.next.startsWith("/")) router.push(res.next)
+          else window.location.assign(res.next)
         } else router.push("/sundayschoolform/success")
       } catch {
         setError("Something went wrong. Please try again.")
@@ -163,6 +191,28 @@ export function SundaySchoolRegistrationForm({ churchName }: Readonly<{ churchNa
           <span>I have read the <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-primary underline">privacy notice</Link> and agree the church may keep these details to run Sunday School.</span>
         </label>
       </div>
+
+      {payment.paymentRequired && (
+        <fieldset className="space-y-3 rounded-lg border bg-card p-4">
+          <legend className="px-1 text-lg font-semibold">Registration fee</legend>
+          <p className="text-sm" data-testid="fee-total">
+            {fmtAUD(centsToNumber(payment.feePerChildCents))} per child ·{" "}
+            <span className="font-semibold">Total {fmtAUD(centsToNumber(registrationFeeCents(payment.feePerChildCents, children.length)))}</span>
+          </p>
+          {payment.cardAvailable && (
+            <label className="flex items-start gap-2 text-sm">
+              <input type="radio" name="paymentMethod" value="CARD" required checked={paymentMethod === "CARD"} onChange={() => setPaymentMethod("CARD")} className="mt-0.5 size-4" />
+              <span>Pay online by card (you will be taken to a secure payment page)</span>
+            </label>
+          )}
+          {payment.bankAvailable && (
+            <label className="flex items-start gap-2 text-sm">
+              <input type="radio" name="paymentMethod" value="BANK_TRANSFER" required checked={paymentMethod === "BANK_TRANSFER"} onChange={() => setPaymentMethod("BANK_TRANSFER")} className="mt-0.5 size-4" />
+              <span>Pay by bank transfer (bank details are shown after you submit)</span>
+            </label>
+          )}
+        </fieldset>
+      )}
 
       <TurnstileWidget key={widgetKey} onToken={setTurnstileToken} />
       <FormFeedback state={{ error }} />
