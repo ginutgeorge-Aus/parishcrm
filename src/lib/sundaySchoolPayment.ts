@@ -15,11 +15,11 @@ export const BANK_FIELD_PATTERN = /^(?=.*\d)[0-9 -]{1,20}$|^$/
 /** Australian BSB: blank (clears it) or six digits, optionally as NNN-NNN. */
 export const BANK_BSB_PATTERN = /^(\d{6}|\d{3}-\d{3})$|^$/
 
-/** Stripe's minimum card charge in cents. It applies to the TOTAL charged, so check {@link registrationFeeCents}, not the per-child fee. */
+/**
+ * Stripe's minimum card charge in cents. It applies to the TOTAL charged, so check {@link registrationFeeCents} on submit.
+ * A NEW per-child fee must also reach it, so card works even for a single child.
+ */
 export const MIN_CARD_TOTAL_CENTS = 50
-
-/** New fees must be at least the card minimum per child, so card works even for a single child. */
-export const MIN_FEE_PER_CHILD_CENTS = MIN_CARD_TOTAL_CENTS
 
 /**
  * Total fee for a registration: per-child fee times the number of children, in cents.
