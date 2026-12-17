@@ -15,14 +15,18 @@ jest.mock("@/lib/prisma", () => ({
 }))
 jest.mock("@/lib/crypto", () => ({ safeDecrypt: jest.fn((v: string) => v) }))
 jest.mock("server-only", () => ({}))
+jest.mock("@/lib/featureFlags", () => ({ isFeatureOn: jest.fn() }))
 jest.mock("@/components/groups/MembersPanel", () => ({
-  MembersPanel: ({ members }: { members: { name: string }[] }) => <ul>{members.map((m) => <li key={m.name}>{m.name}</li>)}</ul>,
+  MembersPanel: ({ members, addDisabledReason }: { members: { name: string }[]; addDisabledReason?: string }) => (
+    <div>{addDisabledReason && <p>{`reason:${addDisabledReason}`}</p>}<ul>{members.map((m) => <li key={m.name}>{m.name}</li>)}</ul></div>
+  ),
 }))
 
 import MyGroupPage from "@/app/(organiser)/my-groups/[id]/page"
 import MyGroupsPage from "@/app/(organiser)/my-groups/page"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
+import { isFeatureOn } from "@/lib/featureFlags"
 
 const p = prisma as unknown as {
   group: { findFirst: jest.Mock }
@@ -33,6 +37,7 @@ const params = (id: string) => ({ params: Promise.resolve({ id }) })
 
 beforeEach(() => {
   jest.clearAllMocks()
+  ;(isFeatureOn as jest.Mock).mockResolvedValue(true)
   ;(auth as jest.Mock).mockResolvedValue({ user: { id: "5", role: "EVENT_ORGANISER" } })
   p.group.findFirst.mockResolvedValue({ id: 4, name: "Choir", category: "MINISTRY" })
   p.groupMember.findMany.mockResolvedValue([
@@ -68,6 +73,19 @@ describe("/my-groups/[id]", () => {
     const html = renderToStaticMarkup(await MyGroupPage(params("4")))
     expect(html).toContain("Choir")
     expect(html).toContain("Jo Doe")
+  })
+
+  it("hides the add control with an explanation when the memberships feature is off (#1193)", async () => {
+    p.groupLeaderAccess.findUnique.mockResolvedValue({ id: 1 })
+    ;(isFeatureOn as jest.Mock).mockResolvedValue(false)
+    const html = renderToStaticMarkup(await MyGroupPage(params("4")))
+    expect(isFeatureOn).toHaveBeenCalledWith("memberships")
+    expect(html).toContain("reason:Adding people is unavailable")
+  })
+
+  it("passes no reason while the memberships feature is on", async () => {
+    p.groupLeaderAccess.findUnique.mockResolvedValue({ id: 1 })
+    expect(renderToStaticMarkup(await MyGroupPage(params("4")))).not.toContain("reason:")
   })
 
   it("404s a bad id", async () => {

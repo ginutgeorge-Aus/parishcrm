@@ -16,6 +16,7 @@ jest.mock("@/lib/prisma", () => ({
     groupMemberRequest: { findMany: jest.fn() },
   },
 }))
+jest.mock("@/lib/featureFlags", () => ({ isFeatureOn: jest.fn() }))
 jest.mock("@/lib/groupMembers", () => ({ loadMemberRows: jest.fn() }))
 jest.mock("@/lib/actions/eventAccess", () => ({ listAssignableOrganisers: jest.fn() }))
 jest.mock("@/lib/actions/group", () => ({ createGroup: jest.fn(), updateGroup: jest.fn() }))
@@ -45,6 +46,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { loadMemberRows } from "@/lib/groupMembers"
 import { listAssignableOrganisers } from "@/lib/actions/eventAccess"
+import { isFeatureOn } from "@/lib/featureFlags"
 
 const p = prisma as unknown as {
   group: { findMany: jest.Mock; findUnique: jest.Mock }
@@ -58,6 +60,7 @@ const group = { id: 4, name: "Choir", category: "MINISTRY", description: "Sings"
 
 beforeEach(() => {
   jest.clearAllMocks()
+  ;(isFeatureOn as jest.Mock).mockResolvedValue(true)
   as("ADMIN")
   p.group.findMany.mockResolvedValue([])
   p.group.findUnique.mockResolvedValue(group)
@@ -102,6 +105,27 @@ describe("/groups", () => {
     expect(html).toContain("3 members")
     expect(html).toContain("New group")
     expect(html).toContain("Show archived groups")
+  })
+
+  it("shows a pending-request badge per group to managers only (#1193)", async () => {
+    p.group.findMany.mockResolvedValue([
+      { id: 1, name: "Choir", category: "MINISTRY", description: "", _count: { members: 1, memberRequests: 2 } },
+      { id: 2, name: "Board", category: "COMMITTEE", description: "", _count: { members: 3, memberRequests: 1 } },
+      { id: 3, name: "Quiet", category: "MINISTRY", description: "", _count: { members: 3, memberRequests: 0 } },
+    ])
+    const html = renderToStaticMarkup(await GroupsPage(sp()))
+    expect(p.group.findMany.mock.calls[0][0].select._count.select).toEqual(expect.objectContaining({ memberRequests: true }))
+    expect(html).toContain("2 pending requests")
+    expect(html).toContain("1 pending request<")
+    expect(html.match(/pending request/g)).toHaveLength(2)
+  })
+
+  it("does not count or show pending requests for a read-only viewer", async () => {
+    as("VIEWER")
+    p.group.findMany.mockResolvedValue([{ id: 1, name: "Choir", category: "MINISTRY", description: "", _count: { members: 1 } }])
+    const html = renderToStaticMarkup(await GroupsPage(sp()))
+    expect(p.group.findMany.mock.calls[0][0].select._count.select).not.toHaveProperty("memberRequests")
+    expect(html).not.toContain("pending request")
   })
 
   it("filtered empty state offers Clear filters and keeps one header New group", async () => {
@@ -154,16 +178,43 @@ describe("/groups/[id]", () => {
     expect(html).toContain("a removed login")
   })
 
-  it("does not load or show pending requests for an archived group or a read-only viewer", async () => {
+  it("keeps an archived group's requests visible to staff so they can still reject them (#1193)", async () => {
     p.groupMemberRequest.findMany.mockResolvedValue([
       { id: 11, person: { firstName: "Ann", lastName: "Lee", archivedAt: null, family: { name: "Lee" } }, requestedBy: null },
     ])
     p.group.findUnique.mockResolvedValue({ ...group, archivedAt: new Date("2026-01-01") })
-    expect(renderToStaticMarkup(await GroupPage(params("4")))).not.toContain("Pending add requests")
-    p.group.findUnique.mockResolvedValue(group)
-    as("VIEWER")
+    const html = renderToStaticMarkup(await GroupPage(params("4")))
+    expect(html).toContain("Pending add requests (1)")
+    expect(html).toContain("Reject")
+  })
+
+  it.each(["VIEWER"])("does not load or show pending requests for non-manager %s", async (role) => {
+    p.groupMemberRequest.findMany.mockResolvedValue([
+      { id: 11, person: { firstName: "Ann", lastName: "Lee", archivedAt: null, family: { name: "Lee" } }, requestedBy: null },
+    ])
+    as(role)
     expect(renderToStaticMarkup(await GroupPage(params("4")))).not.toContain("Pending add requests")
     expect(p.groupMemberRequest.findMany).not.toHaveBeenCalled()
+  })
+
+  it("disables Approve (reason shown) when memberships is off, and for an archived group (#1193)", async () => {
+    const req = [{ id: 1, person: { firstName: "Ann", lastName: "Lee", archivedAt: null, family: { name: "Lee" } }, requestedBy: null }]
+    p.groupMemberRequest.findMany.mockResolvedValue(req)
+    const approve = /<button[^>]*disabled=""[^>]*>Approve<\/button>/
+    const reject = /<button[^>]*disabled=""[^>]*>Reject<\/button>/
+    const on = renderToStaticMarkup(await GroupPage(params("4")))
+    expect(on).not.toContain("Approving is unavailable")
+    expect(on).not.toMatch(approve)
+    ;(isFeatureOn as jest.Mock).mockResolvedValue(false)
+    const off = renderToStaticMarkup(await GroupPage(params("4")))
+    expect(off).toContain("Approving is unavailable while the Membership forms feature is off")
+    expect(off).toMatch(approve)
+    expect(off).not.toMatch(reject)
+    ;(isFeatureOn as jest.Mock).mockResolvedValue(true)
+    p.group.findUnique.mockResolvedValue({ ...group, archivedAt: new Date("2026-01-01") })
+    const archived = renderToStaticMarkup(await GroupPage(params("4")))
+    expect(archived).toContain("Approving is unavailable for an archived group")
+    expect(archived).toMatch(approve)
   })
 
   it("manager sees edit, members editable and leader logins", async () => {
@@ -209,7 +260,6 @@ describe("/groups/[id]", () => {
     expect(html).toContain('data-ro="true"')
     expect(html).not.toContain("/groups/4/edit")
     expect(listAssignableOrganisers).not.toHaveBeenCalled()
-    expect(p.groupMemberRequest.findMany).not.toHaveBeenCalled()
   })
 })
 

@@ -7,6 +7,7 @@ import { parseRouteId } from "@/lib/validation"
 import { GROUP_CATEGORY_LABELS } from "@/lib/groups"
 import { loadMemberRows } from "@/lib/groupMembers"
 import { listAssignableOrganisers } from "@/lib/actions/eventAccess"
+import { isFeatureOn } from "@/lib/featureFlags"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -35,7 +36,7 @@ export default async function GroupPage(props: Readonly<{ params: Promise<{ id: 
 
   const manager = canManageGroups(session.user.role)
   const editor = manager && !group.archivedAt
-  const [members, linked, assignable, requests] = await Promise.all([
+  const [members, linked, assignable, requests, membershipsOn] = await Promise.all([
     loadMemberRows(id),
     manager
       ? prisma.groupLeaderAccess.findMany({
@@ -45,13 +46,16 @@ export default async function GroupPage(props: Readonly<{ params: Promise<{ id: 
       })
       : [],
     editor ? listAssignableOrganisers() : [],
-    editor
+    // Manager, not editor: staff must still see (and reject) a request whose group was archived (#1193).
+    manager
       ? prisma.groupMemberRequest.findMany({
         where: { groupId: id },
         select: { id: true, person: { select: { firstName: true, lastName: true, archivedAt: true, family: { select: { name: true } } } }, requestedBy: { select: { name: true } } },
         orderBy: { createdAt: "asc" },
       })
       : [],
+    // Approve is refused server-side while memberships is off (#1193); tell staff up front.
+    manager ? isFeatureOn("memberships") : true,
   ])
 
   return (
@@ -107,6 +111,11 @@ export default async function GroupPage(props: Readonly<{ params: Promise<{ id: 
           <CardHeader><CardTitle>Pending add requests ({requests.length})</CardTitle></CardHeader>
           <CardContent>
             <PendingRequestsPanel
+              approveDisabledReason={
+                !membershipsOn ? "Approving is unavailable while the Membership forms feature is off. You can still reject requests."
+                  : group.archivedAt ? "Approving is unavailable for an archived group. Restore the group first, or reject the request."
+                    : undefined
+              }
               requests={requests.map((r) => ({
                 id: r.id,
                 personName: `${r.person.firstName} ${r.person.lastName}${r.person.archivedAt ? " (archived)" : ""}`,

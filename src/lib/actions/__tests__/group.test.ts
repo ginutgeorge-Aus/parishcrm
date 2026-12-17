@@ -20,6 +20,7 @@ jest.mock("@/lib/prisma", () => {
   return { prisma: m, tx }
 })
 jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn() }))
+jest.mock("@/lib/featureFlags", () => ({ featureGuard: jest.fn().mockResolvedValue(null) }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("next/navigation", () => ({ redirect: jest.fn((url: string) => { throw new Error(`REDIRECT:${url}`) }) }))
@@ -28,6 +29,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { logAuditTx } from "@/lib/audit"
 import { assertNotDemo } from "@/lib/demoMode"
+import { featureGuard } from "@/lib/featureFlags"
 import {
   addGroupLeaderAccess, addGroupMember, approveGroupMemberRequest, archiveGroup, rejectGroupMemberRequest, createGroup, removeGroupLeaderAccess,
   removeGroupMember, restoreGroup, searchGroupCandidates, updateGroup, updateGroupMember,
@@ -67,6 +69,7 @@ const form = (o: Record<string, string>) => {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  ;(featureGuard as jest.Mock).mockResolvedValue(null)
   as(UserRole.ADMIN)
   locks()
   t.group.create.mockResolvedValue({ id: 4 })
@@ -200,6 +203,23 @@ describe("member request decisions", () => {
     expect(p.$transaction).not.toHaveBeenCalled()
   })
 
+  it.each([UserRole.ADMIN, UserRole.PASTOR, UserRole.OFFICE_ADMIN])("%s may approve and reject", async (role) => {
+    as(role)
+    await expect(approveGroupMemberRequest(5)).resolves.toBeUndefined()
+    await expect(rejectGroupMemberRequest(5)).resolves.toBeUndefined()
+    expect(audit).toHaveBeenCalledWith(tx, 9, "GROUP_MEMBER_REQUEST_APPROVED", "Group", 4, { personId: 3 })
+    expect(audit).toHaveBeenCalledWith(tx, 9, "GROUP_MEMBER_REQUEST_REJECTED", "Group", 4, { personId: 3 })
+  })
+
+  it("approve is refused while the memberships feature is off; reject still clears the queue", async () => {
+    ;(featureGuard as jest.Mock).mockResolvedValue({ error: "This feature is turned off." })
+    await expect(approveGroupMemberRequest(5)).resolves.toEqual({ error: "This feature is turned off." })
+    expect(featureGuard).toHaveBeenCalledWith("memberships")
+    expect(p.$transaction).not.toHaveBeenCalled()
+    await expect(rejectGroupMemberRequest(5)).resolves.toBeUndefined()
+    expectAuditInTx("GROUP_MEMBER_REQUEST_REJECTED", { personId: 3 })
+  })
+
   it("approve adds the member, clears the request, audits both", async () => {
     await expect(approveGroupMemberRequest(5)).resolves.toBeUndefined()
     expect(t.groupMemberRequest.findUnique).toHaveBeenCalledWith({ where: { id: 5 }, select: { groupId: true, personId: true } })
@@ -329,6 +349,18 @@ describe("membership actions", () => {
     await expect(addGroupMember(4, 3)).resolves.toEqual({ success: expect.stringContaining("Already a member") })
     expect(t.groupMember.findUnique).toHaveBeenCalledWith({ where: { groupId_personId: { groupId: 4, personId: 3 } }, select: { id: true } })
     expect(t.groupMemberRequest.createMany).toHaveBeenCalledTimes(1)
+  })
+
+  it("organiser add is refused while the memberships feature is off; staff direct add is not", async () => {
+    ;(featureGuard as jest.Mock).mockResolvedValue({ error: "This feature is turned off." })
+    as(UserRole.EVENT_ORGANISER)
+    p.groupLeaderAccess.findUnique.mockResolvedValue({ id: 1 })
+    await expect(addGroupMember(4, 3)).resolves.toEqual({ error: "This feature is turned off." })
+    expect(featureGuard).toHaveBeenCalledWith("memberships")
+    expect(p.$transaction).not.toHaveBeenCalled()
+    as(UserRole.ADMIN)
+    await expect(addGroupMember(4, 3)).resolves.toBeUndefined()
+    expect(t.groupMember.createMany).toHaveBeenCalled()
   })
 
   it("organiser add refuses an archived group or person", async () => {

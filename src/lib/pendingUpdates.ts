@@ -23,3 +23,10 @@ export const countPendingFamilyUpdates = cache(() =>
 export const countPendingMemberships = cache(() =>
   prisma.membershipApplication.count({ where: { status: "PENDING" } })
 )
+
+/**
+ * Pending leader add requests for group members (#1193), all groups: the queue lives on each group
+ * page and staff can still reject a request for an archived group or person, so none are excluded.
+ * React-cached like the other pending counts. A plain count: no encrypted column is read.
+ */
+export const countPendingGroupRequests = cache(() => prisma.groupMemberRequest.count())

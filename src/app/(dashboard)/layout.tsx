@@ -7,9 +7,9 @@ import { getIdleTimeoutMinutes } from "@/lib/actions/settings"
 import { REMEMBERED_IDLE_MINUTES } from "@/lib/sessionWindows"
 import { getSession } from "@/auth"
 import { prisma } from "@/lib/prisma"
-import { canEdit, isAdmin } from "@/lib/roleGuard"
+import { canEdit, canManageGroups, isAdmin } from "@/lib/roleGuard"
 import { countDueFollowUpsFor } from "@/lib/pastoralQueries"
-import { countPendingFamilyUpdates, countPendingMemberships } from "@/lib/pendingUpdates"
+import { countPendingFamilyUpdates, countPendingGroupRequests, countPendingMemberships } from "@/lib/pendingUpdates"
 import { TEST_CHECKPOINTS } from "@/lib/testCheckpoints"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { getEnabledFeatures } from "@/lib/featureFlags"
@@ -36,7 +36,7 @@ export default async function DashboardLayout({ children }: Readonly<{ children:
   ])
   const role = session?.user?.role
 
-  const [pendingUpdates, verifyPending, membershipPending, venueUsage, dueFollowUps] = await Promise.all([
+  const [pendingUpdates, verifyPending, membershipPending, groupRequestPending, venueUsage, dueFollowUps] = await Promise.all([
     canEdit(role) && features.has("familyUpdates") ? countPendingFamilyUpdates() : Promise.resolve(0),
     isAdmin(role)
       ? countUntestedCheckpoints()
@@ -44,6 +44,8 @@ export default async function DashboardLayout({ children }: Readonly<{ children:
     canEdit(role) && features.has("memberships")
       ? countPendingMemberships()
       : Promise.resolve(0),
+    // Leader add requests are gated by the memberships flag too (#1193).
+    canManageGroups(role) && features.has("memberships") ? countPendingGroupRequests() : Promise.resolve(0),
     canEdit(role) ? isVenueUsageEnabled().catch(() => false) : Promise.resolve(false),
     canEdit(role) ? countDueFollowUpsFor(session).catch(() => 0) : Promise.resolve(0),
   ])
@@ -57,9 +59,9 @@ export default async function DashboardLayout({ children }: Readonly<{ children:
       </a>
       <ShellProvider>
         <div className="flex flex-1">
-          <Sidebar churchName={churchName} pendingUpdates={pendingUpdates} verifyPending={verifyPending} membershipPending={membershipPending} dueFollowUps={dueFollowUps} features={[...features]} venueUsage={venueUsage} />
+          <Sidebar churchName={churchName} pendingUpdates={pendingUpdates} verifyPending={verifyPending} membershipPending={membershipPending} groupRequestPending={groupRequestPending} dueFollowUps={dueFollowUps} features={[...features]} venueUsage={venueUsage} />
           <div id="shell-content" className="flex min-w-0 flex-1 flex-col">
-            <TopBar churchName={churchName} role={role} pendingUpdates={pendingUpdates} membershipPending={membershipPending} dueFollowUps={dueFollowUps} features={[...features]} />
+            <TopBar churchName={churchName} role={role} pendingUpdates={pendingUpdates} membershipPending={membershipPending} groupRequestPending={groupRequestPending} dueFollowUps={dueFollowUps} features={[...features]} />
             <main id="main-content" className="min-w-0 flex-1 scroll-mt-14 bg-muted p-4 md:p-8">{children}</main>
           </div>
         </div>

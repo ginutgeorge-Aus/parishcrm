@@ -26,3 +26,11 @@ describe("MembersPanel remove", () => {
     await waitFor(() => expect(remove).toHaveBeenCalledWith(2, 5))
   })
 })
+
+describe("MembersPanel addDisabledReason", () => {
+  it("replaces the add control with the explanation", () => {
+    render(<MembersPanel groupId={2} members={members as any} leader addDisabledReason="Adding is off." />)
+    expect(screen.getByText("Adding is off.")).toBeInTheDocument()
+    expect(screen.queryByRole("search")).not.toBeInTheDocument()
+  })
+})

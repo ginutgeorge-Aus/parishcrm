@@ -156,7 +156,7 @@ describe("createEventRegistration — single-use form nonce (#3312)", () => {
     expect(result).toEqual({
       ok: false,
       status: 400,
-      error: "Your session expired. Please refresh the page and try again.",
+      error: "This form was already submitted. Please refresh the page and try again.",
     })
     expect(tx.registration.create).not.toHaveBeenCalled()
   })

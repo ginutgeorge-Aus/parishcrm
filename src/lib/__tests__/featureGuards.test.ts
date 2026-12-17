@@ -436,8 +436,9 @@ const FEATURE_ONLY_HELPERS = new Set(["emailTemplates.ts:templateFeatureGuard"])
 // DB-backed per-entity authz (canManageEvent, canMarkRoll) may follow the
 // feature check, as long as a DB-free role check precedes it; they never
 // count as that role check.
-const ROLE_CHECK = /\b(?:requireRole(?:Only)?|isAdmin|can(?!ManageEvent\b|MarkRoll\b)[A-Z]\w*)\(|\.role\s*[!=]==|\brole\s*[!=]==/
-const ACTION_AUTH = /await (?:auth\(\)|requireRole(?:Only)?\()/
+// `memberEditor(` (group.ts) and `guardedAction({ guard: canX` check demo, sign-in and a role inside the helper.
+const ROLE_CHECK = /\b(?:requireRole(?:Only)?|memberEditor|isAdmin|can(?!ManageEvent\b|MarkRoll\b)[A-Z]\w*)\(|\bguard:\s*can[A-Z]\w*|\.role\s*[!=]==|\brole\s*[!=]==/
+const ACTION_AUTH = /(?:await (?:auth\(\)|requireRole(?:Only)?\(|memberEditor\()|\bguardedAction\()/
 const ACTION_FEATURE = /[fF]eatureGuard\w*\(|assertFeature\(/
 
 /**
@@ -514,6 +515,11 @@ describe("orderViolation (fixtures)", () => {
   it("rejects auth → demo with no feature check", () => {
     expect(orderViolation(fn("const session = await auth()", "assertNotDemo()"), ACTION_AUTH, ACTION_FEATURE))
       .toBe("auth before demo")
+  })
+  it("accepts auth and role through memberEditor and guardedAction", () => {
+    expect(orderViolation(fn("const g = await memberEditor(id)", 'await featureGuard("events")'), ACTION_AUTH, ACTION_FEATURE)).toBeNull()
+    expect(orderViolation(fn("return guardedAction({ guard: canManageGroups }, [], async () => {", 'await featureGuard("events")'),
+      ACTION_AUTH, ACTION_FEATURE)).toBeNull()
   })
   it("rejects feature → demo", () => {
     expect(orderViolation(fn('await featureGuard("events")', "assertNotDemo()"), ACTION_AUTH, ACTION_FEATURE))

@@ -24,6 +24,7 @@ export function Sidebar({
   pendingUpdates = 0,
   verifyPending = 0,
   membershipPending = 0,
+  groupRequestPending = 0,
   dueFollowUps = 0,
   features,
   venueUsage = false,
@@ -32,6 +33,8 @@ export function Sidebar({
   pendingUpdates?: number
   verifyPending?: number
   membershipPending?: number
+  /** Pending leader add requests for group members; badge on the Groups link. */
+  groupRequestPending?: number
   /** Own follow-ups due today or earlier; badge on the Follow-ups link. */
   dueFollowUps?: number
   /** Enabled features (array: Sets don't cross the server→client boundary); omitted = all on. */
@@ -46,8 +49,8 @@ export function Sidebar({
   const featureSet = useMemo(() => (features ? new Set(features) : undefined), [features])
 
   const groups: NavGroup[] = useMemo(
-    () => buildNavGroups(navFlagsFor(role, { pendingUpdates, verifyPending, membershipPending, dueFollowUps }, featureSet, venueUsage)),
-    [role, pendingUpdates, verifyPending, membershipPending, dueFollowUps, featureSet, venueUsage]
+    () => buildNavGroups(navFlagsFor(role, { pendingUpdates, verifyPending, membershipPending, groupRequestPending, dueFollowUps }, featureSet, venueUsage)),
+    [role, pendingUpdates, verifyPending, membershipPending, groupRequestPending, dueFollowUps, featureSet, venueUsage]
   )
 
   // Highlight only the single most-specific matching item, so a parent path

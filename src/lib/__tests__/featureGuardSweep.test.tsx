@@ -9,7 +9,8 @@ import path from "node:path"
 jest.mock("server-only", () => ({}))
 jest.mock("@/lib/featureFlags")
 jest.mock("@/auth", () => ({ auth: jest.fn(), signIn: jest.fn(), signOut: jest.fn() }))
-jest.mock("@/lib/prisma", () => ({ prisma: {} }))
+// groupLeaderAccess: addGroupMember reads the feature only on the leader (organiser) path, which needs a leader link.
+jest.mock("@/lib/prisma", () => ({ prisma: { groupLeaderAccess: { findUnique: jest.fn(async () => ({ id: 1 })) } } }))
 jest.mock("next/cache", () => ({
   revalidatePath: jest.fn(), revalidateTag: jest.fn(), updateTag: jest.fn(),
   unstable_cache: (fn: unknown) => fn,
@@ -59,6 +60,8 @@ const ARGS: Record<string, unknown[]> = {
   "familyUpdate.ts:submitFamilyUpdate": [{ token: "I".repeat(43), payload: {} }],
   // Argument checks run before the feature read, so pass well-formed args.
   "familyUpdate.ts:sendFamilyUpdateInvite": [1, "a@example.com"],
+  "group.ts:addGroupMember": [1, 2],
+  "group.ts:approveGroupMemberRequest": [1],
   "eventCheckout.ts:startEventCheckout": ["fete", {}],
   "eventCheckout.ts:startExistingRegistrationCheckout": ["fete", "tok"],
   "eventCheckout.ts:startFundraiserCheckout": ["tok"],
@@ -69,6 +72,10 @@ const PUBLIC_OFF = new Set(["membership.ts:submitMembershipApplication", "family
 const PUBLIC = new Set([...PUBLIC_OFF, "eventCheckout.ts:startEventCheckout", "eventCheckout.ts:startExistingRegistrationCheckout", "eventCheckout.ts:startFundraiserCheckout"])
 // Feature checks run after auth, so the off test signs in as an ADMIN.
 const ADMIN = { user: { id: "1", role: "ADMIN", email: "admin@example.com" } }
+
+// Staff add group members directly (no feature read), so the leader path is swept as a linked organiser.
+const ORGANISER = { user: { id: "2", role: "EVENT_ORGANISER", email: "organiser@example.com" } }
+const AS_ORGANISER = new Set(["group.ts:addGroupMember"])
 
 beforeEach(() => {
   jest.clearAllMocks()
@@ -145,7 +152,7 @@ describe.each(ACTION_FILES)("%s", (file) => {
   afterEach(featuresOnAgain)
 
   it.each(fns.map((f) => [f.name, f.body]))("%s stops while its feature is off", async (name, body) => {
-    ;(auth as jest.Mock).mockResolvedValue(ADMIN)
+    ;(auth as jest.Mock).mockResolvedValue(AS_ORGANISER.has(`${path.basename(file)}:${name}`) ? ORGANISER : ADMIN)
     featuresOff()
     if (throwsWhenOff(body)) {
       await expect(callAction(file, name)).rejects.toThrow(OFF.error)

@@ -30,7 +30,7 @@ const ROSTER_UI_READY = false
 export function buildNavGroups(flags: NavFlags): NavGroup[] {
   const {
     isAccounting, isAccountingViewer, isAdmin, isEditor, canUsers, canViewPeople,
-    pendingUpdates, verifyPending, membershipPending, features, venueUsage, sundaySchoolOnly, canBrowseSundaySchool,
+    pendingUpdates, verifyPending, membershipPending, groupRequestPending, features, venueUsage, sundaySchoolOnly, canBrowseSundaySchool,
     canViewSacraments, canPrayerRequests, dueFollowUps,
   } = flags
   const on = (k: FeatureKey) => featureOn(features, k)
@@ -60,7 +60,7 @@ export function buildNavGroups(flags: NavFlags): NavGroup[] {
         // Sacramental register (#304): core, no feature flag; ADMIN | PASTOR | OFFICE_ADMIN.
         { href: "/sacraments", label: "Sacraments", icon: BookCheck, show: canViewSacraments },
         // Groups (#303): same audience as canViewGroups (= canViewPeople).
-        { href: "/groups", label: "Groups", icon: UsersRound, show: canViewPeople },
+        { href: "/groups", label: "Groups", icon: UsersRound, show: canViewPeople, badge: groupRequestPending },
         // Service headcount (#308): editors (= canEditAttendance) get the entry page,
         // everyone with canViewAttendance (editors + VIEWER) the trends. AUDITOR/EVENT_ORGANISER neither.
         // Volunteer roster (#623): staff only (canManageRoster = canEdit = isEditor).
