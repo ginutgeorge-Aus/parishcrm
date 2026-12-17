@@ -13,6 +13,7 @@ jest.mock("@/lib/prisma", () => ({
     family: { findUnique: jest.fn() },
     transaction: { findMany: jest.fn() },
     familyUpdateSubmission: { findFirst: jest.fn() },
+    person: { findMany: jest.fn().mockResolvedValue([]) },
   },
 }))
 jest.mock("@/lib/crypto", () => ({
@@ -73,6 +74,23 @@ describe("FamilyDetailPage giving history", () => {
     expect(prisma.familyUpdateSubmission.findFirst).not.toHaveBeenCalled()
     expect(html).not.toContain("Giving History")
     expect(html).not.toContain("Invite family to update details")
+  })
+
+  it("lists archived members with Restore for ADMIN only (AUD-5-07)", async () => {
+    mockFamilyFindUnique.mockResolvedValue({ id: 1, name: "Smith Family", people: [] })
+    mockTransactionFindMany.mockResolvedValue([])
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([{ id: 9, firstName: "Mary", lastName: "Jones" }])
+    mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
+    const html = renderToStaticMarkup(await FamilyDetailPage(makeProps()))
+    expect(html).toContain("Archived members (1)")
+    expect(html).toContain("Mary Jones")
+    expect(html).toContain("Restore")
+    ;(prisma.person.findMany as jest.Mock).mockClear()
+    mockAuth.mockResolvedValue({ user: { role: "PASTOR", id: "1" } })
+    const pastorHtml = renderToStaticMarkup(await FamilyDetailPage(makeProps()))
+    expect(prisma.person.findMany).not.toHaveBeenCalled()
+    expect(pastorHtml).not.toContain("Archived members")
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
   })
 
   it("shows the Giving History card to a read-only accounting role (OFFICE_ADMIN)", async () => {

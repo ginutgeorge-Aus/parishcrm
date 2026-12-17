@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { createPerson, updatePerson, deletePerson, archivePerson } from "@/lib/actions/person"
+import { createPerson, updatePerson, deletePerson, archivePerson, restorePerson } from "@/lib/actions/person"
 import { prisma } from "@/lib/prisma"
 import { auth } from "@/auth"
 import { revalidatePath } from "next/cache"
@@ -249,6 +249,35 @@ describe("archivePerson (AUD-5-07)", () => {
     expect(prisma.person.update).toHaveBeenCalledWith({ where: { id: 3 }, data: { archivedAt: expect.any(Date) } })
     expect(personDeleteTx).not.toHaveBeenCalled()
     expect(logAuditTx).toHaveBeenCalledWith(tx, 1, "PERSON_ARCHIVED", "Person", 3, { familyId: 5 })
+  })
+})
+
+describe("restorePerson (AUD-5-07)", () => {
+  it("requires ADMIN", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "PASTOR" } })
+    expect(await restorePerson(3, 5)).toEqual({ error: "Unauthorized" })
+    expect(prisma.person.findUnique).not.toHaveBeenCalled()
+  })
+
+  it("rejects a familyId mismatch, an active person and a member of an archived family", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValueOnce({ familyId: 99, archivedAt: new Date(), family: { archivedAt: null } })
+    expect(await restorePerson(3, 5)).toEqual({ error: "Person not found" })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValueOnce({ familyId: 5, archivedAt: null, family: { archivedAt: null } })
+    expect(await restorePerson(3, 5)).toEqual({ error: "Person is not archived" })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValueOnce({ familyId: 5, archivedAt: new Date(), family: { archivedAt: new Date() } })
+    expect(await restorePerson(3, 5)).toEqual({ error: "Restore the family first" })
+    expect(prisma.person.update).not.toHaveBeenCalled()
+  })
+
+  it("clears archivedAt and audits PERSON_RESTORED in the same transaction", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5, archivedAt: new Date(), family: { archivedAt: null } })
+    ;(prisma.person.update as jest.Mock).mockResolvedValue({})
+    expect(await restorePerson(3, 5)).toBeUndefined()
+    expect(prisma.person.update).toHaveBeenCalledWith({ where: { id: 3 }, data: { archivedAt: null } })
+    expect(logAuditTx).toHaveBeenCalledWith(tx, 1, "PERSON_RESTORED", "Person", 3, { familyId: 5 })
+    expect(revalidatePath).toHaveBeenCalledWith("/families/5")
   })
 })
 

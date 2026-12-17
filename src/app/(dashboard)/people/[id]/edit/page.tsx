@@ -28,7 +28,6 @@ export default async function EditPersonPage(props: Readonly<{ params: Promise<{
   const showPastoralNotes = canSeePastoralNotes(session?.user?.role)
   // AUD-5-08: never send the blind-index hashes to the browser.
   const { emailHash: _emailHash, mobileHash: _mobileHash, ...formPerson } = person
-  void _emailHash; void _mobileHash
   const displayPerson = {
     ...formPerson,
     email: person.email ? safeDecrypt(person.email) : null,

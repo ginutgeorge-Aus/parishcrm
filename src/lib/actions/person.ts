@@ -126,7 +126,7 @@ export async function createPerson(
     const audited = auditTxErrorResult(e, "createPerson", "Another change was in progress. Please try again.")
     if (audited) return audited
     if (typeof e === "object" && e !== null && "code" in e && (e as { code?: unknown }).code === "P2002") {
-      return { error: "A person with this name already exists in this family" }
+      return { error: "A person with this name already exists in this family (check Archived members on the family page)" }
     }
     throw e
   }
@@ -207,7 +207,7 @@ export async function updatePerson(
     const audited = auditTxErrorResult(e, "updatePerson", "Another change was in progress. Please try again.")
     if (audited) return audited
     if (typeof e === "object" && e !== null && "code" in e && (e as { code?: unknown }).code === "P2002") {
-      return { error: "A person with this name already exists in this family" }
+      return { error: "A person with this name already exists in this family (check Archived members on the family page)" }
     }
     throw e
   }
@@ -247,6 +247,36 @@ export async function archivePerson(id: number, familyId: number): Promise<Actio
       revalidatePath(`/families/${familyId}`)
       revalidatePath("/people")
       redirect(`/families/${familyId}`)
+    },
+  )
+}
+
+/**
+ * Restore an individually archived person (ADMIN only). AUD-5-07: undoes archivePerson,
+ * e.g. after archiving by mistake, or to reuse the name (Person is unique on family + name).
+ * @param id Person.id
+ * @param familyId expected family (IDOR guard)
+ */
+export async function restorePerson(id: number, familyId: number): Promise<ActionResult> {
+  return guardedAction(
+    { guard: isAdmin, args: z.tuple([pgIdArg, pgIdArg]) },
+    [id, familyId],
+    async ({ session }, [id, familyId]): Promise<ActionResult> => {
+      const person = await prisma.person.findUnique({
+        where: { id }, select: { familyId: true, archivedAt: true, family: { select: { archivedAt: true } } },
+      })
+      if (person?.familyId !== familyId) return { error: "Person not found" }
+      if (!person.archivedAt) return { error: "Person is not archived" }
+      // An archived family is restored as a whole (unarchiveFamily), never member by member.
+      if (person.family.archivedAt) return { error: "Restore the family first" }
+
+      await prisma.$transaction(async (tx) => {
+        await tx.person.update({ where: { id }, data: { archivedAt: null } })
+        await logAuditTx(tx, actorId(session), "PERSON_RESTORED", "Person", id, { familyId })
+      })
+      revalidatePath(`/families/${familyId}`)
+      revalidatePath("/people")
+      return undefined
     },
   )
 }

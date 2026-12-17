@@ -1,6 +1,5 @@
 "use server"
 
-import { FAMILY_NOTES_MAX } from "@/lib/familyMergeFill"
 import { resolveMergedRole } from "@/lib/membershipMerge"
 import { revalidatePath } from "next/cache"
 import { isValidSignatureDataUrl } from "@/lib/signatureImage"
@@ -313,8 +312,9 @@ function buildFamilyPatch(
   if (notes) {
     // AUD-5-09: the intake block goes to the staff-only column, not the VIEWER-visible notes.
     const existingNotes = fam.intakeNotes ? safeDecrypt(fam.intakeNotes) : ""
-    // AUD-5-12: cap to the family edit form's limit so the next save can't fail on length.
-    patch.intakeNotes = encrypt((existingNotes ? `${existingNotes}\n\n${notes}` : notes).slice(0, FAMILY_NOTES_MAX))
+    // Not capped: intakeNotes is never edited through the family form, so its 2000-char limit does not apply,
+    // and cutting would silently drop the newest application's details.
+    patch.intakeNotes = encrypt(existingNotes ? `${existingNotes}\n\n${notes}` : notes)
   }
   return patch
 }

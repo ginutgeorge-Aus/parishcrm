@@ -90,6 +90,12 @@ describe("planFamilyMergeFill", () => {
     expect(dropped).toEqual([expect.stringContaining("Notes")])
   })
 
+  it("never cuts the staff-only intakeNotes on merge", () => {
+    const { patch, dropped } = planFamilyMergeFill({ intakeNotes: encrypt("b".repeat(500)) }, { intakeNotes: encrypt("a".repeat(FAMILY_NOTES_MAX)) })
+    expect(safeDecrypt(patch.intakeNotes as string)).toHaveLength(FAMILY_NOTES_MAX + 2 + 500)
+    expect(dropped).toEqual([])
+  })
+
   it("appends source intakeNotes to the target's staff-only column, never to notes (AUD-5-09)", () => {
     const { patch } = planFamilyMergeFill({ intakeNotes: encrypt("B") }, { intakeNotes: encrypt("A") })
     expect(safeDecrypt(patch.intakeNotes as string)).toBe("A\n\nB")

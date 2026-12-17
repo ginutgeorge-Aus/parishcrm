@@ -158,7 +158,7 @@ describe("approveMembershipApplication — merge", () => {
     expect(tx.person.createMany.mock.calls[0][0].data).toHaveLength(2) // SPOUSE + CHILD (HEAD skipped)
   })
 
-  it("caps the appended notes at the family form limit (AUD-5-12)", async () => {
+  it("keeps the whole appended intake block: intakeNotes is not form-edited, so it is never cut (AUD-5-12)", async () => {
     ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
     const tx = {
       $queryRaw: jest.fn().mockResolvedValue([{ id: 7 }]),
@@ -171,7 +171,9 @@ describe("approveMembershipApplication — merge", () => {
     }
     ;(prisma.$transaction as jest.Mock).mockImplementation((cb) => cb(tx))
     await approveMembershipApplication(1, { mode: "merge", familyId: 7 })
-    expect(tx.family.update.mock.calls[0][0].data.intakeNotes.replace(/^enc:/, "")).toHaveLength(2000)
+    const stored = tx.family.update.mock.calls[0][0].data.intakeNotes.replace(/^enc:/, "")
+    expect(stored.length).toBeGreaterThan(2000)
+    expect(stored.startsWith("x".repeat(1990))).toBe(true)
   })
 
   it("returns a clear error when two people share a name (AUD-5-11)", async () => {
