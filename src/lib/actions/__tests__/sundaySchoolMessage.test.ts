@@ -4,18 +4,19 @@ import { UserRole } from "@/lib/generated/prisma/enums"
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => {
   const m = {
-    sundaySchoolMessage: { create: jest.fn() },
+    sundaySchoolMessage: { create: jest.fn(), findFirst: jest.fn() },
     sundaySchoolMessageRecipient: { createMany: jest.fn() },
     rateLimit: { deleteMany: jest.fn() },
   }
   return { prisma: m }
 })
-jest.mock("@/lib/sundaySchoolYearLock", () => ({ withLiveClass: jest.fn() }))
+jest.mock("@/lib/sundaySchoolYearLock", () => ({ withAuditedLiveClass: jest.fn() }))
+jest.mock("@/lib/crypto", () => ({ encrypt: jest.fn((v: string) => `enc:${v}`) }))
 jest.mock("@/lib/sundaySchoolAccess", () => ({ canMarkRoll: jest.fn() }))
 jest.mock("@/lib/featureFlags", () => ({ featureGuard: jest.fn(async () => null) }))
-jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn() }))
+jest.mock("@/lib/auditGuard", () => ({ logAuditGuardedTx: jest.fn() }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
-jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn() }))
+jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn(), dbRateLimitCharge: jest.fn(), dbRateLimitRefund: jest.fn() }))
 jest.mock("@/lib/sundaySchoolParents", () => ({ selectParentRecipients: jest.fn() }))
 jest.mock("@/lib/sundaySchoolMessageDeliver", () => ({ deliverSsMessage: jest.fn() }))
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn() } }))
@@ -25,18 +26,18 @@ jest.mock("next/navigation", () => ({ redirect: jest.fn((url: string) => { throw
 
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
-import { logAuditTx } from "@/lib/audit"
-import { dbRateLimit } from "@/lib/dbRateLimit"
+import { logAuditGuardedTx } from "@/lib/auditGuard"
+import { dbRateLimit, dbRateLimitCharge, dbRateLimitRefund } from "@/lib/dbRateLimit"
 import { featureGuard } from "@/lib/featureFlags"
 import { canMarkRoll } from "@/lib/sundaySchoolAccess"
-import { withLiveClass } from "@/lib/sundaySchoolYearLock"
+import { withAuditedLiveClass } from "@/lib/sundaySchoolYearLock"
 import { selectParentRecipients } from "@/lib/sundaySchoolParents"
 import { deliverSsMessage } from "@/lib/sundaySchoolMessageDeliver"
 import { sendSsParentMessage } from "@/lib/actions/sundaySchoolMessage"
 
 const as = (role: UserRole | undefined) => (auth as jest.Mock).mockResolvedValue(role ? { user: { id: "9", role } } : null)
 const p = prisma as unknown as {
-  sundaySchoolMessage: { create: jest.Mock }
+  sundaySchoolMessage: { create: jest.Mock; findFirst: jest.Mock }
   sundaySchoolMessageRecipient: { createMany: jest.Mock }
   rateLimit: { deleteMany: jest.Mock }
 }
@@ -60,7 +61,10 @@ beforeEach(() => {
   })
   ;(dbRateLimit as jest.Mock).mockResolvedValue(true)
   ;(deliverSsMessage as jest.Mock).mockResolvedValue({})
-  ;(withLiveClass as jest.Mock).mockImplementation(async (_id: number, fn: (tx: unknown) => Promise<unknown>) => ({ live: true, value: await fn(prisma) }))
+  ;(dbRateLimitCharge as jest.Mock).mockResolvedValue({ allowed: true, windowResetAt: new Date("2030-01-01") })
+  ;(dbRateLimitRefund as jest.Mock).mockResolvedValue(undefined)
+  ;(withAuditedLiveClass as jest.Mock).mockImplementation(async (_l: string, _id: number, fn: (tx: unknown) => Promise<unknown>) => ({ value: await fn(prisma) }))
+  p.sundaySchoolMessage.findFirst.mockResolvedValue(null)
   p.sundaySchoolMessage.create.mockResolvedValue({ id: 70 })
   p.rateLimit.deleteMany.mockResolvedValue({ count: 1 })
 })
@@ -69,11 +73,11 @@ describe("sendSsParentMessage", () => {
   it("queues message + recipients + audit inside the live-class transaction, drains, redirects (staff)", async () => {
     await expect(run()).rejects.toThrow("REDIRECT:/sunday-school/4/message?sent=1")
     expect(selectParentRecipients).toHaveBeenCalledWith(4, [1, 2])
-    expect(withLiveClass).toHaveBeenCalledWith(4, expect.any(Function))
-    expect(p.sundaySchoolMessage.create.mock.calls[0][0].data).toEqual({ classId: 4, sentById: 9, subject: "No class Sunday", body: "See you next week" })
+    expect(withAuditedLiveClass).toHaveBeenCalledWith("sendSsParentMessage", 4, expect.any(Function))
+    expect(p.sundaySchoolMessage.create.mock.calls[0][0].data).toEqual({ classId: 4, sentById: 9, subject: "No class Sunday", body: "enc:See you next week" })
     expect(p.sundaySchoolMessageRecipient.createMany).toHaveBeenCalledWith({ data: [{ messageId: 70, personId: 10 }, { messageId: 70, personId: 11 }] })
-    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 9, "SS_PARENT_MESSAGE_SENT", "SundaySchoolClass", 4, { messageId: 70, students: 2, recipients: 2, skipped: 1 })
-    expect(JSON.stringify((logAuditTx as jest.Mock).mock.calls[0])).not.toContain("@")
+    expect(logAuditGuardedTx).toHaveBeenCalledWith(expect.anything(), 9, "SS_PARENT_MESSAGE_SENT", "SundaySchoolClass", 4, { messageId: 70, students: 2, recipients: 2, skipped: 1 })
+    expect(JSON.stringify((logAuditGuardedTx as jest.Mock).mock.calls[0])).not.toContain("@")
     expect(deliverSsMessage).toHaveBeenCalledWith(70)
   })
 
@@ -86,7 +90,7 @@ describe("sendSsParentMessage", () => {
     as(role)
     expect(await run()).toEqual({ error: "Unauthorized" })
     expect(canMarkRoll).not.toHaveBeenCalled()
-    expect(withLiveClass).not.toHaveBeenCalled()
+    expect(withAuditedLiveClass).not.toHaveBeenCalled()
   })
 
   it("refuses a teacher not assigned to the class", async () => {
@@ -97,7 +101,7 @@ describe("sendSsParentMessage", () => {
   })
 
   it("refuses an invalid class id", async () => {
-    expect(await run(0)).toEqual({ error: "Invalid class" })
+    expect(await run(0)).toEqual({ error: "Invalid ID" })
   })
 
   it("refuses while the Sunday School feature is off", async () => {
@@ -114,7 +118,7 @@ describe("sendSsParentMessage", () => {
     ["out-of-range child id", { subject: "s", body: "b", studentIds: ["9999999999"] }, "Invalid child"],
   ])("rejects %s server-side", async (_n, input, msg) => {
     expect(await run(4, form(input))).toEqual({ error: expect.stringContaining(msg) })
-    expect(withLiveClass).not.toHaveBeenCalled()
+    expect(withAuditedLiveClass).not.toHaveBeenCalled()
   })
 
   it("accepts a 200-char subject and a 10,000-char body (CRLF counted as one)", async () => {
@@ -137,20 +141,43 @@ describe("sendSsParentMessage", () => {
     ;(dbRateLimit as jest.Mock).mockResolvedValue(false)
     expect(await run()).toEqual({ error: expect.stringContaining("5 minutes") })
     expect(dbRateLimit).toHaveBeenCalledWith("ss-message:4", 1, 5 * 60 * 1000)
-    expect(withLiveClass).not.toHaveBeenCalled()
+    expect(withAuditedLiveClass).not.toHaveBeenCalled()
   })
 
   it("refuses a locked (rolled-over) year and gives the send slot back", async () => {
-    ;(withLiveClass as jest.Mock).mockResolvedValue({ live: false, error: "This school year is locked — it can no longer be changed" })
+    ;(withAuditedLiveClass as jest.Mock).mockResolvedValue({ error: "This school year is locked — it can no longer be changed" })
     expect(await run()).toEqual({ error: expect.stringContaining("locked") })
-    expect(p.rateLimit.deleteMany).toHaveBeenCalledWith({ where: { key: "ss-message:4" } })
+    expect(p.rateLimit.deleteMany).toHaveBeenCalledWith({ where: { key: "ss-message:4", resetAt: { lte: expect.any(Date) } } })
+    expect(dbRateLimitRefund).toHaveBeenCalled()
     expect(deliverSsMessage).not.toHaveBeenCalled()
   })
 
   it("releases the slot and rethrows when the queue transaction fails", async () => {
-    ;(withLiveClass as jest.Mock).mockRejectedValue(new Error("db down"))
+    ;(withAuditedLiveClass as jest.Mock).mockRejectedValue(new Error("db down"))
     await expect(run()).rejects.toThrow("db down")
-    expect(p.rateLimit.deleteMany).toHaveBeenCalledWith({ where: { key: "ss-message:4" } })
+    expect(p.rateLimit.deleteMany).toHaveBeenCalledWith({ where: { key: "ss-message:4", resetAt: { lte: expect.any(Date) } } })
+    expect(dbRateLimitRefund).toHaveBeenCalled()
+  })
+
+  it("keeps both slots charged when the failed commit may have landed (fail closed)", async () => {
+    ;(withAuditedLiveClass as jest.Mock).mockRejectedValue(new Error("reply lost"))
+    p.sundaySchoolMessage.findFirst.mockResolvedValue({ id: 70 })
+    await expect(run()).rejects.toThrow("reply lost")
+    expect(p.rateLimit.deleteMany).not.toHaveBeenCalled()
+    expect(dbRateLimitRefund).not.toHaveBeenCalled()
+  })
+
+  it("per-sender hourly cap: refuses and gives the class slot back", async () => {
+    ;(dbRateLimitCharge as jest.Mock).mockResolvedValue({ allowed: false, windowResetAt: null })
+    expect(await run()).toEqual({ error: expect.stringContaining("last hour") })
+    expect(p.rateLimit.deleteMany).toHaveBeenCalled()
+    expect(withAuditedLiveClass).not.toHaveBeenCalled()
+  })
+
+  it("refuses non-number class ids and a non-FormData body without touching the DB", async () => {
+    expect(await sendSsParentMessage({ $ne: 1 } as unknown as number, undefined, ok())).toEqual({ error: "Invalid ID" })
+    expect(await sendSsParentMessage(4, undefined, {} as FormData)).toEqual({ error: "Invalid form data" })
+    expect(selectParentRecipients).not.toHaveBeenCalled()
   })
 
   it("a failing immediate drain does not undo the queued message", async () => {

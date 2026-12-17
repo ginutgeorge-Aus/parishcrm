@@ -1,5 +1,6 @@
 import "server-only"
 import { prisma } from "@/lib/prisma"
+import { decrypt } from "@/lib/crypto"
 
 /** Messages listed per class (newest first). */
 const HISTORY_LIMIT = 20
@@ -12,6 +13,11 @@ export type SsHistoryMessage = {
   createdAt: Date
   sentBy: string
   counts: Record<string, number>
+}
+
+/** Decrypt a stored body; an unreadable one (key not yet rotated) shows a placeholder rather than failing the page. */
+function safeDecrypt(v: string): string {
+  try { return decrypt(v) } catch { return "(message text unavailable)" }
 }
 
 /**
@@ -35,6 +41,6 @@ export async function loadSsMessageHistory(classId: number): Promise<SsHistoryMe
   return rows.map((m) => {
     const counts: Record<string, number> = {}
     for (const g of grouped) if (g.messageId === m.id) counts[g.status] = g._count._all
-    return { id: m.id, subject: m.subject, body: m.body, createdAt: m.createdAt, sentBy: m.sentBy?.name ?? "Removed user", counts }
+    return { id: m.id, subject: m.subject, body: safeDecrypt(m.body), createdAt: m.createdAt, sentBy: m.sentBy?.name ?? "Removed user", counts }
   })
 }

@@ -26,7 +26,7 @@ const updates = () => p.sundaySchoolMessageRecipient.update.mock.calls.map((c) =
 
 beforeEach(() => {
   jest.clearAllMocks()
-  p.sundaySchoolMessage.findUnique.mockResolvedValue({ subject: "No class", body: "See you next week", class: { name: "Year 3" } })
+  p.sundaySchoolMessage.findUnique.mockResolvedValue({ subject: "No class", body: "enc:See you next week", class: { name: "Year 3" } })
   p.sundaySchoolMessageRecipient.findMany.mockResolvedValue([{ id: 11, personId: 1, status: "PENDING", claimedAt: null }])
   p.sundaySchoolMessageRecipient.updateMany.mockResolvedValue({ count: 1 })
   p.sundaySchoolMessageRecipient.update.mockResolvedValue({})
@@ -53,8 +53,37 @@ describe("claimSsRecipient", () => {
 describe("deliverSsMessage", () => {
   it("sends greeting the parent, signs with class + church, records SENT", async () => {
     expect(await deliverSsMessage(7)).toEqual({ sent: 1, failed: 0, unknown: 0, inFlight: 0 })
-    expect(send).toHaveBeenCalledWith("ann@example.com", "No class", expect.any(String), "Hello Ann,\n\nSee you next week\n\n—\nYear 3\nTest Church")
+    expect(send).toHaveBeenCalledWith("ann@example.com", "No class", expect.any(String), "Hello Ann,\n\nSee you next week\n\n—\nYear 3\nTest Church", undefined, { alertOwner: false, replyTo: undefined })
     expect(updates()).toEqual([{ status: "SENT" }])
+  })
+
+  it("sets reply-to, no owner alert, and an opt-out line when the church has a contact address", async () => {
+    const { getChurchSettings } = jest.requireMock("@/lib/churchSettings") as { getChurchSettings: jest.Mock }
+    getChurchSettings.mockResolvedValueOnce({ name: "Test Church", email: " office@example.org " })
+    await deliverSsMessage(7)
+    const [to, , , text, , opts] = send.mock.calls[0]
+    expect(to).toBe("ann@example.com")
+    expect(text).toContain("To stop these emails, reply to this message or write to office@example.org.")
+    expect(opts).toEqual({ alertOwner: false, replyTo: "office@example.org" })
+  })
+
+  it("sends one individual email per parent: never another parent's address in the text or recipients", async () => {
+    p.sundaySchoolMessageRecipient.findMany.mockResolvedValue([1, 2].map((id) => ({ id, personId: id, status: "PENDING", claimedAt: null })))
+    p.person.findUnique
+      .mockResolvedValueOnce({ firstName: "Ann", email: "enc:ann@example.com", emailConsent: true, archivedAt: null, role: "HEAD" })
+      .mockResolvedValueOnce({ firstName: "Bob", email: "enc:bob@example.com", emailConsent: true, archivedAt: null, role: "SPOUSE" })
+    await deliverSsMessage(7)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send.mock.calls.map((c) => c[0])).toEqual(["ann@example.com", "bob@example.com"])
+    expect(send.mock.calls[0][3]).not.toContain("bob@example.com")
+    expect(send.mock.calls[1][3]).not.toContain("ann@example.com")
+  })
+
+  it("an undecryptable message body sends nothing", async () => {
+    const { decrypt } = jest.requireMock("@/lib/crypto") as { decrypt: jest.Mock }
+    decrypt.mockImplementationOnce(() => { throw new Error("bad key") })
+    expect(await deliverSsMessage(7)).toEqual({ sent: 0, failed: 0, unknown: 0, inFlight: 0 })
+    expect(send).not.toHaveBeenCalled()
   })
 
   it("clean send failure is retryable FAILED; ambiguous is terminal UNKNOWN", async () => {

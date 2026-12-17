@@ -3,14 +3,13 @@ import { decrypt } from "@/lib/crypto"
 import { logger } from "@/lib/logger"
 import { sendEmail, isAmbiguousDeliveryError } from "@/lib/email"
 import { getChurchSettings } from "@/lib/churchSettings"
-import { escapeHtml } from "@/lib/venueUsage"
+import { escapeHtml } from "@/lib/escapeHtml"
 import { FamilyRole } from "@/lib/generated/prisma/enums"
 import {
   GROUP_MESSAGE_LEASE_MS,
   MAX_CONSECUTIVE_FAILURES,
   MAX_DELIVERY_ATTEMPTS,
   RETRY_WINDOW_MS,
-  renderGroupMessageText,
   type DeliverCounts,
 } from "@/lib/groupMessageDeliver"
 
@@ -84,7 +83,23 @@ function textToHtml(text: string): string {
   return `<div style="white-space:pre-wrap;font-family:sans-serif;font-size:14px;line-height:1.5">${escapeHtml(text)}</div>`
 }
 
-type MessageCtx = { subject: string; body: string; className: string; churchName: string }
+type MessageCtx = { subject: string; body: string; className: string; churchName: string; contactEmail?: string }
+
+/**
+ * Render the plain-text body: greeting, the sender's text, a class and church signature and,
+ * when the church has a contact address, an opt-out line pointing to it (same pattern as group email).
+ * @param firstName recipient's given name
+ * @param body the message text
+ * @param className the class name
+ * @param churchName church name from settings
+ * @param contactEmail church contact address (the reply-to); when set, an opt-out line points to it
+ */
+export function renderSsMessageText(firstName: string, body: string, className: string, churchName: string, contactEmail?: string): string {
+  const optOut = contactEmail
+    ? `\n\nYou receive this because your child is in ${className}. To stop these emails, reply to this message or write to ${contactEmail}.`
+    : ""
+  return `Hello ${firstName},\n\n${body.trim()}\n\n—\n${className}\n${churchName}${optOut}`
+}
 
 /**
  * Send to one already-claimed parent and durably resolve it. A parent who is no
@@ -120,9 +135,9 @@ async function sendClaimed(recipientId: number, personId: number, ctx: MessageCt
     await prisma.sundaySchoolMessageRecipient.update({ where: { id: recipientId }, data: { status: "FAILED", attempts: MAX_DELIVERY_ATTEMPTS } })
     return "SKIPPED"
   }
-  const text = renderGroupMessageText(person.firstName, ctx.body, ctx.className, ctx.churchName)
+  const text = renderSsMessageText(person.firstName, ctx.body, ctx.className, ctx.churchName, ctx.contactEmail)
   try {
-    await sendEmail(to, ctx.subject, textToHtml(text), text)
+    await sendEmail(to, ctx.subject, textToHtml(text), text, undefined, { alertOwner: false, replyTo: ctx.contactEmail })
   } catch (err) {
     const status: Status = isAmbiguousDeliveryError(err) ? "UNKNOWN" : "FAILED"
     await resolveSsRecipient(recipientId, status)
@@ -154,8 +169,15 @@ export async function deliverSsMessage(messageId: number): Promise<DeliverCounts
     select: { subject: true, body: true, class: { select: { name: true } } },
   })
   if (!msg) return counts
-  const { name: churchName } = await getChurchSettings()
-  const ctx: MessageCtx = { subject: msg.subject, body: msg.body, className: msg.class.name, churchName }
+  const { name: churchName, email: contactEmail } = await getChurchSettings()
+  let body: string
+  try {
+    body = decrypt(msg.body)
+  } catch {
+    logger.error(`[ssMessage] message ${messageId} body undecryptable — not sent (run rotation/backfill)`)
+    return counts
+  }
+  const ctx: MessageCtx = { subject: msg.subject, body, className: msg.class.name, churchName, contactEmail: contactEmail?.trim() || undefined }
 
   const open = await prisma.sundaySchoolMessageRecipient.findMany({
     where: { messageId, ...openRecipientWhere(new Date()) },

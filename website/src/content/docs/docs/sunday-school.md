@@ -173,8 +173,12 @@ Emails are only ever sent by hand. Nothing goes out automatically when a child i
   address and have not opted out of email. A parent of two ticked siblings gets one email.
 - **Skipped children**: a child whose family has no HEAD/SPOUSE, or none that can be emailed, is
   listed by name with the reason. Addresses are never shown.
+- **Privacy**: every parent gets their own separate email, so no parent sees another's address.
+  The message text is stored encrypted. Replies go to the church contact address, and each email
+  says how to stop receiving them (a parent who opts out, or whose address is removed, is skipped
+  even if the email was already queued).
 - Each email greets the parent by first name and ends with the class and church name. One send
-  per class every 5 minutes. A class in a locked (rolled-over) year cannot be emailed.
+  per class every 5 minutes, and one person can send 10 emails per hour. A class in a locked (rolled-over) year cannot be emailed.
 - Sent emails are listed on the class page and the email page with how many were sent, failed or
   are still queued. Failed sends retry automatically for a week. Each send is in the audit log
   (counts only, no addresses).

@@ -7,7 +7,7 @@ import { parseRouteId } from "@/lib/validation"
 import { formatSydneyDateTime } from "@/lib/dates"
 import { canMarkRoll } from "@/lib/sundaySchoolAccess"
 import { lockedYears } from "@/lib/sundaySchoolYearLock"
-import { ymdToDbDate } from "@/lib/sundaySchoolRollView"
+import { isValidYMD, ymdToUtcDate } from "@/lib/venueUsage"
 import { CHILD_SKIP_LABELS, loadStudentParents } from "@/lib/sundaySchoolParents"
 import { loadSsMessageHistory, type SsHistoryMessage } from "@/lib/sundaySchoolMessageHistory"
 import { STATUS_LABELS } from "@/lib/groupMessageHistory"
@@ -25,9 +25,7 @@ const SCOPES = {
  * @param v raw query value
  */
 function isRealYmd(v: unknown): v is string {
-  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false
-  const d = ymdToDbDate(v)
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v
+  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && isValidYMD(v)
 }
 
 /**
@@ -91,7 +89,7 @@ export async function renderParentMessagePage(
   let preselected = students.map((s) => s.personId)
   if (absent) {
     const marks = await prisma.sundaySchoolAttendance.findMany({
-      where: { status: "ABSENT", session: { classId: id, date: ymdToDbDate(absent) } },
+      where: { status: "ABSENT", session: { classId: id, date: ymdToUtcDate(absent) } },
       select: { personId: true },
     })
     preselected = marks.map((m) => m.personId)
