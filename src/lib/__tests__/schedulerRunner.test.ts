@@ -24,7 +24,7 @@ function jobs(overrides: Partial<Jobs> = {}): Jobs {
 
 const OLD_CLEARANCE_DIGEST = process.env.CLEARANCE_DIGEST
 beforeEach(() => {
-  process.env.CLEARANCE_DIGEST = "true" // the clearance digest is opt-in
+  process.env.CLEARANCE_DIGEST = "true" // explicit on; the default is also on (AUD-5-36)
   jest.spyOn(console, "log").mockImplementation(() => {})
   jest.spyOn(console, "error").mockImplementation(() => {})
 })

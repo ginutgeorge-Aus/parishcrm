@@ -236,8 +236,8 @@ If the reminder was already sent and the new schedule is already inside its lead
 (for example a time fix on the day), it is not sent again. Move the event to a date beyond
 the window to get a fresh reminder.
 
-Run a single app replica: each replica runs its own timer. The weekly error digest is opt-in (`ERROR_DIGEST=true`), as is the monthly
-clearance digest (`CLEARANCE_DIGEST=true`). `POST /api/cron/send-clearance-digest`
+Run a single app replica: each replica runs its own timer. The weekly error digest is opt-in (`ERROR_DIGEST=true`); the monthly
+clearance digest is on by default (`CLEARANCE_DIGEST=false` turns it off). `POST /api/cron/send-clearance-digest`
 works without the flag and skips if this month's digest was already sent
 (`?force=1` resends).
 
