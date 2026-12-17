@@ -80,7 +80,8 @@ export async function runCelebrationSweep(now: Date): Promise<Record<string, unk
 
 // Slots older than this are dead weight: the catch-up pass only looks back one day. Birthday rows also hold
 // a readable day and month of birth, so they are not kept (AUD-5-50). Slots for upcoming bulk sends are in
-// the future, so a `lt` cutoff never touches them.
+// the future, so a `lt` cutoff never touches them. UNKNOWN rows are terminal and may mean the mail is out, so
+// they are kept: pruning one would let a later pass claim and re-send that slot.
 const SEND_LOG_RETENTION_DAYS = 7
 
 /**
@@ -91,7 +92,7 @@ const SEND_LOG_RETENTION_DAYS = 7
 async function pruneCelebrationSends(now: Date): Promise<void> {
   const cutoff = new Date(sydneyToday(now).getTime() - SEND_LOG_RETENTION_DAYS * 86_400_000).toISOString().slice(0, 10)
   try {
-    await prisma.celebrationSend.deleteMany({ where: { sendDate: { lt: cutoff } } })
+    await prisma.celebrationSend.deleteMany({ where: { sendDate: { lt: cutoff }, status: { not: "UNKNOWN" } } })
   } catch (e) {
     logger.error(`[celebration] send-log cleanup failed: ${e instanceof Error ? e.message : String(e)}`)
   }

@@ -139,6 +139,6 @@ export async function sendAnniversaryEmailsBulk(
       } else failed++
     }
   }
-  await logAudit(gate.actor, "ANNIVERSARY_EMAIL_BATCH_SENT", "Family", undefined, { window: windowDays, sent, skipped, failed })
+  await logAudit(gate.actor, "ANNIVERSARY_EMAIL_BATCH_SENT", "Family", undefined, { window: 0, sent, skipped, failed })
   return { sent, skipped, failed }
 }
