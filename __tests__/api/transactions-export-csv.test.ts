@@ -122,6 +122,16 @@ it("applies fund filter — specific fund id", async () => {
   )
 })
 
+it("applies fund filter — general:<id> includes unassigned rows", async () => {
+  mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
+  mockFindMany.mockResolvedValue([])
+  await GET(new NextRequest("http://localhost/api/accounting/transactions/export-csv?fund=general:5"))
+  const where = mockFindMany.mock.calls[0][0].where
+  expect(where.OR).toEqual([{ fundId: 5 }, { fundId: null }])
+  expect(where.account).toEqual({ code: { not: "XFER" } })
+  expect(where).not.toHaveProperty("fundId")
+})
+
 it("applies fund filter — 'none' means untagged rows", async () => {
   mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
   mockFindMany.mockResolvedValue([])
@@ -153,6 +163,7 @@ it.each(["abc", "12abc", "0", "-5"])("400s on a malformed ?account=%s", async (v
 it.each([
   ["400s on a malformed ?family=", "family=nope", "Invalid family"],
   ["400s on a malformed ?fund= (not 'none', not an id)", "fund=12abc", "Invalid fund"],
+  ["400s on a malformed ?fund=general:<id>", "fund=general:12abc", "Invalid fund"],
   ["400s on a malformed ?to= date instead of dropping the upper bound", "to=2026-13-40", "Invalid date"],
 ])("%s", async (_name, query, error) => {
   mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })

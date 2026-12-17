@@ -13,6 +13,8 @@ import { parseISODate } from "@/lib/formatting"
 import { endOfDayUTC, sydneyTodayYMD } from "@/lib/dates"
 import { currentFYYear, fyDateRange } from "@/lib/fiscalYear"
 import { TransactionType } from "@/lib/generated/prisma/enums"
+import { parseFundParam, fundWhere, type FundParam } from "@/lib/transactionFilters"
+import { NOT_XFER } from "@/lib/xferAccount"
 import { featureNotFound } from "@/lib/featureFlags"
 
 const ID = /^\d+$/
@@ -43,8 +45,7 @@ type TransactionWhereInput = {
   familyId: number | undefined
   paymentAccountId: number | undefined
   reconciled: string | null
-  fundParam: string | null
-  fundId: number | undefined
+  fund: FundParam
 }
 
 // Builds the Prisma `where` filter from the request's validated query params.
@@ -66,7 +67,9 @@ function buildTransactionWhere(f: TransactionWhereInput) {
     ...(f.paymentAccountId !== undefined && { paymentAccountId: f.paymentAccountId }),
     ...(f.reconciled === "true" && { reconciled: true }),
     ...(f.reconciled === "false" && { reconciled: false }),
-    ...(f.fundParam === "none" ? { fundId: null } : f.fundId !== undefined && { fundId: f.fundId }),
+    ...fundWhere(f.fund),
+    // General drill-down matches the fund report, which excludes internal-transfer legs.
+    ...(f.fund.kind === "general" ? NOT_XFER : {}),
   }
 }
 
@@ -103,11 +106,10 @@ function parseExportParams(sp: URLSearchParams): ExportParamsResult {
   const familyId = parseId(sp.get("family"))
   if (familyId === null) return { ok: false, error: "Invalid family" }
 
-  // Fund filter mirrors the list page: "none" = untagged rows, else a
-  // specific fund id (malformed → 400). Absent → all funds.
-  const fundParam = sp.get("fund")
-  const fundId = fundParam === "none" ? undefined : parseId(fundParam)
-  if (fundId === null) return { ok: false, error: "Invalid fund" }
+  // Fund filter mirrors the list page: "none" = untagged rows, a fund id, or
+  // "general:<id>" (that fund + untagged rows). Malformed → 400. Absent → all funds.
+  const fund = parseFundParam(sp.get("fund"))
+  if (fund.kind === "invalid") return { ok: false, error: "Invalid fund" }
 
   // A malformed ?from=/?to= used to silently fall back to FY start / drop the
   // upper bound, broadening the export outside the caller's requested period
@@ -127,8 +129,7 @@ function parseExportParams(sp: URLSearchParams): ExportParamsResult {
     familyId,
     paymentAccountId,
     reconciled: sp.get("reconciled"),
-    fundParam,
-    fundId,
+    fund,
   })
 
   return { ok: true, where, q: sp.get("q") ?? "" }

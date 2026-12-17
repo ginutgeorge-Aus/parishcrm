@@ -22,6 +22,26 @@ describe("buildTransactionWhere — fund filter", () => {
     expect(where).toHaveProperty("fundId", 12)
   })
 
+  it("fund=general:<id> → OR [fundId id, fundId null] (General incl. unassigned)", () => {
+    const { where } = buildTransactionWhere({ fund: "general:7" })
+    expect(where).toHaveProperty("OR", [{ fundId: 7 }, { fundId: null }])
+    expect(where).not.toHaveProperty("fundId")
+  })
+
+  it("fund=general:<id> excludes internal-transfer legs; plain fund ids do not add it", () => {
+    expect(buildTransactionWhere({ fund: "general:7" }).where).toMatchObject({ account: { code: { not: "XFER" } } })
+    expect(buildTransactionWhere({ fund: "7" }).where).not.toHaveProperty("account")
+    expect(buildTransactionWhere({ fund: "none" }).where).not.toHaveProperty("account")
+  })
+
+  it("fund=general:<invalid> → filter dropped", () => {
+    for (const bad of ["general:0", "general:abc", "general:", "general:7x"]) {
+      const { where } = buildTransactionWhere({ fund: bad })
+      expect(where).not.toHaveProperty("OR")
+      expect(where).not.toHaveProperty("fundId")
+    }
+  })
+
   it("fund=<invalid id> (0/NaN) → no fundId key (filter dropped)", () => {
     expect(buildTransactionWhere({ fund: "0" }).where).not.toHaveProperty("fundId")
     expect(buildTransactionWhere({ fund: "abc" }).where).not.toHaveProperty("fundId")
