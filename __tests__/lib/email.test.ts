@@ -92,7 +92,7 @@ describe("email", () => {
       await sendReceiptEmail("recipient@example.com", validReceipt)
       expect(mockSendMail).toHaveBeenCalledWith(
         expect.objectContaining({
-          from: expect.stringContaining("Example Church"),
+          from: expect.objectContaining({ name: "Example Church" }),
         })
       )
     })

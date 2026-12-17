@@ -21,6 +21,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { sendEmail } from "@/lib/email"
 import { logAudit } from "@/lib/audit"
+import { __resetRateLimit } from "@/lib/rateLimit"
 
 const fd = (o: Record<string, string>) => {
   const f = new FormData()
@@ -72,6 +73,7 @@ describe("getBirthdayTemplate", () => {
 describe("sendTestBirthdayEmail / sendTestAnniversaryEmail", () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    __resetRateLimit() // AUD-5-47 throttle is in-memory; keep cases independent
     ;(prisma.user.findUnique as jest.Mock).mockResolvedValue({ email: "admin@x.org" })
   })
 
