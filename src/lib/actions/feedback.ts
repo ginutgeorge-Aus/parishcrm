@@ -86,9 +86,9 @@ export async function submitFeedback(input: FeedbackInput): Promise<FeedbackResu
   const data = parsed.data
   const { type, pageUrl, client } = data
 
-  // Reporter email is NOT embedded in the issue: GitHub issues are visible
-  // to all repo collaborators, so a staff/volunteer email there is a PII leak.
-  const reporter = `${escapeMarkdown(session.user.name ?? "Unknown")} (${session.user.role}, user #${userId})`
+  // AUD-5-54: only `user #<id>` goes to GitHub: no name, email or role. Issues are visible to every
+  // repo collaborator (and to the world if GITHUB_REPO is ever public), so staff identity stays local.
+  const reporter = `user #${userId}`
   const submittedAt = new Date()
   const timestamp = new Intl.DateTimeFormat(APP_LOCALE, {
     timeZone: APP_TIMEZONE,
