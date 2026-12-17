@@ -13,6 +13,7 @@ import { persistRegistration } from "@/lib/eventRegistrationPersist"
 import type { PricedRegistration, EventWithTickets } from "@/lib/eventRegistrationPricing"
 import { EVENT_CAPACITY_INCLUDE } from "@/lib/eventCapacityInclude"
 import { notifyStripeAlert } from "@/lib/notifications"
+import { completeSundaySchoolPayment, isSundaySchoolSession } from "@/lib/sundaySchoolCheckout"
 import { completeFundraiserPayment, reverseFundraiserPayment } from "@/lib/fundraiserWebhook"
 import { isP2002 } from "@/lib/validation"
 import { recordWebhookVerificationFailure } from "@/lib/stripeWebhookAlert"
@@ -444,6 +445,18 @@ async function dispatchStripeEvent(event: import("stripe").Stripe.Event): Promis
     if (linkSession.payment_link) {
       console.info(`Stripe webhook: ignoring Payment Link session ${linkSession.id} (${event.type})`)
       return { status: 200 }
+    }
+  }
+
+  // Sunday School registration fees have their own tiny record path: no staging row, so none of the
+  // event/fundraiser handling below applies. Every session-scoped event for one is settled here.
+  if (event.type.startsWith("checkout.session.")) {
+    const ssSession = event.data.object as import("stripe").Stripe.Checkout.Session
+    if (isSundaySchoolSession(ssSession)) {
+      // Only a settled payment counts: an unpaid `completed` (delayed method) waits for async_payment_succeeded.
+      const settles = event.type === "checkout.session.async_payment_succeeded"
+        || (event.type === "checkout.session.completed" && ssSession.payment_status === "paid")
+      return settles ? completeSundaySchoolPayment(ssSession) : { status: 200 }
     }
   }
 
