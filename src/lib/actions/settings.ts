@@ -22,6 +22,8 @@ import { getChurchSettings } from "@/lib/churchSettings"
 import { LETTER_SETTING_KEYS } from "@/lib/letterSettings"
 import { VENUE_CALENDAR_TOKEN_KEY } from "@/lib/venueCalendar"
 import { VENUE_USAGE_SETTING_KEYS, normaliseCcList } from "@/lib/venueUsage"
+import { parseMoneyInput } from "@/lib/moneyInput"
+import { BANK_FIELD_PATTERN, MAX_FEE_PER_CHILD, SUNDAY_SCHOOL_PAYMENT_KEYS } from "@/lib/sundaySchoolPayment"
 import { AUTO_EMAIL_KEYS, readAutoEmailFlags, type AutoEmailFlags } from "@/lib/celebrationSettings"
 import { EMAIL_FOOTER_KEY, EMAIL_FOOTER_MAX } from "@/lib/emailTemplates"
 import { isHttpUrl } from "@/lib/httpUrl"
@@ -97,6 +99,7 @@ const ALLOWED_KEYS = new Set<string>([
   ...AUTO_EMAIL_KEYS,
   ...LETTER_SETTING_KEYS,
   ...VENUE_USAGE_SETTING_KEYS,
+  ...SUNDAY_SCHOOL_PAYMENT_KEYS,
 ])
 // Generic-path keys owned by a feature: upsertSetting refuses them while it's
 // off, matching the dedicated actions (updateAutoEmailFlags etc.).
@@ -105,6 +108,7 @@ const KEY_FEATURE = new Map<string, FeatureKey>([
   // Card surcharge applies to event card payments.
   ["cardFeePercent", "events"],
   ["cardFeeFixed", "events"],
+  ...SUNDAY_SCHOOL_PAYMENT_KEYS.map((k) => [k, "sundaySchoolRegistration"] as const),
 ])
 const IDLE_TIMEOUT_OPTIONS = new Set(IDLE_TIMEOUT_OPTIONS_LIST.map(String))
 const EMAIL_KEYS = new Set([
@@ -153,6 +157,25 @@ function validateSettingKey(key: string): string | null {
   if (!key) return "Missing key"
   if (!ALLOWED_KEYS.has(key)) return "Invalid setting key"
   if (DEDICATED_ACTION_KEYS.has(key)) return "Invalid setting key"
+  return null
+}
+
+/**
+ * Sunday School fee keys: the fee is dollars with at most two decimals (blank = no fee); bank fields hold digits, spaces and dashes.
+ * @param key setting key
+ * @param value trimmed value
+ * @returns an error result, a normalised value (fee), or null when the key is not a Sunday School payment key
+ */
+function validateSundaySchoolPaymentValue(key: string, value: string): { error: string } | { value: string } | null {
+  if (key === "sundaySchoolFeePerChild") {
+    if (value === "") return { value }
+    const parsed = parseMoneyInput(value)
+    if (!parsed.ok || parsed.cents > MAX_FEE_PER_CHILD * 100) return { error: `Enter an amount from 0 to ${MAX_FEE_PER_CHILD}, e.g. 25.00` }
+    return { value: parsed.normalized }
+  }
+  if ((key === "sundaySchoolBankBsb" || key === "sundaySchoolBankAccount") && !BANK_FIELD_PATTERN.test(value)) {
+    return { error: "Use digits, spaces and dashes only (20 characters at most)" }
+  }
   return null
 }
 
@@ -212,6 +235,8 @@ function validateSettingValue(key: string, value: string): { error: string } | {
     return { value: footer }
   }
   if (key.startsWith("venueUsage.") && value.length > 254) return { error: "Value is too long" }
+  const paymentError = validateSundaySchoolPaymentValue(key, value)
+  if (paymentError) return paymentError
   // Email-valued keys must hold a real address (blank clears) — a bad value
   // causes silent sendEmail delivery failures later.
   if (EMAIL_KEYS.has(key) && value !== "" && !z.string().email().max(255).safeParse(value).success) {
