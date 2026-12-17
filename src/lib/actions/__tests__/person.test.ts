@@ -273,15 +273,35 @@ describe("restorePerson (AUD-5-07)", () => {
   it("clears archivedAt and audits PERSON_RESTORED in the same transaction", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
     ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5, archivedAt: new Date(), family: { archivedAt: null } })
-    ;(prisma.person.update as jest.Mock).mockResolvedValue({})
+    ;(prisma.person.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
     expect(await restorePerson(3, 5)).toBeUndefined()
-    expect(prisma.person.update).toHaveBeenCalledWith({ where: { id: 3 }, data: { archivedAt: null } })
+    expect(prisma.person.updateMany).toHaveBeenCalledWith({
+      where: { id: 3, familyId: 5, archivedAt: { not: null }, family: { archivedAt: null } },
+      data: { archivedAt: null },
+    })
     expect(logAuditTx).toHaveBeenCalledWith(tx, 1, "PERSON_RESTORED", "Person", 3, { familyId: 5 })
     expect(revalidatePath).toHaveBeenCalledWith("/families/5")
+  })
+
+  it("refuses when the family was archived (or the person restored) concurrently since the read", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5, archivedAt: new Date(), family: { archivedAt: null } })
+    ;(prisma.person.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
+    expect(await restorePerson(3, 5)).toEqual({ error: "Person could not be restored — reload and try again" })
+    expect(logAuditTx).not.toHaveBeenCalledWith(tx, 1, "PERSON_RESTORED", "Person", 3, { familyId: 5 })
   })
 })
 
 describe("deletePerson", () => {
+  it("re-checks archivedAt inside the transaction (a concurrent restore cannot delete an active person)", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.person.findUnique as jest.Mock)
+      .mockResolvedValueOnce({ familyId: 5, archivedAt: new Date() })
+      .mockResolvedValueOnce({ archivedAt: null })
+    expect(await deletePerson(3, 5)).toEqual({ error: expect.stringContaining("Archive this person first") })
+    expect(personDeleteTx).not.toHaveBeenCalled()
+  })
+
   it("requires ADMIN — a PASTOR (who may edit) cannot delete", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "PASTOR" } })
     const r = await deletePerson(3, 5)

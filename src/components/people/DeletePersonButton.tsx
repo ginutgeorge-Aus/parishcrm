@@ -20,7 +20,7 @@ export function DeletePersonButton({
     <DeleteConfirmButton
       onConfirm={() => archivePerson(personId, familyId)}
       title={`Archive ${personName}?`}
-      description="This hides the person from lists and the family page. Nothing is deleted."
+      description="This hides the person from lists and the member list. Nothing is deleted; an admin can restore them from Archived members on the family page."
       triggerVariant="destructive"
       triggerSize="sm"
       triggerLabel="Archive"

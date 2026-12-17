@@ -126,7 +126,7 @@ export async function createPerson(
     const audited = auditTxErrorResult(e, "createPerson", "Another change was in progress. Please try again.")
     if (audited) return audited
     if (typeof e === "object" && e !== null && "code" in e && (e as { code?: unknown }).code === "P2002") {
-      return { error: "A person with this name already exists in this family (check Archived members on the family page)" }
+      return { error: "A person with this name already exists in this family (it may be an archived member; an admin can restore it)" }
     }
     throw e
   }
@@ -207,7 +207,7 @@ export async function updatePerson(
     const audited = auditTxErrorResult(e, "updatePerson", "Another change was in progress. Please try again.")
     if (audited) return audited
     if (typeof e === "object" && e !== null && "code" in e && (e as { code?: unknown }).code === "P2002") {
-      return { error: "A person with this name already exists in this family (check Archived members on the family page)" }
+      return { error: "A person with this name already exists in this family (it may be an archived member; an admin can restore it)" }
     }
     throw e
   }
@@ -270,10 +270,17 @@ export async function restorePerson(id: number, familyId: number): Promise<Actio
       // An archived family is restored as a whole (unarchiveFamily), never member by member.
       if (person.family.archivedAt) return { error: "Restore the family first" }
 
-      await prisma.$transaction(async (tx) => {
-        await tx.person.update({ where: { id }, data: { archivedAt: null } })
+      // Conditional write: a family archived (or a person restored) concurrently since the read matches nothing.
+      const restored = await prisma.$transaction(async (tx) => {
+        const r = await tx.person.updateMany({
+          where: { id, familyId, archivedAt: { not: null }, family: { archivedAt: null } },
+          data: { archivedAt: null },
+        })
+        if (r.count === 0) return false
         await logAuditTx(tx, actorId(session), "PERSON_RESTORED", "Person", id, { familyId })
+        return true
       })
+      if (!restored) return { error: "Person could not be restored — reload and try again" }
       revalidatePath(`/families/${familyId}`)
       revalidatePath("/people")
       return undefined
@@ -318,6 +325,7 @@ export async function deletePerson(id: number, familyId: number): Promise<Action
     `Cannot delete — ${n} Sunday School record(s) in a locked school year reference this person. Archive the family instead.`
   type DeleteOutcome =
     | { blocked: "linked" | "sacrament" | "lockedSs"; count: number }
+    | { blocked: "notArchived" }
     | { blocked: null }
   // PersonClearance cascades on person delete; its ids/types are captured
   // inside the transaction so the removal can be audited (no decrypted values).
@@ -328,6 +336,9 @@ export async function deletePerson(id: number, familyId: number): Promise<Action
       async (tx): Promise<DeleteOutcome> => {
         // First statement, before the snapshot: see blockYearClosers (#234).
         await blockYearClosers(tx)
+        // Re-check inside the Serializable tx: a concurrent restore must not let an active person be deleted.
+        const current = await tx.person.findUnique({ where: { id }, select: { archivedAt: true } })
+        if (!current?.archivedAt) return { blocked: "notArchived" }
         const linked = await countLinkedGivingTx(tx, { personId: id })
         const total = linked.transactions + linked.receipts
         if (total > 0) return { blocked: "linked", count: total }
@@ -380,6 +391,7 @@ export async function deletePerson(id: number, familyId: number): Promise<Action
     if (isP2034(e) || isP2003(e)) return { error: CONCURRENT_LINK_ERROR }
     throw e
   }
+  if (outcome.blocked === "notArchived") return { error: "Archive this person first — only archived people can be permanently deleted." }
   if (outcome.blocked === "linked") return { error: linkedMsg(outcome.count) }
   if (outcome.blocked === "lockedSs") return { error: lockedSsMsg(outcome.count) }
   if (outcome.blocked === "sacrament") {

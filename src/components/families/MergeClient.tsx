@@ -95,7 +95,7 @@ export function MergeClient({ families }: Readonly<{ families: Family[] }>) {
         <p className="text-sm text-muted-foreground">Blank details on the kept family are filled from <strong>{preview.source.name}</strong>, and its notes are appended.</p>
         {preview.droppedFields.length > 0 && (
           <div className="rounded-md border border-border bg-muted p-4 text-sm">
-            <p className="font-medium">These details on {preview.source.name} will be lost (the kept family already has a different value):</p>
+            <p className="font-medium">These details on {preview.source.name} will be lost:</p>
             <ul className="mt-1 list-disc pl-4">
               {preview.droppedFields.map((f) => <li key={f}>{f}</li>)}
             </ul>

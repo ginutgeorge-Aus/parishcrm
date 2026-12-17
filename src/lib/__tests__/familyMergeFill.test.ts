@@ -90,6 +90,20 @@ describe("planFamilyMergeFill", () => {
     expect(dropped).toEqual([expect.stringContaining("Notes")])
   })
 
+  it("never cuts the kept family's own notes when they already exceed the form limit", () => {
+    const long = "a".repeat(FAMILY_NOTES_MAX + 100)
+    const { patch, dropped } = planFamilyMergeFill({ notes: encrypt("src") }, { notes: encrypt(long) })
+    expect(patch.notes).toBeUndefined()
+    expect(dropped.some((d) => d.startsWith("Notes"))).toBe(true)
+  })
+
+  it("does not overwrite notes when either side cannot be decrypted", () => {
+    const { patch, dropped } = planFamilyMergeFill({ notes: "enc:v1:bad:bad:bad", intakeNotes: encrypt("x") }, { notes: encrypt("kept"), intakeNotes: "enc:v1:bad:bad:bad" })
+    expect(patch.notes).toBeUndefined()
+    expect(patch.intakeNotes).toBeUndefined()
+    expect(dropped).toEqual(expect.arrayContaining([expect.stringContaining("could not be read")]))
+  })
+
   it("never cuts the staff-only intakeNotes on merge", () => {
     const { patch, dropped } = planFamilyMergeFill({ intakeNotes: encrypt("b".repeat(500)) }, { intakeNotes: encrypt("a".repeat(FAMILY_NOTES_MAX)) })
     expect(safeDecrypt(patch.intakeNotes as string)).toHaveLength(FAMILY_NOTES_MAX + 2 + 500)
