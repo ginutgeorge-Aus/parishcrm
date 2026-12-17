@@ -25,7 +25,7 @@ it("sends a reminder with the event title only in the subject", async () => {
   expect(mail.to).toBe("anna@example.com")
   expect(mail.subject).toBe("Payment reminder — Spring Fete")
   expect(mail.subject).not.toMatch(/\$|Anna/)
-  expect(mail.from).toContain("Test Church")
+  expect(mail.from).toMatchObject({ name: "Test Church" })
   expect(mail.html).toContain("REF1")
   expect(mail.text).toContain("$15.00")
 })

@@ -1,5 +1,6 @@
 "use client"
 
+import { isHttpUrl } from "@/lib/httpUrl"
 import { useRef, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
@@ -292,7 +293,7 @@ export function FamilyUpdateForm({
         <Button type="submit" disabled={pending} aria-busy={pending}>
           {pending ? "Submitting…" : "Submit for review"}
         </Button>
-        {churchWebsite && (
+        {churchWebsite && isHttpUrl(churchWebsite) && (
           <a href={churchWebsite} className="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground">
             Not now
           </a>

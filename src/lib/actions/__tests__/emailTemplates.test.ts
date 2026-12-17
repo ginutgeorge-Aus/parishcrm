@@ -1,5 +1,6 @@
 /** @jest-environment node */
 
+import { rateLimit } from "@/lib/rateLimit"
 import { getEmailTemplate } from "@/lib/emailTemplateStore"
 import {
   updateEmailTemplate,
@@ -18,10 +19,11 @@ jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/featureFlags")
 jest.mock("@/lib/venueUsageSettings", () => ({ isVenueUsageEnabled: jest.fn(async () => true) }))
 jest.mock("@/lib/email", () => ({ sendEmail: jest.fn() }))
+jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn(() => true) }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn(async () => {}) }))
 jest.mock("@/lib/prisma", () => ({
   prisma: {
-    emailTemplate: { findUnique: jest.fn(), upsert: jest.fn() },
+    emailTemplate: { findUnique: jest.fn(), upsert: jest.fn(), deleteMany: jest.fn() },
     user: { findUnique: jest.fn(async () => ({ email: "admin@example.com" })) },
   },
 }))
@@ -42,6 +44,7 @@ jest.mock("@/lib/receiptSettings", () => ({
 const mockAuth = auth as jest.Mock
 const mockFind = prisma.emailTemplate.findUnique as jest.Mock
 const mockUpsert = prisma.emailTemplate.upsert as jest.Mock
+const mockDeleteMany = prisma.emailTemplate.deleteMany as jest.Mock
 
 // Actions write the mutation + audit row in one transaction; the mock tx is the client itself.
 ;(prisma as unknown as { $transaction: jest.Mock }).$transaction = jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma))
@@ -56,11 +59,11 @@ describe("getEmailTemplate", () => {
     mockFind.mockResolvedValue(null)
     expect(await getEmailTemplate("welcome")).toEqual(DEFAULT_EMAIL_TEMPLATES.welcome)
   })
-  it("falls back per-field when a stored field is blank", async () => {
+  // AUD-5-46: blank is how an admin removes a paragraph; only a missing row falls back to the code default.
+  it("keeps a stored blank field blank", async () => {
     mockFind.mockResolvedValue({ key: "welcome", subject: "Custom", intro: "", body: "", signoff: "" })
     const t = await getEmailTemplate("welcome")
-    expect(t.subject).toBe("Custom")
-    expect(t.intro).toBe(DEFAULT_EMAIL_TEMPLATES.welcome.intro)
+    expect(t).toEqual({ subject: "Custom", intro: "", body: "", signoff: "" })
   })
   it("returns default on DB error", async () => {
     mockFind.mockRejectedValue(new Error("db down"))
@@ -109,11 +112,11 @@ describe("resetEmailTemplate", () => {
     mockAuth.mockResolvedValue({ user: { id: "2", role: "VIEWER" } })
     expect(await resetEmailTemplate("welcome")).toEqual({ error: "Unauthorized" })
   })
-  it("upserts defaults for admin", async () => {
+  // AUD-5-46: a copy of today's defaults would freeze them; deleting the row lets later default changes through.
+  it("deletes the saved row (no copy of the defaults) for admin", async () => {
     expect(await resetEmailTemplate("receipt")).toEqual({ success: "Template reset to default" })
-    expect(mockUpsert).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { key: "receipt" } }),
-    )
+    expect(mockDeleteMany).toHaveBeenCalledWith({ where: { key: "receipt" } })
+    expect(mockUpsert).not.toHaveBeenCalled()
   })
 })
 
@@ -189,6 +192,20 @@ describe("sendTestEmail", () => {
   beforeEach(() => {
     jest.clearAllMocks()
     delete process.env.DEMO_MODE
+  })
+
+  it("is throttled per admin and sends nothing once the limit is hit (AUD-5-47)", async () => {
+    mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(rateLimit as jest.Mock).mockReturnValueOnce(false)
+    const res = await sendTestEmail("welcome", { subject: "s", intro: "i", body: "b", signoff: "x" })
+    expect(res).toEqual({ error: expect.stringContaining("Too many test emails") })
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it("skips the per-send owner alert: the admin sees the failure directly (AUD-5-47)", async () => {
+    mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    await sendTestEmail("welcome", { subject: "s", intro: "i", body: "b", signoff: "x" })
+    expect((sendEmail as jest.Mock).mock.calls[0][5]).toEqual({ alertOwner: false })
   })
 
   // Real sessions carry no email: the jwt callback strips it (#369).

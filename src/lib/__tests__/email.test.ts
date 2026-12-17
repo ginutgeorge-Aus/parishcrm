@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import * as React from "react"
 import { render } from "@react-email/render"
-import { sendWelcomeEmail, sendPasswordResetEmail, sendRegistrationConfirmationEmail, sendMembershipNotificationEmail, isTransientSmtpError, isAmbiguousDeliveryError, EMAIL_NOT_CONFIGURED, sendEmail, appendEmailFooter } from "@/lib/email"
+import { sendWelcomeEmail, sendPasswordResetEmail, sendRegistrationConfirmationEmail, sendMembershipNotificationEmail, isTransientSmtpError, isAmbiguousDeliveryError, EMAIL_NOT_CONFIGURED, sendEmail, appendEmailFooter, mailFrom, scrubAddresses } from "@/lib/email"
 import { WelcomeEmail } from "@/lib/emails/WelcomeEmail"
 import { ReceiptEmail, type ReceiptData } from "@/lib/emails/ReceiptEmail"
 
@@ -374,5 +374,28 @@ describe("email footer", () => {
     const call = sendMailMock.mock.calls[0][0]
     expect(call.html).toBe("<body>x</body>")
     expect(call.text).toBe("x")
+  })
+})
+
+describe("mailFrom (AUD-5-44)", () => {
+  it("returns a structured name/address pair, so a quote in the name cannot end the header early", () => {
+    expect(mailFrom('Evil" <x@evil.test>, "Church', "noreply@church.test")).toEqual({
+      name: 'Evil" <x@evil.test>, "Church',
+      address: "noreply@church.test",
+    })
+  })
+  it("drops control characters (header injection) from the display name", () => {
+    expect(mailFrom("Church\r\nBcc: x@evil.test", "a@b.test").name).toBe("Church  Bcc: x@evil.test")
+  })
+})
+
+describe("scrubAddresses (AUD-5-47)", () => {
+  it("removes email addresses from a mail error message", () => {
+    expect(scrubAddresses("550 5.1.1 <jane.doe@example.org>: Recipient rejected; also bob@x.co")).toBe(
+      "550 5.1.1 <[address removed]>: Recipient rejected; also [address removed]",
+    )
+  })
+  it("leaves a message without addresses alone", () => {
+    expect(scrubAddresses("Connection timeout")).toBe("Connection timeout")
   })
 })
