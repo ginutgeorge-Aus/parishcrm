@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma"
 import { getStripe } from "@/lib/stripe"
 import { sessionChargeMatches, toStripeAmount, STRIPE_CURRENCY } from "@/lib/stripeAmount"
 import { notifyStripeAlert } from "@/lib/notifications"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
 import { paymentReference } from "@/lib/sundaySchoolPayment"
 
 /** Stripe session/PaymentIntent metadata key that marks a Sunday School registration fee payment. */
@@ -43,7 +43,7 @@ export async function createSundaySchoolCheckoutSession(
     }],
     expires_at: Math.floor((Date.now() + CHECKOUT_EXPIRY_MS) / 1000),
     success_url: `${origin}/sundayschoolform/success?paid=1`,
-    cancel_url: `${origin}/sundayschoolform/success?paid=0&ref=${encodeURIComponent(paymentReference(reg.id))}`,
+    cancel_url: `${origin}/sundayschoolform/success?paid=0&ref=${encodeURIComponent(paymentReference(reg.id))}&amt=${reg.perChildCents * reg.childCount}`,
     metadata: meta,
     payment_intent_data: { metadata: meta },
   })
@@ -83,10 +83,13 @@ export async function completeSundaySchoolPayment(session: Stripe.Checkout.Sessi
     return { status: 200 }
   }
   const pi = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id ?? null
-  const res = await prisma.sundaySchoolRegistration.updateMany({
-    where: { id: reg.id, paymentStatus: "UNPAID" },
-    data: { paymentStatus: "PAID", paymentMethod: "CARD", paymentRef: pi },
+  // One transaction: the PAID flip never commits without its audit row (a retry would see PAID and skip the audit).
+  await prisma.$transaction(async (tx) => {
+    const res = await tx.sundaySchoolRegistration.updateMany({
+      where: { id: reg.id, paymentStatus: "UNPAID" },
+      data: { paymentStatus: "PAID", paymentMethod: "CARD", paymentRef: pi },
+    })
+    if (res.count > 0) await logAuditTx(tx, null, "SS_REGISTRATION_PAID_CARD", "SundaySchoolRegistration", reg.id, { feeCents: reg.feeCents })
   })
-  if (res.count > 0) await logAudit(null, "SS_REGISTRATION_PAID_CARD", "SundaySchoolRegistration", reg.id, { feeCents: reg.feeCents })
   return { status: 200 }
 }

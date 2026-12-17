@@ -1,13 +1,16 @@
 /** @jest-environment node */
-jest.mock("@/lib/prisma", () => ({ prisma: { sundaySchoolRegistration: { findUnique: jest.fn(), updateMany: jest.fn() } } }))
+jest.mock("@/lib/prisma", () => {
+  const sundaySchoolRegistration = { findUnique: jest.fn(), updateMany: jest.fn() }
+  return { prisma: { sundaySchoolRegistration, $transaction: jest.fn((fn: (t: unknown) => unknown) => fn({ sundaySchoolRegistration })) } }
+})
 jest.mock("@/lib/notifications", () => ({ notifyStripeAlert: jest.fn() }))
-jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
+jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn() }))
 const create = jest.fn()
 jest.mock("@/lib/stripe", () => ({ getStripe: () => ({ checkout: { sessions: { create } } }), stripeConfigured: () => true }))
 
 import { prisma } from "@/lib/prisma"
 import { notifyStripeAlert } from "@/lib/notifications"
-import { logAudit } from "@/lib/audit"
+import { logAuditTx } from "@/lib/audit"
 import { STRIPE_CURRENCY } from "@/lib/stripeAmount"
 import { completeSundaySchoolPayment, createSundaySchoolCheckoutSession, isSundaySchoolSession } from "@/lib/sundaySchoolCheckout"
 
@@ -39,7 +42,7 @@ describe("createSundaySchoolCheckoutSession", () => {
     const args = create.mock.calls[0][0]
     expect(args.line_items[0]).toMatchObject({ quantity: 2, price_data: { unit_amount: 2500 } })
     expect(args.success_url).toBe("https://crm.example.com/sundayschoolform/success?paid=1")
-    expect(args.cancel_url).toBe("https://crm.example.com/sundayschoolform/success?paid=0&ref=SS-41")
+    expect(args.cancel_url).toBe("https://crm.example.com/sundayschoolform/success?paid=0&ref=SS-41&amt=5000")
     expect(args.metadata).toEqual({ sundaySchoolRegistrationId: "41" })
     expect(args.payment_intent_data.metadata).toEqual({ sundaySchoolRegistrationId: "41" })
   })
@@ -60,7 +63,14 @@ describe("completeSundaySchoolPayment", () => {
     expect(reg.updateMany).toHaveBeenCalledWith({
       where: { id: 41, paymentStatus: "UNPAID" }, data: { paymentStatus: "PAID", paymentMethod: "CARD", paymentRef: "pi_1" },
     })
-    expect(logAudit).toHaveBeenCalledWith(null, "SS_REGISTRATION_PAID_CARD", "SundaySchoolRegistration", 41, { feeCents: 5000 })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), null, "SS_REGISTRATION_PAID_CARD", "SundaySchoolRegistration", 41, { feeCents: 5000 })
+  })
+
+  it("rolls the PAID flip back with its audit row when the audit write fails, so a retry re-runs both", async () => {
+    reg.findUnique.mockResolvedValue(row)
+    reg.updateMany.mockResolvedValue({ count: 1 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("audit fail"))
+    await expect(completeSundaySchoolPayment(session())).rejects.toThrow("audit fail")
   })
 
   it("is a no-op for an already-paid registration", async () => {
@@ -73,7 +83,7 @@ describe("completeSundaySchoolPayment", () => {
     reg.findUnique.mockResolvedValue(row)
     reg.updateMany.mockResolvedValue({ count: 0 })
     await completeSundaySchoolPayment(session())
-    expect(logAudit).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 
   it("alerts and does not mark paid when the amount differs", async () => {

@@ -706,11 +706,36 @@ describe("submitSundaySchoolRegistration: registration fee", () => {
   })
 
   it("gives a retry of an unpaid card registration its still-open checkout URL", async () => {
-    regDb.findUnique.mockResolvedValue({ id: 41, emailHash: "hash:pat@example.com", paymentMethod: "CARD", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: "cs_test_1" })
+    regDb.findUnique.mockResolvedValue({ id: 41, childCount: 2, emailHash: "hash:pat@example.com", paymentMethod: "CARD", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: "cs_test_1" })
     ;(getStripe as jest.Mock).mockReturnValue({ checkout: { sessions: { retrieve: jest.fn().mockResolvedValue({ status: "open", url: "https://checkout.stripe.com/c/pay/cs_test_1" }) } } })
     const res = await submitSundaySchoolRegistration({ payload, paymentMethod: "CARD", idempotencyKey: KEY })
     expect(res).toMatchObject({ next: "https://checkout.stripe.com/c/pay/cs_test_1" })
     expect(regDb.create).not.toHaveBeenCalled()
+  })
+
+  it("opens a fresh checkout for a retry whose card session expired", async () => {
+    regDb.findUnique.mockResolvedValue({ id: 41, childCount: 2, emailHash: "hash:pat@example.com", paymentMethod: "CARD", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: "cs_old" })
+    ;(getStripe as jest.Mock).mockReturnValue({ checkout: { sessions: { retrieve: jest.fn().mockResolvedValue({ status: "expired", url: null }) } } })
+    ;(createSundaySchoolCheckoutSession as jest.Mock).mockResolvedValue({ id: "cs_new", url: "https://checkout.stripe.com/c/pay/cs_new" })
+    const res = await submitSundaySchoolRegistration({ payload, paymentMethod: "CARD", idempotencyKey: KEY })
+    expect(createSundaySchoolCheckoutSession).toHaveBeenCalledWith({ id: 41, perChildCents: 2500, childCount: 2 }, "https://crm.example.com")
+    expect(regDb.update).toHaveBeenCalledWith({ where: { id: 41 }, data: { stripeSessionId: "cs_new" } })
+    expect(res).toMatchObject({ next: "https://checkout.stripe.com/c/pay/cs_new" })
+  })
+
+  it("never opens a second checkout when the first session already completed", async () => {
+    regDb.findUnique.mockResolvedValue({ id: 41, childCount: 2, emailHash: "hash:pat@example.com", paymentMethod: "CARD", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: "cs_done" })
+    ;(getStripe as jest.Mock).mockReturnValue({ checkout: { sessions: { retrieve: jest.fn().mockResolvedValue({ status: "complete", url: null }) } } })
+    const res = await submitSundaySchoolRegistration({ payload, paymentMethod: "CARD", idempotencyKey: KEY })
+    expect(res).not.toHaveProperty("next")
+    expect(createSundaySchoolCheckoutSession).not.toHaveBeenCalled()
+  })
+
+  it("tells a concurrent-twin retry to wait while the first request has no session yet", async () => {
+    regDb.findUnique.mockResolvedValue({ id: 41, childCount: 2, emailHash: "hash:pat@example.com", paymentMethod: "CARD", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: null })
+    const res = await submitSundaySchoolRegistration({ payload, paymentMethod: "CARD", idempotencyKey: KEY })
+    expect(res).toMatchObject({ error: expect.stringContaining("still being processed") })
+    expect(createSundaySchoolCheckoutSession).not.toHaveBeenCalled()
   })
 
   it("gives a retry of a bank-transfer registration its instructions page", async () => {

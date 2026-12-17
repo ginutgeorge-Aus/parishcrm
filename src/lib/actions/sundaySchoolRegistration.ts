@@ -92,13 +92,14 @@ const SUBMIT_SUCCESS = "Thank you — your registration has been received. The S
 async function findStoredSubmit(key: string, parentEmail: string): Promise<StoredSubmit | null> {
   const prior = await prisma.sundaySchoolRegistration.findUnique({
     where: { idempotencyKey: key },
-    select: { id: true, emailHash: true, paymentMethod: true, paymentStatus: true, feeCents: true, stripeSessionId: true },
+    select: { id: true, emailHash: true, childCount: true, paymentMethod: true, paymentStatus: true, feeCents: true, stripeSessionId: true },
   })
   return prior !== null && prior.emailHash === hmacEmail(parentEmail) ? prior : null
 }
 
 type StoredSubmit = {
   id: number
+  childCount: number
   paymentMethod: "CARD" | "BANK_TRANSFER" | null
   paymentStatus: "UNPAID" | "PAID"
   feeCents: number | null
@@ -110,22 +111,40 @@ function bankTransferPath(reg: { id: number; feeCents: number | null }): string 
   return `/sundayschoolform/success?method=bank&ref=${encodeURIComponent(paymentReference(reg.id))}&amt=${reg.feeCents ?? 0}`
 }
 
+/** Shown to a retrying parent whose first request is still creating the card checkout. */
+const PAYMENT_STARTING_MESSAGE = "Your registration is still being processed. Please wait a moment and press Send again."
+
 /**
- * Answer a retry of a stored submit. An unpaid card registration gets its still-open checkout URL back so the parent
- * can finish paying; everything else just repeats the first success.
+ * Answer a retry of a stored submit. An unpaid card registration gets its still-open checkout URL back; if that
+ * checkout expired (or Stripe cannot find it) a fresh one is opened for the same row, so the parent can always still
+ * pay. A card row whose first request has not stored its session yet gets a "wait" error, never a second session
+ * (two payable sessions for one row could be paid twice). Everything else repeats the first success.
  * @param stored the registration stored under the retry's idempotency key
  */
 async function replaySubmit(stored: StoredSubmit): Promise<SubmitResult> {
   if (stored.paymentMethod === "BANK_TRANSFER" && stored.paymentStatus === "UNPAID") return { success: SUBMIT_SUCCESS, next: bankTransferPath(stored) }
-  if (stored.paymentMethod === "CARD" && stored.paymentStatus === "UNPAID" && stored.stripeSessionId && stripeConfigured()) {
-    try {
-      const sess = await getStripe().checkout.sessions.retrieve(stored.stripeSessionId)
-      if (sess.status === "open" && sess.url) return { success: SUBMIT_SUCCESS, next: sess.url }
-    } catch (e) {
-      logger.warn("[ss-registration] could not reopen checkout on retry", { error: e instanceof Error ? e.message : String(e) })
-    }
+  if (stored.paymentMethod !== "CARD" || stored.paymentStatus !== "UNPAID" || !stripeConfigured()) return { success: SUBMIT_SUCCESS }
+  if (!stored.stripeSessionId) return { error: PAYMENT_STARTING_MESSAGE }
+  try {
+    const sess = await getStripe().checkout.sessions.retrieve(stored.stripeSessionId)
+    if (sess.status === "open" && sess.url) return { success: SUBMIT_SUCCESS, next: sess.url }
+    // Paid but the webhook has not landed yet: never open a second payable session.
+    if (sess.status === "complete") return { success: SUBMIT_SUCCESS }
+  } catch (e) {
+    logger.warn("[ss-registration] could not read checkout on retry", { error: e instanceof Error ? e.message : String(e) })
+    return { error: "Card payment could not be reopened. Please try again in a moment." }
   }
-  return { success: SUBMIT_SUCCESS }
+  // Expired: open a fresh checkout for the same row.
+  const origin = returnOrigin()
+  if (!origin || stored.feeCents == null || stored.childCount < 1) return { error: "Card payment could not be reopened. Please try again, or contact the church." }
+  try {
+    const fresh = await createSundaySchoolCheckoutSession({ id: stored.id, perChildCents: stored.feeCents / stored.childCount, childCount: stored.childCount }, origin)
+    await prisma.sundaySchoolRegistration.update({ where: { id: stored.id }, data: { stripeSessionId: fresh.id } })
+    return { success: SUBMIT_SUCCESS, next: fresh.url }
+  } catch (e) {
+    logger.error("[ss-registration] could not reopen card checkout", { error: e instanceof Error ? e.message : String(e) })
+    return { error: "Card payment could not be reopened. Please try again, or contact the church." }
+  }
 }
 
 /**
