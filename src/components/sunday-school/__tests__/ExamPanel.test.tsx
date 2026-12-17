@@ -9,7 +9,7 @@ const exams = [{ id: 5, name: "Term 2 Bible", date: "2026-06-14", totalMarks: "5
 
 describe("ExamPanel", () => {
   it("lists exams with a marks link and offers add/archive when editable", () => {
-    render(<ExamPanel classId={1} year={2026} exams={exams} enrolledCount={3} hrefBase="/sunday-school/1/exams" readOnly={false} />)
+    render(<ExamPanel classId={1} year={2026} exams={exams} enrolledCount={3} hrefBase="/sunday-school/1/exams" readOnly={false} canArchive />)
     expect(screen.getByRole("link", { name: /Term 2 Bible/ })).toHaveAttribute("href", "/sunday-school/1/exams/5")
     expect(screen.getByText(/out of 50 · 2 of 3 marked/)).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Add exam" })).toBeInTheDocument()

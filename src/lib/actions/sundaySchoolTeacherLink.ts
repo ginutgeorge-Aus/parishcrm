@@ -21,10 +21,6 @@ const nullablePgIdArg = pgIdArg.nullable()
  * Link a TEACHER / EVENT_ORGANISER login to a live Person tagged SUNDAY_SCHOOL_TEACHER, or unlink
  * with `personId` null. Idempotent: no change = success with no audit row.
  */
-/**
- * Link a TEACHER / EVENT_ORGANISER login to a live Person tagged SUNDAY_SCHOOL_TEACHER, or unlink
- * with `personId` null. Idempotent: no change = success with no audit row.
- */
 export async function linkLoginToPerson(userId: number, personId: number | null): Promise<ActionResult> {
   return guardedAction(
     { guard: canManageSundaySchool, feature: "sundaySchool", blockInDemo: true, args: z.tuple([pgIdArg, nullablePgIdArg]) },

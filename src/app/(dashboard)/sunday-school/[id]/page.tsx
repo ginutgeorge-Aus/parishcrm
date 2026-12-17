@@ -36,7 +36,8 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
   // WWCC status is clearance data: HEADMASTER (and other roles without
   // canViewClearanceStatus) must not receive it, so the select takes none.
   // Also hidden while the Clearances feature is switched off.
-  const showWwcc = canViewClearanceStatus(session.user.role) && (await isFeatureOn("clearances"))
+  const clearancesOn = await isFeatureOn("clearances")
+  const showWwcc = canViewClearanceStatus(session.user.role) && clearancesOn
   const cls = await prisma.sundaySchoolClass.findUnique({
     where: { id },
     select: {
@@ -61,9 +62,10 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
 
   // A rolled-over year is closed: same read-only view as an archived class.
   const locked = (await lockedYears([cls.year])).has(cls.year)
-  // Locked years stay viewable: managers still see roll-marker assignments, read-only.
-  const markerViewer = canManageSundaySchool(session.user.role) && !cls.archivedAt
-  const editor = markerViewer && !locked
+  // Locked years and archived classes stay viewable: managers see roll-marker assignments read-only,
+  // but can still remove one so a teacher loses access to a closed roster (AUD-5-30).
+  const markerViewer = canManageSundaySchool(session.user.role)
+  const editor = markerViewer && !locked && !cls.archivedAt
   // HEADMASTER has no people access, so names are plain text, not /people links.
   const linkPeople = canViewPeople(session.user.role)
   // Children and everyone else are capped separately so a large adult roll can
@@ -233,8 +235,9 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
               active: role === UserRole.TEACHER || role === UserRole.EVENT_ORGANISER,
               personId,
               // Clearance detail only for roles that may see clearance status; the unlinked notice leaks none.
-              warning: personId === null || showWwcc ? teacherClearanceWarning(personId !== null, person?.clearances[0] ?? null, today) : null,
-            }))} assignable={assignableMarkers} people={linkablePeople.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}` }))} readOnly={!editor} />
+              // No warning at all while the Clearances feature is off: there is no WWCC to check.
+              warning: clearancesOn && (personId === null || showWwcc) ? teacherClearanceWarning(personId !== null, person?.clearances[0] ?? null, today) : null,
+            }))} assignable={assignableMarkers} people={linkablePeople.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}` }))} readOnly={!editor} removable={markerViewer} />
           </CardContent>
         </Card>
       )}

@@ -17,11 +17,13 @@ type PersonOption = { id: number; name: string }
 /**
  * Assign teacher logins (TEACHER, or legacy EVENT_ORGANISER) that may take this
  * class's roll from /my-classes. Manager-only (canManageSundaySchool); rendered inside the class page's card.
- * `readOnly` (a locked year) lists the assignments without add/remove.
+ * `readOnly` (a locked year or archived class) lists the assignments without add or person link.
+ * `removable` keeps Remove available even when read-only, so a teacher can be taken off a closed
+ * class's roster (AUD-5-30); it defaults to `!readOnly`.
  */
 export function RollMarkersPanel({
-  classId, markers, assignable, people = [], readOnly = false,
-}: Readonly<{ classId: number; markers: Marker[]; assignable: Login[]; people?: PersonOption[]; readOnly?: boolean }>) {
+  classId, markers, assignable, people = [], readOnly = false, removable = !readOnly,
+}: Readonly<{ classId: number; markers: Marker[]; assignable: Login[]; people?: PersonOption[]; readOnly?: boolean; removable?: boolean }>) {
   const [selected, setSelected] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
@@ -56,7 +58,7 @@ export function RollMarkersPanel({
                   {m.name} <span className="text-muted-foreground">({m.email})</span>
                   {!m.active && <span className="ml-2 text-xs text-destructive">inactive: no longer a Teacher or Event organiser</span>}
                 </span>
-                {!readOnly && (
+                {removable && (
                   <Button
                     variant="ghost"
                     size="sm"

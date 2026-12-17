@@ -79,7 +79,7 @@ function ExamEditForm({ exam, year, onDone }: Readonly<{ exam: ExamListItem; yea
  * (`/sunday-school/1/exams` or `/my-classes/1/exams`).
  */
 export function ExamPanel({
-  classId, year, exams, enrolledCount, hrefBase, readOnly, canArchive = true,
+  classId, year, exams, enrolledCount, hrefBase, readOnly, canArchive = false,
 }: Readonly<{ classId: number; year: number; exams: ExamListItem[]; enrolledCount: number; hrefBase: string; readOnly: boolean; canArchive?: boolean }>) {
   const router = useRouter()
   const [editingId, setEditingId] = useState<number | null>(null)

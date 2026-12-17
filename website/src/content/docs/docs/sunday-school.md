@@ -43,7 +43,7 @@ land on **Classes** (`/my-classes`) and see only the classes they're assigned to
 assigned to any number of classes, and a class can have several. VIEWER accounts can see rolls but not
 change them. (Older Event organiser logins that were assigned to classes keep working; the upgrade
 converted the ones used only for rolls to Teacher.) Rolls for archived classes, and for a year that has been rolled over, are read-only. Future dates, and dates outside the class's
-year, are refused. **Mark everyone present** on a past date skips children who joined the class after that date. A roll marker can still be removed from an archived class or a locked year.
+year, are refused. **Mark everyone present** on a past date skips children who joined the class after that date. A roll marker can still be removed from an archived class or a locked year. When **Child-safety clearances** is switched on, link each roll marker login to its person record (the select under its name): the class shows a warning when that person's Working With Children Check is missing, unverified or expired, or when the login isn't linked. The warning never blocks taking the roll.
 
 ### Exams
 

@@ -142,7 +142,7 @@ export async function lockEnrolled(
       ? await tx.$queryRaw<{ personId: number }[]>`
         SELECT e."personId" FROM "SundaySchoolEnrolment" e JOIN "Person" p ON p.id = e."personId"
         WHERE e."classId" = ${classId} AND p."archivedAt" IS NULL
-          AND (e."enrolledAt" AT TIME ZONE 'Australia/Sydney')::date <= ${joinedOnOrBefore}::date FOR SHARE`
+          AND (e."enrolledAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Australia/Sydney')::date <= ${joinedOnOrBefore}::date FOR SHARE`
       // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
       : await tx.$queryRaw<{ personId: number }[]>`
         SELECT e."personId" FROM "SundaySchoolEnrolment" e JOIN "Person" p ON p.id = e."personId"

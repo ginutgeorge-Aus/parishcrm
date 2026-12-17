@@ -246,7 +246,7 @@ describe("markUnmarkedPresent", () => {
     await markUnmarkedPresent(4, "2026-10-04")
     const enrolSql = p.$queryRaw.mock.calls.find(([sql, ...vals]) => sql.join("?").includes('FROM "SundaySchoolEnrolment"') && vals.includes("2026-10-04"))
     expect(enrolSql).toBeDefined()
-    expect(enrolSql![0].join("?")).toContain('"enrolledAt" AT TIME ZONE \'Australia/Sydney\')::date <=')
+    expect(enrolSql![0].join("?")).toContain('"enrolledAt" AT TIME ZONE \'UTC\' AT TIME ZONE \'Australia/Sydney\')::date <=')
   })
   it("an empty class creates no session", async () => {
     locks([])

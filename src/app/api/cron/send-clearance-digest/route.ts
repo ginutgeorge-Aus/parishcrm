@@ -9,8 +9,8 @@ export const dynamic = "force-dynamic"
 
 /**
  * Manual / external trigger for the monthly clearance digest (the in-app
- * scheduler runs it on the 1st when CLEARANCE_DIGEST=true; this explicit call
- * needs no CLEARANCE_DIGEST flag). Bearer-authed with CRON_SECRET. While the
+ * scheduler runs it on the 1st unless CLEARANCE_DIGEST=false; this explicit call
+ * ignores CLEARANCE_DIGEST). Bearer-authed with CRON_SECRET. While the
  * Child-safety clearances feature is off, an authorised caller gets 200
  * `{ skipped: "feature off" }` and nothing is sent. Shares the scheduler's lease
  * so runs never overlap. By default it respects the once-per-Sydney-month

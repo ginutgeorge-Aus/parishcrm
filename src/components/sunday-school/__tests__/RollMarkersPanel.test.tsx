@@ -21,6 +21,12 @@ describe("RollMarkersPanel", () => {
     expect(screen.queryByRole("button", { name: "Add" })).toBeNull()
     expect(screen.queryByText(/No unassigned Teacher logins/)).toBeNull()
   })
+  it("AUD-5-30: keeps Remove on a closed class when removable, without add or person link", () => {
+    render(<RollMarkersPanel classId={1} markers={markers} assignable={assignable} people={[{ id: 7, name: "Tina Teacher" }]} readOnly removable />)
+    expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Add" })).toBeNull()
+    expect(screen.queryByLabelText("Person record for Volunteer One")).toBeNull()
+  })
   it("shows the clearance warning but still lists the marker (warn, never block)", () => {
     const warned = [{ ...markers[0], warning: "Working With Children Check has expired." }]
     render(<RollMarkersPanel classId={1} markers={warned} assignable={assignable} />)
