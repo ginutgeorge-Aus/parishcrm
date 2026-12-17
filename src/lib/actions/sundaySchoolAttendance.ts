@@ -135,7 +135,8 @@ export async function setAttendance(
 }
 
 /**
- * Mark every enrolled child with no mark yet as Present for a class + date.
+ * Mark every enrolled child with no mark yet as Present for a class + date,
+ * skipping children who joined the class after that date (AUD-5-29).
  * Existing marks (incl. Absent/Late) are left alone. An empty class creates
  * no session. canMarkRoll-gated.
  */

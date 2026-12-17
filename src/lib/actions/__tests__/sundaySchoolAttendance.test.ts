@@ -246,7 +246,9 @@ describe("markUnmarkedPresent", () => {
     await markUnmarkedPresent(4, "2026-10-04")
     const enrolSql = p.$queryRaw.mock.calls.find(([sql, ...vals]) => sql.join("?").includes('FROM "SundaySchoolEnrolment"') && vals.includes("2026-10-04"))
     expect(enrolSql).toBeDefined()
-    expect(enrolSql![0].join("?")).toContain('"enrolledAt" AT TIME ZONE \'UTC\' AT TIME ZONE \'Australia/Sydney\')::date <=')
+    // UTC-stored timestamp read as UTC, then shifted to the church zone (bound, from APP_TIMEZONE).
+    expect(enrolSql![0].join("?")).toContain('"enrolledAt" AT TIME ZONE \'UTC\' AT TIME ZONE ?)::date <=')
+    expect(enrolSql!.slice(1)).toContain("Australia/Sydney")
   })
   it("an empty class creates no session", async () => {
     locks([])

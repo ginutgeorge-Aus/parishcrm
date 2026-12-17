@@ -1,10 +1,10 @@
 ---
 title: "Scheduled Jobs"
-description: "A few background tasks — event reminder emails, abandoned-checkout cleanup, birthday/anniversary emails, an optional monthly clearance-compliance digest, and an optional error digest — run in-app by default, or via HTTP…"
+description: "A few background tasks — event reminder emails, abandoned-checkout cleanup, birthday/anniversary emails, a monthly clearance-compliance digest, and an optional error digest — run in-app by default, or via HTTP…"
 ---
 
 A few background tasks — event reminder emails, abandoned-checkout cleanup,
-birthday/anniversary emails, an optional monthly clearance-compliance digest, a monthly venue invoice request (when Venue bookings is on), and an
+birthday/anniversary emails, a monthly clearance-compliance digest, a monthly venue invoice request (when Venue bookings is on), and an
 optional error digest — run inside the
 app by default: an in-process timer starts at boot (`IN_APP_CRON`, on in
 production, off in development unless `IN_APP_CRON=true`) and checks for due

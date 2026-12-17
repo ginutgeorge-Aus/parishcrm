@@ -69,7 +69,7 @@ export function RollMarkersPanel({
                   </Button>
                 )}
               </div>
-              {m.warning && <p role="alert" className="text-xs text-warning-foreground">Check: {m.warning}</p>}
+              {m.warning && <p role="alert" className="text-xs text-warning">Check: {m.warning}</p>}
               {!readOnly && people.length > 0 && (
                 <Select
                   value={m.personId === null ? "none" : String(m.personId)}

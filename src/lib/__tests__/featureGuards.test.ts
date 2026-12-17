@@ -390,7 +390,7 @@ const CORE_ACTIONS = new Set([
   "groupMessage.ts",
   // Service headcount attendance (#308): core, no feature flag; role gated (attendance.test.ts).
   "attendance.ts",
-  // Service types (AUD-5-26): attendance uses them with Petty cash off, so no feature flag; ADMIN gated (serviceType.test.ts).
+  // Service types (AUD-5-26): attendance uses them with Petty cash off, so no feature flag; ADMIN gated (roleMatrix.test.ts).
   "serviceType.ts",
   // Pastoral care (#305): core, no feature flag; role gated (ADMIN | PASTOR, assignee
   // scope) in followUp.test.ts / prayerRequest.test.ts.
