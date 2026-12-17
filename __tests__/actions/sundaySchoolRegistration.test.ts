@@ -48,7 +48,8 @@ import { verifyTurnstile } from "@/lib/turnstile"
 import { dbRateLimit } from "@/lib/dbRateLimit"
 import { readSundaySchoolPaymentSettings } from "@/lib/sundaySchoolPaymentSettings"
 import { createSundaySchoolCheckoutSession } from "@/lib/sundaySchoolCheckout"
-import { getStripe } from "@/lib/stripe"
+import { getStripe, stripeConfigured } from "@/lib/stripe"
+import { issuePayToken, verifyPayToken } from "@/lib/sundaySchoolPayToken"
 import { lockLiveClass } from "@/lib/sundaySchoolYearLock"
 import { logAuditGuardedTx } from "@/lib/auditGuard"
 import { PUBLIC_FEATURE_OFF_MESSAGE } from "@/lib/features"
@@ -57,12 +58,20 @@ import { encryptRegistrationPayload } from "@/lib/sundaySchoolRegistration"
 import { sundaySchoolRegistrationSchema } from "@/lib/sundaySchoolRegistrationSchema"
 import {
   submitSundaySchoolRegistration, approveSundaySchoolRegistration, rejectSundaySchoolRegistration, findRegistrationMatches,
-  markSundaySchoolRegistrationPaid,
+  markSundaySchoolRegistrationPaid, retrySundaySchoolCardPayment,
 } from "@/lib/actions/sundaySchoolRegistration"
 
 const YEAR = currentSchoolYear()
 const mockAuth = auth as jest.Mock
 const regDb = prisma.sundaySchoolRegistration as unknown as Record<string, jest.Mock>
+/** The registration id named by the signed token in a same-site success path; also proves no amount/ref is in the URL. */
+function bankPathRegistrationId(next: string): number | null {
+  const u = new URL(next, "https://crm.example.com")
+  expect(u.pathname).toBe("/sundayschoolform/success")
+  expect([...u.searchParams.keys()].sort()).toEqual(["method", "t"])
+  expect(u.searchParams.get("method")).toBe("bank")
+  return verifyPayToken(u.searchParams.get("t"))
+}
 
 const payload = {
   parent: { firstName: "Pat", lastName: "Example", email: "Pat@Example.com", mobile: "0400000000" },
@@ -671,7 +680,8 @@ describe("submitSundaySchoolRegistration: registration fee", () => {
     regDb.create.mockResolvedValue(row("BANK_TRANSFER"))
     const res = await submitSundaySchoolRegistration({ payload, turnstileToken: "t", paymentMethod: "BANK_TRANSFER" })
     expect(regDb.create.mock.calls[0][0].data).toMatchObject({ paymentMethod: "BANK_TRANSFER", feeCents: 5000 })
-    expect(res).toMatchObject({ success: expect.any(String), next: "/sundayschoolform/success?method=bank&ref=SS-41&amt=5000" })
+    expect(res).toMatchObject({ success: expect.any(String), next: expect.stringMatching(/^\/sundayschoolform\/success\?method=bank&t=/) })
+    expect(bankPathRegistrationId((res as { next: string }).next)).toBe(41)
     expect(createSundaySchoolCheckoutSession).not.toHaveBeenCalled()
   })
 
@@ -730,8 +740,9 @@ describe("submitSundaySchoolRegistration: registration fee", () => {
     regDb.findUnique.mockResolvedValue({ id: 41, childCount: 2, emailHash: "hash:pat@example.com", paymentMethod: "CARD", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: "cs_done" })
     ;(getStripe as jest.Mock).mockReturnValue({ checkout: { sessions: { retrieve: jest.fn().mockResolvedValue({ status: "complete", url: null }) } } })
     const res = await submitSundaySchoolRegistration({ payload, paymentMethod: "CARD", idempotencyKey: KEY })
-    expect(res).not.toHaveProperty("next")
+    expect(res).toEqual({ success: expect.any(String) })
     expect(createSundaySchoolCheckoutSession).not.toHaveBeenCalled()
+    expect(regDb.update).not.toHaveBeenCalled()
   })
 
   it("recreates a row's missing first session under the first-request idempotency key, so Stripe returns the same session", async () => {
@@ -753,14 +764,61 @@ describe("submitSundaySchoolRegistration: registration fee", () => {
     ;(readSundaySchoolPaymentSettings as jest.Mock).mockResolvedValue({ ...WITH_FEE, bankAvailable: false })
     regDb.findUnique.mockResolvedValue({ id: 41, childCount: 2, emailHash: "hash:pat@example.com", paymentMethod: "BANK_TRANSFER", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: null })
     const res = await submitSundaySchoolRegistration({ payload, paymentMethod: "BANK_TRANSFER", idempotencyKey: KEY })
-    expect(res).toMatchObject({ next: expect.stringContaining("ref=SS-41") })
+    expect(bankPathRegistrationId((res as { next: string }).next)).toBe(41)
     expect(readSundaySchoolPaymentSettings).not.toHaveBeenCalled()
   })
 
   it("gives a retry of a bank-transfer registration its instructions page", async () => {
     regDb.findUnique.mockResolvedValue({ id: 41, emailHash: "hash:pat@example.com", paymentMethod: "BANK_TRANSFER", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: null })
     const res = await submitSundaySchoolRegistration({ payload, paymentMethod: "BANK_TRANSFER", idempotencyKey: KEY })
-    expect(res).toMatchObject({ next: expect.stringContaining("ref=SS-41") })
+    expect(bankPathRegistrationId((res as { next: string }).next)).toBe(41)
+  })
+
+  it("returns an error, not a plain success, for an unpaid card retry when Stripe is not configured", async () => {
+    ;(stripeConfigured as jest.Mock).mockReturnValueOnce(false)
+    regDb.findUnique.mockResolvedValue({ id: 41, childCount: 2, emailHash: "hash:pat@example.com", paymentMethod: "CARD", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: null })
+    const res = await submitSundaySchoolRegistration({ payload, paymentMethod: "CARD", idempotencyKey: KEY })
+    expect(res).toEqual({ error: "Card payment could not be reopened. Please try again, or contact the church." })
+    expect(createSundaySchoolCheckoutSession).not.toHaveBeenCalled()
+  })
+
+  it("still answers a retry of an already-paid card registration with plain success", async () => {
+    regDb.findUnique.mockResolvedValue({ id: 41, childCount: 2, emailHash: "hash:pat@example.com", paymentMethod: "CARD", paymentStatus: "PAID", feeCents: 5000, stripeSessionId: "cs_x" })
+    const res = await submitSundaySchoolRegistration({ payload, paymentMethod: "CARD", idempotencyKey: KEY })
+    expect(res).toEqual({ success: expect.any(String) })
+  })
+})
+
+describe("retrySundaySchoolCardPayment", () => {
+  const card = { id: 41, status: "PENDING", childCount: 2, paymentMethod: "CARD", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: "cs_old" }
+  beforeEach(() => { process.env.AUTH_URL = "https://crm.example.com/api/auth" })
+
+  it("reopens card checkout from the stored row's fee, found only through the signed token", async () => {
+    regDb.findUnique.mockResolvedValue(card)
+    ;(getStripe as jest.Mock).mockReturnValue({ checkout: { sessions: { retrieve: jest.fn().mockResolvedValue({ status: "expired", url: null }) } } })
+    ;(createSundaySchoolCheckoutSession as jest.Mock).mockResolvedValue({ id: "cs_new", url: "https://checkout.stripe.com/c/pay/cs_new" })
+    const res = await retrySundaySchoolCardPayment(issuePayToken(41))
+    expect(regDb.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 41 } }))
+    expect(createSundaySchoolCheckoutSession).toHaveBeenCalledWith({ id: 41, perChildCents: 2500, childCount: 2 }, "https://crm.example.com", "ss-reg-41-after-cs_old")
+    expect(res).toMatchObject({ next: "https://checkout.stripe.com/c/pay/cs_new" })
+  })
+
+  it("rejects a forged or malformed token before any DB read", async () => {
+    // Body of one registration's token with the signature of another's: well-formed but not genuine.
+    const forged = `${issuePayToken(42).split(".")[0]}.${issuePayToken(41).split(".")[1]}`
+    expect(await retrySundaySchoolCardPayment(forged)).toHaveProperty("error")
+    await expect(retrySundaySchoolCardPayment("SS-41")).resolves.toHaveProperty("error")
+    expect(regDb.findUnique).not.toHaveBeenCalled()
+  })
+
+  it("refuses a rejected registration, a bank-transfer row, and tells a paid one it is paid", async () => {
+    regDb.findUnique.mockResolvedValueOnce({ ...card, status: "REJECTED" })
+    expect(await retrySundaySchoolCardPayment(issuePayToken(41))).toHaveProperty("error")
+    regDb.findUnique.mockResolvedValueOnce({ ...card, paymentMethod: "BANK_TRANSFER" })
+    expect(await retrySundaySchoolCardPayment(issuePayToken(41))).toHaveProperty("error")
+    regDb.findUnique.mockResolvedValueOnce({ ...card, paymentStatus: "PAID" })
+    expect(await retrySundaySchoolCardPayment(issuePayToken(41))).toEqual({ success: expect.stringContaining("already paid") })
+    expect(createSundaySchoolCheckoutSession).not.toHaveBeenCalled()
   })
 })
 

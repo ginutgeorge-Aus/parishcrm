@@ -13,7 +13,7 @@ import { persistRegistration } from "@/lib/eventRegistrationPersist"
 import type { PricedRegistration, EventWithTickets } from "@/lib/eventRegistrationPricing"
 import { EVENT_CAPACITY_INCLUDE } from "@/lib/eventCapacityInclude"
 import { notifyStripeAlert } from "@/lib/notifications"
-import { completeSundaySchoolPayment, isSundaySchoolSession } from "@/lib/sundaySchoolCheckout"
+import { completeSundaySchoolPayment, failSundaySchoolPayment, isSundaySchoolSession } from "@/lib/sundaySchoolCheckout"
 import { completeFundraiserPayment, reverseFundraiserPayment } from "@/lib/fundraiserWebhook"
 import { isP2002 } from "@/lib/validation"
 import { recordWebhookVerificationFailure } from "@/lib/stripeWebhookAlert"
@@ -456,6 +456,7 @@ async function dispatchStripeEvent(event: import("stripe").Stripe.Event): Promis
       // Only a settled payment counts: an unpaid `completed` (delayed method) waits for async_payment_succeeded.
       const settles = event.type === "checkout.session.async_payment_succeeded"
         || (event.type === "checkout.session.completed" && ssSession.payment_status === "paid")
+      if (event.type === "checkout.session.async_payment_failed") return failSundaySchoolPayment(ssSession)
       return settles ? completeSundaySchoolPayment(ssSession) : { status: 200 }
     }
   }

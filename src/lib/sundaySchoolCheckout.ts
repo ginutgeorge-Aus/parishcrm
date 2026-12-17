@@ -4,7 +4,7 @@ import { getStripe } from "@/lib/stripe"
 import { sessionChargeMatches, toStripeAmount, STRIPE_CURRENCY } from "@/lib/stripeAmount"
 import { notifyStripeAlert } from "@/lib/notifications"
 import { logAuditTx } from "@/lib/audit"
-import { paymentReference } from "@/lib/sundaySchoolPayment"
+import { issuePayToken } from "@/lib/sundaySchoolPayToken"
 
 /** Stripe session/PaymentIntent metadata key that marks a Sunday School registration fee payment. */
 export const SS_METADATA_KEY = "sundaySchoolRegistrationId"
@@ -54,7 +54,8 @@ export async function createSundaySchoolCheckoutSession(
       },
     }],
     success_url: `${origin}/sundayschoolform/success?paid=1`,
-    cancel_url: `${origin}/sundayschoolform/success?paid=0&ref=${encodeURIComponent(paymentReference(reg.id))}&amt=${reg.perChildCents * reg.childCount}`,
+    // Only a signed token: the return page reads the fee and reference from the stored row, never from the URL.
+    cancel_url: `${origin}/sundayschoolform/success?paid=0&t=${encodeURIComponent(issuePayToken(reg.id))}`,
     metadata: meta,
     payment_intent_data: { metadata: meta },
   }, { idempotencyKey })
@@ -73,7 +74,7 @@ export async function completeSundaySchoolPayment(session: Stripe.Checkout.Sessi
   const id = Number(session.metadata?.[SS_METADATA_KEY])
   const reg = Number.isSafeInteger(id)
     ? await prisma.sundaySchoolRegistration.findUnique({
-        where: { id }, select: { id: true, paymentStatus: true, feeCents: true, stripeSessionId: true },
+        where: { id }, select: { id: true, status: true, paymentStatus: true, feeCents: true, stripeSessionId: true },
       })
     : null
   if (!reg || reg.feeCents == null || reg.stripeSessionId !== session.id) {
@@ -85,6 +86,15 @@ export async function completeSundaySchoolPayment(session: Stripe.Checkout.Sessi
     return { status: 200 }
   }
   if (reg.paymentStatus === "PAID") return { status: 200 }
+  // A rejected registration may not be turned into a paid one behind the reviewer's back: keep the money for a manual refund.
+  if (reg.status === "REJECTED") {
+    console.error(`Stripe webhook: Sunday School session ${session.id} paid for rejected registration ${reg.id}; not marked paid`)
+    await notifyStripeAlert(
+      "Sunday School payment: rejected registration",
+      `Session ${session.id}: a card payment of ${session.amount_total} ${session.currency} settled for registration ${reg.id}, which staff rejected. Not marked paid; refund or reinstate it manually.`,
+    )
+    return { status: 200 }
+  }
   if (!sessionChargeMatches(session, reg.feeCents)) {
     console.error(`Stripe webhook: Sunday School session ${session.id} amount/currency does not match registration ${reg.id}; not marked paid`)
     await notifyStripeAlert(
@@ -102,5 +112,32 @@ export async function completeSundaySchoolPayment(session: Stripe.Checkout.Sessi
     })
     if (res.count > 0) await logAuditTx(tx, null, "SS_REGISTRATION_PAID_CARD", "SundaySchoolRegistration", reg.id, { feeCents: reg.feeCents })
   })
+  return { status: 200 }
+}
+
+/**
+ * Webhook handling for `checkout.session.async_payment_failed` on a Sunday School fee: the money did not arrive. The
+ * registration stays UNPAID (that is true), but the failure is recorded in the audit log and ops are alerted so
+ * someone follows up with the parent instead of the event vanishing. Idempotent for a PAID or unknown registration (no write).
+ * @param session the failed Checkout Session carrying the Sunday School metadata
+ */
+export async function failSundaySchoolPayment(session: Stripe.Checkout.Session): Promise<{ status: number }> {
+  const id = Number(session.metadata?.[SS_METADATA_KEY])
+  const reg = Number.isSafeInteger(id)
+    ? await prisma.sundaySchoolRegistration.findUnique({ where: { id }, select: { id: true, paymentStatus: true, stripeSessionId: true } })
+    : null
+  if (!reg || reg.stripeSessionId !== session.id) {
+    console.error(`Stripe webhook: failed Sunday School session ${session.id} matches no registration; manual review needed`)
+    await notifyStripeAlert("Sunday School payment: failure with no matching registration", `Session ${session.id} reported a failed payment but matches no Sunday School registration.`)
+    return { status: 200 }
+  }
+  if (reg.paymentStatus === "PAID") return { status: 200 }
+  await prisma.$transaction(async (tx) => {
+    await logAuditTx(tx, null, "SS_REGISTRATION_PAYMENT_FAILED", "SundaySchoolRegistration", reg.id, { sessionId: session.id })
+  })
+  await notifyStripeAlert(
+    "Sunday School payment: card payment failed",
+    `Session ${session.id}: the card payment for registration ${reg.id} failed. It stays unpaid; contact the parent.`,
+  )
   return { status: 200 }
 }

@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button"
 import { FormFeedback } from "@/components/ui/FormFeedback"
 import { Textarea } from "@/components/ui/textarea"
 import { toastResult } from "@/lib/toastResult"
+import { useConfirm } from "@/components/shared/useConfirm"
+import { paymentReference } from "@/lib/sundaySchoolPayment"
 import { fmtAUD, centsToNumber } from "@/lib/formatting"
 
 type Reg = {
@@ -75,6 +77,17 @@ function ReadableRegistration({ reg, classes, yearLocked }: Readonly<{ reg: Reg;
   const [classFor, setClassFor] = useState<(number | null)[]>(reg.children.map(() => null))
   const [rejecting, setRejecting] = useState(false)
   const [note, setNote] = useState("")
+  const { confirm, dialog } = useConfirm()
+
+  /** Marking paid is not undoable from the UI, so ask first. */
+  async function confirmMarkPaid() {
+    const ok = await confirm({
+      title: "Mark this bank transfer as paid?",
+      description: `Confirm the ${reg.payment.feeCents == null ? "" : fmtAUD(centsToNumber(reg.payment.feeCents)) + " "}transfer with reference ${paymentReference(reg.id)} has arrived in the bank account.`,
+      confirmLabel: "Mark paid",
+    })
+    if (ok) run(() => markSundaySchoolRegistrationPaid(reg.id))
+  }
 
   /**
    * Run an approve/reject action: show its error inline, or toast its result and refresh the list.
@@ -100,6 +113,7 @@ function ReadableRegistration({ reg, classes, yearLocked }: Readonly<{ reg: Reg;
 
   return (
     <section className="space-y-4 rounded-lg border bg-card p-4">
+      {dialog}
       <div>
         <h3 className="font-semibold">{reg.parent.name}</h3>
         <p className="text-sm text-muted-foreground">{reg.parent.email} · {reg.parent.mobile} · submitted {reg.submitted}</p>
@@ -113,7 +127,7 @@ function ReadableRegistration({ reg, classes, yearLocked }: Readonly<{ reg: Reg;
               {reg.payment.status === "PAID" ? "Paid" : "Not yet paid"}
             </span>
             {reg.payment.method === "BANK_TRANSFER" && reg.payment.status === "UNPAID" && (
-              <Button type="button" variant="outline" size="sm" className="ml-2" disabled={pending} onClick={() => run(() => markSundaySchoolRegistrationPaid(reg.id))}>
+              <Button type="button" variant="outline" size="sm" className="ml-2" disabled={pending} onClick={confirmMarkPaid}>
                 Mark paid
               </Button>
             )}

@@ -109,22 +109,29 @@ Set **Settings → General → App Settings → Sunday School fee per child** to
 blank (or 0) for no fee: the form then asks for no payment, as before. With a fee set, the form shows
 the per-child fee and a total that follows the number of children, and the parent must choose how to
 pay before they can submit. The server works out the fee from your setting and the number of children;
-the browser never sends an amount.
+the browser never sends an amount. The smallest fee is 0.50 per child (Stripe's card minimum).
 
 - **Pay online by card**: offered when Stripe is configured on the server (see
   [Card Payments (Stripe)](/parishcrm/docs/card-payments-stripe/)). The parent is sent to Stripe's
   hosted page (cards only). The webhook marks the request **Paid** once the charge matches the stored fee.
   No card fee is added on top (the church absorbs it). If the parent backs out of the Stripe page, the
-  request stays on file as **Not yet paid** and the team contacts them; pressing Send again on the same
-  form reopens the checkout, including after it expired.
+  request stays on file as **Not yet paid** and the page they return to offers **Try card payment again**
+  (card only: there is no switch to bank transfer from there); pressing Send again on the same form also
+  reopens the checkout, including after it expired. If a payment settles for a request staff already
+  rejected, it is not marked paid and the ops alert email asks you to refund or reinstate it by hand. A
+  failed card payment is recorded in the audit log and alerts ops; the request stays **Not yet paid**.
 - **Pay by bank transfer**: offered when **Sunday School bank BSB** and **Sunday School bank account
-  number** are both set. After submitting, the parent sees the BSB, account number, amount and a
-  reference such as `SS-42`. When the money arrives, press **Mark paid** on the request. Approving a
+  number** are both set (the BSB must be 6 digits, e.g. `123-456`). After submitting, the parent sees the
+  BSB, account number, amount and a reference such as `SS-42`. The amount and reference come from the
+  stored request through a signed link, never from the web address. When the money arrives, press
+  **Mark paid** on the request and confirm the prompt. Approving a
   request does not require payment first: once approved it leaves the review queue and appears under
   **Approved, awaiting bank transfer** on the same page until you mark it paid. Only an unpaid
   bank-transfer request can be marked by hand; card payments are marked only by Stripe.
 - If the fee setting cannot be read when a parent submits, the form asks them to try again rather than
   saving a request without a fee.
+- The registrations page shows 50 requests at a time in each list (pending, and approved awaiting
+  bank transfer); use **Next 50 / Previous 50** under the list to see the rest.
 - If a fee is set but neither card nor bank transfer is available, the form asks for no payment.
 
 Each request shows its fee, method and **Paid / Not yet paid** status in the review queue. Payment does

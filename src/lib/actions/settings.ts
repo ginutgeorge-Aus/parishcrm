@@ -23,7 +23,7 @@ import { LETTER_SETTING_KEYS } from "@/lib/letterSettings"
 import { VENUE_CALENDAR_TOKEN_KEY } from "@/lib/venueCalendar"
 import { VENUE_USAGE_SETTING_KEYS, normaliseCcList } from "@/lib/venueUsage"
 import { parseMoneyInput } from "@/lib/moneyInput"
-import { BANK_FIELD_PATTERN, MAX_FEE_PER_CHILD, SUNDAY_SCHOOL_PAYMENT_KEYS } from "@/lib/sundaySchoolPayment"
+import { BANK_BSB_PATTERN, BANK_FIELD_PATTERN, MAX_FEE_PER_CHILD, MIN_FEE_PER_CHILD_CENTS, SUNDAY_SCHOOL_PAYMENT_KEYS } from "@/lib/sundaySchoolPayment"
 import { AUTO_EMAIL_KEYS, readAutoEmailFlags, type AutoEmailFlags } from "@/lib/celebrationSettings"
 import { EMAIL_FOOTER_KEY, EMAIL_FOOTER_MAX } from "@/lib/emailTemplates"
 import { assertNotDemo } from "@/lib/demoMode"
@@ -144,7 +144,7 @@ function validateSettingKey(key: string): string | null {
 }
 
 /**
- * Sunday School fee keys: the fee is dollars with at most two decimals (blank = no fee); bank fields hold digits, spaces and dashes.
+ * Sunday School fee keys: the fee is dollars with at most two decimals (blank = no fee); the BSB is 6 digits (optional dash); the account number holds digits, spaces and dashes.
  * @param key setting key
  * @param value trimmed value
  * @returns an error result, a normalised value (fee), or null when the key is not a Sunday School payment key
@@ -154,10 +154,13 @@ function validateSundaySchoolPaymentValue(key: string, value: string): { error: 
     if (value === "") return { value }
     const parsed = parseMoneyInput(value)
     if (!parsed.ok || parsed.cents > MAX_FEE_PER_CHILD * 100) return { error: `Enter an amount from 0 to ${MAX_FEE_PER_CHILD}, e.g. 25.00` }
+    // 0 means "no fee"; anything between 0 and Stripe's minimum could never be charged by card.
+    if (parsed.cents > 0 && parsed.cents < MIN_FEE_PER_CHILD_CENTS) return { error: "The fee must be at least 0.50 (the card minimum), or 0 for no fee" }
     return { value: parsed.normalized }
   }
-  if ((key === "sundaySchoolBankBsb" || key === "sundaySchoolBankAccount") && !BANK_FIELD_PATTERN.test(value)) {
-    return { error: "Use digits, spaces and dashes only (20 characters at most)" }
+  if (key === "sundaySchoolBankBsb" && !BANK_BSB_PATTERN.test(value)) return { error: "Enter the 6-digit BSB, e.g. 123-456" }
+  if (key === "sundaySchoolBankAccount" && !BANK_FIELD_PATTERN.test(value)) {
+    return { error: "Use digits, spaces and dashes only, with at least one digit (20 characters at most)" }
   }
   return null
 }

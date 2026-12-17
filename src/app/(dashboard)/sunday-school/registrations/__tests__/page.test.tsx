@@ -44,7 +44,7 @@ beforeEach(() => {
   ;(findRegistrationMatches as jest.Mock).mockResolvedValue([])
 })
 
-const render = async () => renderToStaticMarkup(await Page())
+const render = async (q: { page?: string; apage?: string } = {}) => renderToStaticMarkup(await Page({ searchParams: Promise.resolve(q) }))
 
 it("shows the submitted date in Sydney time, not UTC (14:30Z on the 11th is the 12th in Sydney)", async () => {
   setRows([row(1)])
@@ -73,8 +73,38 @@ it("fetches one more than the cap and warns when the queue is truncated", async 
   setRows(Array.from({ length: 51 }, (_, i) => row(i + 1)))
   const html = await render()
   expect(regFind.mock.calls[0][0].take).toBe(51)
-  expect(html).toContain("Showing the oldest 50")
+  expect(html).toContain("Showing pending requests 1 to 50")
   expect(html).not.toContain("id=51 ")
+  // A way to see more: a Next link to page 2.
+  expect(html).toContain('href="?page=2"')
+  expect(html).not.toContain("Previous")
+})
+
+it("pages through the queue: page 2 skips the first 50 and links back", async () => {
+  setRows([row(51), row(52)])
+  const html = await render({ page: "2" })
+  const q = regFind.mock.calls.map((c) => c[0]).find((a) => a.where.status === "PENDING")
+  expect(q.skip).toBe(50)
+  expect(q.take).toBe(51)
+  expect(html).toContain("Showing pending requests 51 to 52")
+  expect(html).toContain('href="?"')
+  expect(html).not.toContain("Next 50")
+})
+
+it.each(["0", "abc", "-1", "99999"])("reads page %p as page 1", async (page) => {
+  setRows([row(1)])
+  await render({ page })
+  const q = regFind.mock.calls.map((c) => c[0]).find((a) => a.where.status === "PENDING")
+  expect(q.skip).toBe(0)
+})
+
+it("shows a Next link for the awaiting-bank list when more than 50 wait, and shows only 50", async () => {
+  const many = Array.from({ length: 51 }, (_, i) => ({ id: i + 1, parentName: "P", feeCents: 5000, createdAt: new Date("2026-12-11T14:30:00Z") }))
+  setRows([], many)
+  const html = await render()
+  expect(html).toContain('href="?apage=2"')
+  expect(html).toContain(`awaiting ids=${Array.from({ length: 50 }, (_, i) => i + 1).join(",")}>`)
+  expect(html).not.toContain(",51>")
 })
 
 it("audits the read with counts only, no names or values", async () => {
