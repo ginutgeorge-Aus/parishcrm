@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import { UserRole } from "@/lib/generated/prisma/enums"
+import { rateLimit } from "@/lib/rateLimit"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => {
@@ -19,6 +20,7 @@ jest.mock("@/lib/prisma", () => {
   m.$transaction.mockImplementation((fn: (tx: ReturnType<typeof client>) => unknown) => fn(tx))
   return { prisma: m, tx }
 })
+jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn(() => true) }))
 jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn() }))
 jest.mock("@/lib/featureFlags", () => ({ featureGuard: jest.fn().mockResolvedValue(null) }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
@@ -386,6 +388,15 @@ describe("membership actions", () => {
     p.person.findMany.mockResolvedValueOnce([{ id: 3, firstName: "Joe", lastName: "Doe", family: { name: "Doe" } }])
     await expect(searchGroupCandidates(4, "joe")).resolves.toEqual({ people: [{ id: 3, name: "Joe Doe", familyName: "" }] })
     expect(p.person.findMany.mock.calls[0][0].where.groupMemberRequests).toEqual({ none: { groupId: 4 } })
+  })
+
+  it("rate-limits the candidate search per user", async () => {
+    as(UserRole.EVENT_ORGANISER)
+    p.groupLeaderAccess.findUnique.mockResolvedValue({ id: 1 })
+    ;(rateLimit as jest.Mock).mockReturnValueOnce(false)
+    await expect(searchGroupCandidates(4, "joe")).resolves.toEqual({ error: expect.stringContaining("Too many") })
+    expect(p.person.findMany).not.toHaveBeenCalled()
+    expect((rateLimit as jest.Mock).mock.calls[0][0]).toMatch(/^group-search:/)
   })
 
   it("refuses an archived group or an archived person, inside the tx", async () => {

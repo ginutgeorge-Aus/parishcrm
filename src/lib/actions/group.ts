@@ -20,6 +20,7 @@ import type { Prisma } from "@/lib/generated/prisma/client"
 import { UserRole } from "@/lib/generated/prisma/enums"
 import { canEditOrOrganise, canManageGroups } from "@/lib/roleGuard"
 import { canManageGroupMembers } from "@/lib/groupAccess"
+import { rateLimit } from "@/lib/rateLimit"
 import { featureGuard } from "@/lib/featureFlags"
 import { isP2002, isValidPgId } from "@/lib/validation"
 import { GroupFormSchema, MemberFieldsSchema, MIN_PERSON_SEARCH, MIN_ORGANISER_PERSON_SEARCH, PERSON_SEARCH_LIMIT } from "@/lib/groups"
@@ -32,6 +33,10 @@ const PERSON_GONE = "Person not found"
 const ALREADY_MEMBER = "already-member"
 const ALREADY_REQUESTED = "already-requested"
 const REQUEST_GONE = "Request not found or already decided"
+/** Candidate searches allowed per user per minute (a name-by-name crawl of the member list is the abuse). */
+const SEARCH_LIMIT = 30
+const SEARCH_WINDOW_MS = 60_000
+const TOO_MANY_SEARCHES = "Too many searches. Wait a minute and try again."
 const DUPLICATE_NAME = "A group with this name already exists (it may be archived)"
 
 type Guard = { error: string } | RoleGranted
@@ -184,6 +189,7 @@ export async function searchGroupCandidates(groupId: number, query: string): Pro
   // A leader's add is only a request, so their search is narrower: longer query, no family name.
   const staff = g.staff
   if (q.length < (staff ? MIN_PERSON_SEARCH : MIN_ORGANISER_PERSON_SEARCH)) return { people: [] }
+  if (!rateLimit(`group-search:${g.actor}`, SEARCH_LIMIT, SEARCH_WINDOW_MS)) return { error: TOO_MANY_SEARCHES }
   // A retained organiser link must not search for an archived group.
   const live = await prisma.group.findFirst({ where: { id: groupId, archivedAt: null }, select: { id: true } })
   if (!live) return { error: GROUP_GONE }

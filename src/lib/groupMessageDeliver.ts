@@ -97,9 +97,13 @@ export async function resolveGroupRecipient(id: number, status: Status): Promise
  * @param body the message text
  * @param groupName the group's name
  * @param churchName church name from settings
+ * @param contactEmail church contact address (the reply-to); when set, an opt-out line points to it
  */
-export function renderGroupMessageText(firstName: string, body: string, groupName: string, churchName: string): string {
-  return `Hello ${firstName},\n\n${body.trim()}\n\n—\n${groupName}\n${churchName}`
+export function renderGroupMessageText(firstName: string, body: string, groupName: string, churchName: string, contactEmail?: string): string {
+  const optOut = contactEmail
+    ? `\n\nYou receive this because you are a member of ${groupName}. To stop group emails, reply to this message or write to ${contactEmail}.`
+    : ""
+  return `Hello ${firstName},\n\n${body.trim()}\n\n—\n${groupName}\n${churchName}${optOut}`
 }
 
 /**
@@ -110,7 +114,23 @@ function textToHtml(text: string): string {
   return `<div style="white-space:pre-wrap;font-family:sans-serif;font-size:14px;line-height:1.5">${escapeHtml(text)}</div>`
 }
 
-type MessageCtx = { groupId: number; subject: string; body: string; groupName: string; churchName: string }
+/**
+ * True when the mail server reachably and permanently rejected this one recipient (SMTP 5xx at RCPT TO, nodemailer EENVELOPE without a 4xx code,
+ * or a Resend 422 validation error). Proves the transport is up, so it must not count toward the outage streak.
+ * @param err the send error
+ * @returns whether the failure is specific to the recipient, not an outage
+ */
+export function isRecipientRejection(err: unknown): boolean {
+  const e = err as { code?: unknown; command?: unknown; responseCode?: unknown; name?: unknown; status?: unknown } | null
+  if (!e || typeof e !== "object") return false
+  // A 4xx reply is temporary (greylisting, mailbox busy): not a recipient fault, so it stays outage-like.
+  const temporary = typeof e.responseCode === "number" && e.responseCode < 500
+  if (e.code === "EENVELOPE") return !temporary
+  if (e.command === "RCPT TO" && typeof e.responseCode === "number") return !temporary
+  return e.name === "ResendError" && e.status === 422
+}
+
+type MessageCtx = { groupId: number; subject: string; body: string; groupName: string; churchName: string; contactEmail?: string }
 
 /** Recipients claimed and sent at once within a pass (bounded so a big group does not open a flood of SMTP connections). */
 export const SEND_CONCURRENCY = 3
@@ -134,11 +154,11 @@ type MailablePerson = {
  * @param recipientId GroupMessageRecipient id
  * @param person the recipient's person row (batch-loaded per chunk), or undefined when it no longer exists
  * @param ctx message-level context
- * @param onError receives the send error and whether it was ambiguous (for the pass's single owner alert)
+ * @param onError receives the send error, whether it was ambiguous (for the pass's single owner alert) and the recipient id
  * @returns the outcome, or "SKIPPED" when the person is no longer mailable
  */
 async function sendClaimed(
-  recipientId: number, person: MailablePerson | undefined, ctx: MessageCtx, onError: (err: unknown, ambiguous: boolean) => void,
+  recipientId: number, person: MailablePerson | undefined, ctx: MessageCtx, onError: (err: unknown, ambiguous: boolean, recipientId: number) => void,
 ): Promise<Status | "SKIPPED"> {
   let to: string | null = null
   try {
@@ -157,12 +177,12 @@ async function sendClaimed(
     }
     return "SKIPPED"
   }
-  const text = renderGroupMessageText(person.firstName, ctx.body, ctx.groupName, ctx.churchName)
+  const text = renderGroupMessageText(person.firstName, ctx.body, ctx.groupName, ctx.churchName, ctx.contactEmail)
   try {
-    await sendEmail(to, ctx.subject, textToHtml(text), text, undefined, { alertOwner: false })
+    await sendEmail(to, ctx.subject, textToHtml(text), text, undefined, { alertOwner: false, replyTo: ctx.contactEmail })
   } catch (err) {
     const ambiguous = isAmbiguousDeliveryError(err)
-    onError(err, ambiguous)
+    onError(err, ambiguous, recipientId)
     const status: Status = ambiguous ? DeliveryStatus.UNKNOWN : DeliveryStatus.FAILED
     await resolveGroupRecipient(recipientId, status)
     return status
@@ -213,13 +233,18 @@ async function loadMailable(ids: number[], groupId: number): Promise<Map<number,
 export async function deliverGroupMessage(messageId: number): Promise<DeliverCounts & { aborted?: boolean }> {
   const counts: DeliverCounts & { aborted?: boolean } = { sent: 0, failed: 0, unknown: 0, inFlight: 0 }
   let streak = 0
+  // Recipients behind the current failure streak; snapshotted into refundIds when the streak crosses the abort threshold.
+  let streakIds: number[] = []
+  let refundIds: number[] = []
+  // Recipients the server reachably rejected (bad address): their failure is theirs, not an outage.
+  const rejectedIds = new Set<number>()
   const msg = await prisma.groupMessage.findUnique({
     where: { id: messageId },
     select: { groupId: true, subject: true, body: true, group: { select: { name: true } } },
   })
   if (!msg) return counts
-  const { name: churchName } = await getChurchSettings()
-  const ctx: MessageCtx = { groupId: msg.groupId, subject: msg.subject, body: decrypt(msg.body), groupName: msg.group.name, churchName }
+  const { name: churchName, email: contactEmail } = await getChurchSettings()
+  const ctx: MessageCtx = { groupId: msg.groupId, subject: msg.subject, body: decrypt(msg.body), groupName: msg.group.name, churchName, contactEmail: contactEmail?.trim() || undefined }
 
   const open = await prisma.groupMessageRecipient.findMany({
     where: { messageId, ...openRecipientWhere(new Date()) },
@@ -230,9 +255,10 @@ export async function deliverGroupMessage(messageId: number): Promise<DeliverCou
   let firstSendError: unknown
   // Set at send time (before the status write), so an ambiguous error keeps its "check before resending" warning even if the write then fails.
   let sawAmbiguous = false
-  const onError = (err: unknown, ambiguous: boolean) => {
+  const onError = (err: unknown, ambiguous: boolean, recipientId: number) => {
     firstSendError ??= err
     if (ambiguous) sawAmbiguous = true
+    if (isRecipientRejection(err)) rejectedIds.add(recipientId)
   }
   let crossed = false
   let thrown: { reason: unknown } | undefined
@@ -254,7 +280,7 @@ export async function deliverGroupMessage(messageId: number): Promise<DeliverCou
       }
       return sendClaimed(r.id, byId.get(r.personId), ctx, onError)
     }))
-    for (const s of settled) {
+    for (const [idx, s] of settled.entries()) {
       if (s.status === "rejected") { thrown ??= { reason: s.reason }; continue }
       const outcome = s.value
       if (outcome === "STALE") { counts.unknown++; continue }
@@ -263,13 +289,26 @@ export async function deliverGroupMessage(messageId: number): Promise<DeliverCou
       else if (outcome === DeliveryStatus.UNKNOWN) { counts.unknown++; sawAmbiguous = true } // a send happened (ambiguous error or unrecorded SENT)
       else counts.failed++
       // Only a real send failure counts toward the streak (a skipped, no-longer-mailable person is not an SMTP problem).
-      streak = outcome === DeliveryStatus.FAILED ? streak + 1 : outcome === "SKIPPED" ? streak : 0
+      // A recipient rejection proves the server is up, so it resets the streak like a SENT: a few dead addresses at
+      // the head of the queue must not abort (and, with the refund, re-abort) every pass.
+      const outageFail = outcome === DeliveryStatus.FAILED && !rejectedIds.has(chunk[idx].id)
+      if (outageFail) { streak++; streakIds.push(chunk[idx].id) }
+      else if (outcome !== "SKIPPED") { streak = 0; streakIds = [] }
       // Record the crossing here: a later SENT in the same chunk resets the streak before the post-chunk check.
-      if (streak >= MAX_CONSECUTIVE_FAILURES) crossed = true
+      // Snapshot the streak now so that reset cannot drop the failures that caused the abort from the refund.
+      if (streak >= MAX_CONSECUTIVE_FAILURES && !crossed) { crossed = true; refundIds = [...streakIds] }
     }
     // A DB error (claim or terminal write) stops the pass only after its siblings settled and were tallied.
     if (thrown) break
     if (crossed) { counts.aborted = true; break }
+  }
+  if (counts.aborted && refundIds.length > 0) {
+    // The pass stopped on an outage: give back the attempt those failures used, so repeated outage passes do not
+    // permanently fail the same first recipients. Best-effort; a lost refund only costs an attempt.
+    await prisma.groupMessageRecipient.updateMany({
+      where: { id: { in: refundIds }, status: DeliveryStatus.FAILED, attempts: { gt: 0 } },
+      data: { attempts: { decrement: 1 } },
+    }).catch((err) => logger.error("[groupMessage] outage attempt refund failed — attempts stay consumed", { error: err instanceof Error ? err.message : String(err) }))
   }
   if (firstSendError !== undefined) {
     // One alert per pass, never per recipient. Counts only, never an address.

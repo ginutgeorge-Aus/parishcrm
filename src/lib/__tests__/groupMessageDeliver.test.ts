@@ -14,9 +14,10 @@ jest.mock("@/lib/email", () => ({ sendEmail: jest.fn(), isAmbiguousDeliveryError
 import { prisma } from "@/lib/prisma"
 import { logger } from "@/lib/logger"
 import { sendEmail, isAmbiguousDeliveryError, alertOwnerEmailFailure } from "@/lib/email"
+import { getChurchSettings } from "@/lib/churchSettings"
 import {
   claimGroupRecipient, deliverGroupMessage, renderGroupMessageText, runGroupMessageSweep, MAX_DELIVERY_ATTEMPTS, SEND_CONCURRENCY,
-  GROUP_MESSAGE_LEASE_MS, RETRY_WINDOW_MS,
+  GROUP_MESSAGE_LEASE_MS, RETRY_WINDOW_MS, isRecipientRejection,
 } from "@/lib/groupMessageDeliver"
 
 const p = prisma as unknown as {
@@ -156,6 +157,62 @@ describe("deliverGroupMessage", () => {
     const c = await deliverGroupMessage(1)
     expect(send).toHaveBeenCalledTimes(3)
     expect(c).toMatchObject({ failed: 3, aborted: true })
+  })
+
+  it("refunds the attempt of the failures that aborted the pass (outage), so retries do not exhaust them", async () => {
+    p.groupMessageRecipient.findMany.mockResolvedValue([1, 2, 3, 4, 5].map((i) => ({ id: i, personId: i })))
+    send.mockRejectedValue(new Error("connect refused"))
+    await deliverGroupMessage(1)
+    const refund = p.groupMessageRecipient.updateMany.mock.calls.find((c) => c[0].data.attempts?.decrement === 1)
+    expect(refund?.[0].where).toEqual({ id: { in: [1, 2, 3] }, status: "FAILED", attempts: { gt: 0 } })
+  })
+
+  it("does not abort on recipient rejections (SMTP 5xx at RCPT TO): dead addresses at the head must not stall the queue", async () => {
+    p.groupMessageRecipient.findMany.mockResolvedValue([1, 2, 3, 4, 5].map((i) => ({ id: i, personId: i })))
+    const rejected = Object.assign(new Error("550 no such user"), { code: "EENVELOPE", command: "RCPT TO", responseCode: 550 })
+    send.mockRejectedValueOnce(rejected).mockRejectedValueOnce(rejected).mockRejectedValueOnce(rejected).mockResolvedValue(undefined)
+    const c = await deliverGroupMessage(1)
+    expect(send).toHaveBeenCalledTimes(5)
+    expect(c).toMatchObject({ sent: 2, failed: 3 })
+    expect(c.aborted).toBeUndefined()
+    expect(p.groupMessageRecipient.updateMany.mock.calls.some((c) => c[0].data.attempts?.decrement)).toBe(false)
+  })
+
+  it("refunds the failures that crossed the threshold even when a later send in the chunk resets the streak", async () => {
+    p.groupMessageRecipient.findMany.mockResolvedValue([1, 2, 3, 4, 5, 6].map((i) => ({ id: i, personId: i })))
+    const fail = new Error("connect refused")
+    // chunk 1: SENT F F; chunk 2: F (crosses at id 4) SENT F
+    send.mockResolvedValueOnce(undefined).mockRejectedValueOnce(fail).mockRejectedValueOnce(fail)
+      .mockRejectedValueOnce(fail).mockResolvedValueOnce(undefined).mockRejectedValueOnce(fail)
+    const c = await deliverGroupMessage(1)
+    expect(c.aborted).toBe(true)
+    const refund = p.groupMessageRecipient.updateMany.mock.calls.find((c) => c[0].data.attempts?.decrement === 1)
+    expect(refund?.[0].where.id).toEqual({ in: [2, 3, 4] })
+  })
+
+  it("logs (does not swallow silently) a failed refund", async () => {
+    p.groupMessageRecipient.findMany.mockResolvedValue([1, 2, 3].map((i) => ({ id: i, personId: i })))
+    send.mockRejectedValue(new Error("connect refused"))
+    p.groupMessageRecipient.updateMany.mockImplementation(async (a: { data: { attempts?: unknown } }) => {
+      if ((a.data.attempts as { decrement?: number } | undefined)?.decrement) throw new Error("db blip")
+      return { count: 1 }
+    })
+    await deliverGroupMessage(1)
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining("refund failed"), { error: "db blip" })
+  })
+
+  it("does not refund when the pass completes without aborting", async () => {
+    send.mockRejectedValueOnce(new Error("bad address"))
+    await deliverGroupMessage(1)
+    expect(p.groupMessageRecipient.updateMany.mock.calls.some((c) => c[0].data.attempts?.decrement)).toBe(false)
+  })
+
+  it("sets Reply-To and an opt-out line from the church contact email", async () => {
+    ;(getChurchSettings as jest.Mock).mockResolvedValueOnce({ name: "Test Church", email: "office@church.test" })
+    await deliverGroupMessage(1)
+    const [, , , text, , opts] = send.mock.calls[0]
+    expect(opts).toEqual({ alertOwner: false, replyTo: "office@church.test" })
+    expect(text).toContain("To stop group emails, reply to this message or write to office@church.test")
   })
 
   it("a success resets the failure streak", async () => {
@@ -343,5 +400,18 @@ describe("runGroupMessageSweep", () => {
       where: { status: "PENDING", claimedAt: { lt: new Date(now.getTime() - GROUP_MESSAGE_LEASE_MS) }, message },
       data: { status: "UNKNOWN" },
     })
+  })
+})
+
+describe("isRecipientRejection", () => {
+  it("classifies per-recipient rejections, not outages", () => {
+    expect(isRecipientRejection(Object.assign(new Error("x"), { code: "EENVELOPE" }))).toBe(true)
+    expect(isRecipientRejection(Object.assign(new Error("x"), { command: "RCPT TO", responseCode: 550 }))).toBe(true)
+    expect(isRecipientRejection(Object.assign(new Error("x"), { name: "ResendError", status: 422 }))).toBe(true)
+    expect(isRecipientRejection(Object.assign(new Error("x"), { command: "RCPT TO", responseCode: 450 }))).toBe(false)
+    expect(isRecipientRejection(Object.assign(new Error("x"), { code: "EENVELOPE", command: "RCPT TO", responseCode: 451 }))).toBe(false)
+    expect(isRecipientRejection(Object.assign(new Error("x"), { code: "ECONNREFUSED" }))).toBe(false)
+    expect(isRecipientRejection(Object.assign(new Error("x"), { command: "AUTH", responseCode: 535 }))).toBe(false)
+    expect(isRecipientRejection(null)).toBe(false)
   })
 })
