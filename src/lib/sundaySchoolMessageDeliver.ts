@@ -4,7 +4,7 @@ import { logger } from "@/lib/logger"
 import { sendEmail, isAmbiguousDeliveryError } from "@/lib/email"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { escapeHtml } from "@/lib/escapeHtml"
-import { FamilyRole } from "@/lib/generated/prisma/enums"
+import { DeliveryStatus, FamilyRole } from "@/lib/generated/prisma/enums"
 import {
   GROUP_MESSAGE_LEASE_MS,
   MAX_CONSECUTIVE_FAILURES,
@@ -34,8 +34,8 @@ function openRecipientWhere(now: Date) {
   const staleBefore = new Date(now.getTime() - GROUP_MESSAGE_LEASE_MS)
   return {
     OR: [
-      { status: "FAILED", attempts: { lt: MAX_DELIVERY_ATTEMPTS } },
-      { status: "PENDING", OR: [{ claimedAt: null }, { claimedAt: { lt: staleBefore } }] },
+      { status: DeliveryStatus.FAILED, attempts: { lt: MAX_DELIVERY_ATTEMPTS } },
+      { status: DeliveryStatus.PENDING, OR: [{ claimedAt: null }, { claimedAt: { lt: staleBefore } }] },
     ],
   }
 }
@@ -50,18 +50,18 @@ export async function claimSsRecipient(id: number): Promise<boolean> {
   const at = new Date()
   const staleBefore = new Date(at.getTime() - GROUP_MESSAGE_LEASE_MS)
   await prisma.sundaySchoolMessageRecipient.updateMany({
-    where: { id, status: "PENDING", claimedAt: { lt: staleBefore } },
-    data: { status: "UNKNOWN" },
+    where: { id, status: DeliveryStatus.PENDING, claimedAt: { lt: staleBefore } },
+    data: { status: DeliveryStatus.UNKNOWN },
   })
   const r = await prisma.sundaySchoolMessageRecipient.updateMany({
     where: {
       id,
       OR: [
-        { status: "FAILED", attempts: { lt: MAX_DELIVERY_ATTEMPTS } },
-        { status: "PENDING", claimedAt: null },
+        { status: DeliveryStatus.FAILED, attempts: { lt: MAX_DELIVERY_ATTEMPTS } },
+        { status: DeliveryStatus.PENDING, claimedAt: null },
       ],
     },
-    data: { status: "PENDING", claimedAt: at, attempts: { increment: 1 } },
+    data: { status: DeliveryStatus.PENDING, claimedAt: at, attempts: { increment: 1 } },
   })
   return r.count > 0
 }

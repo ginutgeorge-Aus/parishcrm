@@ -1615,7 +1615,7 @@ model SundaySchoolMessageRecipient {
   id        Int                 @id @default(autoincrement())
   messageId Int
   personId  Int
-  status    String              @default("PENDING")
+  status    DeliveryStatus      @default(PENDING)
   attempts  Int                 @default(0)
   /// Lease clock for an in-flight claim.
   claimedAt DateTime?

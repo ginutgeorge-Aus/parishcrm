@@ -15,7 +15,7 @@ CREATE TABLE "SundaySchoolMessageRecipient" (
     "id" SERIAL NOT NULL,
     "messageId" INTEGER NOT NULL,
     "personId" INTEGER NOT NULL,
-    "status" TEXT NOT NULL DEFAULT 'PENDING',
+    "status" "DeliveryStatus" NOT NULL DEFAULT 'PENDING',
     "attempts" INTEGER NOT NULL DEFAULT 0,
     "claimedAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
