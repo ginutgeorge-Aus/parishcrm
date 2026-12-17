@@ -30,7 +30,7 @@ describe("readSundaySchoolPaymentSettings", () => {
     expect(await readSundaySchoolPaymentSettings()).toMatchObject({ feePerChildCents: 30, cardAvailable: false, bankAvailable: true, paymentRequired: true })
   })
 
-  it("keeps payment required (blocking the form) for a legacy low fee with no bank details, never a free registration", async () => {
+  it("keeps payment required (blocking the form) with Stripe on for a legacy low fee with no bank details, never a free registration", async () => {
     findMany.mockResolvedValue(rows({ sundaySchoolFeePerChild: "0.30" }))
     expect(await readSundaySchoolPaymentSettings()).toMatchObject({ cardAvailable: false, bankAvailable: false, paymentRequired: true })
   })

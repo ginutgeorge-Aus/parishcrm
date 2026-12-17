@@ -51,7 +51,7 @@ export default async function SundaySchoolFormSuccessPage({ searchParams }: Read
       </p>
       {cancelled && (
         <p role="status" className="mt-4 text-sm text-foreground">
-          Your card payment was not completed, so the fee is still unpaid.{canRetry ? "" : " The Sunday School team will contact you about paying it."}
+          Your card payment was not completed, so the fee is still unpaid.{canRetry || !open ? "" : " The Sunday School team will contact you about paying it."}
         </p>
       )}
       {canRetry && <RetryCardPayment token={token} />}
