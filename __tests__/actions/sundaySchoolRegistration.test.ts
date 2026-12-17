@@ -165,6 +165,28 @@ describe("submitSundaySchoolRegistration", () => {
     expect(dbRateLimit).not.toHaveBeenCalled()
   })
 
+  const legacyPayload = { ...payload, children: [{ ...payload.children[0], gender: "OTHER" }] }
+
+  it("replays a stored submit whose retry carries the legacy gender, without a new row", async () => {
+    regDb.findUnique.mockResolvedValue({ emailHash: "hash:pat@example.com" })
+    const res = await submitSundaySchoolRegistration({ payload: legacyPayload, turnstileToken: "spent", idempotencyKey: KEY })
+    expect(res).toMatchObject({ success: expect.stringContaining("received") })
+    expect(regDb.create).not.toHaveBeenCalled()
+  })
+
+  it("rejects a legacy-gender payload when no stored submit matches its key", async () => {
+    regDb.findUnique.mockResolvedValue(null)
+    const res = await submitSundaySchoolRegistration({ payload: legacyPayload, turnstileToken: "t", idempotencyKey: KEY })
+    expect(res).toHaveProperty("error")
+    expect(regDb.create).not.toHaveBeenCalled()
+  })
+
+  it("rejects a legacy-gender payload sent without an idempotency key", async () => {
+    const res = await submitSundaySchoolRegistration({ payload: legacyPayload, turnstileToken: "t" })
+    expect(res).toHaveProperty("error")
+    expect(regDb.findUnique).not.toHaveBeenCalled()
+  })
+
   it("does not treat a key held by a different email as a retry", async () => {
     regDb.findUnique.mockResolvedValue({ emailHash: "hash:someone@else.com" })
     await submitSundaySchoolRegistration({ payload, turnstileToken: "t", idempotencyKey: KEY })
