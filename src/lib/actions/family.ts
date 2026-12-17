@@ -21,6 +21,7 @@ import { AuditWriteError, auditWriteFailedResult, auditTxErrorResult, logAuditGu
 import { expireOpenFundraiserCheckouts } from "@/lib/fundraiserCheckout"
 import { isFeatureOn } from "@/lib/featureFlags"
 import { lockMergeSubmissions } from "@/lib/familySubmissionLock"
+import { planFamilyMergeFill } from "@/lib/familyMergeFill"
 
 // Upper bound on monthly subscription dues — sanity cap, not a business rule.
 const MAX_MONTHLY_DUES_DOLLARS = 100_000
@@ -385,6 +386,8 @@ export type MergePreview = {
   /** Of those, entries that cannot join the target's entry (different price or over the cap): kept as separate, unlinked rows. */
   fundraiserEntriesKeptSeparate: number
   conflicts: string[]
+  /** Source details NOT carried to the target (both set and different, or never moved); blanks are filled and notes appended. */
+  droppedFields: string[]
 }
 
 const ARCHIVED_MERGE_ERROR = "Archived families can't be merged — unarchive first."
@@ -413,7 +416,11 @@ async function _previewMergeCore(
 ): Promise<MergePreview | { error: string }> {
   if (sourceId === targetId) return { error: "Source and target must be different families." }
 
-  const select = { id: true, name: true, memberNo: true, archivedAt: true } as const
+  const select = {
+    id: true, name: true, memberNo: true, archivedAt: true,
+    address: true, suburb: true, suburbHash: true, state: true, postcode: true, homePhone: true,
+    notes: true, joinedDate: true, marriageDate: true, monthlyDues: true,
+  } as const
   const [sourceRow, targetRow] = await Promise.all([
     prisma.family.findUnique({ where: { id: sourceId }, select }),
     prisma.family.findUnique({ where: { id: targetId }, select }),
@@ -458,7 +465,9 @@ async function _previewMergeCore(
     )
   }
 
-  return { source, target, peopleCount: sourcePeople.length, transactionCount,
+  const { dropped: droppedFields } = planFamilyMergeFill(sourceRow, targetRow)
+
+  return { source, target, peopleCount: sourcePeople.length, transactionCount, droppedFields,
     fundraiserEntryCount: fundraiserPlan.moved + fundraiserPlan.folded + fundraiserPlan.unlinked,
     fundraiserEntriesKeptSeparate: fundraiserPlan.unlinked,
     conflicts,
@@ -548,8 +557,12 @@ export async function mergeFamilies(
       // entries under the family row locks taken above, so the delete succeeds.
       // Read the name under the row lock taken above, so a rename after the
       // preview is what lands on unlinked entries (as deleteFamily does).
-      const source = await tx.family.findUniqueOrThrow({ where: { id: sourceId }, select: { name: true } })
+      const source = await tx.family.findUniqueOrThrow({ where: { id: sourceId } })
       sourceName = source.name
+      // AUD-5-03: carry the source's own details onto the target before it is deleted.
+      const targetRow = await tx.family.findUniqueOrThrow({ where: { id: targetId } })
+      const { patch: fillPatch } = planFamilyMergeFill(source, targetRow)
+      if (Object.keys(fillPatch).length > 0) await tx.family.update({ where: { id: targetId }, data: fillPatch as never })
       fundraiser = await reassignFundraiserEntriesTx(tx, sourceId, targetId, sourceName, actor)
       await tx.family.delete({ where: { id: sourceId } })
       // Audit commits with the merge (no family name: the audit log is never purged and holds no PII).

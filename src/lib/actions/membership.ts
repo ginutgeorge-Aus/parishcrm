@@ -1,5 +1,6 @@
 "use server"
 
+import { FAMILY_NOTES_MAX } from "@/lib/familyMergeFill"
 import { resolveMergedRole } from "@/lib/membershipMerge"
 import { revalidatePath } from "next/cache"
 import { isValidSignatureDataUrl } from "@/lib/signatureImage"
@@ -310,7 +311,8 @@ function buildFamilyPatch(
   // An empty intake block (no note-worthy fields) leaves the existing note untouched.
   if (notes) {
     const existingNotes = fam.notes ? safeDecrypt(fam.notes) : ""
-    patch.notes = encrypt(existingNotes ? `${existingNotes}\n\n${notes}` : notes)
+    // AUD-5-12: cap to the family edit form's limit so the next save can't fail on length.
+    patch.notes = encrypt((existingNotes ? `${existingNotes}\n\n${notes}` : notes).slice(0, FAMILY_NOTES_MAX))
   }
   return patch
 }
@@ -475,6 +477,14 @@ export async function approveMembershipApplication(
   // hidden, not erased), so switching dues back on shows what was agreed.
   const dues = app.monthlyDues ?? null
   const seeds = personSeeds(p)
+  // AUD-5-11: Person is unique on (family, first, last name), so two people with the
+  // same name could never be inserted; say so instead of blaming another approval.
+  const seen = new Set<string>()
+  for (const s of seeds) {
+    const k = `${s.firstName.toLowerCase()}|${s.lastName.toLowerCase()}`
+    if (seen.has(k)) return { error: `Duplicate member name "${s.firstName} ${s.lastName}" in this application. Two people in one family cannot share a name; reject it and ask the applicant to resubmit.` }
+    seen.add(k)
+  }
   const marriageDate = p.spouse?.dateOfMarriage ? new Date(p.spouse.dateOfMarriage) : null
 
   // Two admins approving concurrently can both pass uniqueFamilyName's

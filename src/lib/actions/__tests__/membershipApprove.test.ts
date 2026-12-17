@@ -156,6 +156,30 @@ describe("approveMembershipApplication — merge", () => {
     expect(tx.person.createMany.mock.calls[0][0].data).toHaveLength(2) // SPOUSE + CHILD (HEAD skipped)
   })
 
+  it("caps the appended notes at the family form limit (AUD-5-12)", async () => {
+    ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 7 }]),
+      family: {
+        findUnique: jest.fn().mockResolvedValue({ id: 7, address: null, suburb: null, state: null, postcode: null, marriageDate: null, monthlyDues: null, notes: `enc:${"x".repeat(1990)}`, archivedAt: null }),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      person: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn().mockResolvedValue({ count: 3 }) },
+      membershipApplication: { update: jest.fn().mockResolvedValue({}), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    }
+    ;(prisma.$transaction as jest.Mock).mockImplementation((cb) => cb(tx))
+    await approveMembershipApplication(1, { mode: "merge", familyId: 7 })
+    expect(tx.family.update.mock.calls[0][0].data.notes.replace(/^enc:/, "")).toHaveLength(2000)
+  })
+
+  it("returns a clear error when two people share a name (AUD-5-11)", async () => {
+    const dup = { ...payload, children: [{ name: "john miller", sex: "M", dateOfBirth: "2010-01-01", occupation: null, phoneEmail: null }] }
+    ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp({ payload: JSON.stringify(dup) }))
+    const r = await approveMembershipApplication(1, { mode: "create" })
+    expect(r).toEqual({ error: expect.stringContaining("Duplicate member name") })
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+  })
+
   function mergeTx(existing: Array<{ firstName: string; lastName: string; role: string }>) {
     return {
       $queryRaw: jest.fn().mockResolvedValue([{ id: 7 }]),

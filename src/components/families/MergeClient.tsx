@@ -92,6 +92,15 @@ export function MergeClient({ families }: Readonly<{ families: Family[] }>) {
           )}
           <li><strong>{preview.source.name}</strong> will be permanently deleted</li>
         </ul>
+        <p className="text-sm text-muted-foreground">Blank details on the kept family are filled from <strong>{preview.source.name}</strong>, and its notes are appended.</p>
+        {preview.droppedFields.length > 0 && (
+          <div className="rounded-md border border-border bg-muted p-4 text-sm">
+            <p className="font-medium">These details on {preview.source.name} will be lost (the kept family already has a different value):</p>
+            <ul className="mt-1 list-disc pl-4">
+              {preview.droppedFields.map((f) => <li key={f}>{f}</li>)}
+            </ul>
+          </div>
+        )}
         {preview.conflicts.length > 0 && (
           <div className="rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">
             <p className="font-medium">Cannot merge — duplicate person names:</p>
