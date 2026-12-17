@@ -30,6 +30,11 @@ describe("readSundaySchoolPaymentSettings", () => {
     expect(await readSundaySchoolPaymentSettings()).toMatchObject({ feePerChildCents: 30, cardAvailable: false, bankAvailable: true, paymentRequired: true })
   })
 
+  it("keeps payment required (blocking the form) for a legacy low fee with no bank details, never a free registration", async () => {
+    findMany.mockResolvedValue(rows({ sundaySchoolFeePerChild: "0.30" }))
+    expect(await readSundaySchoolPaymentSettings()).toMatchObject({ cardAvailable: false, bankAvailable: false, paymentRequired: true })
+  })
+
   it("offers bank transfer only with both BSB and account number", async () => {
     ;(stripeConfigured as jest.Mock).mockReturnValue(false)
     findMany.mockResolvedValue(rows({ sundaySchoolFeePerChild: "25", sundaySchoolBankBsb: "000-000" }))

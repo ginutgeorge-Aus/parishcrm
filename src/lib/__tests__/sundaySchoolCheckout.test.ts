@@ -68,7 +68,7 @@ describe("createSundaySchoolCheckoutSession", () => {
     expect(args.payment_intent_data.metadata).toEqual({ sundaySchoolRegistrationId: "41" })
   })
 
-  it("builds an identical cancel_url on every call for one registration, so a retry under the same idempotency key matches", async () => {
+  it("keeps the cancel_url identical on a later call for a registration created a day ago", async () => {
     create.mockResolvedValue({ id: "cs_9", url: "https://checkout.stripe.com/c/pay/cs_9" })
     const reg = { id: 41, perChildCents: 2500, childCount: 2, createdAt: new Date("2026-12-01T00:00:00Z") }
     await createSundaySchoolCheckoutSession(reg, "https://crm.example.com", "k")

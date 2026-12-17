@@ -135,12 +135,16 @@ async function replaySubmit(stored: StoredSubmit): Promise<SubmitResult> {
   if (stored.feeCents == null || stored.childCount < 1) return unavailable
   const perChildCents = stored.feeCents / stored.childCount
   let idempotencyKey = checkoutIdempotencyKey(stored.id)
+  // Anchor for the cancel-link token: the registration's creation time for the first session; for a replacement, the
+  // expired session's own expiry, so the new link gets a fresh lifetime yet concurrent retries still send identical params.
+  let issuedAt = stored.createdAt
   if (stored.stripeSessionId) {
     try {
       const sess = await getStripe().checkout.sessions.retrieve(stored.stripeSessionId)
       if (sess.status === "open" && sess.url) return { success: SUBMIT_SUCCESS, next: sess.url }
       // Paid but the webhook has not landed yet: never open a second payable session.
       if (sess.status === "complete") return { success: SUBMIT_SUCCESS }
+      if (sess.expires_at) issuedAt = new Date(sess.expires_at * 1000)
     } catch (e) {
       logger.warn("[ss-registration] could not read checkout on retry", { error: e instanceof Error ? e.message : String(e) })
       return unavailable
@@ -150,7 +154,7 @@ async function replaySubmit(stored: StoredSubmit): Promise<SubmitResult> {
   const origin = returnOrigin()
   if (!origin) return unavailable
   try {
-    const fresh = await createSundaySchoolCheckoutSession({ id: stored.id, perChildCents, childCount: stored.childCount, createdAt: stored.createdAt }, origin, idempotencyKey)
+    const fresh = await createSundaySchoolCheckoutSession({ id: stored.id, perChildCents, childCount: stored.childCount, createdAt: issuedAt }, origin, idempotencyKey)
     await prisma.sundaySchoolRegistration.update({ where: { id: stored.id }, data: { stripeSessionId: fresh.id } })
     return { success: SUBMIT_SUCCESS, next: fresh.url }
   } catch (e) {
@@ -816,8 +820,9 @@ async function rejectImpl(session: Session, id: number, note?: string): Promise<
   const reg = await prisma.sundaySchoolRegistration.findUnique({ where: { id }, select: { status: true, paymentStatus: true } })
   if (!reg) return { error: "Registration not found" }
   if (reg.status !== "PENDING") return { error: "This registration has already been reviewed." }
-  // A paid fee would be stranded on a rejected row: refund it first, then reject.
-  if (reg.paymentStatus !== "UNPAID") return { error: "This registration's fee is already paid. Refund it before rejecting." }
+  // A paid fee would be stranded on a rejected row (the webhook never marks a rejected row paid, and nothing refunds it).
+  // There is no refund-reconciliation action yet, so a PAID row is blocked here and handled by the administrator.
+  if (reg.paymentStatus !== "UNPAID") return { error: "This registration's fee is already paid, so it cannot be rejected here. Ask the administrator to reconcile the payment first." }
   const reviewerId = actorId(session)
   const reviewNote = note?.trim().slice(0, 1000) || null
 

@@ -167,5 +167,7 @@ it("hides the 'Showing ... to ...' line on an empty page past the end", async ()
   setRows([])
   const html = await render({ page: "3" })
   expect(html).not.toContain("Showing pending requests")
-  expect(html).toContain("No pending registrations")
+  // Past the end is not an empty queue: work may remain on earlier pages.
+  expect(html).not.toContain("No pending registrations")
+  expect(html).toContain("No pending requests on this page")
 })

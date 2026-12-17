@@ -504,7 +504,7 @@ describe("rejectSundaySchoolRegistration", () => {
 
   it("will not reject a registration whose fee is already paid (money would be stranded)", async () => {
     regDb.findUnique.mockResolvedValue({ status: "PENDING", paymentStatus: "PAID" })
-    expect(await rejectSundaySchoolRegistration(9)).toMatchObject({ error: expect.stringContaining("Refund") })
+    expect(await rejectSundaySchoolRegistration(9)).toMatchObject({ error: expect.stringContaining("already paid") })
     expect(tx.sundaySchoolRegistration.updateMany).not.toHaveBeenCalled()
   })
 
@@ -831,6 +831,15 @@ describe("retrySundaySchoolCardPayment", () => {
     expect(regDb.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 41 } }))
     expect(createSundaySchoolCheckoutSession).toHaveBeenCalledWith({ id: 41, perChildCents: 2500, childCount: 2 }, "https://crm.example.com", "ss-reg-41-after-cs_old")
     expect(res).toMatchObject({ next: "https://checkout.stripe.com/c/pay/cs_new" })
+  })
+
+  it("anchors a replacement session's cancel link on the expired session's expiry, not the registration's age", async () => {
+    const createdAt = new Date("2026-11-01T00:00:00Z")
+    regDb.findUnique.mockResolvedValue({ ...card, createdAt })
+    ;(getStripe as jest.Mock).mockReturnValue({ checkout: { sessions: { retrieve: jest.fn().mockResolvedValue({ status: "expired", url: null, expires_at: 1_780_000_000 }) } } })
+    ;(createSundaySchoolCheckoutSession as jest.Mock).mockResolvedValue({ id: "cs_new", url: "https://checkout.stripe.com/c/pay/cs_new" })
+    await retrySundaySchoolCardPayment(issuePayToken(41))
+    expect((createSundaySchoolCheckoutSession as jest.Mock).mock.calls[0][0].createdAt).toEqual(new Date(1_780_000_000 * 1000))
   })
 
   it("rejects a forged or malformed token before any DB read", async () => {

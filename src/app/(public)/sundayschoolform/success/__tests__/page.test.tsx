@@ -89,6 +89,12 @@ it("offers no card retry and no bank details for a rejected registration", async
   expect(screen.queryByTestId("bank-details")).not.toBeInTheDocument()
 })
 
+it("tells the parent a supplied but invalid or expired payment link is not valid, instead of 'nothing further to do'", async () => {
+  await renderPage({ method: "bank", t: "forged.token" })
+  expect(screen.getByText(/not valid or has expired/)).toBeInTheDocument()
+  expect(screen.queryByText(/nothing further/)).not.toBeInTheDocument()
+})
+
 it("says the card payment is being confirmed after a paid return", async () => {
   await renderPage({ paid: "1" })
   expect(screen.getByText(/being confirmed/)).toBeInTheDocument()

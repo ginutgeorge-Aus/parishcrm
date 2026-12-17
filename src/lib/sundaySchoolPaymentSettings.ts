@@ -41,10 +41,12 @@ export async function readSundaySchoolPaymentSettings(): Promise<SundaySchoolPay
   const bankAccount = get("sundaySchoolBankAccount")
   const feePerChildCents = parseFeePerChildCents(get("sundaySchoolFeePerChild"))
   // A legacy fee below Stripe's minimum can never be charged by card for one child: card is not offered (the submit also checks the total).
-  const cardAvailable = stripeConfigured() && feePerChildCents >= MIN_CARD_TOTAL_CENTS
+  const stripeOn = stripeConfigured()
+  const cardAvailable = stripeOn && feePerChildCents >= MIN_CARD_TOTAL_CENTS
   const bankAvailable = hasBankDetails(bankBsb, bankAccount)
   return {
     feePerChildCents, bankBsb, bankAccount, cardAvailable, bankAvailable,
-    paymentRequired: feePerChildCents > 0 && (cardAvailable || bankAvailable),
+    // Keyed on card being configured, not on the fee clearing the minimum: a legacy low fee must block the form, never silently become a free registration.
+    paymentRequired: feePerChildCents > 0 && (stripeOn || bankAvailable),
   }
 }

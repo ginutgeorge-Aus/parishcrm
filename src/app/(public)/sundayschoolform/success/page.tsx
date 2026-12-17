@@ -26,6 +26,8 @@ export default async function SundaySchoolFormSuccessPage({ searchParams }: Read
   const q = await searchParams
   const token = first(q.t)
   const regId = verifyPayToken(token)
+  // A token was supplied but is not genuine or has expired: say so instead of "nothing further to do".
+  const badLink = Boolean(token) && regId === null
   const reg = regId === null ? null : await prisma.sundaySchoolRegistration.findUnique({
     where: { id: regId }, select: { id: true, paymentMethod: true, paymentStatus: true, feeCents: true, status: true },
   })
@@ -49,7 +51,7 @@ export default async function SundaySchoolFormSuccessPage({ searchParams }: Read
       </p>
       {cancelled && (
         <p role="status" className="mt-4 text-sm text-foreground">
-          Your card payment was not completed, so the fee is still unpaid.
+          Your card payment was not completed, so the fee is still unpaid.{canRetry ? "" : " The Sunday School team will contact you about paying it."}
         </p>
       )}
       {canRetry && <RetryCardPayment token={token} />}
@@ -70,7 +72,12 @@ export default async function SundaySchoolFormSuccessPage({ searchParams }: Read
           )}
         </div>
       )}
-      {!showBank && !paid && !canRetry && <p className="mt-4 text-muted-foreground">There is nothing further you need to do.</p>}
+      {badLink && (
+        <p role="status" className="mt-4 text-sm text-foreground">
+          This payment link is not valid or has expired. If you still need to pay, please contact the church office.
+        </p>
+      )}
+      {!showBank && !paid && !canRetry && !badLink && <p className="mt-4 text-muted-foreground">There is nothing further you need to do.</p>}
     </div>
   )
 }

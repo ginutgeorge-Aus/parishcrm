@@ -137,7 +137,9 @@ export default async function SundaySchoolRegistrationsPage({ searchParams }: Re
           {truncated ? " More are waiting: use Next below, or review these and the rest will appear." : ""}
         </p>
       )}
-      {rows.length === 0 ? (
+      {rows.length === 0 && page > 1 ? (
+        <EmptyState icon={ClipboardList} title="No pending requests on this page" description="Use Previous to go back to earlier requests." />
+      ) : rows.length === 0 ? (
         <EmptyState icon={ClipboardList} title="No pending registrations" description="New parent requests will appear here." />
       ) : (
         rows.map((r) => <RegistrationReview key={r.id} reg={r} classes={yearLocked ? [] : classes} yearLocked={yearLocked} />)

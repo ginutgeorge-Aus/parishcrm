@@ -118,8 +118,10 @@ the browser never sends an amount. The smallest fee is 0.50 per child (Stripe's 
   request stays on file as **Not yet paid** and the page they return to offers **Try card payment again**
   (card only: there is no switch to bank transfer from there); pressing Send again on the same form also
   reopens the checkout, including after it expired. If a payment settles for a request staff already
-  rejected, it is not marked paid and the ops alert email asks you to refund or reinstate it by hand. A
-  failed card payment is recorded in the audit log and alerts ops; the request stays **Not yet paid**.
+  rejected, it is not marked paid and the ops alert email asks you to refund or reinstate it by hand. Card
+  checkout is card only, so a declined card is simply retried on Stripe's page and is not recorded. If a delayed
+  payment method is ever enabled, its failure is recorded in the audit log and alerts ops; the request stays
+  **Not yet paid**.
 - **Pay by bank transfer**: offered when **Sunday School bank BSB** and **Sunday School bank account
   number** are both set (the BSB must be 6 digits, e.g. `123-456`). After submitting, the parent sees the
   BSB, account number, amount and a reference such as `SS-42`. The amount and reference come from the
@@ -132,11 +134,14 @@ the browser never sends an amount. The smallest fee is 0.50 per child (Stripe's 
   saving a request without a fee.
 - The registrations page shows 50 requests at a time in each list (pending, and approved awaiting
   bank transfer); use **Next 50 / Previous 50** under the list to see the rest.
-- If a fee is set but neither card nor bank transfer is available, the form asks for no payment.
+- If a fee is set but neither card nor bank transfer is available, the form asks for no payment. The exception
+  is a fee below 0.50 per child with card as the only way to pay: card cannot charge that, so the form cannot be
+  submitted until you raise the fee or add bank details (it never turns into a free registration).
 
 Each request shows its fee, method and **Paid / Not yet paid** status in the review queue. Payment does
 not decide approval: staff still approve or reject as usual. Refunds are done in the Stripe dashboard
-and are not reflected in the queue; reconcile them by hand.
+and are not reflected in the queue; reconcile them by hand. A request whose fee is marked **Paid** cannot be
+rejected until the administrator reconciles the payment.
 
 Submitting creates a **pending request only**: no person, family or enrolment exists yet. Editors
 (ADMIN, PASTOR, OFFICE_ADMIN) review requests under **Sunday School → Registrations**
