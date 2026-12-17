@@ -126,9 +126,12 @@ describe("markBroken", () => {
     mockUpsert.mockResolvedValue({})
     mockReportCreate.mockResolvedValue({})
     await markBroken(validId, "button does nothing")
-    const body = mockCreateIssue.mock.calls[0][0].body as string
+    const { title, body } = mockCreateIssue.mock.calls[0][0] as { title: string; body: string }
     expect(body).toContain("- Reported by: user #1\n")
-    for (const leaked of ["Sam", "Secret", "sam@example.org", "ADMIN"]) expect(body).not.toContain(leaked)
+    for (const leaked of ["Sam", "Secret", "sam@example.org", "ADMIN"]) {
+      expect(body).not.toContain(leaked)
+      expect(title).not.toContain(leaked)
+    }
   })
 
   it("returns the audit error when the in-transaction audit write fails after the issue is filed", async () => {
