@@ -18,7 +18,10 @@ const reject = rejectSundaySchoolRegistration as jest.Mock
 const reg = {
   id: 9,
   submitted: "2026-12-12",
-  parent: { name: "Pat Example", email: "pat@example.com", mobile: "0400000000" },
+  parents: [
+    { name: "Pat Example", email: "pat@example.com", mobile: "0400000000" },
+    { name: "Maya Example", email: "maya@example.com", mobile: "0400000009" },
+  ],
   emergency: { name: "Alex Example", phone: "0400000001" },
   photoConsent: true,
   notes: null,
@@ -33,15 +36,24 @@ const classes = [{ id: 3, name: "Year 2", location: "Hall" }]
 beforeEach(() => jest.clearAllMocks())
 
 it("shows the registration details including the medical note", () => {
-  render(<RegistrationReview reg={reg} classes={classes} />)
-  expect(screen.getByText("Pat Example")).toBeInTheDocument()
+  render(<RegistrationReview reg={reg} classes={classes} year={2027} />)
+  expect(screen.getByText(/Father: Pat Example/)).toBeInTheDocument()
+  expect(screen.getByText(/Mother: Maya Example/)).toBeInTheDocument()
+  expect(screen.getByText(/maya@example.com/)).toBeInTheDocument()
+  expect(screen.getByRole("heading", { name: "Sunday School 2027 registration" })).toBeInTheDocument()
   expect(screen.getByText(/Peanut allergy/)).toBeInTheDocument()
   expect(screen.getByText(/school grade Year 2/)).toBeInTheDocument()
 })
 
+it("shows a registration submitted before two parents were collected without a father/mother label", () => {
+  const { container } = render(<RegistrationReview reg={{ ...reg, parents: [reg.parents[0]] }} classes={classes} year={2027} />)
+  expect(screen.getByText("Pat Example")).toBeInTheDocument()
+  expect(container.textContent).not.toMatch(/Father|Mother|guardian/)
+})
+
 it("approves into a new family by default, enrolling only the child given a class", async () => {
   approve.mockResolvedValue({ success: "Registration approved", familyId: 50 })
-  render(<RegistrationReview reg={reg} classes={classes} />)
+  render(<RegistrationReview reg={reg} classes={classes} year={2027} />)
   fireEvent.change(screen.getByLabelText("Class for Sam Example"), { target: { value: "3" } })
   fireEvent.click(screen.getByRole("button", { name: "Approve" }))
   await waitFor(() => expect(approve).toHaveBeenCalledWith(9, { mode: "create" }, [
@@ -52,7 +64,7 @@ it("approves into a new family by default, enrolling only the child given a clas
 
 it("merges into the chosen existing family", async () => {
   approve.mockResolvedValue({ success: "Registration approved", familyId: 42 })
-  render(<RegistrationReview reg={reg} classes={classes} />)
+  render(<RegistrationReview reg={reg} classes={classes} year={2027} />)
   fireEvent.click(screen.getByLabelText(/Add to/))
   fireEvent.click(screen.getByRole("button", { name: "Approve" }))
   await waitFor(() => expect(approve).toHaveBeenCalledWith(9, { mode: "merge", familyId: 42 }, expect.any(Array)))
@@ -60,7 +72,7 @@ it("merges into the chosen existing family", async () => {
 
 it("shows the approval result, naming any existing child that was updated", async () => {
   approve.mockResolvedValue({ success: "Registration approved. Existing child updated: Sam Example.", familyId: 42 })
-  render(<RegistrationReview reg={reg} classes={classes} />)
+  render(<RegistrationReview reg={reg} classes={classes} year={2027} />)
   fireEvent.click(screen.getByRole("button", { name: "Approve" }))
   await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Registration approved. Existing child updated: Sam Example."))
   expect(refresh).toHaveBeenCalled()
@@ -68,7 +80,7 @@ it("shows the approval result, naming any existing child that was updated", asyn
 
 it("shows an approval error and does not refresh", async () => {
   approve.mockResolvedValue({ error: "A chosen class is no longer available (archived or its year is locked). Pick another." })
-  render(<RegistrationReview reg={reg} classes={classes} />)
+  render(<RegistrationReview reg={reg} classes={classes} year={2027} />)
   fireEvent.click(screen.getByRole("button", { name: "Approve" }))
   expect(await screen.findByRole("alert")).toHaveTextContent("no longer available")
   expect(refresh).not.toHaveBeenCalled()
@@ -76,7 +88,7 @@ it("shows an approval error and does not refresh", async () => {
 
 it("rejects with a note", async () => {
   reject.mockResolvedValue({ success: "Registration rejected" })
-  render(<RegistrationReview reg={reg} classes={classes} />)
+  render(<RegistrationReview reg={reg} classes={classes} year={2027} />)
   fireEvent.click(screen.getByRole("button", { name: "Reject" }))
   fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "duplicate" } })
   fireEvent.click(screen.getByRole("button", { name: "Confirm reject" }))
@@ -85,7 +97,7 @@ it("rejects with a note", async () => {
 
 it("shows a retry message instead of an unhandled rejection when the action throws", async () => {
   approve.mockRejectedValue(new Error("network"))
-  render(<RegistrationReview reg={reg} classes={classes} />)
+  render(<RegistrationReview reg={reg} classes={classes} year={2027} />)
   fireEvent.click(screen.getByRole("button", { name: "Approve" }))
   expect(await screen.findByText(/Something went wrong/)).toBeInTheDocument()
   expect(refresh).not.toHaveBeenCalled()
@@ -93,7 +105,7 @@ it("shows a retry message instead of an unhandled rejection when the action thro
 
 it("an unreadable registration offers reject only", async () => {
   reject.mockResolvedValue({ success: "Registration rejected" })
-  render(<RegistrationReview reg={{ id: 9, submitted: "2026-12-12", unreadable: true }} classes={classes} />)
+  render(<RegistrationReview reg={{ id: 9, submitted: "2026-12-12", unreadable: true }} classes={classes} year={2027} />)
   expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole("button", { name: "Reject" }))
   await waitFor(() => expect(reject).toHaveBeenCalledWith(9, "Unreadable submission"))
@@ -101,23 +113,23 @@ it("an unreadable registration offers reject only", async () => {
 })
 
 it("when the family-match lookup failed, says so and blocks approval until a reload", () => {
-  render(<RegistrationReview reg={{ ...reg, matches: null }} classes={classes} />)
+  render(<RegistrationReview reg={{ ...reg, matches: null }} classes={classes} year={2027} />)
   expect(screen.getByRole("alert")).toHaveTextContent(/could not check for existing families/i)
   expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled()
   expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled()
 })
 
 it("when the year is locked by rollover, explains it and disables the class pickers", () => {
-  render(<RegistrationReview reg={reg} classes={[]} yearLocked />)
+  render(<RegistrationReview reg={reg} classes={[]} yearLocked year={2027} />)
   expect(screen.getByRole("status")).toHaveTextContent(/locked by rollover/i)
   expect(screen.getByLabelText("Class for Sam Example")).toBeDisabled()
   expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled()
 })
 
 it("blocks approval when the picked family is no longer a match, until another choice is made", () => {
-  const { rerender } = render(<RegistrationReview reg={reg} classes={classes} />)
+  const { rerender } = render(<RegistrationReview reg={reg} classes={classes} year={2027} />)
   fireEvent.click(screen.getByLabelText(/Add to/))
-  rerender(<RegistrationReview reg={{ ...reg, matches: [] }} classes={classes} />)
+  rerender(<RegistrationReview reg={{ ...reg, matches: [] }} classes={classes} year={2027} />)
   expect(screen.getByRole("alert")).toHaveTextContent(/no longer a match/i)
   expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled()
   fireEvent.click(screen.getByLabelText("Create a new family"))

@@ -13,10 +13,14 @@ const submit = submitSundaySchoolRegistration as jest.Mock
 
 function fillRequired() {
   const set = (id: string, value: string) => fireEvent.change(document.getElementById(id)!, { target: { value } })
-  set("p-first", "Pat")
-  set("p-last", "Example")
-  set("p-email", "pat@example.com")
-  set("p-mobile", "0400000000")
+  set("f-first", "Pat")
+  set("f-last", "Example")
+  set("f-email", "pat@example.com")
+  set("f-mobile", "0400000000")
+  set("m-first", "Maya")
+  set("m-last", "Example")
+  set("m-email", "maya@example.com")
+  set("m-mobile", "0400000009")
   fireEvent.change(document.getElementById("c0-first")!, { target: { value: "Sam" } })
   fireEvent.change(document.getElementById("c0-last")!, { target: { value: "Example" } })
   fireEvent.change(document.getElementById("c0-dob")!, { target: { value: "2018-03-04" } })
@@ -30,14 +34,15 @@ beforeEach(() => jest.clearAllMocks())
 
 it("submits the typed details and goes to the thank-you page", async () => {
   submit.mockResolvedValue({ success: "ok" })
-  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
   fillRequired()
   fireEvent.submit(container.querySelector("form")!)
   await waitFor(() => expect(push).toHaveBeenCalledWith("/sundayschoolform/success"))
   const arg = submit.mock.calls[0][0]
   expect(arg.website).toBe("")
   expect(arg.payload).toMatchObject({
-    parent: { firstName: "Pat", lastName: "Example", email: "pat@example.com", mobile: "0400000000" },
+    father: { firstName: "Pat", lastName: "Example", email: "pat@example.com", mobile: "0400000000" },
+    mother: { firstName: "Maya", lastName: "Example", email: "maya@example.com", mobile: "0400000009" },
     children: [{ firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: null, grade: "Year 2", medicalNotes: null }],
     emergencyContact: { name: "Alex Example", phone: "0400000001" },
     photoConsent: false,
@@ -48,7 +53,7 @@ it("submits the typed details and goes to the thank-you page", async () => {
 
 it("resends the same idempotency key after a failed submit so a retry is not a second request", async () => {
   submit.mockResolvedValueOnce({ error: "Something went wrong" }).mockResolvedValueOnce({ success: "ok" })
-  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
   fillRequired()
   fireEvent.submit(container.querySelector("form")!)
   await screen.findByRole("alert")
@@ -61,7 +66,7 @@ it("resends the same idempotency key after a failed submit so a retry is not a s
 
 it("uses a fresh idempotency key when the payload was edited after a failed submit", async () => {
   submit.mockResolvedValueOnce({ error: "Something went wrong" }).mockResolvedValueOnce({ success: "ok" })
-  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
   fillRequired()
   fireEvent.submit(container.querySelector("form")!)
   await screen.findByRole("alert")
@@ -77,7 +82,7 @@ it("renders and submits when crypto.randomUUID is unavailable (plain-http instal
   const original = globalThis.crypto.randomUUID
   Object.defineProperty(globalThis.crypto, "randomUUID", { value: undefined, configurable: true })
   try {
-    const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+    const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
     fillRequired()
     fireEvent.submit(container.querySelector("form")!)
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
@@ -89,7 +94,7 @@ it("renders and submits when crypto.randomUUID is unavailable (plain-http instal
 
 it("shows the server error and stays on the form", async () => {
   submit.mockResolvedValue({ error: "Too many submissions. Please try again later." })
-  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
   fillRequired()
   fireEvent.submit(container.querySelector("form")!)
   expect(await screen.findByRole("alert")).toHaveTextContent("Too many submissions")
@@ -97,7 +102,7 @@ it("shows the server error and stays on the form", async () => {
 })
 
 it("adds and removes child rows, capped at the maximum", () => {
-  render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+  render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
   expect(screen.queryByRole("button", { name: /Remove child/ })).toBeNull()
   fireEvent.click(screen.getByRole("button", { name: "Add another child" }))
   expect(screen.getByText("Child 2")).toBeInTheDocument()
@@ -112,10 +117,22 @@ it("adds and removes child rows, capped at the maximum", () => {
 
 it("carries the honeypot value so the server can reject a bot", async () => {
   submit.mockResolvedValue({ error: "Submission failed" })
-  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
   fillRequired()
   fireEvent.change(container.querySelector('input[name="website"]')!, { target: { value: "http://spam" } })
   fireEvent.submit(container.querySelector("form")!)
   await waitFor(() => expect(submit).toHaveBeenCalled())
   expect(submit.mock.calls[0][0].website).toBe("http://spam")
+})
+
+it("shows the registration year at the top and asks for father and mother, not a guardian", () => {
+  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Sunday School registration 2027")
+  expect(screen.getByText("Registering for the 2027 Sunday School year")).toBeInTheDocument()
+  expect(screen.getByText("Father")).toBeInTheDocument()
+  expect(screen.getByText("Mother")).toBeInTheDocument()
+  expect(container.textContent).not.toMatch(/guardian/i)
+  // Every parent field is required.
+  for (const id of ["f-first", "f-last", "f-email", "f-mobile", "m-first", "m-last", "m-email", "m-mobile"]) expect(document.getElementById(id)).toBeRequired()
+  expect(screen.getByLabelText("School grade this year")).toBeInTheDocument()
 })

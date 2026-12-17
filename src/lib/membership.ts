@@ -115,9 +115,9 @@ function firstValidEmail(text: string): string | null {
   return null
 }
 
-const SECTION_LABELS: Record<string, string> = { personal: "Your", spouse: "Spouse", children: "Child", dependents: "Dependent", relativesInAustralia: "Relative" }
+const SECTION_LABELS: Record<string, string> = { personal: "Your", spouse: "Spouse", father: "Father", mother: "Mother", parents: "Parent", children: "Child", dependents: "Dependent", relativesInAustralia: "Relative" }
 const FIELD_LABELS: Record<string, string> = {
-  name: "Name", gender: "Sex", dateOfBirth: "Date of birth", email: "Email", mobile: "Mobile", address: "Address", suburb: "Suburb",
+  name: "Name", firstName: "First name", lastName: "Last name", gender: "Sex", dateOfBirth: "Date of birth", email: "Email", mobile: "Mobile", address: "Address", suburb: "Suburb",
   state: "State", postcode: "Postcode", qualificationProfession: "Profession", motherParish: "Mother parish",
   addressInIndia: "Address in India", dateOfArrivalNsw: "Date of arrival", maritalStatus: "Marital status",
   transferCertFurnished: "Transfer certificate", dateOfMarriage: "Date of marriage", parish: "Parish", working: "Working",

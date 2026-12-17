@@ -14,7 +14,8 @@ type Reg = {
   submitted: string
   /** Payload could not be decrypted or validated: no details, reject only. */
   unreadable?: false
-  parent: { name: string; email: string; mobile: string }
+  /** Father then mother; a registration submitted before two parents were collected has one entry. */
+  parents: { name: string; email: string; mobile: string }[]
   emergency: { name: string; phone: string }
   photoConsent: boolean
   notes: string | null
@@ -28,9 +29,9 @@ type ClassOpt = { id: number; name: string; location: string }
 const REASON: Record<RegistrationMatch["reason"], string> = { email: "same email", mobile: "same mobile", surname: "same surname" }
 
 /** One pending registration: details, a family choice (new or existing), a class per child, approve or reject. */
-export function RegistrationReview({ reg, classes, yearLocked = false }: Readonly<{ reg: Reg | UnreadableReg; classes: ClassOpt[]; yearLocked?: boolean }>) {
+export function RegistrationReview({ reg, classes, yearLocked = false, year }: Readonly<{ reg: Reg | UnreadableReg; classes: ClassOpt[]; yearLocked?: boolean; year: number }>) {
   if (reg.unreadable) return <UnreadableRegistration reg={reg} />
-  return <ReadableRegistration reg={reg} classes={classes} yearLocked={yearLocked} />
+  return <ReadableRegistration reg={reg} classes={classes} yearLocked={yearLocked} year={year} />
 }
 
 /** A pending row whose stored payload cannot be read. Staff can only reject it. */
@@ -64,7 +65,7 @@ function UnreadableRegistration({ reg }: Readonly<{ reg: UnreadableReg }>) {
   )
 }
 
-function ReadableRegistration({ reg, classes, yearLocked }: Readonly<{ reg: Reg; classes: ClassOpt[]; yearLocked: boolean }>) {
+function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg: Reg; classes: ClassOpt[]; yearLocked: boolean; year: number }>) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
@@ -98,8 +99,14 @@ function ReadableRegistration({ reg, classes, yearLocked }: Readonly<{ reg: Reg;
   return (
     <section className="space-y-4 rounded-lg border bg-card p-4">
       <div>
-        <h3 className="font-semibold">{reg.parent.name}</h3>
-        <p className="text-sm text-muted-foreground">{reg.parent.email} · {reg.parent.mobile} · submitted {reg.submitted}</p>
+        <h3 className="font-semibold">Sunday School {year} registration</h3>
+        {reg.parents.map((x, i) => (
+          <p key={i} className="text-sm">
+            <span className="font-medium">{reg.parents.length > 1 ? `${i === 0 ? "Father" : "Mother"}: ` : ""}{x.name}</span>
+            <span className="text-muted-foreground"> · {x.email} · {x.mobile}</span>
+          </p>
+        ))}
+        <p className="text-sm text-muted-foreground">Submitted {reg.submitted}</p>
         <p className="text-sm text-muted-foreground">Emergency contact: {reg.emergency.name}, {reg.emergency.phone} · Photo consent: {reg.photoConsent ? "yes" : "no"}</p>
         {reg.notes && <p className="mt-1 text-sm">Note: {reg.notes}</p>}
       </div>

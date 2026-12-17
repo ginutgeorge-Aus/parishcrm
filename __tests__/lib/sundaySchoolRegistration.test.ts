@@ -5,7 +5,8 @@ import { sundaySchoolRegistrationSchema, MAX_REGISTRATION_CHILDREN } from "@/lib
 
 const child = { firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: null, grade: "Year 2", medicalNotes: null }
 const valid = {
-  parent: { firstName: "Pat", lastName: "Example", email: "pat@example.com", mobile: "0400 000 000" },
+  father: { firstName: "Pat", lastName: "Example", email: "pat@example.com", mobile: "0400 000 000" },
+  mother: { firstName: "Maya", lastName: "Example", email: "maya@example.com", mobile: "0400 000 009" },
   children: [child],
   emergencyContact: { name: "Alex Example", phone: "0400 000 001" },
   photoConsent: true,
@@ -27,8 +28,13 @@ describe("sundaySchoolRegistrationSchema", () => {
     ["a child with the parent's name", { ...valid, children: [{ ...child, firstName: " pat ", lastName: "EXAMPLE" }] }],
     ["date of birth before 1900", { ...valid, children: [{ ...child, dateOfBirth: "1800-01-01" }] }],
     ["malformed date of birth", { ...valid, children: [{ ...child, dateOfBirth: "04/03/2018" }] }],
-    ["bad parent email", { ...valid, parent: { ...valid.parent, email: "pat@bad" } }],
-    ["missing mobile", { ...valid, parent: { ...valid.parent, mobile: "" } }],
+    ["bad father email", { ...valid, father: { ...valid.father, email: "pat@bad" } }],
+    ["bad mother email", { ...valid, mother: { ...valid.mother, email: "maya@bad" } }],
+    ["missing mother", { ...valid, mother: undefined }],
+    ["missing mother mobile", { ...valid, mother: { ...valid.mother, mobile: "" } }],
+    ["a child with the mother's name", { ...valid, children: [{ ...child, firstName: "maya", lastName: "Example" }] }],
+    ["both parents with one name", { ...valid, mother: { ...valid.mother, firstName: "PAT", lastName: "example" } }],
+    ["missing father mobile", { ...valid, father: { ...valid.father, mobile: "" } }],
     ["missing grade", { ...valid, children: [{ ...child, grade: " " }] }],
     ["privacy not accepted", { ...valid, privacyConsent: false }],
     ["oversized medical note", { ...valid, children: [{ ...child, medicalNotes: "x".repeat(1001) }] }],
@@ -38,9 +44,51 @@ describe("sundaySchoolRegistrationSchema", () => {
   })
 
   it("trims names and turns a blank optional note into null", () => {
-    const r = sundaySchoolRegistrationSchema.parse({ ...valid, parent: { ...valid.parent, firstName: "  Pat " }, notes: "   " })
-    expect(r.parent.firstName).toBe("Pat")
+    const r = sundaySchoolRegistrationSchema.parse({ ...valid, father: { ...valid.father, firstName: "  Pat " }, notes: "   " })
+    expect(r.parents[0].firstName).toBe("Pat")
     expect(r.notes).toBeNull()
+  })
+})
+
+describe("legacy single-parent payloads (stored before two parents were collected)", () => {
+  const { father, mother: _mother, ...rest } = valid
+  const legacy = { ...rest, parent: father }
+
+  it("normalises a single `parent` to one entry in `parents`", () => {
+    const r = sundaySchoolRegistrationSchema.parse(legacy)
+    expect(r.parents).toEqual([{ firstName: "Pat", lastName: "Example", email: "pat@example.com", mobile: "0400 000 000" }])
+    expect(r).not.toHaveProperty("parent")
+  })
+
+  it("reads an old encrypted row back, as it was stored then", () => {
+    const { encrypt } = jest.requireActual("@/lib/crypto") as { encrypt: (v: string) => string }
+    const p = readRegistrationPayload(encrypt(JSON.stringify(legacy)))
+    expect(p.parents).toHaveLength(1)
+    expect(p.parents[0].firstName).toBe("Pat")
+    expect(p.children).toHaveLength(1)
+  })
+
+  it("keeps the duplicate-name check against the single parent", () => {
+    expect(sundaySchoolRegistrationSchema.safeParse({ ...legacy, children: [{ ...child, firstName: "pat" }] }).success).toBe(false)
+  })
+
+  it("still rejects an empty or malformed legacy parent", () => {
+    expect(sundaySchoolRegistrationSchema.safeParse({ ...rest, parent: {} }).success).toBe(false)
+  })
+
+  it("a re-saved (normalised) payload reads back equal", () => {
+    const p = sundaySchoolRegistrationSchema.parse(legacy)
+    expect(readRegistrationPayload(encryptRegistrationPayload(p))).toEqual(p)
+  })
+})
+
+describe("two-parent payloads", () => {
+  it("orders parents father then mother", () => {
+    expect(sundaySchoolRegistrationSchema.parse(valid).parents.map((x) => x.firstName)).toEqual(["Pat", "Maya"])
+  })
+
+  it("accepts the same surname for both parents", () => {
+    expect(sundaySchoolRegistrationSchema.safeParse(valid).success).toBe(true)
   })
 })
 

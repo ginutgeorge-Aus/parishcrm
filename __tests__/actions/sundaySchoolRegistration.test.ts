@@ -44,7 +44,7 @@ import { lockLiveClass } from "@/lib/sundaySchoolYearLock"
 import { logAuditGuardedTx } from "@/lib/auditGuard"
 import { PUBLIC_FEATURE_OFF_MESSAGE } from "@/lib/features"
 import { currentSchoolYear } from "@/lib/sundaySchool"
-import { encryptRegistrationPayload } from "@/lib/sundaySchoolRegistration"
+import { encryptRegistrationPayload, readRegistrationPayload } from "@/lib/sundaySchoolRegistration"
 import { sundaySchoolRegistrationSchema } from "@/lib/sundaySchoolRegistrationSchema"
 import {
   submitSundaySchoolRegistration, approveSundaySchoolRegistration, rejectSundaySchoolRegistration, findRegistrationMatches,
@@ -55,7 +55,8 @@ const mockAuth = auth as jest.Mock
 const regDb = prisma.sundaySchoolRegistration as unknown as Record<string, jest.Mock>
 
 const payload = {
-  parent: { firstName: "Pat", lastName: "Example", email: "Pat@Example.com", mobile: "0400000000" },
+  father: { firstName: "Pat", lastName: "Example", email: "Pat@Example.com", mobile: "0400000000" },
+  mother: { firstName: "Maya", lastName: "Example", email: "Maya@Example.com", mobile: "0400000009" },
   children: [
     { firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: null, grade: "Year 2", medicalNotes: "Peanut allergy" },
     { firstName: "Kim", lastName: "Example", dateOfBirth: "2020-05-06", gender: "FEMALE", grade: "Prep", medicalNotes: null },
@@ -82,7 +83,7 @@ beforeEach(() => {
   tx.person.findMany.mockResolvedValue([])
   // Stable ids by who is being created (a Once queue would leak between tests).
   tx.person.create.mockReset()
-  tx.person.create.mockImplementation(async ({ data }: { data: { firstName: string } }) => ({ id: { Pat: 1, Sam: 11, Kim: 12 }[data.firstName] ?? 99 }))
+  tx.person.create.mockImplementation(async ({ data }: { data: { firstName: string } }) => ({ id: { Pat: 1, Maya: 2, Sam: 11, Kim: 12 }[data.firstName] ?? 99 }))
   tx.sundaySchoolClass.findMany.mockResolvedValue([{ id: 3, year: YEAR }])
   regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: stored(), linkedFamilyId: null })
 })
@@ -102,6 +103,29 @@ describe("submitSundaySchoolRegistration", () => {
     expect(JSON.stringify(columns)).not.toContain("Peanut")
     expect(JSON.stringify(columns)).not.toContain("2018-03-04")
     expect(JSON.stringify(columns)).not.toContain("Sam")
+  })
+
+  it("refuses a submit with the mother missing, labelled by parent, and burns no Turnstile token", async () => {
+    const { mother: _mother, ...onlyFather } = payload
+    const res = await submitSundaySchoolRegistration({ payload: onlyFather, turnstileToken: "t" })
+    expect(res).toMatchObject({ field: "mother", error: expect.stringContaining("Mother") })
+    expect(verifyTurnstile).not.toHaveBeenCalled()
+    expect(regDb.create).not.toHaveBeenCalled()
+  })
+
+  it("refuses a submit in the old single-parent shape", async () => {
+    const { father, mother: _mother, ...rest } = payload
+    expect(await submitSundaySchoolRegistration({ payload: { ...rest, parent: father } })).toMatchObject({ field: "father" })
+    expect(regDb.create).not.toHaveBeenCalled()
+  })
+
+  it("stores the father as the primary contact and both parents inside the encrypted payload only", async () => {
+    await submitSundaySchoolRegistration({ payload, turnstileToken: "t" })
+    const data = regDb.create.mock.calls[0][0].data
+    expect(data.parentName).toBe("Pat Example")
+    expect(data.emailHash).toBe("hash:pat@example.com")
+    expect(JSON.stringify({ ...data, payload: undefined })).not.toContain("Maya")
+    expect(readRegistrationPayload(data.payload).parents.map((x) => x.firstName)).toEqual(["Pat", "Maya"])
   })
 
   it("returns a generic failure and writes nothing when the honeypot is filled", async () => {
@@ -200,11 +224,14 @@ describe("approveSundaySchoolRegistration", () => {
     ])
     expect(res).toEqual({ success: "Registration approved", familyId: 50 })
     expect(tx.family.create).toHaveBeenCalledTimes(1)
-    // parent + 2 children
-    expect(tx.person.create).toHaveBeenCalledTimes(3)
+    // father + mother + 2 children
+    expect(tx.person.create).toHaveBeenCalledTimes(4)
     const parent = tx.person.create.mock.calls[0][0].data
-    expect(parent).toMatchObject({ role: "HEAD", classification: "VISITOR" })
-    const kid = tx.person.create.mock.calls[1][0].data
+    expect(parent).toMatchObject({ firstName: "Pat", role: "HEAD", classification: "VISITOR", email: "enc:Pat@Example.com" })
+    expect(tx.person.create.mock.calls[1][0].data).toMatchObject({
+      firstName: "Maya", role: "SPOUSE", classification: "VISITOR", email: "enc:Maya@Example.com", mobile: "enc:0400000009", emailConsent: false,
+    })
+    const kid = tx.person.create.mock.calls[2][0].data
     expect(kid).toMatchObject({ role: "CHILD", classification: "STUDENT" })
     // grade/photo in general notes; health only in the role-gated pastoral field. Both encrypted.
     expect(kid.notes).toMatch(/^enc:/)
@@ -217,6 +244,32 @@ describe("approveSundaySchoolRegistration", () => {
     expect(logAuditGuardedTx).toHaveBeenCalledWith(tx, 7, "SS_REGISTRATION_APPROVED", "SundaySchoolRegistration", 9, expect.objectContaining({ mode: "create", placed: 1 }))
   })
 
+  it("approves a registration stored before two parents were collected (single `parent`) with one parent", async () => {
+    const { father, mother: _mother, ...rest } = payload
+    regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: encryptRegistrationPayload(sundaySchoolRegistrationSchema.parse({ ...rest, parent: father })), linkedFamilyId: null })
+    expect(await approveSundaySchoolRegistration(9, { mode: "create" }, [])).toEqual({ success: "Registration approved", familyId: 50 })
+    // Pat + 2 children, no second parent invented.
+    expect(tx.person.create.mock.calls.map((c) => c[0].data.firstName)).toEqual(["Pat", "Sam", "Kim"])
+    expect(tx.person.create.mock.calls[0][0].data.role).toBe("HEAD")
+  })
+
+  it("does not duplicate either parent when both are already in the family", async () => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([
+      { id: 100, firstName: "Pat", lastName: "Example", archivedAt: null, role: "HEAD" },
+      { id: 103, firstName: "maya", lastName: "EXAMPLE", archivedAt: null, role: "SPOUSE" },
+    ])
+    await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])
+    expect(tx.person.create.mock.calls.map((c) => c[0].data.firstName)).toEqual(["Sam", "Kim"])
+  })
+
+  it("stops when the mother's name matches a child already in the family", async () => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([{ id: 105, firstName: "Maya", lastName: "Example", archivedAt: null, role: "CHILD" }])
+    expect(await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])).toMatchObject({ error: expect.stringContaining("same name as a child") })
+    expect(tx.person.create).not.toHaveBeenCalled()
+  })
+
   it("merges into an existing family without duplicating a parent or child already there", async () => {
     tx.family.findUnique.mockResolvedValue({ archivedAt: null })
     tx.person.findMany.mockResolvedValue([
@@ -227,9 +280,11 @@ describe("approveSundaySchoolRegistration", () => {
     // A matched child is named in the result so the reviewer knows an existing record was updated.
     expect(res).toEqual({ success: "Registration approved. Existing child updated: Sam Example.", familyId: 42 })
     expect(tx.family.create).not.toHaveBeenCalled()
-    // only Kim is new
-    expect(tx.person.create).toHaveBeenCalledTimes(1)
-    expect(tx.person.create.mock.calls[0][0].data.firstName).toBe("Kim")
+    // Pat and Sam are already there; Maya and Kim are new
+    expect(tx.person.create).toHaveBeenCalledTimes(2)
+    expect(tx.person.create.mock.calls.map((c) => c[0].data.firstName)).toEqual(["Maya", "Kim"])
+    // The family already has a head, so Maya joins as the spouse.
+    expect(tx.person.create.mock.calls[0][0].data.role).toBe("SPOUSE")
     expect(tx.sundaySchoolEnrolment.create).toHaveBeenCalledWith({ data: { classId: 3, personId: 101, year: YEAR } })
   })
 
@@ -343,6 +398,7 @@ describe("approveSundaySchoolRegistration", () => {
     tx.family.findUnique.mockResolvedValue({ archivedAt: null })
     tx.person.findMany.mockResolvedValue([
       { id: 100, firstName: "Pat", lastName: "Example", archivedAt: null, role: "HEAD" },
+      { id: 103, firstName: "Maya", lastName: "Example", archivedAt: null, role: "SPOUSE" },
       { id: 104, firstName: "Sam", lastName: "Example", archivedAt: new Date(), role: "CHILD" },
     ])
     expect(await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])).toMatchObject({ error: expect.stringContaining("archived person") })
@@ -493,11 +549,23 @@ describe("rejectSundaySchoolRegistration", () => {
 describe("findRegistrationMatches", () => {
   it("searches the submitted surname, not the tail of parentName, for a multi-word given name", async () => {
     mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "7" } })
-    const enc = encryptRegistrationPayload(sundaySchoolRegistrationSchema.parse({ ...payload, parent: { ...payload.parent, firstName: "Mary Jane", lastName: "Smith" } }))
+    const enc = encryptRegistrationPayload(sundaySchoolRegistrationSchema.parse({ ...payload, father: { ...payload.father, firstName: "Mary Jane", lastName: "Smith" } }))
     regDb.findUnique.mockResolvedValue({ emailHash: null, mobileHash: null, parentName: "Mary Jane Smith", payload: enc })
     ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
     await findRegistrationMatches(9)
-    expect((prisma.person.findMany as jest.Mock).mock.calls[0][0].where.lastName).toEqual({ equals: "Smith", mode: "insensitive" })
+    const surnames = (prisma.person.findMany as jest.Mock).mock.calls.map((c) => c[0].where.lastName).filter(Boolean)
+    // Father's surname first, then the mother's (a different surname from his).
+    expect(surnames).toEqual([{ equals: "Smith", mode: "insensitive" }, { equals: "Example", mode: "insensitive" }])
+  })
+
+  it("also matches on the mother's email and mobile, not only the father's", async () => {
+    mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "7" } })
+    regDb.findUnique.mockResolvedValue({ emailHash: "hash:pat@example.com", mobileHash: "mhash:0400000000", parentName: "Pat Example", payload: stored() })
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
+    await findRegistrationMatches(9)
+    const wheres = (prisma.person.findMany as jest.Mock).mock.calls.map((c) => c[0].where)
+    expect(wheres.filter((w) => w.emailHash).map((w) => w.emailHash)).toEqual(["hash:pat@example.com", "hash:maya@example.com"])
+    expect(wheres.filter((w) => w.mobileHash).map((w) => w.mobileHash)).toEqual(["mhash:0400000000", "mhash:0400000009"])
   })
 
   it.each(["VIEWER", "HEADMASTER"])("returns nothing to %s", async (role) => {
@@ -584,7 +652,7 @@ describe("approval hardening (review round 4)", () => {
 
   it("keeps a generated family name within the family edit limit", async () => {
     const long = "L".repeat(100)
-    regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: encryptRegistrationPayload(sundaySchoolRegistrationSchema.parse({ ...payload, parent: { ...payload.parent, firstName: "F".repeat(100), lastName: long } })), linkedFamilyId: null })
+    regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: encryptRegistrationPayload(sundaySchoolRegistrationSchema.parse({ ...payload, father: { ...payload.father, firstName: "F".repeat(100), lastName: long } })), linkedFamilyId: null })
     tx.family.findFirst.mockResolvedValue({ id: 1 }) // every candidate taken until the counter form
     tx.family.findFirst.mockResolvedValueOnce({ id: 1 }).mockResolvedValueOnce({ id: 1 }).mockResolvedValue(null)
     await approveSundaySchoolRegistration(9, { mode: "create" }, [])
