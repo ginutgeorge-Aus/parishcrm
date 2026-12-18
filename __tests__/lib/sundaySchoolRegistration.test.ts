@@ -51,7 +51,7 @@ describe("duplicate-name error message", () => {
   it("shows the real reason and a field label, not 'Check this value'", () => {
     const r = sundaySchoolRegistrationSchema.safeParse({ ...valid, children: [{ ...child, firstName: "Pat", lastName: "Example" }] })
     if (r.success) throw new Error("expected failure")
-    const { error } = firstIssueMessage(r.error)
+    const { error } = firstIssueMessage(r.error, { trustCustom: true })
     expect(error).toMatch(/^Child 1 first name: Each child needs a different name/)
   })
 })
@@ -61,6 +61,42 @@ describe("gender error message", () => {
     const r = sundaySchoolRegistrationSchema.safeParse({ ...valid, children: [{ ...child, gender }] })
     if (r.success) throw new Error("expected failure")
     expect(firstIssueMessage(r.error).error).toBe("Child 1 gender: Select male or female")
+  })
+})
+
+describe("section labels", () => {
+  it("names the parent and emergency contact sections", () => {
+    const parent = sundaySchoolRegistrationSchema.safeParse({ ...valid, parent: { ...valid.parent, mobile: "" } })
+    const emergency = sundaySchoolRegistrationSchema.safeParse({ ...valid, emergencyContact: { name: "Alex", phone: "" } })
+    if (parent.success || emergency.success) throw new Error("expected failure")
+    expect(firstIssueMessage(parent.error).error).toBe("Parent mobile: This field is required")
+    expect(firstIssueMessage(emergency.error).error).toBe("Emergency contact phone: This field is required")
+  })
+})
+
+describe("custom issue messages", () => {
+  it("are shown only when the caller opts in", () => {
+    const r = sundaySchoolRegistrationSchema.safeParse({ ...valid, children: [{ ...child, firstName: "Pat", lastName: "Example" }] })
+    if (r.success) throw new Error("expected failure")
+    expect(firstIssueMessage(r.error).error).toMatch(/: Check this value$/)
+    expect(firstIssueMessage(r.error, { trustCustom: true }).error).toMatch(/Each child needs a different name/)
+  })
+})
+
+describe("custom issue messages are static", () => {
+  it("never echo submitted values (trustCustom shows them verbatim)", () => {
+    const S = "ZZSENTINEL"
+    const r = sundaySchoolRegistrationSchema.safeParse({
+      ...valid,
+      parent: { firstName: S, lastName: S, email: "zz@example.com", mobile: S },
+      children: [{ ...child, firstName: S, lastName: S, grade: S }, { ...child, firstName: S, lastName: S, grade: S }],
+      emergencyContact: { name: S, phone: S },
+      notes: S,
+    })
+    if (r.success) throw new Error("expected failure")
+    const custom = r.error.issues.filter((i) => i.code === "custom")
+    expect(custom.length).toBeGreaterThan(0)
+    for (const i of custom) expect(i.message).not.toContain(S)
   })
 })
 
