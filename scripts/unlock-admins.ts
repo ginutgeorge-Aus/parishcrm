@@ -35,6 +35,10 @@ async function main() {
     where,
     data: { failedLoginAttempts: 0, lockedUntil: null, failedOtpAttempts: 0, otpLockedUntil: null },
   })
+  // Audit row written directly (src/lib/audit.ts is server-only); null userId = system actor (AUD-7-10).
+  await prisma.auditLog.create({
+    data: { userId: null, action: "ADMIN_LOCKOUT_CLEARED", resourceType: "User", metadata: { count: res.count, via: "unlock-admins script" } },
+  })
   console.log(`Cleared lockout on ${res.count} ADMIN account(s).`)
 }
 

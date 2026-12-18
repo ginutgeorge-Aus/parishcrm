@@ -48,6 +48,11 @@ async function main() {
   const user = await prisma.user.create({
     data: { email, passwordHash, role, name: email.split("@")[0] },
   })
+  // Audit row written directly: src/lib/audit.ts imports server-only prisma, which throws under tsx (AUD-7-08).
+  // userId null = system actor; ids and role only, never the email.
+  await prisma.auditLog.create({
+    data: { userId: null, action: "USER_CREATED", resourceType: "User", resourceId: user.id, metadata: { role, via: "create-admin-user script" } },
+  })
   console.log(`Created user: ${user.email} (id=${user.id}, role=${user.role})`)
 }
 

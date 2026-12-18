@@ -5,11 +5,13 @@ export {} // module scope
 
 const updateMany = jest.fn(async () => ({ count: 2 }))
 const findMany = jest.fn(async () => [{ id: 1 }, { id: 4 }])
+const auditCreate = jest.fn(async () => ({}))
 const disconnect = jest.fn(async () => {})
 
 jest.mock("../../src/lib/generated/prisma/client", () => ({
   PrismaClient: jest.fn(() => ({
     user: { updateMany, findMany },
+    auditLog: { create: auditCreate },
     $disconnect: disconnect,
   })),
 }))
@@ -22,6 +24,7 @@ describe("unlock-admins script", () => {
   beforeEach(() => {
     jest.resetModules()
     updateMany.mockClear()
+    auditCreate.mockClear()
     findMany.mockClear()
     process.env.DATABASE_URL = "postgresql://u:p@localhost:5432/db"
     jest.spyOn(console, "error").mockImplementation(() => {})
@@ -38,6 +41,7 @@ describe("unlock-admins script", () => {
     require("../../scripts/unlock-admins")
     await flush()
     expect(updateMany).not.toHaveBeenCalled()
+    expect(auditCreate).not.toHaveBeenCalled()
     expect(findMany).toHaveBeenCalledWith({ where: { role: "ADMIN" }, select: { id: true } })
   })
 
@@ -61,6 +65,9 @@ describe("unlock-admins script", () => {
     expect(updateMany).toHaveBeenCalledWith({
       where: { role: "ADMIN" },
       data: { failedLoginAttempts: 0, lockedUntil: null, failedOtpAttempts: 0, otpLockedUntil: null },
+    })
+    expect(auditCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ userId: null, action: "ADMIN_LOCKOUT_CLEARED", metadata: expect.objectContaining({ count: 2 }) }),
     })
   })
 })
