@@ -70,7 +70,7 @@ export function RollMarkersPanel({
                 )}
               </div>
               {m.warning && <p role="alert" className="text-xs text-warning">Check: {m.warning}</p>}
-              {!readOnly && people.length > 0 && (
+              {!readOnly && people.length > 0 && (m.active || m.personId !== null) && (
                 <Select
                   value={m.personId === null ? "none" : String(m.personId)}
                   onValueChange={(v) => run(() => linkLoginToPerson(m.id, v === "none" ? null : Number.parseInt(v, 10)), "Could not link. Please try again.")}
