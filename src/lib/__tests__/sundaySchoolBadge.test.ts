@@ -27,6 +27,11 @@ describe("sundaySchoolBadge", () => {
     }
     expect(verifyBadge(undefined as unknown as string)).toBeNull()
   })
+  it("rejects a 10-digit id above the int32 range even if well formed", () => {
+    const sig = signBadge(5).split(".")[2]
+    expect(verifyBadge(`ss1.2147483648.${sig}`)).toBeNull()
+    expect(verifyBadge(`ss1.9999999999.${sig}`)).toBeNull()
+  })
   it("rejects a signature made with a different key", () => {
     const other = createHmac("sha256", Buffer.alloc(32, 1)).update("ss-badge:5").digest().subarray(0, 16).toString("base64url")
     expect(verifyBadge(`ss1.5.${other}`)).toBeNull()

@@ -31,7 +31,7 @@ export function BadgeScanner({ classId, date }: Readonly<{ classId: number; date
     let cancelled = false
     let started = false
 
-    ;(async () => {
+    void (async () => {
       try {
         const { Html5Qrcode } = await import("html5-qrcode")
         if (cancelled) return
