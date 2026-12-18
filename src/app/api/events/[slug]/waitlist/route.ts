@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { z } from "zod"
-import { Prisma } from "@/lib/generated/prisma/client"
 import { encrypt, hmacEmail } from "@/lib/crypto"
 import { formTokenNonce, verifyFormToken } from "@/lib/formToken"
-import { spendFormNonce, releaseFormNonce } from "@/lib/formNonce"
+import { spendFormNonce } from "@/lib/formNonce"
 import { FORM_ALREADY_SUBMITTED_MESSAGE } from "@/lib/formNonceMessages"
 import { verifyTurnstile } from "@/lib/turnstile"
 import { rateLimit } from "@/lib/rateLimit"
@@ -114,30 +113,26 @@ async function createWaitlistEntry(
   email: string,
   nonce: string,
 ): Promise<NextResponse> {
-  // Single use: one rendered form can join the waitlist once. A repeat join (P2002) keeps it spent;
-  // any other failure wrote nothing, so the nonce is handed back and the form can be resubmitted.
-  if (!(await spendFormNonce(prisma, nonce))) {
-    return NextResponse.json({ error: FORM_ALREADY_SUBMITTED_MESSAGE }, { status: 400 })
-  }
-  try {
-    await prisma.waitlist.create({
-      data: {
+  // Single use: one rendered form can join the waitlist once. The nonce spend and the write share one
+  // transaction: a failed write rolls the spend back (form stays resubmittable, no best-effort release
+  // that could itself fail). A repeat join inserts nothing (skipDuplicates) but commits, keeping it spent.
+  const spent = await prisma.$transaction(async (tx) => {
+    if (!(await spendFormNonce(tx, nonce))) return false
+    await tx.waitlist.createMany({
+      data: [{
         eventId,
         ticketTypeId,
         name: name.trim(),
         email: encrypt(email),
         emailHash: hmacEmail(email),
-      },
+      }],
+      // Already on this waitlist: treat as success so we don't leak membership or
+      // surface a scary error for a harmless repeat submit.
+      skipDuplicates: true,
     })
-  } catch (e) {
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
-      // Already on this waitlist — treat as success so we don't leak membership
-      // or surface a scary error for a harmless repeat submit.
-      return NextResponse.json({ ok: true })
-    }
-    await releaseFormNonce(nonce)
-    throw e
-  }
+    return true
+  })
+  if (!spent) return NextResponse.json({ error: FORM_ALREADY_SUBMITTED_MESSAGE }, { status: 400 })
   return NextResponse.json({ ok: true })
 }
 
