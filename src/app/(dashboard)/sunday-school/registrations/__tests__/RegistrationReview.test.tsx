@@ -162,7 +162,7 @@ describe("fee payment", () => {
   })
 
   it("does not mark paid when the confirm dialog is dismissed", async () => {
-    render(<RegistrationReview reg={bank} classes={classes} />)
+    render(<RegistrationReview reg={bank} classes={classes} year={2027} />)
     fireEvent.click(screen.getByRole("button", { name: "Mark paid" }))
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancel" }))
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument())
