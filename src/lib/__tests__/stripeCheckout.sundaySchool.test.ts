@@ -11,6 +11,7 @@ jest.mock("@/lib/prisma", () => ({ prisma: {
 jest.mock("@/lib/sundaySchoolCheckout", () => ({
   isSundaySchoolSession: jest.requireActual("@/lib/sundaySchoolCheckout").isSundaySchoolSession,
   completeSundaySchoolPayment: jest.fn().mockResolvedValue({ status: 200 }),
+  failSundaySchoolPayment: jest.fn().mockResolvedValue({ status: 200 }),
 }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn() }))
 jest.mock("@/lib/notifications", () => ({ notifyStripeAlert: jest.fn() }))
@@ -20,7 +21,7 @@ jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn(), warn: jest.fn(), 
 import { handleStripeWebhook } from "@/lib/stripeCheckout"
 const { prisma } = require("@/lib/prisma")
 const { getStripe } = require("@/lib/stripe")
-const { completeSundaySchoolPayment } = require("@/lib/sundaySchoolCheckout")
+const { completeSundaySchoolPayment, failSundaySchoolPayment } = require("@/lib/sundaySchoolCheckout")
 const constructEvent = getStripe().webhooks.constructEvent
 
 beforeEach(() => {
@@ -54,9 +55,18 @@ it("does not record an unpaid completed session (delayed method) and leaves even
   expect(prisma.checkoutSession.updateMany).not.toHaveBeenCalled()
 })
 
-it("acks expired and failed Sunday School sessions without event handling", async () => {
-  await deliver("checkout.session.expired", ssSession())
-  await deliver("checkout.session.async_payment_failed", ssSession())
+it("acks an expired Sunday School session without settling it or touching event rows", async () => {
+  expect(await deliver("checkout.session.expired", ssSession())).toEqual({ status: 200 })
+  expect(completeSundaySchoolPayment).not.toHaveBeenCalled()
+  expect(failSundaySchoolPayment).not.toHaveBeenCalled()
+  expect(prisma.checkoutSession.updateMany).not.toHaveBeenCalled()
+})
+
+it("defense in depth: routes async_payment_failed (never sent for card-only checkout today) to the failure handler and never marks it paid", async () => {
+  const failed = ssSession({ payment_status: "unpaid" })
+  expect(await deliver("checkout.session.async_payment_failed", failed)).toEqual({ status: 200 })
+  expect(failSundaySchoolPayment).toHaveBeenCalledTimes(1)
+  expect(failSundaySchoolPayment).toHaveBeenCalledWith(expect.objectContaining({ id: failed.id }))
   expect(completeSundaySchoolPayment).not.toHaveBeenCalled()
   expect(prisma.checkoutSession.updateMany).not.toHaveBeenCalled()
 })

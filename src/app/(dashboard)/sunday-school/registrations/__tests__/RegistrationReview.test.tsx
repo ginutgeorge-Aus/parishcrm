@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 
 const refresh = jest.fn()
 jest.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }))
@@ -153,8 +153,22 @@ describe("fee payment", () => {
     render(<RegistrationReview reg={bank} classes={classes} year={2027} />)
     expect(screen.getByTestId("payment-line")).toHaveTextContent(/\$50\.00.*Bank transfer.*Not yet paid/)
     fireEvent.click(screen.getByRole("button", { name: "Mark paid" }))
+    expect(markPaid).not.toHaveBeenCalled() // asks first
+    const dialog = await screen.findByRole("alertdialog")
+    expect(dialog).toHaveTextContent("SS-9")
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mark paid" }))
     await waitFor(() => expect(markPaid).toHaveBeenCalledWith(9))
     await waitFor(() => expect(refresh).toHaveBeenCalled())
+  })
+
+  it("does not mark paid when the confirm dialog is dismissed", async () => {
+    render(<RegistrationReview reg={bank} classes={classes} year={2027} />)
+    fireEvent.click(screen.getByRole("button", { name: "Mark paid" }))
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancel" }))
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument())
+    expect(markPaid).not.toHaveBeenCalled()
+    // Focus returns to the button that opened the dialog, not to <body>.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Mark paid" })).toHaveFocus())
   })
 
   it("offers no Mark paid for a card registration or a paid one", () => {

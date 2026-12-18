@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useRef, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { approveSundaySchoolRegistration, markSundaySchoolRegistrationPaid, rejectSundaySchoolRegistration, type RegistrationMatch } from "@/lib/actions/sundaySchoolRegistration"
@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button"
 import { FormFeedback } from "@/components/ui/FormFeedback"
 import { Textarea } from "@/components/ui/textarea"
 import { toastResult } from "@/lib/toastResult"
+import { useConfirm } from "@/components/shared/useConfirm"
+import { paymentReference } from "@/lib/sundaySchoolPayment"
 import { fmtAUD, centsToNumber } from "@/lib/formatting"
 
 type Reg = {
@@ -76,6 +78,20 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
   const [classFor, setClassFor] = useState<(number | null)[]>(reg.children.map(() => null))
   const [rejecting, setRejecting] = useState(false)
   const [note, setNote] = useState("")
+  const { confirm, dialog } = useConfirm()
+  const markPaidButton = useRef<HTMLButtonElement>(null)
+
+  /** Marking paid is not undoable from the UI, so ask first. */
+  async function confirmMarkPaid() {
+    const ok = await confirm({
+      title: "Mark this bank transfer as paid?",
+      description: `Confirm the ${reg.payment.feeCents == null ? "" : fmtAUD(centsToNumber(reg.payment.feeCents)) + " "}transfer with reference ${paymentReference(reg.id)} has arrived in the bank account.`,
+      confirmLabel: "Mark paid",
+    })
+    if (ok) run(() => markSundaySchoolRegistrationPaid(reg.id))
+    // The dialog is opened from code, not a Radix trigger, so hand focus back to the button that opened it.
+    else markPaidButton.current?.focus()
+  }
 
   /**
    * Run an approve/reject action: show its error inline, or toast its result and refresh the list.
@@ -101,6 +117,7 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
 
   return (
     <section className="space-y-4 rounded-lg border bg-card p-4">
+      {dialog}
       <div>
         <h3 className="font-semibold">Sunday School {year} registration</h3>
         {reg.parents.map((x, i) => (
@@ -120,7 +137,7 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
               {reg.payment.status === "PAID" ? "Paid" : "Not yet paid"}
             </span>
             {reg.payment.method === "BANK_TRANSFER" && reg.payment.status === "UNPAID" && (
-              <Button type="button" variant="outline" size="sm" className="ml-2" disabled={pending} onClick={() => run(() => markSundaySchoolRegistrationPaid(reg.id))}>
+              <Button ref={markPaidButton} type="button" variant="outline" size="sm" className="ml-2" disabled={pending} onClick={confirmMarkPaid}>
                 Mark paid
               </Button>
             )}
