@@ -43,6 +43,12 @@ describe("GET /api/sunday-school/[id]/badges", () => {
     expect(res.status).toBe(200)
     expect(res.headers.get("content-type")).toBe("application/pdf")
     expect(Buffer.from(await res.arrayBuffer()).subarray(0, 4).toString()).toBe("%PDF")
-    expect(find.mock.calls[0][0].where).toEqual({ id: 4, archivedAt: null })
+    expect(find.mock.calls[0][0]).toEqual({
+      where: { id: 4, archivedAt: null },
+      select: {
+        name: true, year: true,
+        enrolments: { where: { person: { archivedAt: null } }, select: { person: { select: { id: true, firstName: true, lastName: true } } } },
+      },
+    })
   })
 })

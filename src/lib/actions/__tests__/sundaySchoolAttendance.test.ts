@@ -376,6 +376,25 @@ describe("scanBadge", () => {
     expect(await scanBadge(4, D, badge())).toEqual({ error: "Not in this class" })
     expect(p.sundaySchoolAttendance.createMany).not.toHaveBeenCalled()
   })
+  it("looks the child up in this class, live people only", async () => {
+    await scanBadge(4, D, badge())
+    expect(p.sundaySchoolEnrolment.findFirst).toHaveBeenCalledWith({
+      where: { classId: 4, personId: 3, person: { archivedAt: null } },
+      select: { person: { select: { firstName: true, lastName: true } } },
+    })
+  })
+  it("refuses an archived person (no live enrolment row) and writes nothing", async () => {
+    p.sundaySchoolEnrolment.findFirst.mockResolvedValue(null)
+    expect(await scanBadge(4, D, badge())).toEqual({ error: "Not in this class" })
+    expect(p.sundaySchoolAttendance.createMany).not.toHaveBeenCalled()
+    expect(p.sundaySchoolAttendance.updateMany).not.toHaveBeenCalled()
+  })
+  it("errors rather than claiming Present when the Absent row vanishes mid-scan", async () => {
+    p.sundaySchoolAttendance.findUnique.mockResolvedValueOnce({ status: "ABSENT" }).mockResolvedValueOnce(null)
+    p.sundaySchoolAttendance.updateMany.mockResolvedValue({ count: 0 })
+    expect(await scanBadge(4, D, badge())).toEqual({ error: "Could not mark the badge, please scan again" })
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
   it("refuses a locked year", async () => {
     locks([3], true, true, true)
     expect(await scanBadge(4, D, badge())).toEqual({ error: "This school year is locked — it can no longer be changed" })
