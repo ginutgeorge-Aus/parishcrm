@@ -62,11 +62,12 @@ function draw(doc: PDFKit.PDFDocument, t: ReportTable, church: string, subtitle:
     const row = (cells: string[], bold: boolean, repeatHeader = true) => {
       doc.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(8.5)
       const maxH = bottom() - MARGIN
-      const h = Math.min(maxH, Math.max(...cells.map((c, i) => doc.heightOfString(c, { width: widths[i] - 6 }))) + 6)
+      let h = Math.min(maxH, Math.max(...cells.map((c, i) => doc.heightOfString(c, { width: widths[i] - 6 }))) + 6)
       if (doc.y + h > bottom()) {
         doc.addPage()
         doc.y = MARGIN
         if (repeatHeader && !bold) row(headers, true, false)
+        h = Math.min(h, bottom() - doc.y)
       }
       const y = doc.y
       doc.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(8.5).fillColor(bold ? PRIMARY_HEX : SLATE_700)

@@ -1,5 +1,24 @@
 /** @jest-environment node */
+import { inflateSync } from "zlib"
 import { columnGroups, renderSundaySchoolReportPdf } from "@/lib/pdf/SundaySchoolReportPdf"
+
+/** Text drawn on each page: inflate every content stream and decode its hex text operands. */
+function pageTexts(pdf: Buffer): string[] {
+  const out: string[] = []
+  const re = /stream\r?\n([\s\S]*?)\r?\nendstream/g
+  const src = pdf.toString("latin1")
+  for (let m = re.exec(src); m; m = re.exec(src)) {
+    let body: string
+    try {
+      body = inflateSync(Buffer.from(m[1], "latin1")).toString("latin1")
+    } catch {
+      continue
+    }
+    if (!/\bTJ\b|\bTj\b/.test(body)) continue
+    out.push([...body.matchAll(/<([0-9a-fA-F]+)>/g)].map((h) => Buffer.from(h[1], "hex").toString("latin1")).join(" "))
+  }
+  return out
+}
 
 describe("renderSundaySchoolReportPdf", () => {
   it("returns a PDF buffer, even for an empty wide table", async () => {
@@ -25,6 +44,13 @@ describe("renderSundaySchoolReportPdf", () => {
     expect(g.flat()).toEqual(Array.from({ length: 89 }, (_, i) => i + 1))
     expect((761.89 * 0.7) / g[0].length).toBeGreaterThanOrEqual(44)
   })
+  it("pages long tables onto several pages and repeats the header row on each", async () => {
+    const rows = Array.from({ length: 200 }, (_, i) => [`Student ${i}`, "1", "0", "0", "0", "100%"])
+    const pdf = await renderSundaySchoolReportPdf({ title: "T", headers: ["Student", "HdrP", "HdrL", "HdrA", "HdrU", "HdrR"], rows }, "Example Church", "x")
+    const pages = pageTexts(pdf)
+    expect(pages.length).toBeGreaterThan(1)
+    for (const p of pages) expect(p).toContain("HdrP")
+  })
   it("renders 90 columns, repeated headers over many pages and an over-tall cell", async () => {
     const headers = ["Student", ...Array.from({ length: 89 }, (_, i) => `Term 1 Bible (12/01/2026) #${i} /100`)]
     const rows = Array.from({ length: 80 }, (_, r) => [`Student ${r}`, ...Array.from({ length: 89 }, () => "90 / 100")])
@@ -33,5 +59,7 @@ describe("renderSundaySchoolReportPdf", () => {
     expect(pdf.subarray(0, 4).toString()).toBe("%PDF")
     const pages = (pdf.toString("latin1").match(/\/Type \/Page\b/g) ?? []).length
     expect(pages).toBeGreaterThan(3)
+    // first column group's header label recurs on every continuation page of that group
+    expect(pageTexts(pdf).filter((t) => t.includes("#0 /100")).length).toBeGreaterThan(1)
   })
 })

@@ -13,6 +13,7 @@ import { logAudit } from "@/lib/audit"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { rateLimit } from "@/lib/rateLimit"
 import { classYear, loadReportInput } from "@/lib/sundaySchoolReportsLoad"
+import { featureNotFound } from "@/lib/featureFlags"
 import { GET } from "../route"
 
 const mockAuth = auth as jest.Mock
@@ -53,6 +54,15 @@ describe("GET /api/sunday-school/[id]/export", () => {
   ])("400 for %s", async (q) => {
     expect((await GET(req(q), ctx())).status).toBe(400)
     expect(loadReportInput).not.toHaveBeenCalled()
+  })
+  it("returns the feature-flag 404 without loading anything when Sunday School is off", async () => {
+    ;(featureNotFound as jest.Mock).mockResolvedValueOnce(Response.json({ error: "Not found" }, { status: 404 }))
+    const res = await GET(req(), ctx())
+    expect(res.status).toBe(404)
+    expect(featureNotFound).toHaveBeenCalledWith("sundaySchool")
+    expect(classYear).not.toHaveBeenCalled()
+    expect(loadReportInput).not.toHaveBeenCalled()
+    expect(logAudit).not.toHaveBeenCalled()
   })
   it("404 for a missing class", async () => {
     ;(classYear as jest.Mock).mockResolvedValue(null)
