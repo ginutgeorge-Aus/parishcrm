@@ -239,3 +239,8 @@ describe("repeating row limits and sex select", () => {
     expect(submit).not.toHaveBeenCalled()
   })
 })
+
+it.each(["javascript:alert(1)", "data:text/html,x", "mailto:a@b.test"])("does not render a non-http website (%s) as a link (AUD-5-43)", (url) => {
+  render(<MembershipForm churchName="Demo Church" churchWebsite={url} parishFields={false} minDues={null} homeAddressLabel="" arrivalDateLabel="" />)
+  expect(screen.queryByText("Not now")).not.toBeInTheDocument()
+})

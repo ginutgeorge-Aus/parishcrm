@@ -28,6 +28,7 @@ import { sendEmail } from "@/lib/email"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { getReceiptSettings } from "@/lib/receiptSettings"
 import type { ActionResultWithSuccess } from "./types"
+import { rateLimit } from "@/lib/rateLimit"
 import { assertNotDemo } from "@/lib/demoMode"
 import { featureGuard } from "@/lib/featureFlags"
 import { isVenueUsageEnabled } from "@/lib/venueUsageSettings"
@@ -201,14 +202,10 @@ export async function resetEmailTemplate(key: EmailTemplateKey): Promise<ActionR
   const off = await templateFeatureGuard(key)
   if (off) return off
   if (!KEY_SET.has(key)) return { error: "Invalid template" }
-  const def = DEFAULT_EMAIL_TEMPLATES[key]
   const updatedBy = gate.actor
+  // AUD-5-46: delete the row (not a copy of today's defaults) so later improvements to the default still reach it.
   const failed = await runAuditedWrite("resetEmailTemplate", () => prisma.$transaction(async (tx) => {
-    await tx.emailTemplate.upsert({
-      where: { key },
-      create: { key, ...def, updatedBy },
-      update: { ...def, updatedBy },
-    })
+    await tx.emailTemplate.deleteMany({ where: { key } })
     await logAuditGuardedTx(tx, updatedBy, "SETTING_UPDATED", "EmailTemplate", undefined, { template: key, reset: true })
   }))
   if (failed) return failed
@@ -247,8 +244,10 @@ export async function sendTestEmail(key: EmailTemplateKey, draft: EmailTemplateF
   const recipient = await testSendRecipient(session)
   if ("error" in recipient) return recipient
   const { to } = recipient
+  // AUD-5-47: per-admin throttle, 5 test emails a minute.
+  if (!rateLimit(`test-email:${actorId(session)}`, 5, 60_000)) return { error: "Too many test emails. Wait a minute and try again." }
   try {
-    await sendEmail(to, `[TEST] ${applyVars(draft.subject, v)}`, html, html.replace(/<[^>]+>/g, " "))
+    await sendEmail(to, `[TEST] ${applyVars(draft.subject, v)}`, html, html.replace(/<[^>]+>/g, " "), undefined, { alertOwner: false })
   } catch {
     return { error: "Failed to send test email — check email configuration" }
   }

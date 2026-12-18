@@ -28,16 +28,17 @@ export async function getChurchName(): Promise<string> {
 // populated template, even on a fresh DB or DB error — so sends never break.
 // Plain server reader (no "use server"/auth import) so `email.ts` can use it
 // without pulling next-auth into node-env email tests.
+// A saved blank stays blank (AUD-5-46): that is how an admin removes a paragraph. No row = the code default.
 export async function getEmailTemplate(key: EmailTemplateKey): Promise<EmailTemplateFields> {
   const def = DEFAULT_EMAIL_TEMPLATES[key]
   try {
     const row = await prisma.emailTemplate.findUnique({ where: { key } })
     if (!row) return def
     return {
-      subject: row.subject || def.subject,
-      intro: row.intro || def.intro,
-      body: row.body || def.body,
-      signoff: row.signoff || def.signoff,
+      subject: row.subject ?? def.subject,
+      intro: row.intro ?? def.intro,
+      body: row.body ?? def.body,
+      signoff: row.signoff ?? def.signoff,
     }
   } catch {
     return def

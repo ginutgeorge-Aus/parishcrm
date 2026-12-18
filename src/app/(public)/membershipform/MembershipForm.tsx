@@ -1,5 +1,6 @@
 "use client"
 
+import { isHttpUrl } from "@/lib/httpUrl"
 import { useEffect, useRef, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import { submitMembershipApplication } from "@/lib/actions/membership"
@@ -621,7 +622,7 @@ export function MembershipForm({
       >
         {pending ? "Submitting…" : "Submit membership form"}
       </button>
-      {churchWebsite && (
+      {churchWebsite && isHttpUrl(churchWebsite) && (
         <div className="mt-3 text-center">
           <a href={churchWebsite} className="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground">
             Not now

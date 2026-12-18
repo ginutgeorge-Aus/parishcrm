@@ -1,10 +1,14 @@
 /** @jest-environment node */
 jest.mock("@/lib/featureFlags")
-import { upsertSetting, updateMembershipSettings, updateLetterSettings } from "@/lib/actions/settings"
+jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn(() => true) }))
+jest.mock("@/lib/email", () => ({ sendEmail: jest.fn() }))
+import { upsertSetting, updateMembershipSettings, updateLetterSettings, updateChurchInfo, sendTestBirthdayEmail, sendTestAnniversaryEmail } from "@/lib/actions/settings"
 import { updateTag } from "next/cache"
 import { prisma } from "@/lib/prisma"
 import { auth } from "@/auth"
 import { featureGuard } from "@/lib/featureFlags"
+import { rateLimit } from "@/lib/rateLimit"
+import { sendEmail } from "@/lib/email"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn(async () => {}) }))
@@ -93,11 +97,6 @@ describe("upsertSetting — feature-owned keys honour their feature", () => {
   const OFF = { error: "This feature is turned off in Settings → Features." }
 
   it.each([
-    ["autoBirthdayEmail", "true", "celebrations"],
-    ["autoAnniversaryEmail", "true", "celebrations"],
-    ["birthdayEmailSubject", "Happy birthday", "celebrations"],
-    ["anniversaryEmailBody", "Congrats", "celebrations"],
-    ["pettyCashDefaultCustodianId", "3", "pettyCash"],
     ["membershipSecretaryEmail", "secretary@example.org", "memberships"],
     ["cardFeePercent", "1.5", "events"],
     ["cardFeeFixed", "0.30", "events"],
@@ -112,6 +111,38 @@ describe("upsertSetting — feature-owned keys honour their feature", () => {
     await upsertSetting(undefined, fd("churchName", "Example Church"))
     expect(featureGuard).not.toHaveBeenCalled()
     expect(mockUpsert).toHaveBeenCalled()
+  })
+})
+
+// AUD-5-41: keys with a dedicated action (own guards, bounds, cache refresh) are refused outright on the generic path.
+describe("upsertSetting — refuses keys that have a dedicated action (AUD-5-41)", () => {
+  it.each([
+    ["autoBirthdayEmail", "true"],
+    ["autoAnniversaryEmail", "true"],
+    ["birthdayEmailSubject", "Happy birthday"],
+    ["birthdayEmailBody", ""],
+    ["anniversaryEmailSubject", "Congrats"],
+    ["anniversaryEmailBody", "Congrats"],
+    ["pettyCashDefaultCustodianId", "99999"],
+    ["churchWebsite", "https://church.example"],
+    ["letterIntro", "x"],
+  ])("refuses %s", async (key, value) => {
+    expect(await upsertSetting(undefined, fd(key, value))).toEqual({ error: "Invalid setting key" })
+    expect(mockUpsert).not.toHaveBeenCalled()
+  })
+})
+
+describe("upsertSetting — church details refresh the cache (AUD-5-42)", () => {
+  it.each([["churchName", "Example Church"], ["churchAddress", "1 Example St"], ["churchABN", "123"], ["churchEmail", "a@example.org"]])(
+    "expires the church-settings tag after saving %s",
+    async (key, value) => {
+      expect(await upsertSetting(undefined, fd(key, value))).toEqual({ success: "Settings saved" })
+      expect(updateTag).toHaveBeenCalledWith("church-settings")
+    },
+  )
+  it("does not touch that tag for an unrelated key", async () => {
+    await upsertSetting(undefined, fd("ownerNotificationEmail", "a@example.org"))
+    expect(updateTag).not.toHaveBeenCalledWith("church-settings")
   })
 })
 
@@ -177,6 +208,12 @@ describe("upsertSetting — church-info keys enforce the same bounds as ChurchIn
     expect(mockUpsert).toHaveBeenCalled()
   })
 
+  it.each(['Evil" <x@evil.test>', "Line\nBreak", "Tab\there"])("rejects a churchName with a quote or control character (%j) (AUD-5-44)", async (name) => {
+    const res = await upsertSetting(undefined, fd("churchName", name))
+    expect(res).toEqual({ error: expect.stringContaining("quotes or control") })
+    expect(mockUpsert).not.toHaveBeenCalled()
+  })
+
   it("rejects a churchAddress over 500 chars", async () => {
     const res = await upsertSetting(undefined, fd("churchAddress", "x".repeat(501)))
     expect(res).toEqual({ error: expect.any(String) })
@@ -187,6 +224,36 @@ describe("upsertSetting — church-info keys enforce the same bounds as ChurchIn
     const res = await upsertSetting(undefined, fd("churchABN", "1".repeat(21)))
     expect(res).toEqual({ error: expect.any(String) })
     expect(mockUpsert).not.toHaveBeenCalled()
+  })
+})
+
+describe("updateChurchInfo — website must be http(s) (AUD-5-43) and name safe for the From line (AUD-5-44)", () => {
+  const cfd = (o: Record<string, string>) => {
+    const f = new FormData()
+    for (const [k, v] of Object.entries({ churchName: "Example Church", churchAddress: "", churchABN: "", ...o })) f.set(k, v)
+    return f
+  }
+  it.each(["javascript:alert(1)", "data:text/html,x", "mailto:a@b.test", "ftp://a.example"])("rejects website %s", async (url) => {
+    expect(await updateChurchInfo(undefined, cfd({ churchWebsite: url }))).toEqual({ error: expect.any(String) })
+    expect(mockUpsert).not.toHaveBeenCalled()
+  })
+  it("accepts an https website and a blank one", async () => {
+    expect(await updateChurchInfo(undefined, cfd({ churchWebsite: "https://church.example" }))).toEqual({ success: "Church information saved" })
+    expect(await updateChurchInfo(undefined, cfd({ churchWebsite: "" }))).toEqual({ success: "Church information saved" })
+  })
+  it("rejects a church name with a double quote", async () => {
+    expect(await updateChurchInfo(undefined, cfd({ churchName: 'St "Mark"' }))).toEqual({ error: expect.stringContaining("quotes") })
+  })
+})
+
+describe("test emails are throttled (AUD-5-47)", () => {
+  it.each([
+    ["birthday", () => sendTestBirthdayEmail({ subject: "s", body: "b" })],
+    ["anniversary", () => sendTestAnniversaryEmail({ subject: "s", body: "b" })],
+  ])("%s test send is refused once the limit is hit, and sends nothing", async (_n, act) => {
+    ;(rateLimit as jest.Mock).mockReturnValueOnce(false)
+    expect(await act()).toEqual({ error: expect.stringContaining("Too many test emails") })
+    expect(sendEmail).not.toHaveBeenCalled()
   })
 })
 

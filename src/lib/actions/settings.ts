@@ -26,9 +26,21 @@ import { parseMoneyInput } from "@/lib/moneyInput"
 import { BANK_FIELD_PATTERN, MAX_FEE_PER_CHILD, SUNDAY_SCHOOL_PAYMENT_KEYS } from "@/lib/sundaySchoolPayment"
 import { AUTO_EMAIL_KEYS, readAutoEmailFlags, type AutoEmailFlags } from "@/lib/celebrationSettings"
 import { EMAIL_FOOTER_KEY, EMAIL_FOOTER_MAX } from "@/lib/emailTemplates"
+import { isHttpUrl } from "@/lib/httpUrl"
+import { rateLimit } from "@/lib/rateLimit"
 import { assertNotDemo } from "@/lib/demoMode"
 import { featureGuard } from "@/lib/featureFlags"
 import type { FeatureKey } from "@/lib/features"
+
+const TEST_SEND_LIMITED = { error: "Too many test emails. Wait a minute and try again." }
+
+/**
+ * Per-admin throttle for test emails (AUD-5-47): 5 per minute.
+ * @param actor acting user id
+ */
+function testSendAllowed(actor: number | null): boolean {
+  return rateLimit(`test-email:${actor ?? "none"}`, 5, 60_000)
+}
 
 /**
  * Upsert AppSetting rows and write the SETTING_UPDATED audit row in ONE transaction, so a failed
@@ -61,7 +73,17 @@ async function saveSettingsAudited(userId: number | null, entries: { key: string
 const CHURCH_INFO_KEYS = ["churchName", "churchAddress", "churchABN", "churchEmail", "churchWebsite"] as const
 const BIRTHDAY_TEMPLATE_KEYS = ["birthdayEmailSubject", "birthdayEmailBody"] as const
 const ANNIVERSARY_TEMPLATE_KEYS = ["anniversaryEmailSubject", "anniversaryEmailBody"] as const
-const LETTER_KEY_SET = new Set<string>(LETTER_SETTING_KEYS)
+// Keys owned by a dedicated action that applies its own checks (feature guard, bounds, existence, cache refresh).
+// The generic upsertSetting refuses them (AUD-5-41); they stay in ALLOWED_KEYS for those actions' own allowlist check.
+const DEDICATED_ACTION_KEYS = new Set<string>([
+  ...LETTER_SETTING_KEYS,
+  ...BIRTHDAY_TEMPLATE_KEYS,
+  ...ANNIVERSARY_TEMPLATE_KEYS,
+  ...AUTO_EMAIL_KEYS,
+  "pettyCashDefaultCustodianId",
+  "churchWebsite",
+])
+const CHURCH_INFO_KEY_SET = new Set<string>(CHURCH_INFO_KEYS)
 
 const ALLOWED_KEYS = new Set<string>([
   "ownerNotificationEmail",
@@ -82,16 +104,11 @@ const ALLOWED_KEYS = new Set<string>([
 // Generic-path keys owned by a feature: upsertSetting refuses them while it's
 // off, matching the dedicated actions (updateAutoEmailFlags etc.).
 const KEY_FEATURE = new Map<string, FeatureKey>([
-  ...[...BIRTHDAY_TEMPLATE_KEYS, ...ANNIVERSARY_TEMPLATE_KEYS, ...AUTO_EMAIL_KEYS].map((k) => [k, "celebrations"] as const),
-  ["pettyCashDefaultCustodianId", "pettyCash"],
   ["membershipSecretaryEmail", "memberships"],
   // Card surcharge applies to event card payments.
   ["cardFeePercent", "events"],
   ["cardFeeFixed", "events"],
   ...SUNDAY_SCHOOL_PAYMENT_KEYS.map((k) => [k, "sundaySchoolRegistration"] as const),
-  // Letter keys are also refused outright by validateSettingKey; mapped so the
-  // ownership is recorded in one place.
-  ...LETTER_SETTING_KEYS.map((k) => [k, "welcomeLetter"] as const),
 ])
 const IDLE_TIMEOUT_OPTIONS = new Set(IDLE_TIMEOUT_OPTIONS_LIST.map(String))
 const EMAIL_KEYS = new Set([
@@ -118,7 +135,9 @@ const MAX_RECIPIENTS = 10
 // blank churchName or an arbitrarily long churchAddress/churchABN that the
 // dedicated form's ChurchInfoSchema would have rejected.
 const CHURCH_INFO_FIELD_SCHEMAS = {
-  churchName: z.string().trim().min(1, "Church name is required").max(200),
+  // No quotes or control characters: the name is the display name of every outgoing email's From line (AUD-5-44).
+  churchName: z.string().trim().min(1, "Church name is required").max(200)
+    .refine((v) => !/["\u0000-\u001f\u007f]/.test(v), "Church name cannot contain quotes or control characters"),
   churchAddress: z.string().max(500),
   churchABN: z.string().max(20),
 } as const
@@ -132,14 +151,12 @@ function normaliseRecipientList(value: string): string | null {
   return parts.join(", ")
 }
 
-// Key-only checks: unknown/blank keys and letter keys (which have their own
-// bounded, cache-invalidated action) are rejected before any value is looked at.
+// Key-only checks: unknown/blank keys and keys with a dedicated action (which apply their own
+// bounds, feature guard and cache refresh) are rejected before any value is looked at.
 function validateSettingKey(key: string): string | null {
   if (!key) return "Missing key"
   if (!ALLOWED_KEYS.has(key)) return "Invalid setting key"
-  // Letter keys are bounded + cache-invalidated only by updateLetterSettings;
-  // the generic path would bypass both.
-  if (LETTER_KEY_SET.has(key)) return "Invalid setting key"
+  if (DEDICATED_ACTION_KEYS.has(key)) return "Invalid setting key"
   return null
 }
 
@@ -313,6 +330,8 @@ export async function upsertSetting(_prev: ActionResultWithSuccess, formData: Fo
   // updateTag (not SWR revalidateTag) — the very next checkout must gross up at
   // the new rate, or the church absorbs the difference.
   if (CARD_FEE_KEYS.has(key)) updateTag("card-fee")
+  // AUD-5-42: church details are cached under this tag; refresh so emails and public pages show the new value now.
+  if (CHURCH_INFO_KEY_SET.has(key)) updateTag("church-settings")
   revalidatePath("/settings")
   return { success: "Settings saved" }
 }
@@ -339,7 +358,7 @@ const ChurchInfoSchema = z.object({
   // Optional: blank clears it (getChurchSettings falls back to env / hides the
   // link), otherwise must be a valid URL. Drives the membership + family-update
   // "visit our website" / opt-out links.
-  churchWebsite: z.union([z.literal(""), z.string().url("Enter a valid website URL (including https://)").max(500)]).optional(),
+  churchWebsite: z.union([z.literal(""), z.string().url("Enter a valid website URL (including https://)").max(500).refine(isHttpUrl, "Website must start with http:// or https://")]).optional(),
 })
 
 export async function updateChurchInfo(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
@@ -441,6 +460,7 @@ export async function sendTestBirthdayEmail(draft: BirthdayTemplate): Promise<Ac
   const { session } = gate
   const off = await featureGuard("celebrations")
   if (off) return off
+  if (!testSendAllowed(gate.actor)) return TEST_SEND_LIMITED
 
   const parsed = BirthdayTemplateSchema.safeParse({ birthdayEmailSubject: draft.subject, birthdayEmailBody: draft.body })
   if (!parsed.success) return { error: parsed.error.issues[0].message }
@@ -454,7 +474,7 @@ export async function sendTestBirthdayEmail(draft: BirthdayTemplate): Promise<Ac
   if ("error" in recipient) return recipient
   const { to } = recipient
   try {
-    await sendEmail(to, `[TEST] ${subject}`, html, text)
+    await sendEmail(to, `[TEST] ${subject}`, html, text, undefined, { alertOwner: false })
   } catch {
     return { error: "Failed to send test email — check email configuration" }
   }
@@ -527,6 +547,7 @@ export async function sendTestAnniversaryEmail(draft: AnniversaryTemplate): Prom
   const { session } = gate
   const off = await featureGuard("celebrations")
   if (off) return off
+  if (!testSendAllowed(gate.actor)) return TEST_SEND_LIMITED
 
   const parsed = AnniversaryTemplateSchema.safeParse({ anniversaryEmailSubject: draft.subject, anniversaryEmailBody: draft.body })
   if (!parsed.success) return { error: parsed.error.issues[0].message }
@@ -540,7 +561,7 @@ export async function sendTestAnniversaryEmail(draft: AnniversaryTemplate): Prom
   if ("error" in recipient) return recipient
   const { to } = recipient
   try {
-    await sendEmail(to, `[TEST] ${subject}`, html, text)
+    await sendEmail(to, `[TEST] ${subject}`, html, text, undefined, { alertOwner: false })
   } catch {
     return { error: "Failed to send test email — check email configuration" }
   }
