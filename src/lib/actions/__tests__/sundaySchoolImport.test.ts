@@ -168,4 +168,15 @@ describe("commitEnrolmentImport", () => {
     expect(prisma.sundaySchoolEnrolment.createMany).not.toHaveBeenCalled()
     expect(logAuditTx).not.toHaveBeenCalled()
   })
+  it("maps a unique-violation or write-conflict from the transaction to the retry message", async () => {
+    const retry = "Someone else just changed these enrolments — try again"
+    ;(prisma.$transaction as jest.Mock).mockRejectedValueOnce({ code: "P2002" })
+    expect(await commitEnrolmentImport(2026, file(CSV))).toEqual({ error: retry })
+    ;(prisma.$transaction as jest.Mock).mockRejectedValueOnce({ code: "P2034" })
+    expect(await commitEnrolmentImport(2026, file(CSV))).toEqual({ error: retry })
+  })
+  it("rethrows unexpected transaction errors", async () => {
+    ;(prisma.$transaction as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    await expect(commitEnrolmentImport(2026, file(CSV))).rejects.toThrow("db down")
+  })
 })
