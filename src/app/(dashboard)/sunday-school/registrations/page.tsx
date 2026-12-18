@@ -67,7 +67,8 @@ export default async function SundaySchoolRegistrationsPage() {
         id: r.id,
         submitted,
         payment: { method: r.paymentMethod, status: r.paymentStatus, feeCents: r.feeCents },
-        parent: { name: `${p.parent.firstName} ${p.parent.lastName}`, email: p.parent.email, mobile: p.parent.mobile },
+        // Father, then mother. A registration stored before two parents were collected has one entry.
+        parents: p.parents.map((x) => ({ name: `${x.firstName} ${x.lastName}`, email: x.email, mobile: x.mobile })),
         emergency: p.emergencyContact,
         photoConsent: p.photoConsent,
         notes: p.notes,
@@ -104,7 +105,7 @@ export default async function SundaySchoolRegistrationsPage() {
       {rows.length === 0 ? (
         <EmptyState icon={ClipboardList} title="No pending registrations" description="New parent requests will appear here." />
       ) : (
-        rows.map((r) => <RegistrationReview key={r.id} reg={r} classes={yearLocked ? [] : classes} yearLocked={yearLocked} />)
+        rows.map((r) => <RegistrationReview key={r.id} reg={r} classes={yearLocked ? [] : classes} yearLocked={yearLocked} year={year} />)
       )}
       <AwaitingBankTransfer rows={awaiting.map((a) => ({ id: a.id, parentName: a.parentName, feeCents: a.feeCents, submitted: sydneyTodayYMD(a.createdAt) }))} />
     </div>
