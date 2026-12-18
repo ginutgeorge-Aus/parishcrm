@@ -168,7 +168,8 @@ classes (ADMIN, PASTOR, OFFICE_ADMIN, Headmaster) can print them.
 On the roll page, **Scan badges** opens the camera. Point it at a badge and the child is marked
 present; the screen shows their name and "marked present". The camera stays open so you can scan a
 queue of children. A child already marked Present or Late is left as is ("already marked"), and one
-marked Absent becomes Present, the same as tapping Present by hand. A badge from another class, a
+marked Absent becomes Present, the same as tapping Present by hand. The QR identifies the child, not the class printed on the card: if a child moves class, their old
+badge still works, but only in the class they are enrolled in now. A badge scanned in another class, a
 child who has left the class, or a code that did not come from this app shows an error and marks
 nothing. Scanning follows the same rules as marking by hand: assigned teachers and roll markers can
 scan for their own classes, and a locked year cannot be changed.

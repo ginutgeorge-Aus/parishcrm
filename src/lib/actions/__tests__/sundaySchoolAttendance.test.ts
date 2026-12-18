@@ -8,7 +8,7 @@ jest.mock("@/lib/prisma", () => {
     sundaySchoolClass: { findFirst: jest.fn() },
     sundaySchoolSession: { findUnique: jest.fn(), createMany: jest.fn(), findUniqueOrThrow: jest.fn() },
     sundaySchoolEnrolment: { findFirst: jest.fn() },
-    sundaySchoolAttendance: { findFirst: jest.fn(), findUnique: jest.fn(), upsert: jest.fn(), deleteMany: jest.fn(), createMany: jest.fn() },
+    sundaySchoolAttendance: { findFirst: jest.fn(), findUnique: jest.fn(), upsert: jest.fn(), deleteMany: jest.fn(), createMany: jest.fn(), updateMany: jest.fn() },
     sundaySchoolRollMarker: { createMany: jest.fn(), deleteMany: jest.fn() },
     user: { findFirst: jest.fn() },
     $transaction: jest.fn(),
@@ -38,7 +38,7 @@ const p = prisma as unknown as {
   sundaySchoolClass: { findFirst: jest.Mock }
   sundaySchoolSession: { findUnique: jest.Mock; createMany: jest.Mock; findUniqueOrThrow: jest.Mock }
   sundaySchoolEnrolment: { findFirst: jest.Mock }
-  sundaySchoolAttendance: { findFirst: jest.Mock; findUnique: jest.Mock; upsert: jest.Mock; deleteMany: jest.Mock; createMany: jest.Mock }
+  sundaySchoolAttendance: { findFirst: jest.Mock; findUnique: jest.Mock; upsert: jest.Mock; deleteMany: jest.Mock; createMany: jest.Mock; updateMany: jest.Mock }
   sundaySchoolRollMarker: { createMany: jest.Mock; deleteMany: jest.Mock }
   user: { findFirst: jest.Mock }
   $queryRaw: jest.Mock
@@ -351,45 +351,62 @@ describe("roll markers", () => {
 
 describe("scanBadge", () => {
   const badge = () => signBadge(3)
+  const D = "2026-10-11"
   beforeEach(() => {
     p.sundaySchoolEnrolment.findFirst.mockResolvedValue({ person: { firstName: "Ann", lastName: "Lee" } })
-    p.sundaySchoolAttendance.findFirst.mockResolvedValue(null)
+    p.sundaySchoolAttendance.findUnique.mockResolvedValue(null)
+    p.sundaySchoolAttendance.createMany.mockResolvedValue({ count: 1 })
+    p.sundaySchoolAttendance.updateMany.mockResolvedValue({ count: 1 })
   })
   it("refuses an unauthorised role and a non-marker", async () => {
     as(UserRole.VIEWER)
-    expect(await scanBadge(4, "2026-10-11", badge())).toEqual({ error: "Unauthorized" })
+    expect(await scanBadge(4, D, badge())).toEqual({ error: "Unauthorized" })
     as(UserRole.TEACHER)
     ;(canMarkRoll as jest.Mock).mockResolvedValue(false)
-    expect(await scanBadge(4, "2026-10-11", badge())).toEqual({ error: "Unauthorized" })
-    expect(p.sundaySchoolAttendance.upsert).not.toHaveBeenCalled()
+    expect(await scanBadge(4, D, badge())).toEqual({ error: "Unauthorized" })
+    expect(p.sundaySchoolAttendance.createMany).not.toHaveBeenCalled()
   })
   it("rejects a forged or foreign payload without touching the DB", async () => {
-    expect(await scanBadge(4, "2026-10-11", "ss1.3.AAAAAAAAAAAAAAAAAAAAAA")).toEqual({ error: "Invalid badge" })
-    expect(await scanBadge(4, "2026-10-11", "REG-123")).toEqual({ error: "Invalid badge" })
+    expect(await scanBadge(4, D, "ss1.3.AAAAAAAAAAAAAAAAAAAAAA")).toEqual({ error: "Invalid badge" })
+    expect(await scanBadge(4, D, "REG-123")).toEqual({ error: "Invalid badge" })
     expect(p.sundaySchoolEnrolment.findFirst).not.toHaveBeenCalled()
   })
   it("refuses a child not enrolled in this class", async () => {
-    p.sundaySchoolEnrolment.findFirst.mockResolvedValue(null)
-    expect(await scanBadge(4, "2026-10-11", badge())).toEqual({ error: "Not in this class" })
-    expect(p.sundaySchoolAttendance.upsert).not.toHaveBeenCalled()
+    locks([])
+    expect(await scanBadge(4, D, badge())).toEqual({ error: "Not in this class" })
+    expect(p.sundaySchoolAttendance.createMany).not.toHaveBeenCalled()
   })
   it("refuses a locked year", async () => {
     locks([3], true, true, true)
-    expect(await scanBadge(4, "2026-10-11", badge())).toEqual({ error: "This school year is locked — it can no longer be changed" })
-    expect(p.sundaySchoolAttendance.upsert).not.toHaveBeenCalled()
+    expect(await scanBadge(4, D, badge())).toEqual({ error: "This school year is locked — it can no longer be changed" })
+    expect(p.sundaySchoolAttendance.createMany).not.toHaveBeenCalled()
   })
-  it("marks an unmarked child present", async () => {
-    expect(await scanBadge(4, "2026-10-11", badge())).toEqual({ name: "Ann Lee", outcome: "marked", status: "PRESENT" })
-    expect(p.sundaySchoolAttendance.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: { sessionId: 55, personId: 3, status: "PRESENT", markedById: 1 } }))
+  it("marks an unmarked child present with a conditional insert", async () => {
+    expect(await scanBadge(4, D, badge())).toEqual({ name: "Ann Lee", outcome: "marked", status: "PRESENT" })
+    expect(p.sundaySchoolAttendance.createMany).toHaveBeenCalledWith({ data: [{ sessionId: 55, personId: 3, status: "PRESENT", markedById: 1 }], skipDuplicates: true })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_ATTENDANCE_MARKED", "SundaySchoolClass", 4, { date: D, personId: 3, status: "PRESENT", previousStatus: null })
   })
-  it("promotes Absent to Present like a manual re-mark", async () => {
-    p.sundaySchoolAttendance.findFirst.mockResolvedValue({ status: "ABSENT" })
-    expect(await scanBadge(4, "2026-10-11", badge())).toMatchObject({ outcome: "marked" })
-    expect(p.sundaySchoolAttendance.upsert).toHaveBeenCalled()
+  it("promotes Absent to Present only where the row is still Absent", async () => {
+    p.sundaySchoolAttendance.findUnique.mockResolvedValue({ status: "ABSENT" })
+    expect(await scanBadge(4, D, badge())).toMatchObject({ outcome: "marked" })
+    expect(p.sundaySchoolAttendance.updateMany).toHaveBeenCalledWith({ where: { sessionId: 55, personId: 3, status: "ABSENT" }, data: { status: "PRESENT", markedById: 1 } })
   })
   it.each(["PRESENT", "LATE"])("leaves an existing %s mark alone", async (status) => {
-    p.sundaySchoolAttendance.findFirst.mockResolvedValue({ status })
-    expect(await scanBadge(4, "2026-10-11", badge())).toEqual({ name: "Ann Lee", outcome: "already", status })
-    expect(p.sundaySchoolAttendance.upsert).not.toHaveBeenCalled()
+    p.sundaySchoolAttendance.findUnique.mockResolvedValue({ status })
+    expect(await scanBadge(4, D, badge())).toEqual({ name: "Ann Lee", outcome: "already", status })
+    expect(p.sundaySchoolAttendance.createMany).not.toHaveBeenCalled()
+    expect(p.sundaySchoolAttendance.updateMany).not.toHaveBeenCalled()
+  })
+  it("keeps a Late set by a concurrent write after the Absent read (no overwrite)", async () => {
+    p.sundaySchoolAttendance.findUnique.mockResolvedValueOnce({ status: "ABSENT" }).mockResolvedValueOnce({ status: "LATE" })
+    p.sundaySchoolAttendance.updateMany.mockResolvedValue({ count: 0 })
+    expect(await scanBadge(4, D, badge())).toEqual({ name: "Ann Lee", outcome: "already", status: "LATE" })
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+  it("keeps a mark inserted by a concurrent write after the unmarked read", async () => {
+    p.sundaySchoolAttendance.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ status: "LATE" })
+    p.sundaySchoolAttendance.createMany.mockResolvedValue({ count: 0 })
+    expect(await scanBadge(4, D, badge())).toEqual({ name: "Ann Lee", outcome: "already", status: "LATE" })
+    expect(p.sundaySchoolAttendance.updateMany).not.toHaveBeenCalled()
   })
 })
