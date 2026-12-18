@@ -27,7 +27,7 @@ import { PUBLIC_FEATURE_OFF_MESSAGE } from "@/lib/features"
 import { sydneyToday } from "@/lib/dates"
 import { stripeConfigured, getStripe } from "@/lib/stripe"
 import { trustedBaseUrl } from "@/lib/trustedBaseUrl"
-import { checkoutIdempotencyKey, createSundaySchoolCheckoutSession } from "@/lib/sundaySchoolCheckout"
+import { checkoutIdempotencyKey, createSundaySchoolCheckoutSession, replacementTokenAnchor } from "@/lib/sundaySchoolCheckout"
 import { readSundaySchoolPaymentSettings } from "@/lib/sundaySchoolPaymentSettings"
 import { SUNDAY_SCHOOL_PAYMENT_METHODS, registrationFeeCents, MIN_CARD_TOTAL_CENTS } from "@/lib/sundaySchoolPayment"
 import { issuePayToken, verifyPayToken, PAY_TOKEN_RE } from "@/lib/sundaySchoolPayToken"
@@ -136,7 +136,8 @@ async function replaySubmit(stored: StoredSubmit): Promise<SubmitResult> {
   const perChildCents = stored.feeCents / stored.childCount
   let idempotencyKey = checkoutIdempotencyKey(stored.id)
   // Anchor for the cancel-link token: the registration's creation time for the first session; for a replacement, the
-  // expired session's own expiry, so the new link gets a fresh lifetime yet concurrent retries still send identical params.
+  // expired session's expiry, but never earlier than the start of today (UTC), so a late replacement still gets a usable
+  // link while same-day concurrent retries send identical params (a midnight straddle only fails one retry, which re-runs).
   let issuedAt = stored.createdAt
   if (stored.stripeSessionId) {
     try {
@@ -144,7 +145,7 @@ async function replaySubmit(stored: StoredSubmit): Promise<SubmitResult> {
       if (sess.status === "open" && sess.url) return { success: SUBMIT_SUCCESS, next: sess.url }
       // Paid but the webhook has not landed yet: never open a second payable session.
       if (sess.status === "complete") return { success: SUBMIT_SUCCESS }
-      if (sess.expires_at) issuedAt = new Date(sess.expires_at * 1000)
+      if (sess.expires_at) issuedAt = replacementTokenAnchor(new Date(sess.expires_at * 1000))
     } catch (e) {
       logger.warn("[ss-registration] could not read checkout on retry", { error: e instanceof Error ? e.message : String(e) })
       return unavailable

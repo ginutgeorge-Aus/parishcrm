@@ -107,6 +107,13 @@ it("shows a Next link for the awaiting-bank list when more than 50 wait, and sho
   expect(html).not.toContain(",51")
 })
 
+it("shows an empty state when the awaiting-bank page is past the last row", async () => {
+  setRows([], [])
+  const html = await render({ apage: "2" })
+  expect(html).toContain("No awaiting bank transfers on this page")
+  expect(await render()).not.toContain("No awaiting bank transfers on this page")
+})
+
 it("audits the read with counts only, no names or values", async () => {
   setRows([row(1)])
   await render()

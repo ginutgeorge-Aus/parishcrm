@@ -15,7 +15,7 @@ import { notifyStripeAlert } from "@/lib/notifications"
 import { logAuditTx } from "@/lib/audit"
 import { STRIPE_CURRENCY } from "@/lib/stripeAmount"
 import { verifyPayToken } from "@/lib/sundaySchoolPayToken"
-import { checkoutIdempotencyKey, completeSundaySchoolPayment, failSundaySchoolPayment, createSundaySchoolCheckoutSession, isSundaySchoolSession } from "@/lib/sundaySchoolCheckout"
+import { checkoutIdempotencyKey, completeSundaySchoolPayment, failSundaySchoolPayment, createSundaySchoolCheckoutSession, isSundaySchoolSession, replacementTokenAnchor } from "@/lib/sundaySchoolCheckout"
 
 const reg = prisma.sundaySchoolRegistration as unknown as Record<string, jest.Mock>
 const txReg = (prisma as unknown as { txRegistration: Record<string, jest.Mock> }).txRegistration
@@ -201,5 +201,16 @@ describe("failSundaySchoolPayment", () => {
     await failSundaySchoolPayment(session())
     expect(logAuditTx).not.toHaveBeenCalled()
     expect(notifyStripeAlert).toHaveBeenCalledWith(expect.stringContaining("no matching registration"), expect.any(String))
+  })
+})
+
+describe("replacementTokenAnchor", () => {
+  const now = new Date("2026-12-18T10:30:00Z")
+  it("lifts a long-expired session to the start of today so the cancel link stays usable", () => {
+    expect(replacementTokenAnchor(new Date("2026-11-02T00:00:00Z"), now).toISOString()).toBe("2026-12-18T00:00:00.000Z")
+  })
+  it("keeps a later expiry as is", () => {
+    const later = new Date("2026-12-18T20:00:00Z")
+    expect(replacementTokenAnchor(later, now)).toEqual(later)
   })
 })

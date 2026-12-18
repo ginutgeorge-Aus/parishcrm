@@ -15,6 +15,7 @@ jest.mock("@/lib/sundaySchoolPaymentSettings", () => ({ readSundaySchoolPaymentS
 jest.mock("@/lib/sundaySchoolCheckout", () => ({
   createSundaySchoolCheckoutSession: jest.fn(),
   checkoutIdempotencyKey: jest.requireActual("@/lib/sundaySchoolCheckout").checkoutIdempotencyKey,
+  replacementTokenAnchor: jest.requireActual("@/lib/sundaySchoolCheckout").replacementTokenAnchor,
 }))
 jest.mock("@/lib/stripe", () => ({ stripeConfigured: jest.fn(() => true), getStripe: jest.fn() }))
 jest.mock("@/lib/crypto", () => ({
@@ -833,13 +834,24 @@ describe("retrySundaySchoolCardPayment", () => {
     expect(res).toMatchObject({ next: "https://checkout.stripe.com/c/pay/cs_new" })
   })
 
-  it("anchors a replacement session's cancel link on the expired session's expiry, not the registration's age", async () => {
+  it("anchors a replacement session's cancel link on the expired session's expiry when that is recent", async () => {
     const createdAt = new Date("2026-11-01T00:00:00Z")
+    const expiresAt = Math.floor(Date.now() / 1000) + 3600
     regDb.findUnique.mockResolvedValue({ ...card, createdAt })
+    ;(getStripe as jest.Mock).mockReturnValue({ checkout: { sessions: { retrieve: jest.fn().mockResolvedValue({ status: "expired", url: null, expires_at: expiresAt }) } } })
+    ;(createSundaySchoolCheckoutSession as jest.Mock).mockResolvedValue({ id: "cs_new", url: "https://checkout.stripe.com/c/pay/cs_new" })
+    await retrySundaySchoolCardPayment(issuePayToken(41))
+    expect((createSundaySchoolCheckoutSession as jest.Mock).mock.calls[0][0].createdAt).toEqual(new Date(expiresAt * 1000))
+  })
+
+  it("gives a long-expired session's replacement a link anchored today, so it is not already expired", async () => {
+    regDb.findUnique.mockResolvedValue({ ...card, createdAt: new Date("2026-01-01T00:00:00Z") })
     ;(getStripe as jest.Mock).mockReturnValue({ checkout: { sessions: { retrieve: jest.fn().mockResolvedValue({ status: "expired", url: null, expires_at: 1_780_000_000 }) } } })
     ;(createSundaySchoolCheckoutSession as jest.Mock).mockResolvedValue({ id: "cs_new", url: "https://checkout.stripe.com/c/pay/cs_new" })
     await retrySundaySchoolCardPayment(issuePayToken(41))
-    expect((createSundaySchoolCheckoutSession as jest.Mock).mock.calls[0][0].createdAt).toEqual(new Date(1_780_000_000 * 1000))
+    const anchor = (createSundaySchoolCheckoutSession as jest.Mock).mock.calls[0][0].createdAt as Date
+    const d = new Date()
+    expect(anchor.getTime()).toBe(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()))
   })
 
   it("rejects a forged or malformed token before any DB read", async () => {

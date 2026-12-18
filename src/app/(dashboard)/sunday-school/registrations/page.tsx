@@ -145,6 +145,9 @@ export default async function SundaySchoolRegistrationsPage({ searchParams }: Re
         rows.map((r) => <RegistrationReview key={r.id} reg={r} classes={yearLocked ? [] : classes} yearLocked={yearLocked} />)
       )}
       <PageNav label="Pending requests" param="page" page={page} hasMore={truncated} other={{ key: "apage", page: apage }} />
+      {awaiting.length === 0 && apage > 1 && (
+        <EmptyState icon={ClipboardList} title="No awaiting bank transfers on this page" description="Use Previous to go back to earlier transfers." />
+      )}
       <AwaitingBankTransfer rows={awaiting.slice(0, PAGE_CAP).map((a) => ({ id: a.id, parentName: a.parentName, feeCents: a.feeCents, submitted: sydneyTodayYMD(a.createdAt) }))} />
       <PageNav label="Awaiting bank transfer" param="apage" page={apage} hasMore={awaitingMore} other={{ key: "page", page }} />
     </div>

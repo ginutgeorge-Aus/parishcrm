@@ -29,6 +29,17 @@ export function isSundaySchoolSession(session: { metadata?: Record<string, strin
 }
 
 /**
+ * Anchor time for a replacement checkout's cancel-link token: the expired session's expiry, or the start of the current
+ * UTC day if that is later. Day granularity keeps the Stripe params identical for concurrent retries under one key.
+ * @param expiredAt when the expired session ended
+ * @param now current time (injectable for tests)
+ */
+export function replacementTokenAnchor(expiredAt: Date, now: Date = new Date()): Date {
+  const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  return new Date(Math.max(expiredAt.getTime(), dayStart))
+}
+
+/**
  * Create the Stripe Checkout Session for a registration's fee: one line, per-child price x child count.
  * @param reg the stored registration id, its server-computed per-child fee and child count, and its creation time (the
  *   cancel-link token is minted from it, so the params are byte-identical on every retry under one idempotency key)
