@@ -7,7 +7,7 @@ import { verifyTurnstile } from "@/lib/turnstile"
 import { featureNotFound } from "@/lib/featureFlags"
 import { rateLimit } from "@/lib/rateLimit"
 import { verifyFormToken } from "@/lib/formToken"
-import { spendFormNonce } from "@/lib/formNonce"
+import { spendFormNonce, purgeExpiredFormNonces } from "@/lib/formNonce"
 
 jest.mock("@/lib/prisma", () => ({
   prisma: {
@@ -31,6 +31,7 @@ jest.mock("@/lib/formToken", () => ({
 jest.mock("@/lib/formNonce", () => ({
   spendFormNonce: jest.fn(async () => true),
   releaseFormNonce: jest.fn(),
+  purgeExpiredFormNonces: jest.fn(),
 }))
 jest.mock("@/lib/turnstile", () => ({
   verifyTurnstile: jest.fn(() => Promise.resolve(true)),
@@ -95,6 +96,16 @@ describe("POST /api/events/[slug]/waitlist", () => {
       soldOut()
       expect((await join()).status).toBe(200)
       expect(spendFormNonce).toHaveBeenCalledWith(prisma, "nonce-1")
+    })
+
+    it("purges expired nonces after a successful spend, not after a refused one", async () => {
+      soldOut()
+      expect((await join()).status).toBe(200)
+      expect(purgeExpiredFormNonces).toHaveBeenCalledTimes(1)
+      ;(purgeExpiredFormNonces as jest.Mock).mockClear()
+      ;(spendFormNonce as jest.Mock).mockResolvedValueOnce(false)
+      await join()
+      expect(purgeExpiredFormNonces).not.toHaveBeenCalled()
     })
 
     it("refuses a second join with the same token and writes nothing", async () => {

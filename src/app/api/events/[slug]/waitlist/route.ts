@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma"
 import { z } from "zod"
 import { encrypt, hmacEmail } from "@/lib/crypto"
 import { formTokenNonce, verifyFormToken } from "@/lib/formToken"
-import { spendFormNonce } from "@/lib/formNonce"
+import { spendFormNonce, purgeExpiredFormNonces } from "@/lib/formNonce"
 import { FORM_ALREADY_SUBMITTED_MESSAGE } from "@/lib/formNonceMessages"
 import { verifyTurnstile } from "@/lib/turnstile"
 import { rateLimit } from "@/lib/rateLimit"
@@ -43,7 +43,7 @@ function eventCloseResponse(event: {
 }
 
 /** Token scope for the waitlist form: its nonce is independent of the registration form's, so joining a waitlist never spends the registration token. */
-export const waitlistFormScope = (slug: string) => `event:${slug}:waitlist`
+const waitlistFormScope = (slug: string) => `event:${slug}:waitlist`
 
 // Honeypot + signed timing token + optional CAPTCHA, in that order — same
 // defence-in-depth gate as the sibling register endpoint. Returns the
@@ -132,6 +132,8 @@ async function createWaitlistEntry(
     })
     return true
   })
+  // Waitlist-only traffic never reaches the registration persist purge, so expired rows are cleared here.
+  if (spent) purgeExpiredFormNonces()
   if (!spent) return NextResponse.json({ error: FORM_ALREADY_SUBMITTED_MESSAGE }, { status: 400 })
   return NextResponse.json({ ok: true })
 }
