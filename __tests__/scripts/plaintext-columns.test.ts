@@ -45,6 +45,8 @@ const PLAIN_ON_PURPOSE: Record<string, string[]> = {
   passkey: ["name"],
   // parentName is review-list display only (like membershipApplication.applicantName); hashes are blind indexes.
   sundaySchoolRegistration: ["parentName", "emailHash", "mobileHash"],
+  // Parent email subject only (body is encrypted); same stance as groupMessage.subject.
+  sundaySchoolMessage: ["subject"],
   paymentReminderSend: ["errorMessage"],
   person: ["firstName", "lastName", "middleName", "title", "suffix", "emailHash", "mobileHash", "photoUrl", "motherParish", "bankingName"],
   personClearance: ["documentType"],
