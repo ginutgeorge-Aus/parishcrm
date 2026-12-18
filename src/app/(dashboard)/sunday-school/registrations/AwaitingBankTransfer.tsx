@@ -25,13 +25,17 @@ export function AwaitingBankTransfer({ rows }: Readonly<{ rows: AwaitingRow[] }>
   const { confirm, dialog } = useConfirm()
   if (rows.length === 0) return null
 
-  async function markPaid(row: AwaitingRow) {
+  async function markPaid(row: AwaitingRow, opener: HTMLElement) {
     const ok = await confirm({
       title: "Mark this bank transfer as paid?",
       description: `Confirm the ${row.feeCents == null ? "" : fmtAUD(centsToNumber(row.feeCents)) + " "}transfer from ${row.parentName} with reference ${paymentReference(row.id)} has arrived in the bank account.`,
       confirmLabel: "Mark paid",
     })
-    if (!ok) return
+    if (!ok) {
+      // Opened from code, not a Radix trigger: hand focus back to the row button that opened the dialog.
+      opener.focus()
+      return
+    }
     const id = row.id
     setError(null)
     startTransition(async () => {
@@ -60,7 +64,7 @@ export function AwaitingBankTransfer({ rows }: Readonly<{ rows: AwaitingRow[] }>
               <span className="font-medium">{r.parentName}</span>
               <span className="text-muted-foreground"> · {paymentReference(r.id)} · {r.feeCents == null ? "n/a" : fmtAUD(centsToNumber(r.feeCents))} · submitted {r.submitted}</span>
             </span>
-            <Button type="button" variant="outline" size="sm" disabled={pending} onClick={() => markPaid(r)}>Mark paid</Button>
+            <Button type="button" variant="outline" size="sm" disabled={pending} onClick={(e) => markPaid(r, e.currentTarget)}>Mark paid</Button>
           </li>
         ))}
       </ul>

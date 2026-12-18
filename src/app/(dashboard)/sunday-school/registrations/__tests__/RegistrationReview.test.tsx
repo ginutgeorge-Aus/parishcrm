@@ -167,6 +167,8 @@ describe("fee payment", () => {
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancel" }))
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument())
     expect(markPaid).not.toHaveBeenCalled()
+    // Focus returns to the button that opened the dialog, not to <body>.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Mark paid" })).toHaveFocus())
   })
 
   it("offers no Mark paid for a card registration or a paid one", () => {

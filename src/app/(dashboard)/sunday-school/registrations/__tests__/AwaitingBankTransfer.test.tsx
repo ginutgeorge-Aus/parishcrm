@@ -40,6 +40,7 @@ it("does not mark paid when the confirm dialog is cancelled", async () => {
   await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument())
   expect(markPaid).not.toHaveBeenCalled()
   expect(refresh).not.toHaveBeenCalled()
+  await waitFor(() => expect(screen.getByRole("button", { name: "Mark paid" })).toHaveFocus())
 })
 
 it("shows the server error and does not refresh when marking fails", async () => {

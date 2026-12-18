@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useRef, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { approveSundaySchoolRegistration, markSundaySchoolRegistrationPaid, rejectSundaySchoolRegistration, type RegistrationMatch } from "@/lib/actions/sundaySchoolRegistration"
@@ -79,6 +79,7 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
   const [rejecting, setRejecting] = useState(false)
   const [note, setNote] = useState("")
   const { confirm, dialog } = useConfirm()
+  const markPaidButton = useRef<HTMLButtonElement>(null)
 
   /** Marking paid is not undoable from the UI, so ask first. */
   async function confirmMarkPaid() {
@@ -88,6 +89,8 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
       confirmLabel: "Mark paid",
     })
     if (ok) run(() => markSundaySchoolRegistrationPaid(reg.id))
+    // The dialog is opened from code, not a Radix trigger, so hand focus back to the button that opened it.
+    else markPaidButton.current?.focus()
   }
 
   /**
@@ -134,7 +137,7 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
               {reg.payment.status === "PAID" ? "Paid" : "Not yet paid"}
             </span>
             {reg.payment.method === "BANK_TRANSFER" && reg.payment.status === "UNPAID" && (
-              <Button type="button" variant="outline" size="sm" className="ml-2" disabled={pending} onClick={confirmMarkPaid}>
+              <Button ref={markPaidButton} type="button" variant="outline" size="sm" className="ml-2" disabled={pending} onClick={confirmMarkPaid}>
                 Mark paid
               </Button>
             )}
