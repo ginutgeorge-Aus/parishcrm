@@ -4,7 +4,7 @@ import { auth } from "@/auth"
 import { HeadcountForm } from "@/components/attendance/HeadcountForm"
 import { getActiveServiceTypes, getRecentHeadcounts } from "@/lib/attendanceQueries"
 import { sydneyTodayYMD } from "@/lib/dates"
-import { canEditAttendance, canViewAttendance } from "@/lib/roleGuard"
+import { canEditAttendance, canViewAttendance, isAdmin } from "@/lib/roleGuard"
 import { PageHeader } from "@/components/shared/PageHeader"
 
 /** How many recent headcounts the entry page loads (edit list + pre-fill lookup). */
@@ -27,9 +27,16 @@ export default async function AttendancePage() {
       <PageHeader
         title="Attendance"
         actions={
-          <Link href="/attendance/trends" className="text-sm underline">
-            View trends
-          </Link>
+          <div className="flex flex-wrap gap-4">
+            <Link href="/attendance/trends" className="text-sm underline">
+              View trends
+            </Link>
+            {isAdmin(role) && (
+              <Link href="/attendance/service-types" className="text-sm underline">
+                Service types
+              </Link>
+            )}
+          </div>
         }
       />
       <HeadcountForm serviceTypes={serviceTypes} rows={rows} today={sydneyTodayYMD()} />

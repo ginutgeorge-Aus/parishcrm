@@ -130,7 +130,7 @@ export default async function PettyCashPage(
           <div className="flex flex-wrap gap-2">
             {userIsAdmin && (
               <Button asChild size="sm" variant="outline">
-                <Link href="/accounting/petty-cash/service-types">Service types</Link>
+                <Link href="/attendance/service-types">Service types</Link>
               </Button>
             )}
             {userIsAdmin && (

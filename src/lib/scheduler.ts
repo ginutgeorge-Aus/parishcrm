@@ -79,10 +79,10 @@ function windowOpen(job: JobName, now: Date, env: Env): boolean {
   if (job === "piiPurge") return env.PII_PURGE !== "false"
   // Monthly: opens on the 1st (Sydney) from 07:00 and stays open to the end of
   // the 7th, so an outage on the 1st catches up; the Sydney-month success key
-  // sends once, and the 3-attempt cap applies per Sydney day. Opt-in like the
-  // error digest (CLEARANCE_DIGEST=true); the manual cron route needs no flag.
+  // sends once, and the 3-attempt cap applies per Sydney day. ON by default, unlike
+  // the error digest (AUD-5-36): CLEARANCE_DIGEST=false opts out; the manual cron route needs no flag.
   if (job === "clearanceDigest") {
-    if (env.CLEARANCE_DIGEST !== "true") return false
+    if (env.CLEARANCE_DIGEST === "false") return false
     const day = Number(c.ymd.slice(8, 10))
     return day <= 7 && (day > 1 || c.hour >= CLEARANCE_DIGEST_FROM_HOUR)
   }

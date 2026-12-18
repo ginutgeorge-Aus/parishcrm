@@ -25,14 +25,18 @@ export default async function EditFamilyPage(props: Readonly<{ params: Promise<{
   if (!family || family.archivedAt) notFound()
 
   const action = updateFamily.bind(null, family.id)
+  // AUD-5-08: never send the suburb blind-index hash to the browser.
+  const { suburbHash: _suburbHash, ...formFamily } = family
   const displayFamily = {
-    ...family,
+    ...formFamily,
     address: family.address ? safeDecrypt(family.address) : null,
     suburb: family.suburb ? safeDecrypt(family.suburb) : null,
     state: family.state ? safeDecrypt(family.state) : null,
     postcode: family.postcode ? safeDecrypt(family.postcode) : null,
     homePhone: family.homePhone ? safeDecrypt(family.homePhone) : null,
     notes: family.notes ? safeDecrypt(family.notes) : null,
+    // Staff-only intake block is not edited here; don't ship its ciphertext to the client.
+    intakeNotes: null,
     monthlyDues: family.monthlyDues != null ? toFloat(family.monthlyDues) : null,
   }
 

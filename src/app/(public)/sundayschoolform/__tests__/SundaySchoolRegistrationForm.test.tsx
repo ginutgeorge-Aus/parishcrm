@@ -14,10 +14,14 @@ const submit = submitSundaySchoolRegistration as jest.Mock
 
 function fillRequired() {
   const set = (id: string, value: string) => fireEvent.change(document.getElementById(id)!, { target: { value } })
-  set("p-first", "Pat")
-  set("p-last", "Example")
-  set("p-email", "pat@example.com")
-  set("p-mobile", "0400000000")
+  set("f-first", "Pat")
+  set("f-last", "Example")
+  set("f-email", "pat@example.com")
+  set("f-mobile", "0400000000")
+  set("m-first", "Maya")
+  set("m-last", "Example")
+  set("m-email", "maya@example.com")
+  set("m-mobile", "0400000009")
   fireEvent.change(document.getElementById("c0-first")!, { target: { value: "Sam" } })
   fireEvent.change(document.getElementById("c0-last")!, { target: { value: "Example" } })
   fireEvent.change(document.getElementById("c0-dob")!, { target: { value: "2018-03-04" } })
@@ -32,14 +36,15 @@ beforeEach(() => jest.clearAllMocks())
 
 it("submits the typed details and goes to the thank-you page", async () => {
   submit.mockResolvedValue({ success: "ok" })
-  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
   fillRequired()
   fireEvent.submit(container.querySelector("form")!)
   await waitFor(() => expect(push).toHaveBeenCalledWith("/sundayschoolform/success"))
   const arg = submit.mock.calls[0][0]
   expect(arg.website).toBe("")
   expect(arg.payload).toMatchObject({
-    parent: { firstName: "Pat", lastName: "Example", email: "pat@example.com", mobile: "0400000000" },
+    father: { firstName: "Pat", lastName: "Example", email: "pat@example.com", mobile: "0400000000" },
+    mother: { firstName: "Maya", lastName: "Example", email: "maya@example.com", mobile: "0400000009" },
     children: [{ firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: "MALE", grade: "Year 2", medicalNotes: null }],
     emergencyContact: { name: "Alex Example", phone: "0400000001" },
     photoConsent: false,
@@ -50,7 +55,7 @@ it("submits the typed details and goes to the thank-you page", async () => {
 
 it("resends the same idempotency key after a failed submit so a retry is not a second request", async () => {
   submit.mockResolvedValueOnce({ error: "Something went wrong" }).mockResolvedValueOnce({ success: "ok" })
-  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
   fillRequired()
   fireEvent.submit(container.querySelector("form")!)
   await screen.findByRole("alert")
@@ -63,7 +68,7 @@ it("resends the same idempotency key after a failed submit so a retry is not a s
 
 it("uses a fresh idempotency key when the payload was edited after a failed submit", async () => {
   submit.mockResolvedValueOnce({ error: "Something went wrong" }).mockResolvedValueOnce({ success: "ok" })
-  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
   fillRequired()
   fireEvent.submit(container.querySelector("form")!)
   await screen.findByRole("alert")
@@ -79,7 +84,7 @@ it("renders and submits when crypto.randomUUID is unavailable (plain-http instal
   const original = globalThis.crypto.randomUUID
   Object.defineProperty(globalThis.crypto, "randomUUID", { value: undefined, configurable: true })
   try {
-    const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+    const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
     fillRequired()
     fireEvent.submit(container.querySelector("form")!)
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
@@ -91,7 +96,7 @@ it("renders and submits when crypto.randomUUID is unavailable (plain-http instal
 
 it("shows the server error and stays on the form", async () => {
   submit.mockResolvedValue({ error: "Too many submissions. Please try again later." })
-  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
   fillRequired()
   fireEvent.submit(container.querySelector("form")!)
   expect(await screen.findByRole("alert")).toHaveTextContent("Too many submissions")
@@ -99,7 +104,7 @@ it("shows the server error and stays on the form", async () => {
 })
 
 it("adds and removes child rows, capped at the maximum", () => {
-  render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+  render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
   expect(screen.queryByRole("button", { name: /Remove child/ })).toBeNull()
   fireEvent.click(screen.getByRole("button", { name: "Add another child" }))
   expect(screen.getByText("Child 2")).toBeInTheDocument()
@@ -114,7 +119,7 @@ it("adds and removes child rows, capped at the maximum", () => {
 
 it("carries the honeypot value so the server can reject a bot", async () => {
   submit.mockResolvedValue({ error: "Submission failed" })
-  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
   fillRequired()
   fireEvent.change(container.querySelector('input[name="website"]')!, { target: { value: "http://spam" } })
   fireEvent.submit(container.querySelector("form")!)
@@ -122,29 +127,41 @@ it("carries the honeypot value so the server can reject a bot", async () => {
   expect(submit.mock.calls[0][0].website).toBe("http://spam")
 })
 
+it("shows the registration year at the top and asks for father and mother, not a guardian", () => {
+  const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Sunday School registration 2027")
+  expect(screen.getByText("Registering for the 2027 Sunday School year")).toBeInTheDocument()
+  expect(screen.getByText("Father")).toBeInTheDocument()
+  expect(screen.getByText("Mother")).toBeInTheDocument()
+  expect(container.textContent).not.toMatch(/guardian/i)
+  // Every parent field is required.
+  for (const id of ["f-first", "f-last", "f-email", "f-mobile", "m-first", "m-last", "m-email", "m-mobile"]) expect(document.getElementById(id)).toBeRequired()
+  expect(screen.getByLabelText("School grade this year")).toBeInTheDocument()
+})
+
 describe("registration fee", () => {
   const fee = { paymentRequired: true, feePerChildCents: 2500, cardAvailable: true, bankAvailable: true }
 
   it("shows no payment step when no fee applies", () => {
-    render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+    render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
     expect(screen.queryByText("Registration fee")).not.toBeInTheDocument()
   })
 
   it("shows the per-child fee and a total that follows the number of children", () => {
-    render(<SundaySchoolRegistrationForm churchName="Test Church" payment={fee} />)
+    render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} payment={fee} />)
     expect(screen.getByTestId("fee-total")).toHaveTextContent(/\$25\.00 per child.*Total \$25\.00/)
     fireEvent.click(screen.getByRole("button", { name: "Add another child" }))
     expect(screen.getByTestId("fee-total")).toHaveTextContent("Total $50.00")
   })
 
   it("offers only the methods that are available", () => {
-    render(<SundaySchoolRegistrationForm churchName="Test Church" payment={{ ...fee, cardAvailable: false }} />)
+    render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} payment={{ ...fee, cardAvailable: false }} />)
     expect(screen.queryByLabelText(/Pay online by card/)).not.toBeInTheDocument()
     expect(screen.getByLabelText(/Pay by bank transfer/)).toBeInTheDocument()
   })
 
   it("blocks submit until a method is chosen", async () => {
-    const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" payment={fee} />)
+    const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} payment={fee} />)
     fillRequired()
     fireEvent.submit(container.querySelector("form")!)
     expect(await screen.findByRole("alert")).toHaveTextContent("Choose how you will pay")
@@ -153,7 +170,7 @@ describe("registration fee", () => {
 
   it("sends the chosen method and follows the same-site path the server returns", async () => {
     submit.mockResolvedValue({ success: "ok", next: "/sundayschoolform/success?method=bank&ref=SS-1&amt=2500" })
-    const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" payment={fee} />)
+    const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} payment={fee} />)
     fillRequired()
     fireEvent.click(screen.getByLabelText(/Pay by bank transfer/))
     fireEvent.submit(container.querySelector("form")!)
@@ -163,7 +180,7 @@ describe("registration fee", () => {
 
   it("ignores a next URL that is neither a same-site path nor Stripe checkout", async () => {
     submit.mockResolvedValue({ success: "ok", next: "https://evil.example/pay" })
-    const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" payment={fee} />)
+    const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} payment={fee} />)
     fillRequired()
     fireEvent.click(screen.getByLabelText(/Pay online by card/))
     fireEvent.submit(container.querySelector("form")!)
@@ -172,11 +189,11 @@ describe("registration fee", () => {
 
   it("refreshes the page's payment options, keeping typed details, when a fee was switched on after load", async () => {
     submit.mockResolvedValue({ error: "Choose how you will pay the registration fee.", field: "paymentMethod" })
-    const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" />)
+    const { container } = render(<SundaySchoolRegistrationForm churchName="Test Church" year={2027} />)
     fillRequired()
     fireEvent.submit(container.querySelector("form")!)
     expect(await screen.findByRole("alert")).toHaveTextContent("registration fee now applies")
     expect(refresh).toHaveBeenCalled()
-    expect((document.getElementById("p-first") as HTMLInputElement).value).toBe("Pat")
+    expect((document.getElementById("f-first") as HTMLInputElement).value).toBe("Pat")
   })
 })

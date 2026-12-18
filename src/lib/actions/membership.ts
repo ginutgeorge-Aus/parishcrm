@@ -282,6 +282,7 @@ type MergeableFamily = {
   marriageDate: Date | null
   monthlyDues: Prisma.Decimal | null
   notes: string | null
+  intakeNotes: string | null
 }
 
 // Build the Family.update patch for a merge approval: fill only blank contact
@@ -309,8 +310,11 @@ function buildFamilyPatch(
   // corrupts the existing note and leaks the new PII in cleartext.
   // An empty intake block (no note-worthy fields) leaves the existing note untouched.
   if (notes) {
-    const existingNotes = fam.notes ? safeDecrypt(fam.notes) : ""
-    patch.notes = encrypt(existingNotes ? `${existingNotes}\n\n${notes}` : notes)
+    // AUD-5-09: the intake block goes to the staff-only column, not the VIEWER-visible notes.
+    const existingNotes = fam.intakeNotes ? safeDecrypt(fam.intakeNotes) : ""
+    // Not capped: intakeNotes is never edited through the family form, so its 2000-char limit does not apply,
+    // and cutting would silently drop the newest application's details.
+    patch.intakeNotes = encrypt(existingNotes ? `${existingNotes}\n\n${notes}` : notes)
   }
   return patch
 }
@@ -347,7 +351,7 @@ async function createApprovedFamily(
   const name = await uniqueFamilyName(tx as never, deriveFamilyName(p), seeds[0].firstName)
   const famData: Record<string, unknown> = {
     name, address: p.personal.address, suburb: p.personal.suburb, state: p.personal.state, postcode: p.personal.postcode,
-    marriageDate, monthlyDues: dues, notes: notes || null,
+    marriageDate, monthlyDues: dues, intakeNotes: notes || null,
     // Approval date is the membership start (AUD-9-17).
     joinedDate: sydneyToday(),
   }
@@ -475,6 +479,14 @@ export async function approveMembershipApplication(
   // hidden, not erased), so switching dues back on shows what was agreed.
   const dues = app.monthlyDues ?? null
   const seeds = personSeeds(p)
+  // AUD-5-11: Person is unique on (family, first, last name), so two people with the
+  // same name could never be inserted; say so instead of blaming another approval.
+  const seen = new Set<string>()
+  for (const s of seeds) {
+    const k = `${s.firstName.toLowerCase()}|${s.lastName.toLowerCase()}`
+    if (seen.has(k)) return { error: `Duplicate member name "${s.firstName} ${s.lastName}" in this application. Two people in one family cannot share a name; reject it and ask the applicant to resubmit.` }
+    seen.add(k)
+  }
   const marriageDate = p.spouse?.dateOfMarriage ? new Date(p.spouse.dateOfMarriage) : null
 
   // Two admins approving concurrently can both pass uniqueFamilyName's

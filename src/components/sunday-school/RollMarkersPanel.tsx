@@ -7,19 +7,23 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select"
 import { addRollMarker, removeRollMarker } from "@/lib/actions/sundaySchoolAttendance"
+import { linkLoginToPerson } from "@/lib/actions/sundaySchoolTeacherLink"
 
 type Login = { id: number; name: string; email: string }
 /** An assigned marker; `active` false = the login is no longer a Teacher or Event organiser, so it grants nothing. */
-type Marker = Login & { active: boolean }
+type Marker = Login & { active: boolean; personId: number | null; warning: string | null }
+type PersonOption = { id: number; name: string }
 
 /**
  * Assign teacher logins (TEACHER, or legacy EVENT_ORGANISER) that may take this
  * class's roll from /my-classes. Manager-only (canManageSundaySchool); rendered inside the class page's card.
- * `readOnly` (a locked year) lists the assignments without add/remove.
+ * `readOnly` (a locked year or archived class) lists the assignments without add or person link.
+ * `removable` keeps Remove available even when read-only, so a teacher can be taken off a closed
+ * class's roster (AUD-5-30); it defaults to `!readOnly`.
  */
 export function RollMarkersPanel({
-  classId, markers, assignable, readOnly = false,
-}: Readonly<{ classId: number; markers: Marker[]; assignable: Login[]; readOnly?: boolean }>) {
+  classId, markers, assignable, people = [], readOnly = false, removable = !readOnly,
+}: Readonly<{ classId: number; markers: Marker[]; assignable: Login[]; people?: PersonOption[]; readOnly?: boolean; removable?: boolean }>) {
   const [selected, setSelected] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
@@ -48,20 +52,38 @@ export function RollMarkersPanel({
       {markers.length > 0 ? (
         <ul className="space-y-1">
           {markers.map((m) => (
-            <li key={m.id} className="flex items-center justify-between gap-2 text-sm">
-              <span className="min-w-0 truncate">
-                {m.name} <span className="text-muted-foreground">({m.email})</span>
-                {!m.active && <span className="ml-2 text-xs text-destructive">inactive: no longer a Teacher or Event organiser</span>}
-              </span>
-              {!readOnly && (
-                <Button
-                  variant="ghost"
-                  size="sm"
+            <li key={m.id} className="space-y-1 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate">
+                  {m.name} <span className="text-muted-foreground">({m.email})</span>
+                  {!m.active && <span className="ml-2 text-xs text-destructive">inactive: no longer a Teacher or Event organiser</span>}
+                </span>
+                {removable && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={pending}
+                    onClick={() => run(() => removeRollMarker(classId, m.id), "Could not remove. Please try again.")}
+                  >
+                    Remove
+                  </Button>
+                )}
+              </div>
+              {m.warning && <p role="alert" className="text-xs text-warning">Check: {m.warning}</p>}
+              {!readOnly && people.length > 0 && (m.active || m.personId !== null) && (
+                <Select
+                  value={m.personId === null ? "none" : String(m.personId)}
+                  onValueChange={(v) => run(() => linkLoginToPerson(m.id, v === "none" ? null : Number.parseInt(v, 10)), "Could not link. Please try again.")}
                   disabled={pending}
-                  onClick={() => run(() => removeRollMarker(classId, m.id), "Could not remove. Please try again.")}
                 >
-                  Remove
-                </Button>
+                  <SelectTrigger className="h-8 w-full min-w-0 sm:w-64" aria-label={`Person record for ${m.name}`}>
+                    <SelectValue placeholder="Link to person record…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Not linked</SelectItem>
+                    {people.map((p) => <SelectItem key={p.id} value={String(p.id)}>{p.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
               )}
             </li>
           ))}

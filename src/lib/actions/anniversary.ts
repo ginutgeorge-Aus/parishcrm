@@ -5,15 +5,15 @@ import { prisma } from "@/lib/prisma"
 import { decrypt, safeDecrypt } from "@/lib/crypto"
 import { logAudit } from "@/lib/audit"
 import { logger } from "@/lib/logger"
-import { sydneyToday, sydneyTodayYMD } from "@/lib/dates"
+import { sydneyToday } from "@/lib/dates"
 import { getAnniversaryTemplate } from "@/lib/actions/settings"
 import { renderAnniversaryEmail } from "@/lib/anniversaryTemplate"
 import { getChurchSettings } from "@/lib/churchSettings"
 import {
-  upcomingAnniversaries, anniversaryYears, ANNIVERSARY_WINDOWS,
+  upcomingAnniversaries, anniversaryYears, hasBothSpouses, ANNIVERSARY_WINDOWS,
   type AnniversaryFamily, type FamilyRoleLite,
 } from "@/lib/anniversaries"
-import { claimCelebrationSend, ANNIVERSARY_ACTION } from "@/lib/celebrationClaim"
+import { claimCelebrationSend, occasionSendDate, daysUntilNextOccurrence, ANNIVERSARY_ACTION } from "@/lib/celebrationClaim"
 import { deliverCelebration } from "@/lib/celebrationDeliver"
 import type { ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
@@ -39,7 +39,10 @@ export async function sendAnniversaryEmail(familyId: number): Promise<ActionResu
 
   const couple = [...family.people].sort((a, b) => (a.role === "HEAD" ? -1 : 1) - (b.role === "HEAD" ? -1 : 1))
   const coupleNames = couple.map((p) => p.firstName).join(" and ")
-  const years = anniversaryYears(family.marriageDate, sydneyToday())
+  const today = sydneyToday()
+  const years = anniversaryYears(family.marriageDate, today)
+  if (years < 1) return { error: "No anniversary email before the first wedding anniversary" }
+  if (!hasBothSpouses(family.people)) return { error: "Anniversary email needs both spouses active on the family" }
 
   const recipients = couple
     .filter((p) => p.emailConsent && p.email)
@@ -50,7 +53,8 @@ export async function sendAnniversaryEmail(familyId: number): Promise<ActionResu
   const template = await getAnniversaryTemplate()
   const { name: churchName } = await getChurchSettings()
   const { subject, html, text } = renderAnniversaryEmail(template, { names: coupleNames, years: String(years), churchName })
-  const sendDate = sydneyTodayYMD()
+  // Claim the anniversary's own day (AUD-5-48), so an early manual send is not repeated by the sweep on the day.
+  const sendDate = occasionSendDate(daysUntilNextOccurrence(family.marriageDate, today), today)
 
   let sent = 0
   let alreadySent = 0
@@ -66,13 +70,23 @@ export async function sendAnniversaryEmail(familyId: number): Promise<ActionResu
       sent++
     }
   }
-  if (sent === 0) {
-    if (alreadySent > 0 && alreadySent === recipients.length) {
-      return { error: `Anniversary email already sent to ${coupleNames} today` }
-    }
-    return { error: "Email delivery failed" }
+  return singleSendResult(sent, alreadySent, recipients.length, coupleNames)
+}
+
+/**
+ * Outcome message for one couple's anniversary send.
+ * @param sent recipients emailed now
+ * @param alreadySent recipients whose slot was already claimed
+ * @param total consenting recipients
+ * @param coupleNames the couple's first names, for the message
+ * @returns the action result
+ */
+function singleSendResult(sent: number, alreadySent: number, total: number, coupleNames: string): ActionResultWithSuccess {
+  if (sent > 0) return { success: `Anniversary email sent to ${coupleNames}` }
+  if (alreadySent > 0 && alreadySent === total) {
+    return { error: `Anniversary email already sent to ${coupleNames} for this anniversary` }
   }
-  return { success: `Anniversary email sent to ${coupleNames}` }
+  return { error: "Email delivery failed" }
 }
 
 /** Send anniversary emails in bulk. Editors only. */
@@ -102,13 +116,16 @@ export async function sendAnniversaryEmailsBulk(
     }),
   }))
 
-  const due = upcomingAnniversaries(families, windowDays, sydneyToday())
+  const today = sydneyToday()
+  // PO-approved: bulk send is for anniversaries due today only; the window just validates the page's range.
+  const due = upcomingAnniversaries(families, 0, today)
   const template = await getAnniversaryTemplate()
   const { name: churchName } = await getChurchSettings()
 
-  const sendDate = sydneyTodayYMD()
   let sent = 0, skipped = 0, failed = 0
   for (const d of due) {
+    // Claim the anniversary's own day (AUD-5-48) so a repeat press or the daily sweep doesn't email again.
+    const sendDate = occasionSendDate(d.daysUntil, today)
     const { subject, html, text } = renderAnniversaryEmail(template, { names: d.coupleNames, years: String(d.yearsMarried), churchName })
     for (const r of d.recipients) {
       if (!r.emailConsent || !r.email) { skipped++; continue }
@@ -122,6 +139,7 @@ export async function sendAnniversaryEmailsBulk(
       } else failed++
     }
   }
-  await logAudit(gate.actor, "ANNIVERSARY_EMAIL_BATCH_SENT", "Family", undefined, { window: windowDays, sent, skipped, failed })
+  // window: 0 = due-today only (bulk send ignores the page window; windowDays only validates the input)
+  await logAudit(gate.actor, "ANNIVERSARY_EMAIL_BATCH_SENT", "Family", undefined, { window: 0, sent, skipped, failed })
   return { sent, skipped, failed }
 }

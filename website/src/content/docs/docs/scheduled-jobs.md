@@ -1,10 +1,10 @@
 ---
 title: "Scheduled Jobs"
-description: "A few background tasks — event reminder emails, abandoned-checkout cleanup, birthday/anniversary emails, an optional monthly clearance-compliance digest, and an optional error digest — run in-app by default, or via HTTP…"
+description: "A few background tasks — event reminder emails, abandoned-checkout cleanup, birthday/anniversary emails, a monthly clearance-compliance digest, and an optional error digest — run in-app by default, or via HTTP…"
 ---
 
 A few background tasks — event reminder emails, abandoned-checkout cleanup,
-birthday/anniversary emails, an optional monthly clearance-compliance digest, a monthly venue invoice request (when Venue bookings is on), and an
+birthday/anniversary emails, a monthly clearance-compliance digest, a monthly venue invoice request (when Venue bookings is on), and an
 optional error digest — run inside the
 app by default: an in-process timer starts at boot (`IN_APP_CRON`, on in
 production, off in development unless `IN_APP_CRON=true`) and checks for due
@@ -18,7 +18,7 @@ scheduler.
 |---|---|
 | Event reminders, abandoned-checkout cleanup | Every 30 minutes |
 | Birthday/anniversary emails | Once per Sydney day, from 07:00. Each run also looks back one day: a celebration missed yesterday (the app was down, or all 3 attempts failed) is sent today. Anyone already emailed for it, yesterday or earlier today, is skipped. |
-| Clearance compliance digest | Once per Sydney month, on the 1st from 07:00 (catches up through the 7th if the app was down; at most 3 attempts per day per process; the count resets when the app restarts). Opt-in: needs `CLEARANCE_DIGEST=true`. Emails ADMIN and PASTOR users about people with a ministry role; nothing is sent in a month where every clearance is in order. |
+| Clearance compliance digest | Once per Sydney month, on the 1st from 07:00 (catches up through the 7th if the app was down; at most 3 attempts per day per process; the count resets when the app restarts). On by default when Child-safety clearances is enabled; `CLEARANCE_DIGEST=false` turns it off. Emails ADMIN, PASTOR and OFFICE_ADMIN users about people with a ministry role; nothing is sent in a month where every clearance is in order. |
 | Venue invoice request | Once per Sydney month, on the 1st from 09:00 (catches up through the 7th if the app was down; at most 3 attempts per Sydney day, 30 minutes apart, and the budget refreshes each day). Sends last month's invoice request if an admin approved it and the month is still complete, otherwise emails ADMIN, PASTOR and OFFICE_ADMIN users a reminder. Does nothing until Venue bookings is enabled with a contact email. No env flag and no HTTP endpoint; the **Send request** button on the Venue bookings page is the manual route. |
 | Error digest | Once per Sydney week, from Monday 09:00. Opt-in: needs `ERROR_DIGEST=true` plus `GITHUB_TOKEN` and `GITHUB_REPO`. |
 | Data retention purge | At least once per Sydney day (again after an app restart) while the in-app scheduler is on, so it does not run when `IN_APP_CRON=false`. Deletes error-log rows and page-view counters older than 90 days. With `IN_APP_CRON=false`, call `POST /api/cron/error-issues` at least weekly; it runs the same purge whether or not `ERROR_DIGEST` is set. |
@@ -57,9 +57,9 @@ curl -fsS -X POST \
 |---|---|---|
 | `POST /api/cron/send-reminders` | Sends event reminder emails to registrants for events with a reminder due. | Hourly |
 | `POST /api/cron/sweep-checkouts` | Expires abandoned card-payment checkout sessions, then scrubs their (already-encrypted) staged PII payload 72 hours after expiry, so a late Stripe confirmation can still complete the registration. | Hourly |
-| `POST /api/cron/send-group-messages` | Retries group emails left queued or failed (a mail-server blip, a missed immediate send) and closes recipients of messages older than 7 days that never finished: never tried as failed, a send that started but never finished as unconfirmed. Safe to call often. | Every 5-15 minutes |
+| `POST /api/cron/send-group-messages` | Retries group emails left queued or failed (a mail-server blip, a missed immediate send; a pass cut short by an outage does not count against each person's 3 tries) and closes recipients of messages older than 7 days that never finished: never tried as failed, a send that started but never finished as unconfirmed. Safe to call often. | Every 5-15 minutes |
 | `POST /api/cron/send-celebrations` | Sends birthday and wedding-anniversary emails, if enabled in Settings. | Daily |
-| `POST /api/cron/send-clearance-digest` | Sends the monthly clearance-compliance digest to ADMIN and PASTOR users. An explicit call, so it does not need `CLEARANCE_DIGEST`. It respects the once-per-month guard: if this month's digest already went out it returns `{"status":"already-sent","month":"YYYY-MM"}` (HTTP 200) and sends nothing, so daily or retrying schedulers are safe. Add `?force=1` to send again deliberately. | Monthly (1st) |
+| `POST /api/cron/send-clearance-digest` | Sends the monthly clearance-compliance digest to ADMIN, PASTOR and OFFICE_ADMIN users. An explicit call, so it ignores `CLEARANCE_DIGEST`. It respects the once-per-month guard: if this month's digest already went out it returns `{"status":"already-sent","month":"YYYY-MM"}` (HTTP 200) and sends nothing, so daily or retrying schedulers are safe. Add `?force=1` to send again deliberately. | Monthly (1st) |
 | `POST /api/cron/error-issues` | Optional — groups recent server errors by fingerprint and files one GitHub issue per new error group (deduplicated against already-open issues); also purges old error/analytics rows. Only useful if `GITHUB_TOKEN` / `GITHUB_REPO` are set. | Weekly |
 
 All six require `CRON_SECRET` to be set — with it unset, each endpoint
@@ -102,7 +102,7 @@ environment and your scheduler's `Authorization: Bearer` header.
 |---|---|
 | `IN_APP_CRON` | `true`/`false` forces the in-app scheduler on/off. Unset = on in production only. |
 | `ERROR_DIGEST` | `true` enables the weekly error digest (also needs `GITHUB_TOKEN`/`GITHUB_REPO`). |
-| `CLEARANCE_DIGEST` | `true` enables the monthly clearance-compliance digest in the in-app scheduler. The manual endpoint ignores it. |
+| `CLEARANCE_DIGEST` | `false` turns off the monthly clearance-compliance digest in the in-app scheduler (on by default). The manual endpoint ignores it. |
 | `PII_PURGE` | `false` turns off the monthly personal-data retention purge (on by default). |
 | `CRON_SECRET` | Required for all six endpoints to do anything. Unset = every call returns `503`. |
 | `GITHUB_TOKEN`, `GITHUB_REPO` | Required for `error-issues` to file anything — otherwise it's a harmless no-op call. |

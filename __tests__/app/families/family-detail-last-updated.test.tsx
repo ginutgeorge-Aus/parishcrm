@@ -10,6 +10,7 @@ jest.mock("@/lib/prisma", () => ({
     family: { findUnique: jest.fn() },
     transaction: { findMany: jest.fn() },
     familyUpdateSubmission: { findFirst: jest.fn() },
+    person: { findMany: jest.fn().mockResolvedValue([]) },
   },
 }))
 jest.mock("@/lib/crypto", () => ({

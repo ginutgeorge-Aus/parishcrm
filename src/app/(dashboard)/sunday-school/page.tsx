@@ -4,7 +4,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { canBrowseSundaySchool, canEdit, canManageSundaySchool, isAdmin } from "@/lib/roleGuard"
 import { LockedYearNotice, LockYearButton } from "@/components/sunday-school/LockedYearNotice"
-import { currentSchoolYear, parseSchoolYear } from "@/lib/sundaySchool"
+import { currentSchoolYear, isRolloverSource, parseSchoolYear } from "@/lib/sundaySchool"
 import { lockedYears } from "@/lib/sundaySchoolYearLock"
 import { MIN_YEAR, MAX_YEAR } from "@/lib/validation"
 import { Button } from "@/components/ui/button"
@@ -54,7 +54,7 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
   })
   // Rollover is one-time: only offered while next year has no classes at all
   // (archived included), matching rolloverYear's guard.
-  const canRollover = editor && classes.length > 0 && year < MAX_YEAR
+  const canRollover = editor && classes.length > 0 && year < MAX_YEAR && isRolloverSource(year)
     && (await prisma.sundaySchoolClass.count({ where: { year: year + 1 } })) === 0
 
   const groups = new Map<string, typeof classes>()

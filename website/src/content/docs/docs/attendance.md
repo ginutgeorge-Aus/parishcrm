@@ -27,7 +27,7 @@ at once is safe — the second save just edits the first.
 **Recent headcounts** lists the latest entries with **Edit** and **Delete**. Deleting removes the
 entry and that week becomes a gap in the charts. Every save and delete is recorded in the audit log.
 
-Service types are the same ones used by Petty cash (**Petty cash → Service types**, ADMIN). A
+Service types are the same ones used by Petty cash. An ADMIN manages them from **Attendance → Service types**, which works even when Petty cash is switched off. A
 deactivated service type no longer appears in the entry form, but its past headcounts stay in the
 charts. With no active service types the page says so instead of showing a form.
 

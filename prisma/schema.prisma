@@ -22,6 +22,7 @@ model Family {
   marriageDate           DateTime?
   monthlyDues            Decimal?                 @db.Decimal(10, 2)
   notes                  String?
+  intakeNotes            String? // encrypted at rest; staff-only (AUD-5-09): membership intake block, never shown to VIEWER
   createdAt              DateTime                 @default(now())
   updatedAt              DateTime                 @updatedAt
   archivedAt             DateTime?
@@ -91,6 +92,7 @@ model Person {
   sacramentRecords        SacramentRecord[]        @relation("SacramentPerson")
   sacramentSpouseRecords  SacramentRecord[]        @relation("SacramentSpouse")
   sundaySchoolTeaching    SundaySchoolTeacher[]
+  linkedLogins            User[]                   @relation("UserPerson")
   sundaySchoolEnrolments  SundaySchoolEnrolment[]
   sundaySchoolAttendance  SundaySchoolAttendance[]
   sundaySchoolExamResults SundaySchoolExamResult[]
@@ -187,6 +189,12 @@ model User {
   invoicesSent                 Invoice[]                @relation("InvoiceSentBy")
   groupMessagesSent            GroupMessage[]
   followUpTasksAssigned        FollowUpTask[]           @relation("FollowUpAssignee")
+  // Optional link to the Person this login belongs to (AUD-5-37). Lets the Sunday school roll-marker
+  // panel warn when a teacher login has no linked person or no current clearance. Blocks nothing.
+  personId                     Int?
+  person                       Person?                  @relation("UserPerson", fields: [personId], references: [id], onDelete: SetNull)
+
+  @@index([personId])
 }
 
 model TrustedDevice {

@@ -766,7 +766,7 @@ describe("invalid date rejection ()", () => {
 describe("deletePerson", () => {
   it("refuses when the person has Sunday School history in a locked year", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
-    mockFindUnique.mockResolvedValue({ familyId: 3 })
+    mockFindUnique.mockResolvedValue({ familyId: 3, archivedAt: new Date("2026-01-01") })
     ;(lockedYearRefs as jest.Mock).mockResolvedValueOnce(2)
 
     const r = await deletePerson(7, 3)
@@ -779,7 +779,7 @@ describe("deletePerson", () => {
 
   it("blocks year closers before its first read, so a concurrent rollover's lock row is seen (#234)", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
-    mockFindUnique.mockResolvedValue({ familyId: 3 })
+    mockFindUnique.mockResolvedValue({ familyId: 3, archivedAt: new Date("2026-01-01") })
     mockDelete.mockResolvedValue({})
 
     await deletePerson(7, 3)
@@ -793,7 +793,7 @@ describe("deletePerson", () => {
 
   it("allows ADMIN to delete and redirects to family", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
-    mockFindUnique.mockResolvedValue({ familyId: 3 })
+    mockFindUnique.mockResolvedValue({ familyId: 3, archivedAt: new Date("2026-01-01") })
     mockDelete.mockResolvedValue({})
 
     await deletePerson(7, 3)
@@ -804,7 +804,7 @@ describe("deletePerson", () => {
 
   it("audits CLEARANCE_REMOVED (cascade) for each clearance deleted with the person", async () => {
     mockSession.mockResolvedValue({ user: { id: "3", role: "ADMIN" } })
-    mockFindUnique.mockResolvedValue({ familyId: 3 })
+    mockFindUnique.mockResolvedValue({ familyId: 3, archivedAt: new Date("2026-01-01") })
     mockDelete.mockResolvedValue({})
     mockClearanceFindMany.mockResolvedValue([
       { id: "ckc1", type: "WWCC" },
@@ -834,7 +834,7 @@ describe("deletePerson", () => {
 
   it("does not audit clearance removal when the delete is blocked by linked records", async () => {
     mockSession.mockResolvedValue({ user: { id: "3", role: "ADMIN" } })
-    mockFindUnique.mockResolvedValue({ familyId: 3 })
+    mockFindUnique.mockResolvedValue({ familyId: 3, archivedAt: new Date("2026-01-01") })
     mockTxCount.mockResolvedValue(2)
     mockClearanceFindMany.mockResolvedValue([{ id: "ckc1", type: "WWCC" }])
 
@@ -846,7 +846,7 @@ describe("deletePerson", () => {
 
   it("audit-logs PERSON_DELETED", async () => {
     mockSession.mockResolvedValue({ user: { id: "3", role: "ADMIN" } })
-    mockFindUnique.mockResolvedValue({ familyId: 3 })
+    mockFindUnique.mockResolvedValue({ familyId: 3, archivedAt: new Date("2026-01-01") })
     mockDelete.mockResolvedValue({})
 
     await deletePerson(7, 3)
@@ -890,7 +890,7 @@ describe("deletePerson", () => {
   // record guard.
   it("blocks deletion when linked Transaction rows exist", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
-    mockFindUnique.mockResolvedValue({ familyId: 3 })
+    mockFindUnique.mockResolvedValue({ familyId: 3, archivedAt: new Date("2026-01-01") })
     mockTxCount.mockResolvedValue(2)
     const result = await deletePerson(7, 3)
     expect(result).toEqual({ error: expect.stringContaining("Cannot delete") })
@@ -899,7 +899,7 @@ describe("deletePerson", () => {
 
   it("blocks deletion when linked DgrReceipt rows exist", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
-    mockFindUnique.mockResolvedValue({ familyId: 3 })
+    mockFindUnique.mockResolvedValue({ familyId: 3, archivedAt: new Date("2026-01-01") })
     mockDgrCount.mockResolvedValue(1)
     const result = await deletePerson(7, 3)
     expect(result).toEqual({ error: expect.stringContaining("Cannot delete") })
@@ -908,7 +908,7 @@ describe("deletePerson", () => {
 
   it("blocks deletion when linked PettyCashReceipt rows exist", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
-    mockFindUnique.mockResolvedValue({ familyId: 3 })
+    mockFindUnique.mockResolvedValue({ familyId: 3, archivedAt: new Date("2026-01-01") })
     mockPettyCashCount.mockResolvedValue(1)
     const result = await deletePerson(7, 3)
     expect(result).toEqual({ error: expect.stringContaining("Cannot delete") })
@@ -917,7 +917,7 @@ describe("deletePerson", () => {
 
   it("surfaces the friendly error when the Serializable tx aborts on a concurrent write (P2034)", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
-    mockFindUnique.mockResolvedValue({ familyId: 3 })
+    mockFindUnique.mockResolvedValue({ familyId: 3, archivedAt: new Date("2026-01-01") })
     ;(prisma.$transaction as jest.Mock).mockRejectedValue({ code: "P2034" })
     const result = await deletePerson(7, 3)
     expect(result).toMatchObject({ error: expect.stringContaining("Cannot delete") })
@@ -926,7 +926,7 @@ describe("deletePerson", () => {
 
   it("allows deletion when no linked records exist", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
-    mockFindUnique.mockResolvedValue({ familyId: 3 })
+    mockFindUnique.mockResolvedValue({ familyId: 3, archivedAt: new Date("2026-01-01") })
     mockDelete.mockResolvedValue({})
     await deletePerson(7, 3)
     expect(mockDelete).toHaveBeenCalledWith({ where: { id: 7 } })

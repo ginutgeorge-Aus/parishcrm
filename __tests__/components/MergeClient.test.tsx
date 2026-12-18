@@ -108,7 +108,7 @@ describe("MergeClient", () => {
       transactionCount: 7,
       fundraiserEntryCount: 0,
       fundraiserEntriesKeptSeparate: 0,
-      conflicts: [],
+      conflicts: [], droppedFields: [],
     }
 
     it("renders people and transaction counts after successful preview", async () => {
@@ -122,6 +122,16 @@ describe("MergeClient", () => {
       expect(screen.getByText(/3 people will be reassigned/i)).toBeInTheDocument()
       expect(screen.getByText(/7 transactions will be reassigned/i)).toBeInTheDocument()
       expect(screen.queryByText(/fundraiser entries will be reassigned/i)).not.toBeInTheDocument()
+    })
+
+    it("lists source details that will be lost (AUD-5-03)", async () => {
+      mockPreview.mockResolvedValue({ ...successPreview, droppedFields: ["Address", "Member number"] })
+      render(<MergeClient families={families} />)
+      selectSource("1")
+      selectTarget("2")
+      fireEvent.click(screen.getByRole("button", { name: /preview merge/i }))
+      await waitFor(() => expect(screen.getByText("Member number")).toBeInTheDocument())
+      expect(screen.getByText("Address")).toBeInTheDocument()
     })
 
     it("shows the fundraiser entry count when the source has entries", async () => {
@@ -146,7 +156,7 @@ describe("MergeClient", () => {
     it("shows conflict names and disables Confirm button when conflicts present", async () => {
       mockPreview.mockResolvedValue({
         ...successPreview,
-        conflicts: ["Alice Smith", "Bob Smith"],
+        conflicts: ["Alice Smith", "Bob Smith"], droppedFields: [],
       })
       render(<MergeClient families={families} />)
       selectSource("1")
@@ -184,7 +194,7 @@ describe("MergeClient", () => {
       target: { id: 2, name: "Jones Family" },
       peopleCount: 2,
       transactionCount: 4,
-      conflicts: [],
+      conflicts: [], droppedFields: [],
     }
 
     async function reachConfirmScreen() {

@@ -677,6 +677,22 @@ describe("audit in the same transaction (#3283)", () => {
 })
 
 describe("rolloverYear", () => {
+  // Pin "now" (Date only) so the this-year-or-last-year source rule is deterministic (AUD-5-32).
+  beforeAll(() => {
+    jest.useFakeTimers({
+      now: new Date("2026-10-11T00:00:00Z"),
+      doNotFake: ["nextTick", "setImmediate", "clearImmediate", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "queueMicrotask", "performance", "hrtime"],
+    })
+  })
+  afterAll(() => jest.useRealTimers())
+  it("AUD-5-32: refuses a source year older than last year or in the future, before any write", async () => {
+    as(UserRole.ADMIN)
+    const msg = "Roll over is only available from this school year or last year"
+    expect(await rolloverYear(2024)).toEqual({ error: msg })
+    expect(await rolloverYear(2027)).toEqual({ error: msg })
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+    expect(prisma.sundaySchoolClass.count).not.toHaveBeenCalled()
+  })
   it("refuses when next year already has classes", async () => {
     as(UserRole.ADMIN)
     ;(prisma.sundaySchoolClass.count as jest.Mock).mockResolvedValue(2)

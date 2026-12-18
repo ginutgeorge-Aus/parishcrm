@@ -634,6 +634,8 @@ paymentAccount.createPaymentAccount:isAdmin
 paymentAccount.renamePaymentAccount:isAdmin
 paymentAccount.setDefaultAccount:isAdmin
 paymentAccount.setAccountActive:isAdmin
+person.archivePerson:isAdmin
+person.restorePerson:isAdmin
 person.createPerson:canEdit
 person.updatePerson:canEdit
 person.deletePerson:isAdmin
@@ -699,6 +701,9 @@ settings.updateLetterSettings:isAdmin
 settings.updateMembershipSettings:isAdmin
 sundaySchool.lockSundaySchoolYear:isAdmin
 sundaySchool.unlockSundaySchoolYear:isAdmin
+sundaySchoolAttendance.removeRollMarker:canManageSundaySchool
+sundaySchoolExam.archiveExam:canManageSundaySchool
+sundaySchoolTeacherLink.linkLoginToPerson:canManageSundaySchool
 sundaySchoolRegistration.approveSundaySchoolRegistration:canEdit
 sundaySchoolRegistration.findRegistrationMatches:canEdit
 sundaySchoolRegistration.markSundaySchoolRegistrationPaid:canEdit
@@ -758,6 +763,7 @@ const PINNED_ALLOWED: Record<string, Role[]> = {
   canViewAccounting: ["ADMIN", "PASTOR", "AUDITOR", "OFFICE_ADMIN"] as Role[],
   canEditOrOrganise: ["ADMIN", "PASTOR", "OFFICE_ADMIN", "EVENT_ORGANISER"] as Role[],
   canViewPeople: ["ADMIN", "PASTOR", "VIEWER", "OFFICE_ADMIN"] as Role[],
+  canManageSundaySchool: [...EDITORS, "HEADMASTER"] as Role[],
   canManageUsers: ["ADMIN", "OFFICE_ADMIN"] as Role[],
 }
 

@@ -19,6 +19,8 @@ import { Textarea } from "@/components/ui/textarea"
 
 type ChildRow = { firstName: string; lastName: string; dateOfBirth: string; gender: string; grade: string; medicalNotes: string }
 const emptyChild: ChildRow = { firstName: "", lastName: "", dateOfBirth: "", gender: "", grade: "", medicalNotes: "" }
+type ParentRow = { firstName: string; lastName: string; email: string; mobile: string }
+const emptyParent: ParentRow = { firstName: "", lastName: "", email: "", mobile: "" }
 /** Fee settings the server read for this page; the server re-reads them on submit, so these only drive the display. */
 export type RegistrationPaymentOptions = { paymentRequired: boolean; feePerChildCents: number; cardAvailable: boolean; bankAvailable: boolean }
 const NO_PAYMENT: RegistrationPaymentOptions = { paymentRequired: false, feePerChildCents: 0, cardAvailable: false, bankAvailable: false }
@@ -31,17 +33,19 @@ function isSafeNext(next: string): boolean {
 const selectClass = "h-9 w-full rounded-md border bg-background px-3 text-sm"
 
 /**
- * Public Sunday School registration: parent details, one or more children, an emergency contact and
+ * Public Sunday School registration: father and mother details, one or more children, an emergency contact and
  * consents. Submitting creates a pending request that staff review; nothing is enrolled automatically.
  * When a fee is set, the parent also picks card or bank transfer; card goes on to Stripe, bank transfer to a page with the details.
  * @param churchName shown in the heading
+ * @param year the Sunday School year being enrolled, shown at the top
  * @param payment fee and the payment methods on offer (omitted = no fee, no payment step)
  */
-export function SundaySchoolRegistrationForm({ churchName, payment = NO_PAYMENT }: Readonly<{ churchName: string; payment?: RegistrationPaymentOptions }>) {
+export function SundaySchoolRegistrationForm({ churchName, year, payment = NO_PAYMENT }: Readonly<{ churchName: string; year: number; payment?: RegistrationPaymentOptions }>) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
-  const [parent, setParent] = useState({ firstName: "", lastName: "", email: "", mobile: "" })
+  const [father, setFather] = useState<ParentRow>({ ...emptyParent })
+  const [mother, setMother] = useState<ParentRow>({ ...emptyParent })
   const [children, setChildren] = useState<ChildRow[]>([{ ...emptyChild }])
   const [emergency, setEmergency] = useState({ name: "", phone: "" })
   const [photoConsent, setPhotoConsent] = useState(false)
@@ -72,7 +76,8 @@ export function SundaySchoolRegistrationForm({ churchName, payment = NO_PAYMENT 
       return
     }
     const payload = {
-      parent,
+      father,
+      mother,
       children: children.map((c) => ({ ...c, medicalNotes: c.medicalNotes.trim() || null })),
       emergencyContact: emergency,
       photoConsent,
@@ -118,7 +123,8 @@ export function SundaySchoolRegistrationForm({ churchName, payment = NO_PAYMENT 
   return (
     <form onSubmit={submit} className="mx-auto max-w-2xl space-y-8 px-4 py-8">
       <div>
-        <h1 className="text-2xl font-bold text-foreground">Sunday School registration</h1>
+        <h1 className="text-2xl font-bold text-foreground">Sunday School registration {year}</h1>
+        <p className="mt-1 text-base font-semibold text-foreground">Registering for the {year} Sunday School year</p>
         <p className="mt-1 text-sm text-muted-foreground">{churchName}. Register your children for Sunday School. The team reviews every request and will contact you.</p>
       </div>
 
@@ -127,15 +133,8 @@ export function SundaySchoolRegistrationForm({ churchName, payment = NO_PAYMENT 
         <Input type="text" name="website" value={website} onChange={(e) => setWebsite(e.target.value)} tabIndex={-1} autoComplete="off" data-1p-ignore data-lpignore="true" />
       </div>
 
-      <fieldset className="space-y-4">
-        <legend className="text-lg font-semibold">Parent or guardian</legend>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5"><Label htmlFor="p-first">First name</Label><Input id="p-first" required maxLength={100} autoComplete="given-name" value={parent.firstName} onChange={(e) => setParent({ ...parent, firstName: e.target.value })} /></div>
-          <div className="space-y-1.5"><Label htmlFor="p-last">Last name</Label><Input id="p-last" required maxLength={100} autoComplete="family-name" value={parent.lastName} onChange={(e) => setParent({ ...parent, lastName: e.target.value })} /></div>
-          <div className="space-y-1.5"><Label htmlFor="p-email">Email</Label><Input id="p-email" type="email" required maxLength={255} autoComplete="email" value={parent.email} onChange={(e) => setParent({ ...parent, email: e.target.value })} /></div>
-          <div className="space-y-1.5"><Label htmlFor="p-mobile">Mobile</Label><Input id="p-mobile" type="tel" required maxLength={50} autoComplete="tel" value={parent.mobile} onChange={(e) => setParent({ ...parent, mobile: e.target.value })} /></div>
-        </div>
-      </fieldset>
+      <ParentFields legend="Father" idPrefix="f" value={father} onChange={setFather} />
+      <ParentFields legend="Mother" idPrefix="m" value={mother} onChange={setMother} />
 
       {children.map((c, i) => (
         <fieldset key={i} className="space-y-4 rounded-lg border bg-card p-4">
@@ -217,5 +216,20 @@ export function SundaySchoolRegistrationForm({ churchName, payment = NO_PAYMENT 
       <FormFeedback state={{ error }} />
       <Button type="submit" disabled={pending} className="min-h-11 w-full sm:min-h-0 sm:w-auto">{pending ? "Sending…" : "Send registration"}</Button>
     </form>
+  )
+}
+
+/** One parent's four required contact fields. */
+function ParentFields({ legend, idPrefix, value, onChange }: Readonly<{ legend: string; idPrefix: string; value: ParentRow; onChange: (v: ParentRow) => void }>) {
+  return (
+    <fieldset className="space-y-4">
+      <legend className="text-lg font-semibold">{legend}</legend>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-1.5"><Label htmlFor={`${idPrefix}-first`}>First name</Label><Input id={`${idPrefix}-first`} required maxLength={100} autoComplete={`section-${idPrefix} given-name`} value={value.firstName} onChange={(e) => onChange({ ...value, firstName: e.target.value })} /></div>
+        <div className="space-y-1.5"><Label htmlFor={`${idPrefix}-last`}>Last name</Label><Input id={`${idPrefix}-last`} required maxLength={100} autoComplete={`section-${idPrefix} family-name`} value={value.lastName} onChange={(e) => onChange({ ...value, lastName: e.target.value })} /></div>
+        <div className="space-y-1.5"><Label htmlFor={`${idPrefix}-email`}>Email</Label><Input id={`${idPrefix}-email`} type="email" required maxLength={255} autoComplete={`section-${idPrefix} email`} value={value.email} onChange={(e) => onChange({ ...value, email: e.target.value })} /></div>
+        <div className="space-y-1.5"><Label htmlFor={`${idPrefix}-mobile`}>Mobile</Label><Input id={`${idPrefix}-mobile`} type="tel" required maxLength={50} autoComplete={`section-${idPrefix} tel`} value={value.mobile} onChange={(e) => onChange({ ...value, mobile: e.target.value })} /></div>
+      </div>
+    </fieldset>
   )
 }

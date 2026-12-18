@@ -34,7 +34,7 @@ function dbHost(): string {
 // greps every `encrypt(...)` write site and fails CI if a new field is missing
 // from this map — that guard is what keeps this list from drifting.
 export const FIELDS: Record<string, string[]> = {
-  family: ["address", "suburb", "state", "postcode", "homePhone", "notes"],
+  family: ["address", "suburb", "state", "postcode", "homePhone", "notes", "intakeNotes"],
   // notes added: Person.notes was never encrypted at all — the field
   // name is reused by other models sharing this map, so the coverage-guard
   // test was already green on the field-name grep, but Person specifically

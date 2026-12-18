@@ -128,12 +128,15 @@ describe("submitFeedback", () => {
     expect(mockCreateIssue).not.toHaveBeenCalled()
   })
 
-  it("escapes markdown in the reporter name and omits the email", async () => {
-    mockAuth.mockResolvedValue(session({ id: "22", name: "Sam [x](http://evil) `code`" }))
+  it("AUD-5-54: sends only `user #<id>` to GitHub: no name, email or role", async () => {
+    mockAuth.mockResolvedValue(session({ id: "22", name: "Sam Secret", email: "sam@example.org", role: "TREASURER" }))
     await submitFeedback(bugInput)
-    const body = mockCreateIssue.mock.calls[0][0].body as string
-    expect(body).toContain("Sam \\[x\\](http://evil) \\`code\\`")
-    expect(body).not.toContain("@")
+    const { title, body } = mockCreateIssue.mock.calls[0][0] as { title: string; body: string }
+    expect(body).toContain("- Reporter: user #22\n")
+    for (const leaked of ["Sam", "Secret", "sam@example.org", "TREASURER", "@"]) {
+      expect(body).not.toContain(leaked)
+      expect(title).not.toContain(leaked)
+    }
   })
 
   it("rejects a pageUrl that is not an app-relative path", async () => {

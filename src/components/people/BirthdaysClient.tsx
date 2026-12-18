@@ -22,6 +22,7 @@ type Row = {
   family: string
   dob: string
   ageTurning: number
+  daysUntil: number
   hasEmail: boolean
   emailConsent: boolean
 }
@@ -47,6 +48,8 @@ export function BirthdaysClient({
 
   const isSent = (r: Row) => sentIds.has(r.id)
   const eligible = (r: Row) => r.hasEmail && r.emailConsent && !isSent(r)
+  // Bulk send covers birthdays due today only (PO-approved).
+  const bulkEligible = (r: Row) => eligible(r) && r.daysUntil === 0
   const reason = (r: Row) =>
     isSent(r) ? "Sent" : !r.hasEmail ? "No email" : !r.emailConsent ? "No consent" : "Ready"
 
@@ -67,7 +70,7 @@ export function BirthdaysClient({
 
   const sendAll = () => {
     setMessage(null)
-    const targetIds = rows.filter(eligible).map((r) => r.id)
+    const targetIds = rows.filter(bulkEligible).map((r) => r.id)
     startTransition(async () => {
       const res = await sendBirthdayEmailsBulk(windowDays)
       if ("error" in res) {
@@ -84,7 +87,7 @@ export function BirthdaysClient({
     })
   }
 
-  const eligibleCount = rows.filter(eligible).length
+  const eligibleCount = rows.filter(bulkEligible).length
 
   return (
     <div className="space-y-4">
@@ -92,7 +95,7 @@ export function BirthdaysClient({
         <h2 className="text-2xl font-semibold text-foreground">🎂 Upcoming Birthdays</h2>
         {canEdit && (
           <Button size="sm" onClick={sendAll} disabled={pending || eligibleCount === 0}>
-            Send all ({eligibleCount})
+            Send all due today ({eligibleCount})
           </Button>
         )}
       </div>

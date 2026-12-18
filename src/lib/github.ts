@@ -8,11 +8,45 @@ type CreateIssueArgs = {
   labels?: string[]
 }
 
+// Repos verified private, keyed by owner/repo, with the time of the check.
+// Only a positive (private) result is cached: a public repo or a failed check
+// is re-checked on the next call, so fixing the config takes effect at once.
+const PRIVATE_CHECK_TTL_MS = 10 * 60 * 1000
+const privateRepoCache = new Map<string, number>()
+
+/** Test hook: forget cached private-repo checks. */
+export function resetPrivateRepoCache(): void {
+  privateRepoCache.clear()
+}
+
+// Fails closed: throws unless GitHub confirms the repo is private. Issue text,
+// page paths and browser details must never land in a publicly readable repo.
+// Callers catch and show the generic "could not send" error.
+async function assertRepoPrivate(repo: string, token: string): Promise<void> {
+  const checkedAt = privateRepoCache.get(repo)
+  if (checkedAt !== undefined && Date.now() - checkedAt < PRIVATE_CHECK_TTL_MS) return
+
+  const res = await fetch(`https://api.github.com/repos/${repo}`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+    },
+    signal: AbortSignal.timeout(5000),
+  })
+  if (!res.ok) throw new Error(`GitHub repo visibility check failed: ${res.status}`)
+  const json = (await res.json()) as { private?: boolean }
+  if (json.private !== true) throw new Error("GITHUB_REPO is not a private repository")
+  privateRepoCache.set(repo, Date.now())
+}
+
 export async function createIssue(args: CreateIssueArgs): Promise<{ number: number }> {
   const token = process.env.GITHUB_TOKEN
   const repo = process.env.GITHUB_REPO
   if (!token) throw new Error("GITHUB_TOKEN is not set")
   if (!repo) throw new Error("GITHUB_REPO is not set")
+
+  await assertRepoPrivate(repo, token)
 
   const res = await fetch(`https://api.github.com/repos/${repo}/issues`, {
     method: "POST",

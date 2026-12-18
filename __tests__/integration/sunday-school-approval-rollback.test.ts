@@ -37,7 +37,8 @@ jest.setTimeout(60_000)
     const { auth } = jest.requireMock("@/auth") as { auth: jest.Mock }
     auth.mockResolvedValue({ user: { id: String(user.id), role: "ADMIN" } })
     const payload = sundaySchoolRegistrationSchema.parse({
-      parent: { firstName: "Pat", lastName: surname, email: `pat-${tag}@example.com`, mobile: "0400000000" },
+      father: { firstName: "Pat", lastName: surname, email: `pat-${tag}@example.com`, mobile: "0400000000" },
+      mother: { firstName: "Maya", lastName: surname, email: `maya-${tag}@example.com`, mobile: "0400000009" },
       children: [{ firstName: "Sam", lastName: surname, dateOfBirth: "2018-03-04", gender: "MALE", grade: "Year 2", medicalNotes: null }],
       emergencyContact: { name: "Alex Example", phone: "0400000001" },
       photoConsent: true, privacyConsent: true, notes: null,
@@ -45,8 +46,8 @@ jest.setTimeout(60_000)
     regId = (await prisma.sundaySchoolRegistration.create({
       data: {
         payload: encryptRegistrationPayload(payload), parentName: `Pat ${surname}`, childCount: 1,
-        email: encrypt(payload.parent.email), emailHash: hmacEmail(payload.parent.email),
-        mobile: encrypt(payload.parent.mobile), mobileHash: hmacMobile(payload.parent.mobile),
+        email: encrypt(payload.parents[0].email), emailHash: hmacEmail(payload.parents[0].email),
+        mobile: encrypt(payload.parents[0].mobile), mobileHash: hmacMobile(payload.parents[0].mobile),
       },
     })).id
   })
