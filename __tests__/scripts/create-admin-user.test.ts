@@ -5,12 +5,14 @@
 export {} // module scope
 
 const create = jest.fn()
+const auditCreate = jest.fn(async () => ({}))
 const disconnect = jest.fn(async () => {})
 
 jest.mock("../../src/lib/generated/prisma/client", () => ({
   Prisma: { empty: "", sql: () => "" },
   PrismaClient: jest.fn(() => ({
-    user: { create },
+    // No top-level user/auditLog writers: both inserts must go through the transaction client.
+    $transaction: jest.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb({ user: { create }, auditLog: { create: auditCreate } })),
     $queryRaw: jest.fn(async () => []),
     $disconnect: disconnect,
   })),
@@ -25,6 +27,7 @@ describe("create-admin-user script", () => {
   beforeEach(() => {
     jest.resetModules()
     create.mockReset()
+    auditCreate.mockClear()
     process.env.DATABASE_URL = "postgresql://u:p@localhost:5432/db"
     process.env.USER_EMAIL = "new.admin@church.test"
     process.env.USER_PASSWORD = "Sup3r-secret-pass!"
@@ -51,6 +54,18 @@ describe("create-admin-user script", () => {
     await import("../../scripts/create-admin-user")
     await flush()
     expect(process.exitCode).toBeUndefined()
+    expect(auditCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ userId: null, action: "USER_CREATED", resourceId: 1, metadata: expect.objectContaining({ role: "ADMIN" }) }),
+    })
+  })
+
+  it("rolls back via the transaction: audit failure fails the run (user insert and audit share one tx)", async () => {
+    create.mockResolvedValue({ id: 1, email: "new.admin@church.test", role: "ADMIN" })
+    auditCreate.mockRejectedValueOnce(new Error("audit down"))
+    await import("../../scripts/create-admin-user")
+    await flush()
+    expect(process.exitCode).toBe(1)
+    expect(disconnect).toHaveBeenCalled()
   })
 
   it("refuses a password that fails the app policy and creates nothing (AUD-1-10)", async () => {
