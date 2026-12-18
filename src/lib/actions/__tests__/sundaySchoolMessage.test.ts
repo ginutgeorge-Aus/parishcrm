@@ -174,6 +174,13 @@ describe("sendSsParentMessage", () => {
     expect(withAuditedLiveClass).not.toHaveBeenCalled()
   })
 
+  it("gives the class slot back and rethrows when the per-sender charge itself errors", async () => {
+    ;(dbRateLimitCharge as jest.Mock).mockRejectedValue(new Error("rate db down"))
+    await expect(run()).rejects.toThrow("rate db down")
+    expect(p.rateLimit.deleteMany).toHaveBeenCalledWith({ where: { key: "ss-message:4", resetAt: { lte: expect.any(Date) } } })
+    expect(withAuditedLiveClass).not.toHaveBeenCalled()
+  })
+
   it("refuses non-number class ids and a non-FormData body without touching the DB", async () => {
     expect(await sendSsParentMessage({ $ne: 1 } as unknown as number, undefined, ok())).toEqual({ error: "Invalid ID" })
     expect(await sendSsParentMessage(4, undefined, {} as FormData)).toEqual({ error: "Invalid form data" })

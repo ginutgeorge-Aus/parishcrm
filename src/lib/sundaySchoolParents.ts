@@ -4,7 +4,7 @@ import { decrypt } from "@/lib/crypto"
 import { FamilyRole } from "@/lib/generated/prisma/enums"
 
 /** Family roles that count as a child's parent for Sunday School email (OSS-14). */
-export const PARENT_ROLES: readonly FamilyRole[] = [FamilyRole.HEAD, FamilyRole.SPOUSE]
+const PARENT_ROLES: readonly FamilyRole[] = [FamilyRole.HEAD, FamilyRole.SPOUSE]
 
 /** Why a child's parents will not get the email. */
 export type ChildSkipReason = "NO_PARENT" | "NO_REACHABLE_PARENT"
@@ -30,7 +30,7 @@ const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
  * True when the stored value decrypts to something address-shaped.
  * @param stored the encrypted `Person.email` value
  */
-export function isUsableParentEmail(stored: string | null): boolean {
+function isUsableParentEmail(stored: string | null): boolean {
   if (!stored) return false
   try {
     return EMAIL_SHAPE.test(decrypt(stored).trim())

@@ -4,7 +4,7 @@ import { z } from "zod"
 export const MAX_SS_MESSAGE_SUBJECT = 200
 export const MAX_SS_MESSAGE_BODY = 10000
 /** Most children one send may select (a class is far smaller; bounds the id list). */
-export const MAX_SS_MESSAGE_STUDENTS = 500
+const MAX_SS_MESSAGE_STUDENTS = 500
 /** One send per class per window, so a double-click or a retry storm cannot spam parents. */
 export const SS_MESSAGE_WINDOW_MS = 5 * 60 * 1000
 

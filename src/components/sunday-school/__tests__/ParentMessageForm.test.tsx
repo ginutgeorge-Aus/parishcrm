@@ -15,6 +15,18 @@ describe("ParentMessageForm", () => {
     expect(screen.getByText("No parent in the family record")).toBeInTheDocument()
   })
 
+  it("keeps typed subject and message, bounded by the schema limits", () => {
+    render(<ParentMessageForm action={action} students={students} preselected={[1]} />)
+    const subject = screen.getByLabelText("Subject") as HTMLInputElement
+    const body = screen.getByLabelText("Message") as HTMLTextAreaElement
+    fireEvent.change(subject, { target: { value: "No class" } })
+    fireEvent.change(body, { target: { value: "See you next week" } })
+    expect(subject.value).toBe("No class")
+    expect(body.value).toBe("See you next week")
+    expect(subject.maxLength).toBe(200)
+    expect(body.maxLength).toBe(10000)
+  })
+
   it("pre-selects only the given children and disables send when nobody is reachable", () => {
     render(<ParentMessageForm action={action} students={students} preselected={[3]} />)
     expect(screen.getByText("This email will go to 0 parents.")).toBeInTheDocument()

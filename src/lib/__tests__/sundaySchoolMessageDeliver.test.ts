@@ -122,6 +122,33 @@ describe("deliverSsMessage", () => {
     expect(send).toHaveBeenCalledTimes(3)
   })
 
+  it("a failed recipient lookup releases the claim as retryable FAILED and sends nothing", async () => {
+    p.person.findUnique.mockRejectedValueOnce(new Error("db down"))
+    expect((await deliverSsMessage(7)).failed).toBe(1)
+    expect(send).not.toHaveBeenCalled()
+    expect(updates()).toEqual([{ status: "FAILED" }])
+  })
+
+  it("an undecryptable parent address is closed as terminal FAILED without sending", async () => {
+    const { decrypt } = jest.requireMock("@/lib/crypto") as { decrypt: jest.Mock }
+    decrypt.mockImplementationOnce((v: string) => v.replace(/^enc:/, "")) // message body
+    decrypt.mockImplementationOnce(() => { throw new Error("bad key") }) // address
+    await deliverSsMessage(7)
+    expect(send).not.toHaveBeenCalled()
+    expect(updates()).toEqual([{ status: "FAILED", attempts: MAX_DELIVERY_ATTEMPTS }])
+  })
+
+  it("counts a lost claim as unknown when its lease is stale, inFlight when fresh", async () => {
+    const stale = new Date(Date.now() - 24 * 60 * 60 * 1000)
+    p.sundaySchoolMessageRecipient.findMany.mockResolvedValue([
+      { id: 1, personId: 1, status: "PENDING", claimedAt: stale },
+      { id: 2, personId: 2, status: "PENDING", claimedAt: new Date() },
+    ])
+    p.sundaySchoolMessageRecipient.updateMany.mockResolvedValue({ count: 0 })
+    expect(await deliverSsMessage(7)).toEqual({ sent: 0, failed: 0, unknown: 1, inFlight: 1 })
+    expect(send).not.toHaveBeenCalled()
+  })
+
   it("missing message is a no-op", async () => {
     p.sundaySchoolMessage.findUnique.mockResolvedValue(null)
     expect(await deliverSsMessage(7)).toEqual({ sent: 0, failed: 0, unknown: 0, inFlight: 0 })
