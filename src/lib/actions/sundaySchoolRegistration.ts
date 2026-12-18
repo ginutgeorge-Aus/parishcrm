@@ -33,7 +33,7 @@ import { SUNDAY_SCHOOL_PAYMENT_METHODS, registrationFeeCents, MIN_CARD_TOTAL_CEN
 import { issuePayToken, verifyPayToken, PAY_TOKEN_RE } from "@/lib/sundaySchoolPayToken"
 import { currentSchoolYear } from "@/lib/sundaySchool"
 import {
-  MAX_REGISTRATION_CHILDREN, personNameKey, sundaySchoolRegistrationSchema, type SundaySchoolRegistrationPayload,
+  MAX_REGISTRATION_CHILDREN, personNameKey, sundaySchoolRegistrationSchema, submittedParentsSchema, type SundaySchoolRegistrationPayload,
 } from "@/lib/sundaySchoolRegistrationSchema"
 import { encryptRegistrationPayload, readRegistrationPayload, buildChildNotes, buildChildHealthNotes } from "@/lib/sundaySchoolRegistration"
 import type { Prisma } from "@/lib/generated/prisma/client"
@@ -242,17 +242,23 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
     if (!rateLimit(`ssreg:pre:${rateKey}`, 30, 60_000)) return { error: "Too many submissions. Please try again later." }
     if (await featureGuard("sundaySchoolRegistration")) return { error: PUBLIC_FEATURE_OFF_MESSAGE }
 
+    // New submissions carry both parents (stored rows from before may hold one, but a submit may not).
+    const raw: Record<string, unknown> = typeof input.payload === "object" && input.payload !== null ? (input.payload as Record<string, unknown>) : {}
+    const bothParents = submittedParentsSchema.safeParse({ father: raw.father, mother: raw.mother })
+    if (!bothParents.success) return firstIssueMessage(bothParents.error)
     const parsed = sundaySchoolRegistrationSchema.safeParse(input.payload)
     if (!parsed.success) return firstIssueMessage(parsed.error)
 
     const p = parsed.data
-    const email = p.parent.email.toLowerCase()
+    // The father is the primary contact: his details fill the row's contact columns and the quota keys.
+    const primary = p.parents[0]
+    const email = primary.email.toLowerCase()
     // A retry of a submit whose response was lost: answer with the first row's success. Checked before payment
     // validation (settings may have changed since the first submit: the stored row stays authoritative), before
     // Turnstile (its token is single-use, so a retry's token may be spent) and before the quotas (a retry is not a new request).
     const key = input.idempotencyKey
     if (key) {
-      const stored = await findStoredSubmit(key, p.parent.email)
+      const stored = await findStoredSubmit(key, primary.email)
       if (stored) return replaySubmit(stored)
     }
 
@@ -283,12 +289,12 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
 
     const data = {
       payload: encryptRegistrationPayload(p),
-      parentName: `${p.parent.firstName} ${p.parent.lastName}`,
+      parentName: `${primary.firstName} ${primary.lastName}`,
       childCount: p.children.length,
-      email: encrypt(p.parent.email),
-      emailHash: hmacEmail(p.parent.email),
-      mobile: encrypt(p.parent.mobile),
-      mobileHash: hmacMobile(p.parent.mobile),
+      email: encrypt(primary.email),
+      emailHash: hmacEmail(primary.email),
+      mobile: encrypt(primary.mobile),
+      mobileHash: hmacMobile(primary.mobile),
       paymentMethod: method ?? null,
       feeCents,
     }
@@ -300,7 +306,7 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
       if (!key || !isP2002(e)) throw e
       // The key is taken. Same parent: a concurrent twin already stored this request. Another parent
       // (e.g. a corrected email on a resubmit): store this one without the key so it is never dropped.
-      const twin = await findStoredSubmit(key, p.parent.email)
+      const twin = await findStoredSubmit(key, primary.email)
       if (twin) return replaySubmit(twin)
       row = await prisma.sundaySchoolRegistration.create({ data: { ...data, idempotencyKey: null }, select })
     }
@@ -336,26 +342,38 @@ async function matchesImpl(registrationId: number): Promise<RegistrationMatch[]>
     seen.add(h.familyId)
     out.push({ familyId: h.familyId, familyName: h.family.name, reason, memberCount: h.family._count.people })
   }
-  if (reg.emailHash) for (const h of await prisma.person.findMany({ where: { emailHash: reg.emailHash, archivedAt: null, family: { archivedAt: null } }, select: sel })) push(h, "email")
-  if (reg.mobileHash) for (const h of await prisma.person.findMany({ where: { mobileHash: reg.mobileHash, archivedAt: null, family: { archivedAt: null } }, select: sel })) push(h, "mobile")
-  const surname = registrationSurname(reg.payload, reg.parentName)
-  if (surname) for (const h of await prisma.person.findMany({ where: { lastName: { equals: surname, mode: "insensitive" }, archivedAt: null, family: { archivedAt: null } }, select: sel, distinct: ["familyId"], orderBy: { id: "asc" }, take: 10 })) push(h, "surname")
+  // The row's own hashes are the primary parent's; the payload adds the second parent's email and mobile.
+  const parents = registrationParents(reg.payload)
+  const emailHashes = [...new Set([reg.emailHash, ...(parents?.map((x) => hmacEmail(x.email)) ?? [])].filter((x): x is string => !!x))]
+  const mobileHashes = [...new Set([reg.mobileHash, ...(parents?.map((x) => hmacMobile(x.mobile)) ?? [])].filter((x): x is string => !!x))]
+  for (const emailHash of emailHashes) for (const h of await prisma.person.findMany({ where: { emailHash, archivedAt: null, family: { archivedAt: null } }, select: sel })) push(h, "email")
+  for (const mobileHash of mobileHashes) for (const h of await prisma.person.findMany({ where: { mobileHash, archivedAt: null, family: { archivedAt: null } }, select: sel })) push(h, "mobile")
+  for (const surname of registrationSurnames(parents, reg.parentName)) {
+    for (const h of await prisma.person.findMany({ where: { lastName: { equals: surname, mode: "insensitive" }, archivedAt: null, family: { archivedAt: null } }, select: sel, distinct: ["familyId"], orderBy: { id: "asc" }, take: 10 })) push(h, "surname")
+  }
   return out.slice(0, 10)
 }
 
+/** The submitted parents, or null when the stored payload cannot be read. */
+function registrationParents(payload: unknown): SundaySchoolRegistrationPayload["parents"] | null {
+  try {
+    return readRegistrationPayload(payload as string).parents
+  } catch {
+    return null
+  }
+}
+
 /**
- * Surname to match families on: the submitted `parent.lastName`, so "Mary Jane Smith" matches Smith and
+ * Surnames to match families on: each submitted parent's `lastName`, so "Mary Jane Smith" matches Smith and
  * "Ana de Silva" matches de Silva. An unreadable payload falls back to everything after the first token of
  * the display name.
- * @param payload stored encrypted payload
+ * @param parents parents from the stored payload, or null when unreadable
  * @param parentName plaintext "first last" display name
  */
-function registrationSurname(payload: unknown, parentName: string): string {
-  try {
-    return readRegistrationPayload(payload as string).parent.lastName.trim()
-  } catch {
-    return parentName.trim().split(/\s+/).slice(1).join(" ")
-  }
+function registrationSurnames(parents: SundaySchoolRegistrationPayload["parents"] | null, parentName: string): string[] {
+  const names = parents ? parents.map((x) => x.lastName.trim()) : [parentName.trim().split(/\s+/).slice(1).join(" ")]
+  const unique = new Map(names.filter(Boolean).map((n) => [n.toLowerCase(), n]))
+  return [...unique.values()]
 }
 
 const placementArg = z.object({
@@ -400,15 +418,16 @@ async function uniqueFamilyName(tx: Prisma.TransactionClient, surname: string, f
   }
 }
 
-function parentData(familyId: number, p: SundaySchoolRegistrationPayload, role: FamilyRole) {
+function parentData(familyId: number, p: SundaySchoolRegistrationPayload, parent: SundaySchoolRegistrationPayload["parents"][number], primary: boolean, role: FamilyRole) {
   const data: Record<string, unknown> = {
-    familyId, firstName: p.parent.firstName, lastName: p.parent.lastName, role,
+    familyId, firstName: parent.firstName, lastName: parent.lastName, role,
     // Not a member just because they registered a child: staff reclassify if they join.
-    classification: "VISITOR", email: p.parent.email, mobile: p.parent.mobile,
+    classification: "VISITOR", email: parent.email, mobile: parent.mobile,
     // The form collects no email-marketing consent: do not inherit the column default of true.
     emailConsent: false,
   }
-  if (p.notes) data.notes = p.notes
+  // The registration note goes on the primary parent only.
+  if (primary && p.notes) data.notes = p.notes
   encryptPersonFields(data)
   return data
 }
@@ -577,7 +596,7 @@ async function runApproval(
   let familyId: number
   let activeRoles: FamilyRole[] = []
   if (opts.mode === "create") {
-    const name = await uniqueFamilyName(tx, p.parent.lastName.trim(), p.parent.firstName.trim())
+    const name = await uniqueFamilyName(tx, p.parents[0].lastName.trim(), p.parents[0].firstName.trim())
     const famData: Record<string, unknown> = { name, joinedDate: sydneyToday() }
     encryptFamilyFields(famData as never)
     familyId = (await tx.family.create({ data: famData as never, select: { id: true } })).id
@@ -616,20 +635,26 @@ async function runApproval(
   }
   const archivedKeys = new Set(existing.filter((e) => e.archivedAt !== null).map((e) => personKey(e.firstName, e.lastName)))
 
-  const parentKey = personKey(p.parent.firstName, p.parent.lastName)
-  if (childrenByKey.has(parentKey)) throw new NameClashError()
-  if (archivedKeys.has(parentKey)) throw new ArchivedNameError()
-  const parentMatches = adultsByKey.get(parentKey) ?? []
-  if (parentMatches.length > 1 && p.notes) throw new AmbiguousParentError()
-  const existingParent = parentMatches[0]
-  if (!existingParent) {
-    const role = resolveMergedRole("HEAD", activeRoles)
-    await tx.person.create({ data: parentData(familyId, p, role) as never })
-  } else if (p.notes) {
-    // Keep the parent's message: it would otherwise reach no Person record once the payload is purged.
-    const data: Record<string, unknown> = { notes: appendNote(existingParent.notes, `Sunday School registration note: ${p.notes}`, NOTES_MAX) }
-    encryptPersonFields(data)
-    await updateExistingPerson(tx, existingParent, data)
+  // Every name check runs before the first write. The first parent (father) is the primary: he gets the HEAD
+  // seed role and the registration note; the second gets SPOUSE (both fall back to OTHER via resolveMergedRole).
+  for (const parent of p.parents) {
+    const parentKey = personKey(parent.firstName, parent.lastName)
+    if (childrenByKey.has(parentKey)) throw new NameClashError()
+    if (archivedKeys.has(parentKey)) throw new ArchivedNameError()
+  }
+  if (p.notes && (adultsByKey.get(personKey(p.parents[0].firstName, p.parents[0].lastName))?.length ?? 0) > 1) throw new AmbiguousParentError()
+  for (const [i, parent] of p.parents.entries()) {
+    const existingParent = adultsByKey.get(personKey(parent.firstName, parent.lastName))?.[0]
+    if (!existingParent) {
+      const role = resolveMergedRole(i === 0 ? "HEAD" : "SPOUSE", activeRoles)
+      activeRoles.push(role)
+      await tx.person.create({ data: parentData(familyId, p, parent, i === 0, role) as never })
+    } else if (i === 0 && p.notes) {
+      // Keep the parent's message: it would otherwise reach no Person record once the payload is purged.
+      const data: Record<string, unknown> = { notes: appendNote(existingParent.notes, `Sunday School registration note: ${p.notes}`, NOTES_MAX) }
+      encryptPersonFields(data)
+      await updateExistingPerson(tx, existingParent, data)
+    }
   }
   // The schema already rejects two submitted people with one name, so each key here is one distinct child.
   const childIds: number[] = []

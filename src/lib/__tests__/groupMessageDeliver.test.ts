@@ -8,16 +8,16 @@ jest.mock("@/lib/prisma", () => ({
 }))
 jest.mock("@/lib/crypto", () => ({ decrypt: jest.fn((v: string) => v.replace(/^enc:/, "")) }))
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn(), info: jest.fn(), warn: jest.fn() } }))
-jest.mock("@/lib/churchSettings", () => ({ getChurchSettings: jest.fn(async () => ({ name: "Test Church" })) }))
+jest.mock("@/lib/churchSettings", () => ({ getChurchSettings: jest.fn(async () => ({ name: "Test Church" })), getChurchContactEmail: jest.fn(async () => "") }))
 jest.mock("@/lib/email", () => ({ sendEmail: jest.fn(), isAmbiguousDeliveryError: jest.fn(() => false), alertOwnerEmailFailure: jest.fn() }))
 
 import { prisma } from "@/lib/prisma"
 import { logger } from "@/lib/logger"
 import { sendEmail, isAmbiguousDeliveryError, alertOwnerEmailFailure } from "@/lib/email"
-import { getChurchSettings } from "@/lib/churchSettings"
+import { getChurchContactEmail } from "@/lib/churchSettings"
 import {
   claimGroupRecipient, deliverGroupMessage, renderGroupMessageText, runGroupMessageSweep, MAX_DELIVERY_ATTEMPTS, SEND_CONCURRENCY,
-  GROUP_MESSAGE_LEASE_MS, RETRY_WINDOW_MS, isRecipientRejection,
+  GROUP_MESSAGE_LEASE_MS, RETRY_WINDOW_MS, isRecipientRejection, __resetOwnerAlertThrottle,
 } from "@/lib/groupMessageDeliver"
 
 const p = prisma as unknown as {
@@ -34,6 +34,8 @@ const statuses = () => p.groupMessageRecipient.update.mock.calls.map((c) => c[0]
 
 beforeEach(() => {
   jest.clearAllMocks()
+  __resetOwnerAlertThrottle()
+  ;(getChurchContactEmail as jest.Mock).mockResolvedValue("")
   p.groupMessage.findUnique.mockResolvedValue({ groupId: 3, subject: "Hi", body: "Rehearsal at 7", group: { name: "Choir" } })
   p.groupMessageRecipient.findMany.mockResolvedValue([{ id: 11, personId: 1 }])
   p.groupMessageRecipient.updateMany.mockResolvedValue({ count: 1 })
@@ -44,6 +46,12 @@ beforeEach(() => {
 })
 
 describe("renderGroupMessageText", () => {
+  it("adds an opt-out line that names the contact address, without promising replies are read", () => {
+    const t = renderGroupMessageText("Ann", "Body", "Choir", "Test Church", "office@church.test")
+    expect(t).toContain("To stop group emails, write to office@church.test.")
+    expect(t).not.toContain("reply to this message")
+  })
+
   it("greets by first name and brands with group + church", () => {
     expect(renderGroupMessageText("Ann", "  Body  ", "Choir", "Test Church")).toBe("Hello Ann,\n\nBody\n\n—\nChoir\nTest Church")
   })
@@ -208,11 +216,31 @@ describe("deliverGroupMessage", () => {
   })
 
   it("sets Reply-To and an opt-out line from the church contact email", async () => {
-    ;(getChurchSettings as jest.Mock).mockResolvedValueOnce({ name: "Test Church", email: "office@church.test" })
+    ;(getChurchContactEmail as jest.Mock).mockResolvedValueOnce("office@church.test")
     await deliverGroupMessage(1)
     const [, , , text, , opts] = send.mock.calls[0]
     expect(opts).toEqual({ alertOwner: false, replyTo: "office@church.test" })
-    expect(text).toContain("To stop group emails, reply to this message or write to office@church.test")
+    expect(text).toContain("To stop group emails, write to office@church.test")
+  })
+
+  it("adds no Reply-To or opt-out line when no church email was explicitly set", async () => {
+    await deliverGroupMessage(1)
+    const [, , , text, , opts] = send.mock.calls[0]
+    expect(opts).toEqual({ alertOwner: false, replyTo: undefined })
+    expect(text).not.toContain("To stop group emails")
+  })
+
+  it("alerts the owner at most once per window for a message that keeps failing", async () => {
+    send.mockRejectedValue(new Error("connect refused"))
+    await deliverGroupMessage(1)
+    await deliverGroupMessage(1)
+    expect(alertOwnerEmailFailure).toHaveBeenCalledTimes(1)
+    await deliverGroupMessage(2) // a different message still alerts
+    expect(alertOwnerEmailFailure).toHaveBeenCalledTimes(2)
+    jest.spyOn(Date, "now").mockReturnValue(Date.now() + 7 * 60 * 60 * 1000)
+    await deliverGroupMessage(1)
+    expect(alertOwnerEmailFailure).toHaveBeenCalledTimes(3)
+    jest.restoreAllMocks()
   })
 
   it("a success resets the failure streak", async () => {

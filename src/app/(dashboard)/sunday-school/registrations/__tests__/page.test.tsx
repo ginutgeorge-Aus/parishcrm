@@ -14,8 +14,8 @@ jest.mock("@/lib/actions/sundaySchoolRegistration", () => ({ findRegistrationMat
 jest.mock("@/lib/sundaySchoolRegistration", () => ({ readRegistrationPayload: jest.fn() }))
 jest.mock("../AwaitingBankTransfer", () => ({ AwaitingBankTransfer: ({ rows }: { rows: { id: number }[] }) => `<awaiting ids=${rows.map((r) => r.id).join(",")}>` }))
 jest.mock("../RegistrationReview", () => ({
-  RegistrationReview: ({ reg }: { reg: { id: number; unreadable?: boolean; submitted: string; matches?: unknown; children?: { medicalNotes: string | null; medicalWithheld?: boolean }[] } }) =>
-    `<review id=${reg.id} unreadable=${Boolean(reg.unreadable)} submitted=${reg.submitted} matchesFailed=${reg.matches === null} health=${reg.children?.[0]?.medicalNotes ?? "none"} withheld=${Boolean(reg.children?.[0]?.medicalWithheld)}>`,
+  RegistrationReview: ({ reg, year }: { year: number; reg: { id: number; unreadable?: boolean; submitted: string; matches?: unknown; parents?: { name: string }[]; children?: { medicalNotes: string | null; medicalWithheld?: boolean }[] } }) =>
+    `<review id=${reg.id} unreadable=${Boolean(reg.unreadable)} submitted=${reg.submitted} matchesFailed=${reg.matches === null} health=${reg.children?.[0]?.medicalNotes ?? "none"} withheld=${Boolean(reg.children?.[0]?.medicalWithheld)} year=${year} parents=${reg.parents?.map((x) => x.name).join("+")}>`,
 }))
 
 import { auth } from "@/auth"
@@ -23,11 +23,15 @@ import { prisma } from "@/lib/prisma"
 import { logAudit } from "@/lib/audit"
 import { findRegistrationMatches } from "@/lib/actions/sundaySchoolRegistration"
 import { readRegistrationPayload } from "@/lib/sundaySchoolRegistration"
+import { currentSchoolYear } from "@/lib/sundaySchool"
 import Page from "../page"
 
 const regFind = prisma.sundaySchoolRegistration.findMany as jest.Mock
 const payload = {
-  parent: { firstName: "Pat", lastName: "Example", email: "p@example.com", mobile: "0400" },
+  parents: [
+    { firstName: "Pat", lastName: "Example", email: "p@example.com", mobile: "0400" },
+    { firstName: "Maya", lastName: "Example", email: "m@example.com", mobile: "0401" },
+  ],
   emergencyContact: { name: "A", phone: "1" }, photoConsent: true, notes: null,
   children: [{ firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", grade: "Y2", medicalNotes: null }],
 }
@@ -49,6 +53,23 @@ const render = async (q: { page?: string; apage?: string } = {}) => renderToStat
 it("shows the submitted date in Sydney time, not UTC (14:30Z on the 11th is the 12th in Sydney)", async () => {
   setRows([row(1)])
   expect(await render()).toContain("submitted=2026-12-12")
+})
+
+it("passes both parents, father first, and the registration year to the review", async () => {
+  regFind.mockResolvedValue([row(1)])
+  const html = await render()
+  expect(html).toContain("parents=Pat Example+Maya Example")
+  expect(html).toContain(`year=${currentSchoolYear()}`)
+})
+
+it("passes a legacy single-parent registration through as one parent", async () => {
+  regFind.mockResolvedValue([row(1)])
+  // The raw stored shape (`parent`, not `parents`) goes through the real schema, so a normalisation regression fails here.
+  const { sundaySchoolRegistrationSchema } = jest.requireActual("@/lib/sundaySchoolRegistrationSchema")
+  const { parents, ...rest } = payload
+  const legacy = { ...rest, privacyConsent: true, parent: parents[0], children: rest.children.map((c) => ({ ...c, gender: "MALE" })) }
+  ;(readRegistrationPayload as jest.Mock).mockImplementation(() => sundaySchoolRegistrationSchema.parse(legacy))
+  expect(await render()).toContain("parents=Pat Example&gt;")
 })
 
 it("keeps an unreadable registration in the queue so it can be rejected", async () => {

@@ -396,7 +396,7 @@ describe("membership actions", () => {
     ;(rateLimit as jest.Mock).mockReturnValueOnce(false)
     await expect(searchGroupCandidates(4, "joe")).resolves.toEqual({ error: expect.stringContaining("Too many") })
     expect(p.person.findMany).not.toHaveBeenCalled()
-    expect((rateLimit as jest.Mock).mock.calls[0][0]).toMatch(/^group-search:/)
+    expect((rateLimit as jest.Mock).mock.calls[0][0]).toBe("group-search:9") // key carries the user id
   })
 
   it("refuses an archived group or an archived person, inside the tx", async () => {

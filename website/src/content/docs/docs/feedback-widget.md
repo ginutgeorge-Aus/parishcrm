@@ -34,6 +34,6 @@ The app has two separate "report something" widgets — one for logged-in staff,
 | Env var | Purpose |
 |---|---|
 | `GITHUB_TOKEN` | Fine-grained GitHub PAT with Issues: write on `GITHUB_REPO`. Unset = both feedback widgets fail closed with a generic error when submitted (the widgets themselves still render). |
-| `GITHUB_REPO` | `owner/repo` the issues are filed against. **Must be a private repository**: issue text (what the user typed, page path, browser details) is visible to anyone who can read it. |
+| `GITHUB_REPO` | `owner/repo` the issues are filed against. **Must be a private repository**: issue text (what the user typed, page path, browser details) is visible to anyone who can read it. Enforced: before posting, `createIssue` calls `GET /repos/{owner}/{repo}` and refuses (generic "could not send" error) unless `private` is true or if the check fails; a private result is cached for 10 minutes. The token therefore also needs read access to the repo metadata. |
 
 The parish office notification address for the *public* widget is the same **Settings → General → Notification email address** used for the email-delivery-failure alert described in [Email-Notifications](/parishcrm/docs/email-notifications/) — there's no separate setting for it.

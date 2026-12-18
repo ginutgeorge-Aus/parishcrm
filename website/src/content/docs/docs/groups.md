@@ -33,9 +33,9 @@ sharing an address.
 
 - Each person gets their own email, greeted by first name, signed with the group and church name.
   Addresses are never shown to other recipients and never stored with the message. When a church
-  email is set in Settings, replies go to it (Reply-To) and the email ends with a line telling the
-  member to reply or write there to stop group emails. The office then turns off that person's
-  email consent by hand.
+  email is saved in Settings (the mail sender address does not count), replies go to it (Reply-To)
+  and the email ends with a line telling the member to write there to stop group emails. Nothing
+  reads replies automatically: the office turns off that person's email consent by hand.
 - **Sent messages** shows the latest 20 messages (use *Older messages* for earlier ones), each
   with a count per status: *Queued*, *Sent*, *Failed* or *Unconfirmed*. Opening a message lists
   the people who have not been sent it yet; people who received it are counted, not listed.
