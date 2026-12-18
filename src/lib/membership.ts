@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { encrypt, decrypt } from "@/lib/crypto"
 import { isRealCalendarDate, isValidEmail, EMAIL_MSG } from "@/lib/validation"
+import { PRIVACY_MSG, NO_CHILD_MSG, NO_PARENT_MSG } from "@/lib/sundaySchoolRegistrationSchema"
 
 // Same isValidEmail the client form uses, so "mary@bad" is caught before submit.
 const emailRule = z.string().trim().max(255, EMAIL_MSG).refine(isValidEmail, EMAIL_MSG)
@@ -123,6 +124,8 @@ const FIELD_LABELS: Record<string, string> = {
   transferCertFurnished: "Transfer certificate", dateOfMarriage: "Date of marriage", parish: "Parish", working: "Working",
   sex: "Sex", occupation: "Occupation", phoneEmail: "Phone / Email", relationship: "Relationship", place: "Place",
   monthlyAmount: "Monthly subscription", date: "Declaration date",
+  // Top-level Sunday School registration fields (no row index, no section prefix).
+  privacyConsent: "Privacy consent", photoConsent: "Photo consent", children: "Children", parents: "Parents",
 }
 
 /** Plain label for a dotted payload path, e.g. "spouse.dateOfBirth" -> "Spouse date of birth". */
@@ -130,6 +133,8 @@ export function labelForPath(path: ReadonlyArray<PropertyKey>): string {
   const [section, ...rest] = path.map(String)
   const field = rest.filter((k) => !/^\d+$/.test(k)).pop() ?? section
   const idx = rest.find((k) => /^\d+$/.test(k))
+  // A top-level field with its own label ("privacyConsent") reads on its own, not as "Entry privacy consent".
+  if (rest.length === 0 && FIELD_LABELS[section]) return FIELD_LABELS[section]
   const fieldLabel = section === "declaration" && field === "place" ? "Place signed" : FIELD_LABELS[field] ?? "Field"
   if (section === "personal") return fieldLabel
   if (section === "subscription" || section === "declaration") return fieldLabel
@@ -138,14 +143,17 @@ export function labelForPath(path: ReadonlyArray<PropertyKey>): string {
   return `${who}${n} ${fieldLabel.toLowerCase()}`.replace(/^(\w)/, (c) => c.toUpperCase())
 }
 
+const OWN_MESSAGES = new Set([EMAIL_MSG, DATE_MSG, PRIVACY_MSG, NO_CHILD_MSG, NO_PARENT_MSG])
+
 /** First Zod issue as a public-safe message plus its dotted path. Never echoes the submitted value. */
 export function firstIssueMessage(error: z.ZodError): { error: string; field: string } {
   const issue = error.issues[0]
   const field = issue.path.join(".")
   const label = labelForPath(issue.path)
-  // Our own messages (EMAIL_MSG, DATE_MSG) are plain; anything else is mapped from the issue code.
+  // Our own messages (EMAIL_MSG, DATE_MSG, the Sunday School schema's) are plain; anything else is mapped from the issue code.
   let reason: string
-  if (issue.message === EMAIL_MSG || issue.message === DATE_MSG) reason = issue.message
+  // `custom` issues (refine / superRefine) only carry messages written in our schemas, never submitted values.
+  if (issue.code === "custom" || OWN_MESSAGES.has(issue.message)) reason = issue.message
   else if (issue.code === "too_big") reason = "Too long"
   else if (issue.code === "too_small") reason = "This field is required"
   else if (issue.code === "invalid_type" && issue.input === undefined) reason = "This field is required"

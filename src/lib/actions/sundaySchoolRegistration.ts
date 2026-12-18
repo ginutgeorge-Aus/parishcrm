@@ -481,7 +481,9 @@ function emergencyContactFill(e: ExistingPerson, contact: SundaySchoolRegistrati
 /**
  * Update data for a child already in the family: the registration's grade/photo line and health notes are
  * appended (never replace), date of birth fills only an empty field, and the emergency contact follows
- * {@link emergencyContactFill}. A stored date of birth on a different day means a different child with the
+ * {@link emergencyContactFill}. Gender is never changed on a matched child (the form field is optional and
+ * staff-maintained values win), so a differing submitted gender is ignored by design and is not an identity
+ * mismatch. A stored date of birth on a different day means a different child with the
  * same name, so approval stops instead of merging them.
  * @param e the matched existing child
  * @param p the registration payload
