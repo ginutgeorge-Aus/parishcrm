@@ -6,7 +6,7 @@ import PDFDocument from "pdfkit"
 import QRCode from "qrcode"
 import { PRIMARY_HEX, SLATE_700, SLATE_500, BORDER_STRONG } from "@/lib/theme/palette"
 
-export type BadgeStudent = { name: string; qr: string }
+type BadgeStudent = { name: string; qr: string }
 export type BadgeSheetModel = { className: string; year: number; churchName: string; students: BadgeStudent[] }
 
 const COLS = 2
