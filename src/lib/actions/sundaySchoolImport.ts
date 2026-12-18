@@ -111,6 +111,8 @@ export async function commitEnrolmentImport(year: number, formData: FormData): P
       // Re-plan under the locks: a move committed by a concurrent import is now visible.
       const plan = await planEnrolmentImport(tx, year, g.content, role)
       if (plan.errorCount > 0) return { error: RETRY }
+      // A concurrent rename/archive can re-resolve a row to a class or person that was never locked.
+      if (plan.rows.length !== first.rows.length || plan.rows.some((r, i) => r.classId !== first.rows[i].classId || r.personId !== first.rows[i].personId)) return { error: RETRY }
       const done = await applyEnrolmentPlan(tx, year, plan)
       await logAuditTx(tx, actorId(session), "SS_ENROL_IMPORTED", "SundaySchoolClass", undefined, { year, rows: plan.rows.length, ...done, classIds })
       return { done, classIds }

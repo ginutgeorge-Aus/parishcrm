@@ -14,7 +14,8 @@ jest.mock("@/lib/prisma", () => {
     $queryRaw: jest.fn(),
   }
   // A distinct client, so tests can tell work done on the tx from work done on prisma.
-  const tx = { ...m }
+  // Its write delegates are separate too, so a write that escapes the tx hits `m` and fails the tests.
+  const tx = { ...m, sundaySchoolEnrolment: { findMany: m.sundaySchoolEnrolment.findMany, updateMany: jest.fn(), createMany: jest.fn() } }
   m.$transaction.mockImplementation((fn: (tx: typeof m) => unknown) => fn(tx))
   return { prisma: m, __tx: tx }
 })
@@ -28,7 +29,8 @@ import { logAuditTx } from "@/lib/audit"
 import * as prismaMod from "@/lib/prisma"
 import { commitEnrolmentImport, previewEnrolmentImport } from "@/lib/actions/sundaySchoolImport"
 
-const txClient = (prismaMod as unknown as { __tx: unknown }).__tx
+const txClient = (prismaMod as unknown as { __tx: typeof prisma }).__tx
+const txEnrol = txClient.sundaySchoolEnrolment
 const as = (role: UserRole) => (auth as jest.Mock).mockResolvedValue({ user: { id: "1", role } })
 const file = (csv: string) => {
   const fd = new FormData()
@@ -62,6 +64,8 @@ beforeEach(() => {
   ;(prisma.sundaySchoolEnrolment.findMany as jest.Mock).mockResolvedValue([])
   ;(prisma.sundaySchoolEnrolment.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
   ;(prisma.sundaySchoolEnrolment.createMany as jest.Mock).mockResolvedValue({ count: 2 })
+  ;(txEnrol.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
+  ;(txEnrol.createMany as jest.Mock).mockResolvedValue({ count: 2 })
   ;(prisma.sundaySchoolYearLock.findUnique as jest.Mock).mockImplementation(() => Promise.resolve(yearLocked ? { year: 2026 } : null))
   locks()
 })
@@ -124,10 +128,12 @@ describe("commitEnrolmentImport", () => {
   })
   it("enrols, audits inside the transaction and reports counts", async () => {
     expect(await commitEnrolmentImport(2026, file(CSV))).toEqual({ success: "Enrolled 2, moved 0, unchanged 0" })
-    expect(prisma.sundaySchoolEnrolment.createMany).toHaveBeenCalledWith({
+    expect(txEnrol.createMany).toHaveBeenCalledWith({
       data: [{ classId: 5, personId: 10, year: 2026 }, { classId: 5, personId: 11, year: 2026 }],
       skipDuplicates: true,
     })
+    expect(prisma.sundaySchoolEnrolment.createMany).not.toHaveBeenCalled()
+    expect(prisma.sundaySchoolEnrolment.updateMany).not.toHaveBeenCalled()
     expect(logAuditTx).toHaveBeenCalledWith(txClient, 1, "SS_ENROL_IMPORTED", "SundaySchoolClass", undefined,
       expect.objectContaining({ year: 2026, enrolled: 2, moved: 0 }))
   })
@@ -143,29 +149,37 @@ describe("commitEnrolmentImport", () => {
     as(UserRole.HEADMASTER)
     ;(prisma.person.count as jest.Mock).mockResolvedValue(1)
     expect(await commitEnrolmentImport(2026, file(CSV))).toEqual({ error: "A student was archived while importing — try again" })
-    expect(prisma.sundaySchoolEnrolment.createMany).not.toHaveBeenCalled()
+    expect(txEnrol.createMany).not.toHaveBeenCalled()
   })
   it("is idempotent: re-import of enrolled students writes nothing new", async () => {
     ;(prisma.sundaySchoolEnrolment.findMany as jest.Mock).mockResolvedValue([{ personId: 10, classId: 5 }, { personId: 11, classId: 5 }])
     expect(await commitEnrolmentImport(2026, file(CSV))).toEqual({ success: "Enrolled 0, moved 0, unchanged 2" })
-    expect(prisma.sundaySchoolEnrolment.createMany).not.toHaveBeenCalled()
-    expect(prisma.sundaySchoolEnrolment.updateMany).not.toHaveBeenCalled()
+    expect(txEnrol.createMany).not.toHaveBeenCalled()
+    expect(txEnrol.updateMany).not.toHaveBeenCalled()
   })
   it("refuses everything when any row has an error", async () => {
     expect(await commitEnrolmentImport(2026, file(`${CSV}\nSmith,Zed,Smith,Kindy`)))
       .toEqual({ error: "Fix the rows with errors first, then upload the file again" })
-    expect(prisma.sundaySchoolEnrolment.createMany).not.toHaveBeenCalled()
+    expect(txEnrol.createMany).not.toHaveBeenCalled()
     expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("refuses a locked year", async () => {
     yearLocked = true
     expect(await commitEnrolmentImport(2026, file(CSV))).toEqual({ error: LOCKED })
-    expect(prisma.sundaySchoolEnrolment.createMany).not.toHaveBeenCalled()
+    expect(txEnrol.createMany).not.toHaveBeenCalled()
   })
   it("refuses when a person was archived mid-import", async () => {
     locks([{ id: 10 }])
     expect(await commitEnrolmentImport(2026, file(CSV))).toEqual({ error: "A student was archived while importing — try again" })
-    expect(prisma.sundaySchoolEnrolment.createMany).not.toHaveBeenCalled()
+    expect(txEnrol.createMany).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+  it("retries without writing when a rename changes the class a row resolves to after the locks", async () => {
+    ;(prisma.sundaySchoolClass.findMany as jest.Mock)
+      .mockResolvedValueOnce([{ id: 5, name: "Kindy", location: "" }])
+      .mockResolvedValueOnce([{ id: 6, name: "Kindy", location: "Main" }])
+    expect(await commitEnrolmentImport(2026, file(CSV))).toEqual({ error: "Someone else just changed these enrolments — try again" })
+    expect(txEnrol.createMany).not.toHaveBeenCalled()
     expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("maps a unique-violation or write-conflict from the transaction to the retry message", async () => {
