@@ -11,6 +11,9 @@ import { canBrowseSundaySchool } from "@/lib/roleGuard"
 import { buildRosterCsv, rosterFilename } from "@/lib/sundaySchoolCsv"
 import { parseRouteId } from "@/lib/validation"
 
+/** Max students in one roster export; one more is read to detect truncation. */
+const ROSTER_CAP = 5000
+
 /**
  * GET /api/sunday-school/[id]/roster — class roster CSV (student, family, class,
  * level, location, year). Same gate as the class page (canBrowseSundaySchool);
@@ -35,13 +38,16 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       enrolments: {
         where: { person: { archivedAt: null } },
         orderBy: [{ person: { lastName: "asc" } }, { person: { firstName: "asc" } }],
+        take: ROSTER_CAP + 1,
         select: { person: { select: { firstName: true, lastName: true, family: { select: { name: true } } } } },
       },
     },
   })
   if (!cls) return NextResponse.json({ error: "Not found" }, { status: 404 })
 
-  const csv = buildRosterCsv(cls, cls.enrolments.map(({ person: p }) => ({ firstName: p.firstName, lastName: p.lastName, familyName: p.family.name })))
-  await logAudit(actorId(session), "SS_ROSTER_EXPORTED", "SundaySchoolClass", id, { count: cls.enrolments.length }, auditIpFromRequest(req))
-  return csvResponse(csv, rosterFilename(cls))
+  const truncated = cls.enrolments.length > ROSTER_CAP
+  const enrolments = truncated ? cls.enrolments.slice(0, ROSTER_CAP) : cls.enrolments
+  const csv = buildRosterCsv(cls, enrolments.map(({ person: p }) => ({ firstName: p.firstName, lastName: p.lastName, familyName: p.family.name })))
+  await logAudit(actorId(session), "SS_ROSTER_EXPORTED", "SundaySchoolClass", id, { count: enrolments.length, truncated }, auditIpFromRequest(req))
+  return csvResponse(csv, rosterFilename(cls), { truncated })
 }

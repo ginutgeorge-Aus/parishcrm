@@ -59,6 +59,20 @@ describe("GET /api/sunday-school/[id]/roster", () => {
     expect(res.headers.get("content-type")).toContain("text/csv")
     expect(res.headers.get("content-disposition")).toContain("sunday-school-kindy-2026.csv")
     expect(await res.text()).toBe("Student,Family,Class,Level,Location,Year\r\n'=Ava Smith,Smith,Kindy,0,,2026\r\n")
-    expect(logAudit).toHaveBeenCalledWith(1, "SS_ROSTER_EXPORTED", "SundaySchoolClass", 3, { count: 1 }, undefined)
+    expect(logAudit).toHaveBeenCalledWith(1, "SS_ROSTER_EXPORTED", "SundaySchoolClass", 3, { count: 1, truncated: false }, undefined)
+  })
+  it("caps the lookup and flags a truncated export", async () => {
+    as(UserRole.ADMIN)
+    const one = { person: { firstName: "Ava", lastName: "Smith", family: { name: "Smith" } } }
+    ;(prisma.sundaySchoolClass.findUnique as jest.Mock).mockResolvedValueOnce({
+      name: "Kindy", level: 0, location: "", year: 2026, enrolments: Array.from({ length: 5001 }, () => one),
+    })
+    const res = await call()
+    expect(res.headers.get("x-export-truncated")).toBe("true")
+    expect((await res.text()).trim().split("\r\n")).toHaveLength(5001)
+    expect(prisma.sundaySchoolClass.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      select: expect.objectContaining({ enrolments: expect.objectContaining({ take: 5001 }) }),
+    }))
+    expect(logAudit).toHaveBeenCalledWith(1, "SS_ROSTER_EXPORTED", "SundaySchoolClass", 3, { count: 5000, truncated: true }, undefined)
   })
 })
