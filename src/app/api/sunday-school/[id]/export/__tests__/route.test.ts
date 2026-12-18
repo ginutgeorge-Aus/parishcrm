@@ -10,6 +10,7 @@ jest.mock("@/lib/sundaySchoolReportsLoad", () => ({ classYear: jest.fn(), loadRe
 import { NextRequest } from "next/server"
 import { auth } from "@/auth"
 import { logAudit } from "@/lib/audit"
+import { getChurchSettings } from "@/lib/churchSettings"
 import { rateLimit } from "@/lib/rateLimit"
 import { classYear, loadReportInput } from "@/lib/sundaySchoolReportsLoad"
 import { GET } from "../route"
@@ -70,6 +71,11 @@ describe("GET /api/sunday-school/[id]/export", () => {
     expect(await res.text()).toContain("'=cmd,1,0,0,0,100%")
     expect(loadReportInput).toHaveBeenCalledWith(4, new Date("2026-01-01T00:00:00Z"), new Date("2026-12-31T00:00:00Z"))
     expect(logAudit).toHaveBeenCalledWith(7, "SUNDAY_SCHOOL_REPORT_EXPORTED", "SundaySchoolClass", 4, expect.objectContaining({ report: "summary", format: "csv" }), undefined)
+  })
+  it("does not audit an export whose file could not be generated", async () => {
+    ;(getChurchSettings as jest.Mock).mockRejectedValueOnce(new Error("boom"))
+    await expect(GET(req("?format=pdf"), ctx())).rejects.toThrow("boom")
+    expect(logAudit).not.toHaveBeenCalled()
   })
   it("serves a PDF", async () => {
     const res = await GET(req("?report=history&format=pdf&from=2026-01-01&to=2026-06-30"), ctx())

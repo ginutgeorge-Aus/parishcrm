@@ -24,7 +24,8 @@ const RANGE_ERROR = "Date range must end on or after its start and be at most 2 
  * Class report download (CSV or PDF): `?report=summary|history|exams&format=csv|pdf&from=YYYY-MM-DD&to=YYYY-MM-DD`.
  * Same access as the progress pages (canBrowseSundaySchool). A missing bound defaults to the
  * class's school year; to before from, or over 2 years, is a 400. Child names and counts only. CSV
- * cells go through `escapeCsv` (formula-injection guard). Rate-limited, audited, never cached.
+ * cells go through `escapeCsv` (formula-injection guard). Rate-limited, never cached. The audit entry is
+ * written only after the file was generated (a failed PDF render is not logged as an export).
  */
 export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const session = await auth()
@@ -62,15 +63,19 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   const table = buildReport(kind, input)
   const fromYmd = start.toISOString().slice(0, 10)
   const toYmd = end.toISOString().slice(0, 10)
-  await logAudit(actorId(session), "SUNDAY_SCHOOL_REPORT_EXPORTED", "SundaySchoolClass", id, { report: kind, format, from: fromYmd, to: toYmd, rowCount: table.rows.length }, auditIpFromRequest(req))
-
+  // Called only once the response body exists, so a failed render is never logged as exported.
+  const audit = () => logAudit(actorId(session), "SUNDAY_SCHOOL_REPORT_EXPORTED", "SundaySchoolClass", id, { report: kind, format, from: fromYmd, to: toYmd, rowCount: table.rows.length }, auditIpFromRequest(req))
   const filename = `sunday-school-${slugify(input.className)}-${kind}-${fromYmd}-to-${toYmd}.${format}`
   if (format === "pdf") {
     const church = await getChurchSettings()
     const pdf = await renderSundaySchoolReportPdf(table, church.name, `${formatDMY(start)} to ${formatDMY(end)}`)
-    return new NextResponse(pdf as unknown as BodyInit, {
+    const res = new NextResponse(pdf as unknown as BodyInit, {
       headers: { "Content-Disposition": `attachment; filename="${filename}"`, "Cache-Control": "no-store", "Content-Type": "application/pdf" },
     })
+    await audit()
+    return res
   }
-  return csvResponse(reportToCsv(table), filename)
+  const res = csvResponse(reportToCsv(table), filename)
+  await audit()
+  return res
 }
