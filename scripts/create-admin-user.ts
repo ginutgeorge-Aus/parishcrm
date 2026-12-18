@@ -45,13 +45,17 @@ async function main() {
   // Show which database is being written so a wrong DATABASE_URL is obvious.
   console.log(`Target database host: ${dbHost(DATABASE_URL)}`)
   const passwordHash = await bcrypt.hash(password, 12)
-  const user = await prisma.user.create({
-    data: { email, passwordHash, role, name: email.split("@")[0] },
-  })
   // Audit row written directly: src/lib/audit.ts imports server-only prisma, which throws under tsx (AUD-7-08).
+  // One transaction: a failed audit insert rolls back the user, so a rerun is not blocked by an unaudited account.
   // userId null = system actor; ids and role only, never the email.
-  await prisma.auditLog.create({
-    data: { userId: null, action: "USER_CREATED", resourceType: "User", resourceId: user.id, metadata: { role, via: "create-admin-user script" } },
+  const user = await prisma.$transaction(async (tx) => {
+    const created = await tx.user.create({
+      data: { email, passwordHash, role, name: email.split("@")[0] },
+    })
+    await tx.auditLog.create({
+      data: { userId: null, action: "USER_CREATED", resourceType: "User", resourceId: created.id, metadata: { role, via: "create-admin-user script" } },
+    })
+    return created
   })
   console.log(`Created user: ${user.email} (id=${user.id}, role=${user.role})`)
 }

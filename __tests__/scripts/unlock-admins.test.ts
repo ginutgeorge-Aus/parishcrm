@@ -10,8 +10,8 @@ const disconnect = jest.fn(async () => {})
 
 jest.mock("../../src/lib/generated/prisma/client", () => ({
   PrismaClient: jest.fn(() => ({
-    user: { updateMany, findMany },
-    auditLog: { create: auditCreate },
+    user: { findMany }, // writes only via the transaction client below
+    $transaction: jest.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb({ user: { updateMany }, auditLog: { create: auditCreate } })),
     $disconnect: disconnect,
   })),
 }))
@@ -69,5 +69,15 @@ describe("unlock-admins script", () => {
     expect(auditCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({ userId: null, action: "ADMIN_LOCKOUT_CLEARED", metadata: expect.objectContaining({ count: 2 }) }),
     })
+  })
+
+  it("audit failure fails the run: unlock and audit share one transaction", async () => {
+    process.argv = ["node", "unlock-admins.ts", "--apply", "--yes"]
+    auditCreate.mockRejectedValueOnce(new Error("audit down"))
+    const exit = jest.spyOn(process, "exit").mockImplementation((() => {}) as never)
+    require("../../scripts/unlock-admins")
+    await flush()
+    expect(exit).toHaveBeenCalledWith(1)
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Cleared lockout"))
   })
 })
