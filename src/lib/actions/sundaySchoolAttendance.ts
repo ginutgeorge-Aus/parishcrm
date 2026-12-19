@@ -21,8 +21,11 @@ import { CLASS_GONE, lockEnrolled, withAuditedLiveClass } from "@/lib/sundayScho
 import { parseAttendanceStatus, parseRollDate } from "@/lib/sundaySchoolRollView"
 import { ymdToUtcDate } from "@/lib/venueUsage"
 import { isValidPgId } from "@/lib/validation"
+import { verifyBadge } from "@/lib/sundaySchoolBadge"
 import type { ActionResult, ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
+import { z } from "zod"
+import { guardedAction, pgIdArg } from "@/lib/guardedAction"
 
 const ENTITY = "SundaySchoolClass"
 const NOT_IN_CLASS = "Child is not in this class"
@@ -163,7 +166,73 @@ export async function markUnmarkedPresent(classId: number, ymd: string): Promise
   return { success: `Marked ${r.value} present` }
 }
 
-type EditorGuard = { error: string } | { session: Session | null }
+export type ScanResult = { error: string } | { name: string; outcome: "marked" | "already"; status: AttendanceStatus }
+
+/**
+ * Badge-scan check-in: verify the signed QR payload, require the child to be
+ * enrolled in THIS class now, and mark them Present for the date (same guard,
+ * year lock and audit as a manual mark). A child already Present or Late is
+ * left as is ("already"): a scan never downgrades Late or rewrites a mark, even
+ * against a concurrent write (the write is conditional). Absent or unmarked
+ * becomes Present, as a manual re-mark would. canMarkRoll-gated.
+ * @param classId the class being scanned into
+ * @param ymd the roll date (YYYY-MM-DD)
+ * @param payload raw decoded QR text
+ */
+export async function scanBadge(classId: number, ymd: string, payload: string): Promise<ScanResult> {
+  return guardedAction({ guard: canMarkSomeSundaySchool, blockInDemo: true, feature: "sundaySchool", args: z.tuple([pgIdArg, z.string().max(10), z.string().max(200)]) }, [classId, ymd, payload],
+    async (_ctx, [cid, day, text]) => scanBadgeFor(cid, day, text))
+}
+
+/**
+ * scanBadge body: per-class roll guard, signature check, then ONE transaction that
+ * locks the enrolment, and writes only if the mark is still absent. The write is
+ * conditional (INSERT ... ON CONFLICT DO NOTHING, or UPDATE ... WHERE status = ABSENT),
+ * so a concurrent Late/Present from another teacher is never overwritten.
+ * @param classId the class being scanned into
+ * @param ymd the roll date (YYYY-MM-DD)
+ * @param payload raw decoded QR text
+ */
+async function scanBadgeFor(classId: number, ymd: string, payload: string): Promise<ScanResult> {
+  const g = await rollGuard(classId, ymd)
+  if ("error" in g) return { error: g.error }
+  const personId = verifyBadge(payload)
+  if (personId === null) return { error: "Invalid badge" }
+  const date = ymdToUtcDate(g.ymd)
+  const r = await withAuditedLiveClass("scanBadge", classId, async (tx): Promise<ScanResult> => {
+    if ((await lockEnrolled(tx, classId, [personId])).length === 0) return { error: "Not in this class" }
+    const enrolment = await tx.sundaySchoolEnrolment.findFirst({
+      where: { classId, personId, person: { archivedAt: null, role: "CHILD" } },
+      select: { person: { select: { firstName: true, lastName: true } } },
+    })
+    if (!enrolment) return { error: "Not in this class" }
+    const name = `${enrolment.person.firstName} ${enrolment.person.lastName}`.trim()
+    const sessionId = await ensureSession(tx, classId, date)
+    const where = { sessionId_personId: { sessionId, personId } }
+    const current = async () => (await tx.sundaySchoolAttendance.findUnique({ where, select: { status: true } }))?.status ?? null
+    let wrote = 0
+    let previous = await current()
+    if (previous === null) {
+      wrote = (await tx.sundaySchoolAttendance.createMany({ data: [{ sessionId, personId, status: "PRESENT", markedById: g.actor }], skipDuplicates: true })).count
+      if (wrote === 0) previous = await current()
+    }
+    if (wrote === 0 && previous === "ABSENT") {
+      wrote = (await tx.sundaySchoolAttendance.updateMany({ where: { sessionId, personId, status: "ABSENT" }, data: { status: "PRESENT", markedById: g.actor } })).count
+      if (wrote === 0) previous = await current()
+    }
+    if (wrote === 0) {
+      if (previous === null) return { error: "Could not mark the badge, please scan again" }
+      return { name, outcome: "already", status: previous }
+    }
+    await logAuditGuardedTx(tx, g.actor, "SS_ATTENDANCE_MARKED", ENTITY, classId, { date: g.ymd, personId, status: "PRESENT", previousStatus: previous })
+    return { name, outcome: "marked", status: "PRESENT" }
+  })
+  if ("error" in r) return { error: r.error }
+  if ("name" in r.value && r.value.outcome === "marked") revalidateRoll(classId)
+  return r.value
+}
+
+type EditorGuard ={ error: string } | { session: Session | null }
 
 /**
  * Demo block, feature check, manager role (canManageSundaySchool), valid ids,

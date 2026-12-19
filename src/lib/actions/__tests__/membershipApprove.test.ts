@@ -295,7 +295,7 @@ describe("guards", () => {
   it("rejects a non-editor role", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "3", role: "VIEWER" } })
     const r = await approveMembershipApplication(1, { mode: "create" })
-    expect(r).toEqual({ error: "Not authorized" })
+    expect(r).toEqual({ error: "Unauthorized" })
     expect(prisma.$transaction).not.toHaveBeenCalled()
   })
 
@@ -373,6 +373,6 @@ describe("rejectMembershipApplication", () => {
 
   it("rejects a non-editor role", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "3", role: "VIEWER" } })
-    expect(await rejectMembershipApplication(1)).toEqual({ error: "Not authorized" })
+    expect(await rejectMembershipApplication(1)).toEqual({ error: "Unauthorized" })
   })
 })

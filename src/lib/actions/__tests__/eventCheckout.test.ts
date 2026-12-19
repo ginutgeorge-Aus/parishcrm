@@ -30,6 +30,7 @@ jest.mock("@/lib/formNonce", () => ({
 }))
 jest.mock("@/lib/stripeCheckout", () => ({
   createEventCheckoutSession: jest.fn(),
+  leftNoPayableSession: jest.fn(() => false),
 }))
 
 import { startEventCheckout } from "../eventCheckout"
@@ -37,7 +38,7 @@ import { headers } from "next/headers"
 import { stripeConfigured } from "@/lib/stripe"
 import { rateLimit } from "@/lib/rateLimit"
 import { fetchEventWithTickets, validateAndPriceRegistration } from "@/lib/eventRegistrationPricing"
-import { createEventCheckoutSession } from "@/lib/stripeCheckout"
+import { createEventCheckoutSession, leftNoPayableSession } from "@/lib/stripeCheckout"
 import { spendFormNonce, releaseFormNonce, purgeExpiredFormNonces } from "@/lib/formNonce"
 
 const headersMock = headers as jest.Mock
@@ -189,6 +190,19 @@ describe("single-use form nonce (#3312)", () => {
     test("Stripe rejection releases the nonce and rethrows", async () => {
       createCheckoutMock.mockRejectedValueOnce(Object.assign(new Error("bad"), { type: "StripeInvalidRequestError" }))
       await expect(startEventCheckout("fete", rawBody)).rejects.toThrow("bad")
+      expect(releaseMock).toHaveBeenCalledWith("n1")
+    })
+
+    test("Stripe rate limit (429, request refused) releases the nonce", async () => {
+      createCheckoutMock.mockRejectedValueOnce(Object.assign(new Error("slow down"), { type: "StripeRateLimitError" }))
+      await expect(startEventCheckout("fete", rawBody)).rejects.toThrow("slow down")
+      expect(releaseMock).toHaveBeenCalledWith("n1")
+    })
+
+    test("a session that was created then confirmed expired releases the nonce", async () => {
+      ;(leftNoPayableSession as jest.Mock).mockReturnValueOnce(true)
+      createCheckoutMock.mockRejectedValueOnce(new Error("Stripe returned no checkout URL"))
+      await expect(startEventCheckout("fete", rawBody)).rejects.toThrow("no checkout URL")
       expect(releaseMock).toHaveBeenCalledWith("n1")
     })
 

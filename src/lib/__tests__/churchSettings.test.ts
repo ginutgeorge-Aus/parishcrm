@@ -1,4 +1,4 @@
-import { getChurchSettings, getChurchSettingsFresh, getChurchSettingsStrict } from "@/lib/churchSettings"
+import { getChurchContactEmail, getChurchSettings, getChurchSettingsFresh, getChurchSettingsStrict } from "@/lib/churchSettings"
 
 jest.mock("next/cache", () => ({
   unstable_cache: (fn: (...a: unknown[]) => unknown) => fn,
@@ -88,4 +88,21 @@ test("getChurchSettingsStrict throws listing only the missing fields", async () 
     // ABN missing
   ])
   await expect(getChurchSettingsStrict()).rejects.toThrow(/ABN/)
+})
+
+describe("getChurchContactEmail", () => {
+  test("returns the saved churchEmail, trimmed", async () => {
+    findMany.mockResolvedValue([{ key: "churchEmail", value: "  office@church.test " }])
+    expect(await getChurchContactEmail()).toBe("office@church.test")
+  })
+
+  test("returns empty when none is saved, never the SMTP sender fallback", async () => {
+    findMany.mockResolvedValue([])
+    expect(await getChurchContactEmail()).toBe("")
+  })
+
+  test("returns empty on a DB error", async () => {
+    findMany.mockRejectedValue(new Error("DB down"))
+    expect(await getChurchContactEmail()).toBe("")
+  })
 })

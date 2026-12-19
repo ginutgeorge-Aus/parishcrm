@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 
 const refresh = jest.fn()
 jest.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }))
@@ -24,14 +24,30 @@ it("shows the reference and fee and marks a request paid", async () => {
   render(<AwaitingBankTransfer rows={rows} />)
   expect(screen.getByText(/SS-8/)).toHaveTextContent("$50.00")
   fireEvent.click(screen.getByRole("button", { name: "Mark paid" }))
+  // Nothing is written until the reviewer confirms the dialog.
+  expect(markPaid).not.toHaveBeenCalled()
+  const dialog = await screen.findByRole("alertdialog")
+  expect(dialog).toHaveTextContent("SS-8")
+  fireEvent.click(within(dialog).getByRole("button", { name: "Mark paid" }))
   await waitFor(() => expect(markPaid).toHaveBeenCalledWith(8))
   await waitFor(() => expect(refresh).toHaveBeenCalled())
+})
+
+it("does not mark paid when the confirm dialog is cancelled", async () => {
+  render(<AwaitingBankTransfer rows={rows} />)
+  fireEvent.click(screen.getByRole("button", { name: "Mark paid" }))
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancel" }))
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument())
+  expect(markPaid).not.toHaveBeenCalled()
+  expect(refresh).not.toHaveBeenCalled()
+  await waitFor(() => expect(screen.getByRole("button", { name: "Mark paid" })).toHaveFocus())
 })
 
 it("shows the server error and does not refresh when marking fails", async () => {
   markPaid.mockResolvedValue({ error: "This registration is not an unpaid bank transfer." })
   render(<AwaitingBankTransfer rows={rows} />)
   fireEvent.click(screen.getByRole("button", { name: "Mark paid" }))
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Mark paid" }))
   expect(await screen.findByRole("alert")).toHaveTextContent("not an unpaid bank transfer")
   expect(refresh).not.toHaveBeenCalled()
 })

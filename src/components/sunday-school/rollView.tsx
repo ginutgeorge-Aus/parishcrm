@@ -6,6 +6,7 @@ import { loadRoll } from "@/lib/sundaySchoolRoll"
 import { lockedYears } from "@/lib/sundaySchoolYearLock"
 import { parseRollDate } from "@/lib/sundaySchoolRollView"
 import { Badge } from "@/components/ui/badge"
+import { BadgeScanner } from "@/components/sunday-school/BadgeScanner"
 import { RollList } from "@/components/sunday-school/RollList"
 
 /**
@@ -47,6 +48,9 @@ export async function renderRollView({
         <Link href={`${messageHref}?absent=${parsed.ymd}`} className="mb-3 inline-block text-sm text-primary hover:underline">
           Email parents of absent students
         </Link>
+      )}
+      {parsed.ok && roll && canMark && !roll.cls.archived && !locked && (
+        <div className="mb-3"><BadgeScanner classId={classId} date={parsed.ymd} /></div>
       )}
       {parsed.ok && roll ? (
         <RollList
