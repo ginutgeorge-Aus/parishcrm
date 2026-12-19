@@ -430,7 +430,7 @@ describe("FIELDS map", () => {
     // Parent Sunday School registration (src/lib/actions/sundaySchoolRegistration.ts).
     sundaySchoolRegistration: ["payload", "email", "mobile", "reviewNote"],
     groupMessage: ["body"],
-    sundaySchoolMessage: ["body"],
+    sundaySchoolMessage: ["subject", "body"],
     // two more orphans the coverage guard surfaced — donorEmail
     // (dgrReceipt.ts) and filename (transactionAttachment.ts). The attachment
     // blob column `data` (BYTEA) is now re-keyed via the blob path and

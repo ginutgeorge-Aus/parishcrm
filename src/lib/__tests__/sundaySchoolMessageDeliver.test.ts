@@ -122,6 +122,55 @@ describe("deliverSsMessage", () => {
     expect(send).toHaveBeenCalledTimes(3)
   })
 
+  it("decrypts an encrypted subject and still sends a legacy plaintext one as is", async () => {
+    p.sundaySchoolMessage.findUnique.mockResolvedValue({ subject: "enc:No class", body: "enc:Hi", class: { name: "Year 3" } })
+    await deliverSsMessage(7)
+    expect(send.mock.calls[0][1]).toBe("No class")
+    p.sundaySchoolMessage.findUnique.mockResolvedValue({ subject: "Plain old", body: "enc:Hi", class: { name: "Year 3" } })
+    await deliverSsMessage(7)
+    expect(send.mock.calls[1][1]).toBe("Plain old")
+  })
+
+  it("an undecryptable subject sends nothing", async () => {
+    const { decrypt } = jest.requireMock("@/lib/crypto") as { decrypt: jest.Mock }
+    decrypt.mockImplementationOnce((v: string) => v).mockImplementationOnce(() => { throw new Error("bad key") })
+    expect(await deliverSsMessage(7)).toEqual({ sent: 0, failed: 0, unknown: 0, inFlight: 0 })
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it("orders open recipients fewest attempts first so passes rotate through the list", async () => {
+    await deliverSsMessage(7)
+    expect(p.sundaySchoolMessageRecipient.findMany.mock.calls[0][0].orderBy).toEqual([{ attempts: "asc" }, { id: "asc" }])
+  })
+
+  it("an aborted outage pass gives back the attempt the streak used", async () => {
+    p.sundaySchoolMessageRecipient.findMany.mockResolvedValue([1, 2, 3, 4].map((id) => ({ id, personId: id, status: "PENDING", claimedAt: null })))
+    send.mockRejectedValue(new Error("down"))
+    expect((await deliverSsMessage(7)).aborted).toBe(true)
+    const refund = p.sundaySchoolMessageRecipient.updateMany.mock.calls.map((c) => c[0]).find((a) => a.data.attempts?.decrement)
+    expect(refund).toEqual({ where: { id: { in: [1, 2, 3] }, status: "FAILED", attempts: { gt: 0 } }, data: { attempts: { decrement: 1 } } })
+  })
+
+  it("permanently rejected addresses close terminal FAILED and never count toward the outage streak", async () => {
+    const bad = Object.assign(new Error("no such user"), { command: "RCPT TO", responseCode: 550 })
+    p.sundaySchoolMessageRecipient.findMany.mockResolvedValue([1, 2, 3, 4, 5].map((id) => ({ id, personId: id, status: "PENDING", claimedAt: null })))
+    send.mockRejectedValueOnce(bad).mockRejectedValueOnce(bad).mockRejectedValueOnce(bad).mockRejectedValueOnce(bad).mockResolvedValueOnce(undefined)
+    const c = await deliverSsMessage(7)
+    expect(c.aborted).toBeUndefined()
+    expect(c).toMatchObject({ sent: 1, failed: 4 })
+    expect(updates().slice(0, 4)).toEqual(Array(4).fill({ status: "FAILED", attempts: MAX_DELIVERY_ATTEMPTS }))
+  })
+
+  it("a rejected address resets the streak (server is reachable)", async () => {
+    const bad = Object.assign(new Error("no such user"), { command: "RCPT TO", responseCode: 550 })
+    p.sundaySchoolMessageRecipient.findMany.mockResolvedValue([1, 2, 3, 4, 5].map((id) => ({ id, personId: id, status: "PENDING", claimedAt: null })))
+    send.mockRejectedValueOnce(new Error("down")).mockRejectedValueOnce(new Error("down")).mockRejectedValueOnce(bad)
+      .mockRejectedValueOnce(new Error("down")).mockRejectedValueOnce(new Error("down"))
+    const c = await deliverSsMessage(7)
+    expect(c.aborted).toBeUndefined()
+    expect(send).toHaveBeenCalledTimes(5)
+  })
+
   it("a failed recipient lookup releases the claim as retryable FAILED and sends nothing", async () => {
     p.person.findUnique.mockRejectedValueOnce(new Error("db down"))
     expect((await deliverSsMessage(7)).failed).toBe(1)
@@ -132,6 +181,7 @@ describe("deliverSsMessage", () => {
   it("an undecryptable parent address is closed as terminal FAILED without sending", async () => {
     const { decrypt } = jest.requireMock("@/lib/crypto") as { decrypt: jest.Mock }
     decrypt.mockImplementationOnce((v: string) => v.replace(/^enc:/, "")) // message body
+    decrypt.mockImplementationOnce((v: string) => v.replace(/^enc:/, "")) // message subject
     decrypt.mockImplementationOnce(() => { throw new Error("bad key") }) // address
     await deliverSsMessage(7)
     expect(send).not.toHaveBeenCalled()
@@ -159,7 +209,28 @@ describe("runSsMessageSweep", () => {
   it("drains recent messages with open recipients and sums the counts", async () => {
     p.sundaySchoolMessage.findMany.mockResolvedValue([{ id: 7 }, { id: 8 }])
     const now = new Date("2026-11-14T00:00:00Z")
-    expect(await runSsMessageSweep(now)).toEqual({ sent: 2, failed: 0, unknown: 0, inFlight: 0, messages: 2 })
+    p.sundaySchoolMessageRecipient.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 0 })
+    expect(await runSsMessageSweep(now)).toEqual({ sent: 2, failed: 0, unknown: 0, inFlight: 0, messages: 2, closed: 0 })
     expect(p.sundaySchoolMessage.findMany.mock.calls[0][0].where.createdAt).toEqual({ gte: new Date("2026-11-07T00:00:00Z") })
+  })
+
+  it("closes recipients of messages past the retry window: never-claimed -> FAILED, stale claim -> UNKNOWN", async () => {
+    p.sundaySchoolMessage.findMany.mockResolvedValue([])
+    p.sundaySchoolMessageRecipient.updateMany.mockResolvedValueOnce({ count: 2 }).mockResolvedValueOnce({ count: 1 })
+    const now = new Date("2026-11-14T00:00:00Z")
+    expect((await runSsMessageSweep(now)).closed).toBe(3)
+    const [never, stale] = p.sundaySchoolMessageRecipient.updateMany.mock.calls.map((c) => c[0])
+    const old = { createdAt: { lt: new Date("2026-11-07T00:00:00Z") } }
+    expect(never).toEqual({ where: { status: "PENDING", claimedAt: null, message: old }, data: { status: "FAILED", attempts: MAX_DELIVERY_ATTEMPTS } })
+    expect(stale.where).toMatchObject({ status: "PENDING", message: old })
+    expect(stale.data).toEqual({ status: "UNKNOWN" })
+  })
+
+  it("one message that throws does not starve the later ones", async () => {
+    p.sundaySchoolMessage.findMany.mockResolvedValue([{ id: 7 }, { id: 8 }])
+    p.sundaySchoolMessageRecipient.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 0 })
+    p.sundaySchoolMessage.findUnique.mockRejectedValueOnce(new Error("boom")).mockResolvedValue({ subject: "S", body: "enc:B", class: { name: "Y3" } })
+    const c = await runSsMessageSweep(new Date())
+    expect(c).toMatchObject({ messages: 1, sent: 1 })
   })
 })

@@ -143,6 +143,7 @@ const EXEMPT_API_ROUTES: Record<string, string> = {
   "src/app/api/health/route.ts": "core: uptime/health probe",
   "src/app/api/cron/error-issues/route.ts": "core: error digest, not feature-owned",
   "src/app/api/cron/send-group-messages/route.ts": "core: group email retry (#657), groups has no feature flag",
+  "src/app/api/cron/send-ss-messages/route.ts": "an already-queued parent email must finish even if Sunday School is turned off (like the in-app ssMessages job)",
   "src/app/api/cron/sweep-checkouts/route.ts": "in-flight payments must settle while events is off",
   "src/app/api/stripe/webhook/route.ts": "in-flight payments must settle while events is off",
   "src/app/api/import/families/route.ts": "core: family CSV import (admin only)",

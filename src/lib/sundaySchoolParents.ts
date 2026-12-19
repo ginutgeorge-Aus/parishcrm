@@ -1,4 +1,5 @@
 import "server-only"
+import type { Prisma } from "@/lib/generated/prisma/client"
 import { prisma } from "@/lib/prisma"
 import { decrypt } from "@/lib/crypto"
 import { FamilyRole } from "@/lib/generated/prisma/enums"
@@ -46,10 +47,11 @@ function isUsableParentEmail(stored: string | null): boolean {
  * Never returns or logs an address.
  * @param classId the class (caller has already checked access)
  * @param studentIds restrict to these children; omitted = whole class
+ * @param db transaction client to read through (so the read sees the caller's row locks); defaults to the shared client
  * @returns children sorted by surname then given name
  */
-export async function loadStudentParents(classId: number, studentIds?: number[]): Promise<StudentParents[]> {
-  const rows = await prisma.sundaySchoolEnrolment.findMany({
+export async function loadStudentParents(classId: number, studentIds?: number[], db: Prisma.TransactionClient = prisma): Promise<StudentParents[]> {
+  const rows = await db.sundaySchoolEnrolment.findMany({
     where: { classId, person: { archivedAt: null }, ...(studentIds ? { personId: { in: studentIds } } : {}) },
     orderBy: [{ person: { lastName: "asc" } }, { person: { firstName: "asc" } }, { personId: "asc" }],
     select: {
@@ -83,13 +85,15 @@ export async function loadStudentParents(classId: number, studentIds?: number[])
  * appears once.
  * @param classId the class (caller has already checked access)
  * @param studentIds the selected children (only live enrolments in this class count)
+ * @param db transaction client to read through; defaults to the shared client
  * @returns recipients (parent ids + names) and skipped children with a reason
  */
 export async function selectParentRecipients(
   classId: number,
   studentIds: number[],
+  db: Prisma.TransactionClient = prisma,
 ): Promise<{ students: number; recipients: ParentRecipient[]; skipped: SkippedChild[] }> {
-  const children = await loadStudentParents(classId, studentIds)
+  const children = await loadStudentParents(classId, studentIds, db)
   const ids = new Set<number>()
   const skipped: SkippedChild[] = []
   for (const c of children) {
@@ -97,7 +101,7 @@ export async function selectParentRecipients(
     for (const id of c.parentIds) ids.add(id)
   }
   if (ids.size === 0) return { students: children.length, recipients: [], skipped }
-  const people = await prisma.person.findMany({
+  const people = await db.person.findMany({
     where: { id: { in: [...ids] } },
     select: { id: true, firstName: true, lastName: true },
     orderBy: [{ lastName: "asc" }, { firstName: "asc" }, { id: "asc" }],

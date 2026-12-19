@@ -31,7 +31,7 @@ export async function renderRollView({
   }
   const roll = parsed.ok ? await loadRoll(classId, parsed.ymd) : null
   if (parsed.ok && !roll) notFound()
-  const canEmailAbsent = !!messageHref && canMark && !locked && !!roll && !roll.cls.archived && roll.rows.some((r) => r.status === "ABSENT")
+  const canEmailAbsent = !!messageHref && canMark && !locked && !!roll && !roll.cls.archived && roll.rows.some((r) => r.status === "ABSENT" && r.enrolled)
 
   return (
     <div className="mx-auto max-w-2xl">

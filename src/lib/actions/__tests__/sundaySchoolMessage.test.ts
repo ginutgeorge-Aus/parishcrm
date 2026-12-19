@@ -10,7 +10,7 @@ jest.mock("@/lib/prisma", () => {
   }
   return { prisma: m }
 })
-jest.mock("@/lib/sundaySchoolYearLock", () => ({ withAuditedLiveClass: jest.fn() }))
+jest.mock("@/lib/sundaySchoolYearLock", () => ({ withAuditedLiveClass: jest.fn(), lockEnrolled: jest.fn() }))
 jest.mock("@/lib/crypto", () => ({ encrypt: jest.fn((v: string) => `enc:${v}`) }))
 jest.mock("@/lib/sundaySchoolAccess", () => ({ canMarkRoll: jest.fn() }))
 jest.mock("@/lib/featureFlags", () => ({ featureGuard: jest.fn(async () => null) }))
@@ -30,7 +30,8 @@ import { logAuditGuardedTx } from "@/lib/auditGuard"
 import { dbRateLimit, dbRateLimitCharge, dbRateLimitRefund } from "@/lib/dbRateLimit"
 import { featureGuard } from "@/lib/featureFlags"
 import { canMarkRoll } from "@/lib/sundaySchoolAccess"
-import { withAuditedLiveClass } from "@/lib/sundaySchoolYearLock"
+import { lockEnrolled, withAuditedLiveClass } from "@/lib/sundaySchoolYearLock"
+import { SS_MESSAGE_MAX_RECIPIENTS, SS_MESSAGE_USER_DAILY_LIMIT, SS_MESSAGE_USER_DAILY_WINDOW_MS } from "@/lib/sundaySchoolMessageSchema"
 import { selectParentRecipients } from "@/lib/sundaySchoolParents"
 import { deliverSsMessage } from "@/lib/sundaySchoolMessageDeliver"
 import { sendSsParentMessage } from "@/lib/actions/sundaySchoolMessage"
@@ -74,11 +75,68 @@ describe("sendSsParentMessage", () => {
     await expect(run()).rejects.toThrow("REDIRECT:/sunday-school/4/message?sent=1")
     expect(selectParentRecipients).toHaveBeenCalledWith(4, [1, 2])
     expect(withAuditedLiveClass).toHaveBeenCalledWith("sendSsParentMessage", 4, expect.any(Function))
-    expect(p.sundaySchoolMessage.create.mock.calls[0][0].data).toEqual({ classId: 4, sentById: 9, subject: "No class Sunday", body: "enc:See you next week" })
+    expect(p.sundaySchoolMessage.create.mock.calls[0][0].data).toEqual({ classId: 4, sentById: 9, subject: "enc:No class Sunday", body: "enc:See you next week" })
     expect(p.sundaySchoolMessageRecipient.createMany).toHaveBeenCalledWith({ data: [{ messageId: 70, personId: 10 }, { messageId: 70, personId: 11 }] })
     expect(logAuditGuardedTx).toHaveBeenCalledWith(expect.anything(), 9, "SS_PARENT_MESSAGE_SENT", "SundaySchoolClass", 4, { messageId: 70, students: 2, recipients: 2, skipped: 1 })
     expect(JSON.stringify((logAuditGuardedTx as jest.Mock).mock.calls[0])).not.toContain("@")
     expect(deliverSsMessage).toHaveBeenCalledWith(70)
+  })
+
+  it("re-selects recipients inside the transaction under an enrolment lock and queues only the fresh set", async () => {
+    ;(selectParentRecipients as jest.Mock)
+      .mockResolvedValueOnce({ students: 2, recipients: [{ personId: 10, name: "A" }, { personId: 11, name: "B" }], skipped: [] })
+      .mockResolvedValueOnce({ students: 1, recipients: [{ personId: 10, name: "A" }], skipped: [{ personId: 2, name: "C", reason: "NO_PARENT" }] })
+    await expect(run()).rejects.toThrow("REDIRECT")
+    expect(lockEnrolled).toHaveBeenCalledWith(prisma, 4, [1, 2])
+    expect(selectParentRecipients).toHaveBeenLastCalledWith(4, [1, 2], prisma)
+    expect(p.sundaySchoolMessageRecipient.createMany).toHaveBeenCalledWith({ data: [{ messageId: 70, personId: 10 }] })
+    expect(logAuditGuardedTx).toHaveBeenCalledWith(expect.anything(), 9, "SS_PARENT_MESSAGE_SENT", "SundaySchoolClass", 4, { messageId: 70, students: 1, recipients: 1, skipped: 1 })
+  })
+
+  it("queues nothing and gives both slots back when every child left the class before the transaction", async () => {
+    ;(selectParentRecipients as jest.Mock)
+      .mockResolvedValueOnce({ students: 2, recipients: [{ personId: 10, name: "A" }], skipped: [] })
+      .mockResolvedValueOnce({ students: 0, recipients: [], skipped: [] })
+    expect(await run()).toEqual({ error: expect.stringContaining("Select at least one child") })
+    expect(p.sundaySchoolMessage.create).not.toHaveBeenCalled()
+    expect(p.sundaySchoolMessageRecipient.createMany).not.toHaveBeenCalled()
+    expect(p.rateLimit.deleteMany).toHaveBeenCalled()
+    expect(dbRateLimitRefund).toHaveBeenCalled()
+    expect(deliverSsMessage).not.toHaveBeenCalled()
+  })
+
+  it("queues nothing when the parents became unreachable before the transaction", async () => {
+    ;(selectParentRecipients as jest.Mock)
+      .mockResolvedValueOnce({ students: 2, recipients: [{ personId: 10, name: "A" }], skipped: [] })
+      .mockResolvedValueOnce({ students: 2, recipients: [], skipped: [] })
+    expect(await run()).toEqual({ error: expect.stringContaining("parent who can receive email") })
+    expect(p.sundaySchoolMessage.create).not.toHaveBeenCalled()
+  })
+
+  it("caps one send at SS_MESSAGE_MAX_RECIPIENTS parents, before any rate-limit charge", async () => {
+    const many = Array.from({ length: SS_MESSAGE_MAX_RECIPIENTS + 1 }, (_, i) => ({ personId: i + 1, name: `P${i}` }))
+    ;(selectParentRecipients as jest.Mock).mockResolvedValue({ students: 2, recipients: many, skipped: [] })
+    expect(await run()).toEqual({ error: expect.stringContaining(`at most ${SS_MESSAGE_MAX_RECIPIENTS}`) })
+    expect(dbRateLimit).not.toHaveBeenCalled()
+    expect(withAuditedLiveClass).not.toHaveBeenCalled()
+  })
+
+  it("allows exactly SS_MESSAGE_MAX_RECIPIENTS parents", async () => {
+    const edge = Array.from({ length: SS_MESSAGE_MAX_RECIPIENTS }, (_, i) => ({ personId: i + 1, name: `P${i}` }))
+    ;(selectParentRecipients as jest.Mock).mockResolvedValue({ students: 2, recipients: edge, skipped: [] })
+    await expect(run()).rejects.toThrow("REDIRECT")
+  })
+
+  it("per-sender daily cap: refuses, gives the class slot and the hourly charge back", async () => {
+    const hourWindow = new Date("2030-01-01")
+    ;(dbRateLimitCharge as jest.Mock)
+      .mockResolvedValueOnce({ allowed: true, windowResetAt: hourWindow })
+      .mockResolvedValueOnce({ allowed: false, windowResetAt: null })
+    expect(await run()).toEqual({ error: expect.stringContaining("today's limit") })
+    expect((dbRateLimitCharge as jest.Mock).mock.calls[1]).toEqual(["ss-message-user-day:9", SS_MESSAGE_USER_DAILY_LIMIT, SS_MESSAGE_USER_DAILY_WINDOW_MS])
+    expect(p.rateLimit.deleteMany).toHaveBeenCalled()
+    expect(dbRateLimitRefund).toHaveBeenCalledWith("ss-message-user:9", hourWindow)
+    expect(withAuditedLiveClass).not.toHaveBeenCalled()
   })
 
   it("an assigned teacher is redirected to the volunteer portal", async () => {

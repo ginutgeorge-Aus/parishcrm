@@ -1598,7 +1598,9 @@ model SundaySchoolMessage {
   classId    Int
   /// Null once the sending login is deleted: the history stays.
   sentById   Int?
+  /// encrypt()ed. A row written before subjects were encrypted holds plaintext; decrypt() passes it through.
   subject    String
+  /// encrypt()ed.
   body       String
   createdAt  DateTime                       @default(now())
   class      SundaySchoolClass              @relation(fields: [classId], references: [id], onDelete: Cascade)
@@ -1606,6 +1608,7 @@ model SundaySchoolMessage {
   recipients SundaySchoolMessageRecipient[]
 
   @@index([classId, createdAt])
+  @@index([sentById])
 }
 
 /// Delivery ledger for a Sunday School parent email, one row per parent (deduped across siblings).

@@ -8,6 +8,12 @@ const MAX_SS_MESSAGE_STUDENTS = 500
 /** One send per class per window, so a double-click or a retry storm cannot spam parents. */
 export const SS_MESSAGE_WINDOW_MS = 5 * 60 * 1000
 
+/** Most parents one send may reach (a class is far smaller): bounds one message's email volume. */
+export const SS_MESSAGE_MAX_RECIPIENTS = 200
+/** Most sends one login may make per rolling day, on top of the hourly cap (GROUP_MESSAGE_USER_LIMIT sends per hour). */
+export const SS_MESSAGE_USER_DAILY_LIMIT = 30
+export const SS_MESSAGE_USER_DAILY_WINDOW_MS = 24 * 60 * 60 * 1000
+
 /** Compose form: plain-text single-line subject and body, length-bounded, plus the selected children. */
 export const SsMessageSchema = z.object({
   subject: z.string().trim().min(1, "Subject is required")

@@ -10,6 +10,7 @@ import {
   MAX_CONSECUTIVE_FAILURES,
   MAX_DELIVERY_ATTEMPTS,
   RETRY_WINDOW_MS,
+  isRecipientRejection,
   type DeliverCounts,
 } from "@/lib/groupMessageDeliver"
 
@@ -108,9 +109,10 @@ export function renderSsMessageText(firstName: string, body: string, className: 
  * @param recipientId the ledger row
  * @param personId the parent
  * @param ctx message text and names
- * @returns the outcome, or "SKIPPED" when the parent is no longer mailable
+ * @returns the outcome; "SKIPPED" when the parent is no longer mailable; "REJECTED" when the mail server permanently
+ *   refused this one address (terminal FAILED, not an outage signal)
  */
-async function sendClaimed(recipientId: number, personId: number, ctx: MessageCtx): Promise<Status | "SKIPPED"> {
+async function sendClaimed(recipientId: number, personId: number, ctx: MessageCtx): Promise<Status | "SKIPPED" | "REJECTED"> {
   let person
   try {
     person = await prisma.person.findUnique({
@@ -139,6 +141,11 @@ async function sendClaimed(recipientId: number, personId: number, ctx: MessageCt
   try {
     await sendEmail(to, ctx.subject, textToHtml(text), text, undefined, { alertOwner: false, replyTo: ctx.contactEmail })
   } catch (err) {
+    if (isRecipientRejection(err)) {
+      // A reachable server refused this address for good: terminal, and proof the transport is up.
+      await prisma.sundaySchoolMessageRecipient.update({ where: { id: recipientId }, data: { status: "FAILED", attempts: MAX_DELIVERY_ATTEMPTS } })
+      return "REJECTED"
+    }
     const status: Status = isAmbiguousDeliveryError(err) ? "UNKNOWN" : "FAILED"
     await resolveSsRecipient(recipientId, status)
     return status
@@ -156,14 +163,17 @@ async function sendClaimed(recipientId: number, personId: number, ctx: MessageCt
 
 /**
  * Deliver every sendable recipient of one Sunday School message. Safe to run
- * concurrently (the claim is the atomic decision). Never logs an address. Stops
- * after MAX_CONSECUTIVE_FAILURES clean failures in a row (SMTP down).
+ * concurrently (the claim is the atomic decision). Never logs an address. Recipients with
+ * the fewest attempts go first. Stops after MAX_CONSECUTIVE_FAILURES transient failures in a row (SMTP down):
+ * a permanently rejected address never counts, and an aborted pass gives back the attempts that streak used,
+ * so a short outage cannot burn the same recipients' retries.
  * @param messageId SundaySchoolMessage id
  * @returns outcome counts (`aborted` when it stopped early)
  */
 export async function deliverSsMessage(messageId: number): Promise<DeliverCounts & { aborted?: boolean }> {
   const counts: DeliverCounts & { aborted?: boolean } = { sent: 0, failed: 0, unknown: 0, inFlight: 0 }
   let streak = 0
+  let streakIds: number[] = []
   const msg = await prisma.sundaySchoolMessage.findUnique({
     where: { id: messageId },
     select: { subject: true, body: true, class: { select: { name: true } } },
@@ -171,18 +181,22 @@ export async function deliverSsMessage(messageId: number): Promise<DeliverCounts
   if (!msg) return counts
   const { name: churchName, email: contactEmail } = await getChurchSettings()
   let body: string
+  let subject: string
   try {
     body = decrypt(msg.body)
+    // Subject is encrypted since the encrypt-subject change; an older plaintext row passes through decrypt unchanged.
+    subject = decrypt(msg.subject)
   } catch {
-    logger.error(`[ssMessage] message ${messageId} body undecryptable — not sent (run rotation/backfill)`)
+    logger.error(`[ssMessage] message ${messageId} text undecryptable — not sent (run rotation/backfill)`)
     return counts
   }
-  const ctx: MessageCtx = { subject: msg.subject, body, className: msg.class.name, churchName, contactEmail: contactEmail?.trim() || undefined }
+  const ctx: MessageCtx = { subject, body, className: msg.class.name, churchName, contactEmail: contactEmail?.trim() || undefined }
 
   const open = await prisma.sundaySchoolMessageRecipient.findMany({
     where: { messageId, ...openRecipientWhere(new Date()) },
     select: { id: true, personId: true, status: true, claimedAt: true },
-    orderBy: { id: "asc" },
+    // Fewest attempts first: recipients an earlier outage pass already tried go last, so passes rotate through the list.
+    orderBy: [{ attempts: "asc" }, { id: "asc" }],
   })
   const staleBefore = new Date(Date.now() - GROUP_MESSAGE_LEASE_MS)
   for (const r of open) {
@@ -195,20 +209,58 @@ export async function deliverSsMessage(messageId: number): Promise<DeliverCounts
     if (outcome === "SENT") counts.sent++
     else if (outcome === "UNKNOWN") counts.unknown++
     else counts.failed++
-    streak = outcome === "FAILED" ? streak + 1 : outcome === "SKIPPED" ? streak : 0
+    // Only a transient failure counts toward the outage streak. A skipped (no longer mailable) or permanently
+    // rejected recipient says nothing about SMTP health: skipped leaves the streak alone, rejected proves the server is up.
+    if (outcome === "FAILED") { streak++; streakIds.push(r.id) }
+    else if (outcome !== "SKIPPED") { streak = 0; streakIds = [] }
     if (streak >= MAX_CONSECUTIVE_FAILURES) { counts.aborted = true; break }
+  }
+  if (counts.aborted && streakIds.length > 0) {
+    // Outage: give back the attempt those failures used. Best-effort; a lost refund only costs an attempt.
+    await prisma.sundaySchoolMessageRecipient.updateMany({
+      where: { id: { in: streakIds }, status: "FAILED", attempts: { gt: 0 } },
+      data: { attempts: { decrement: 1 } },
+    }).catch(() => logger.error("[ssMessage] outage attempt refund failed — attempts stay consumed"))
   }
   return counts
 }
 
 /**
- * Scheduler job: retry recent Sunday School messages that still have queued or
- * failed recipients.
+ * Close recipients of messages older than the retry window that never reached a
+ * terminal state (the sweep no longer retries them, so they would read "Queued"
+ * forever). A row never claimed was never sent: FAILED with attempts burned. A
+ * claim that outlived its lease may have reached the mail server: UNKNOWN.
+ * @param now current instant
+ * @returns number of recipients closed
+ */
+export async function closeStaleSsRecipients(now: Date): Promise<number> {
+  const oldMessage = { createdAt: { lt: new Date(now.getTime() - RETRY_WINDOW_MS) } }
+  const neverSent = await prisma.sundaySchoolMessageRecipient.updateMany({
+    where: { status: DeliveryStatus.PENDING, claimedAt: null, message: oldMessage },
+    data: { status: DeliveryStatus.FAILED, attempts: MAX_DELIVERY_ATTEMPTS },
+  })
+  const staleClaim = await prisma.sundaySchoolMessageRecipient.updateMany({
+    where: { status: DeliveryStatus.PENDING, claimedAt: { lt: new Date(now.getTime() - GROUP_MESSAGE_LEASE_MS) }, message: oldMessage },
+    data: { status: DeliveryStatus.UNKNOWN },
+  })
+  const closed = neverSent.count + staleClaim.count
+  if (closed > 0) {
+    logger.info(`[ssMessage] sweep: closed ${closed} stale recipient(s) (${neverSent.count} never sent -> FAILED, ${staleClaim.count} stale claim -> UNKNOWN)`)
+  }
+  return closed
+}
+
+/**
+ * Scheduler job: close out recipients of messages past the retry window, then
+ * retry recent Sunday School messages that still have queued or failed recipients.
+ * One message that throws (e.g. an undecryptable body) is logged and skipped, so it
+ * cannot starve the rest.
  * @param now current instant
  * @returns summed counts (numbers only, so the scheduler log never carries PII)
  */
-export async function runSsMessageSweep(now: Date): Promise<DeliverCounts & { messages: number }> {
-  const total: DeliverCounts & { messages: number } = { sent: 0, failed: 0, unknown: 0, inFlight: 0, messages: 0 }
+export async function runSsMessageSweep(now: Date): Promise<DeliverCounts & { messages: number; closed: number }> {
+  const total: DeliverCounts & { messages: number; closed: number } = { sent: 0, failed: 0, unknown: 0, inFlight: 0, messages: 0, closed: 0 }
+  total.closed = await closeStaleSsRecipients(now)
   const messages = await prisma.sundaySchoolMessage.findMany({
     where: {
       createdAt: { gte: new Date(now.getTime() - RETRY_WINDOW_MS) },
@@ -219,7 +271,13 @@ export async function runSsMessageSweep(now: Date): Promise<DeliverCounts & { me
     take: SWEEP_MESSAGE_LIMIT,
   })
   for (const m of messages) {
-    const c = await deliverSsMessage(m.id)
+    let c: Awaited<ReturnType<typeof deliverSsMessage>>
+    try {
+      c = await deliverSsMessage(m.id)
+    } catch (err) {
+      logger.error(`[ssMessage] sweep: delivery of message ${m.id} threw — skipped (${err instanceof Error ? err.name : "error"})`)
+      continue
+    }
     total.sent += c.sent; total.failed += c.failed; total.unknown += c.unknown; total.inFlight += c.inFlight
     total.messages++
     if (c.aborted) break

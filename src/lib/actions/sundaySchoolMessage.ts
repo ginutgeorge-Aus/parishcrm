@@ -5,7 +5,9 @@
 // their classes). The message, its PENDING recipient rows and the audit row
 // commit in ONE transaction that also holds the class's year lock (withLiveClass),
 // so a locked (rolled-over) or archived class is refused. Delivery runs after the
-// response; the scheduler sweep retries anything left queued or failed.
+// response; the scheduler sweep retries anything left queued or failed. The
+// recipient list is chosen once for early errors and AGAIN inside the transaction
+// (enrolment rows locked), so a child archived or unenrolled in the gap is not queued.
 
 import { after } from "next/server"
 import { revalidatePath } from "next/cache"
@@ -23,11 +25,17 @@ import { canManageSundaySchool, canMarkSomeSundaySchool } from "@/lib/roleGuard"
 import { canMarkRoll } from "@/lib/sundaySchoolAccess"
 import { selectParentRecipients } from "@/lib/sundaySchoolParents"
 import { deliverSsMessage } from "@/lib/sundaySchoolMessageDeliver"
-import { SS_MESSAGE_WINDOW_MS, SsMessageSchema } from "@/lib/sundaySchoolMessageSchema"
-import { withAuditedLiveClass } from "@/lib/sundaySchoolYearLock"
+import {
+  SS_MESSAGE_MAX_RECIPIENTS, SS_MESSAGE_USER_DAILY_LIMIT, SS_MESSAGE_USER_DAILY_WINDOW_MS, SS_MESSAGE_WINDOW_MS, SsMessageSchema,
+} from "@/lib/sundaySchoolMessageSchema"
+import { lockEnrolled, withAuditedLiveClass } from "@/lib/sundaySchoolYearLock"
 import type { ActionResult } from "./types"
 
 const UNAUTHORIZED = "Unauthorized"
+
+/** @param n parents the selection would reach */
+const tooManyRecipients = (n: number) =>
+  `This would email ${n} parents; one message may reach at most ${SS_MESSAGE_MAX_RECIPIENTS}. Select fewer children.`
 
 /**
  * Email the parents (HEAD/SPOUSE, consenting, usable address, deduped) of the
@@ -35,9 +43,11 @@ const UNAUTHORIZED = "Unauthorized"
  * no parent ever sees another's address. Guards (guardedAction): demo block,
  * coarse role, feature on, argument shapes; then canMarkRoll, validated
  * subject/body/children, at least one reachable parent, one send per class per
- * 5 minutes and a per-sender hourly cap (checked last), then a live, unlocked
- * class inside the write transaction. The body is encrypted at rest like group
- * email. On success redirects to the compose page (dashboard or organiser
+ * 5 minutes, at most SS_MESSAGE_MAX_RECIPIENTS parents per send and per-sender caps of
+ * GROUP_MESSAGE_USER_LIMIT sends per hour and SS_MESSAGE_USER_DAILY_LIMIT sends per day
+ * (checked last), then a live, unlocked class inside the write transaction, where the
+ * recipients are re-selected under a lock on the enrolments. The subject and body are
+ * encrypted at rest. On success redirects to the compose page (dashboard or organiser
  * portal) with `?sent=1`.
  * @param classId the class
  * @param _prev previous action state (useActionState)
@@ -62,6 +72,7 @@ export async function sendSsParentMessage(classId: number, _prev: ActionResult, 
       const { students, recipients, skipped } = await selectParentRecipients(classId, parsed.data.studentIds)
       if (students === 0) return { error: "Select at least one child in this class" }
       if (recipients.length === 0) return { error: "None of the selected children has a parent who can receive email" }
+      if (recipients.length > SS_MESSAGE_MAX_RECIPIENTS) return { error: tooManyRecipients(recipients.length) }
 
       const rateKey = `ss-message:${classId}`
       const attemptedAt = Date.now()
@@ -72,31 +83,53 @@ export async function sendSsParentMessage(classId: number, _prev: ActionResult, 
       const releaseClassSlot = () => prisma.rateLimit.deleteMany({
         where: { key: rateKey, resetAt: { lte: new Date(attemptedAt + SS_MESSAGE_WINDOW_MS + 60_000) } },
       }).catch(() => {})
-      let userWindow: Date | null = null
+      let hourWindow: Date | null = null
+      let dayWindow: Date | null = null
+      const hourKey = `ss-message-user:${userId}`
+      const dayKey = `ss-message-user-day:${userId}`
+      // Give back both per-sender charges (best effort; each is fenced on its own window).
+      const refundUser = async () => {
+        await dbRateLimitRefund(hourKey, hourWindow).catch(() => {})
+        if (dayWindow) await dbRateLimitRefund(dayKey, dayWindow).catch(() => {})
+      }
       try {
-        const charge = await dbRateLimitCharge(`ss-message-user:${userId}`, GROUP_MESSAGE_USER_LIMIT, GROUP_MESSAGE_USER_WINDOW_MS)
-        if (!charge.allowed) {
+        const hour = await dbRateLimitCharge(hourKey, GROUP_MESSAGE_USER_LIMIT, GROUP_MESSAGE_USER_WINDOW_MS)
+        if (!hour.allowed) {
           await releaseClassSlot()
           return { error: "You have sent several parent messages in the last hour. Please wait and try again." }
         }
-        userWindow = charge.windowResetAt
+        hourWindow = hour.windowResetAt
+        const day = await dbRateLimitCharge(dayKey, SS_MESSAGE_USER_DAILY_LIMIT, SS_MESSAGE_USER_DAILY_WINDOW_MS)
+        if (!day.allowed) {
+          await releaseClassSlot()
+          await refundUser()
+          return { error: "You have reached today's limit for parent messages. Please try again tomorrow." }
+        }
+        dayWindow = day.windowResetAt
       } catch (err) {
         await releaseClassSlot()
+        await refundUser()
         throw err
       }
 
       let result
       try {
         result = await withAuditedLiveClass("sendSsParentMessage", classId, async (tx) => {
+          // Re-select under FOR SHARE on the enrolments: a child archived or unenrolled since the first look is dropped.
+          await lockEnrolled(tx, classId, parsed.data.studentIds)
+          const fresh = await selectParentRecipients(classId, parsed.data.studentIds, tx)
+          if (fresh.students === 0) return { ok: false, error: "Select at least one child in this class" } as const
+          if (fresh.recipients.length === 0) return { ok: false, error: "None of the selected children has a parent who can receive email" } as const
+          if (fresh.recipients.length > SS_MESSAGE_MAX_RECIPIENTS) return { ok: false, error: tooManyRecipients(fresh.recipients.length) } as const
           const msg = await tx.sundaySchoolMessage.create({
-            data: { classId, sentById: userId, subject: parsed.data.subject, body: encrypt(parsed.data.body) },
+            data: { classId, sentById: userId, subject: encrypt(parsed.data.subject), body: encrypt(parsed.data.body) },
             select: { id: true },
           })
-          await tx.sundaySchoolMessageRecipient.createMany({ data: recipients.map((r) => ({ messageId: msg.id, personId: r.personId })) })
+          await tx.sundaySchoolMessageRecipient.createMany({ data: fresh.recipients.map((r) => ({ messageId: msg.id, personId: r.personId })) })
           await logAuditGuardedTx(tx, userId, "SS_PARENT_MESSAGE_SENT", "SundaySchoolClass", classId, {
-            messageId: msg.id, students, recipients: recipients.length, skipped: skipped.length,
+            messageId: msg.id, students: fresh.students, recipients: fresh.recipients.length, skipped: fresh.skipped.length,
           })
-          return msg.id
+          return { ok: true, id: msg.id } as const
         })
       } catch (err) {
         // A commit error can be ambiguous: refund only when no message from this sender exists since the attempt began
@@ -106,16 +139,17 @@ export async function sendSsParentMessage(classId: number, _prev: ActionResult, 
           .then((m) => m !== null, () => true)
         if (!committed) {
           await releaseClassSlot()
-          await dbRateLimitRefund(`ss-message-user:${userId}`, userWindow).catch(() => {})
+          await refundUser()
         }
         throw err
       }
-      if ("error" in result) {
+      const outcome = "error" in result ? { ok: false, error: result.error } as const : result.value
+      if (!outcome.ok) {
         await releaseClassSlot()
-        await dbRateLimitRefund(`ss-message-user:${userId}`, userWindow).catch(() => {})
-        return { error: result.error }
+        await refundUser()
+        return { error: outcome.error }
       }
-      const messageId = result.value
+      const messageId = outcome.id
 
       // Best-effort immediate drain, after the response; the sweep retries what is left.
       after(async () => {

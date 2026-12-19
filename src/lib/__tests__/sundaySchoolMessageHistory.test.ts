@@ -33,7 +33,7 @@ describe("loadSsMessageHistory", () => {
 
   it("decrypts bodies, tallies status per message, and labels a removed sender", async () => {
     p.sundaySchoolMessage.findMany.mockResolvedValue([
-      { id: 2, subject: "B", body: "enc:second", createdAt: at, sentBy: null },
+      { id: 2, subject: "enc:B", body: "enc:second", createdAt: at, sentBy: null },
       { id: 1, subject: "A", body: "enc:first", createdAt: at, sentBy: { name: "Sam" } },
     ])
     p.sundaySchoolMessageRecipient.groupBy.mockResolvedValue([
@@ -47,6 +47,16 @@ describe("loadSsMessageHistory", () => {
       { id: 2, subject: "B", body: "second", createdAt: at, sentBy: "Removed user", counts: { PENDING: 2 } },
       { id: 1, subject: "A", body: "first", createdAt: at, sentBy: "Sam", counts: { SENT: 3, FAILED: 1 } },
     ])
+  })
+
+  it("shows a legacy plaintext subject as is and a placeholder for an undecryptable one", async () => {
+    p.sundaySchoolMessage.findMany.mockResolvedValue([
+      { id: 2, subject: "Plain old subject", body: "enc:x", createdAt: at, sentBy: null },
+      { id: 1, subject: "enc:bad", body: "enc:y", createdAt: at, sentBy: null },
+    ])
+    p.sundaySchoolMessageRecipient.groupBy.mockResolvedValue([])
+    const out = await loadSsMessageHistory(3)
+    expect(out.map((m) => m.subject)).toEqual(["Plain old subject", "(message text unavailable)"])
   })
 
   it("shows a placeholder instead of failing when a body cannot be decrypted", async () => {
