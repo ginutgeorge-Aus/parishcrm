@@ -168,7 +168,7 @@ export async function expireOpenFundraiserCheckouts(entryId: number): Promise<Ex
     }
     return { expired: expiredCount, failed: unconfirmed > 0 }
   } catch (e) {
-    console.warn("Fundraiser checkout: expiring open sessions for entry %s failed: %s", String(entryId), e instanceof Error ? e.message : String(e))
+    console.warn("Fundraiser checkout: expiring open sessions for entry %s failed: %s", String(entryId), (e instanceof Error ? e.message : String(e)).replace(/[\r\n]+/g, " "))
     if (!stripeDone) await alertExpiryFailure(entryId, "error")
     return { expired: expiredCount, failed: !stripeDone || unconfirmed > 0 }
   }

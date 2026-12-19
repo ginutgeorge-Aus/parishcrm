@@ -64,6 +64,12 @@ describe("linkLoginToPerson (AUD-5-37)", () => {
     expect(await linkLoginToPerson(9, 7)).toEqual({ error: "Only a Sunday school teacher on the People list can be linked" })
     expect(p.user.update).not.toHaveBeenCalled()
   })
+  it("allows unlinking a login that is no longer a teacher, but not linking it", async () => {
+    p.user.findFirst.mockResolvedValue({ role: UserRole.VIEWER, personId: 7 })
+    expect(await linkLoginToPerson(9, null)).toBeUndefined()
+    expect(p.user.update).toHaveBeenCalledWith({ where: { id: 9 }, data: { personId: null } })
+    expect(await linkLoginToPerson(9, 8)).toEqual({ error: "User is not a teacher or event organiser" })
+  })
   it("rejects invalid ids", async () => {
     expect(await linkLoginToPerson(0, 7)).toEqual({ error: expect.any(String) })
     expect(await linkLoginToPerson(9, -1)).toEqual({ error: expect.any(String) })

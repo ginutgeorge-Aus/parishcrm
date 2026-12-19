@@ -13,7 +13,7 @@ import { persistRegistration } from "@/lib/eventRegistrationPersist"
 import type { PricedRegistration, EventWithTickets } from "@/lib/eventRegistrationPricing"
 import { EVENT_CAPACITY_INCLUDE } from "@/lib/eventCapacityInclude"
 import { notifyStripeAlert } from "@/lib/notifications"
-import { completeSundaySchoolPayment, isSundaySchoolSession } from "@/lib/sundaySchoolCheckout"
+import { completeSundaySchoolPayment, failSundaySchoolPayment, isSundaySchoolSession } from "@/lib/sundaySchoolCheckout"
 import { completeFundraiserPayment, reverseFundraiserPayment } from "@/lib/fundraiserWebhook"
 import { isP2002 } from "@/lib/validation"
 import { recordWebhookVerificationFailure } from "@/lib/stripeWebhookAlert"
@@ -181,8 +181,9 @@ export async function createEventCheckoutSession(
     },
   })
   if (!session.url) {
-    await expireOrphanSession(stripe, session.id)
-    throw new Error("Stripe returned no checkout URL")
+    const err = new Error("Stripe returned no checkout URL")
+    if (await expireOrphanSession(stripe, session.id)) markNoPayableSession(err)
+    throw err
   }
 
   // Stage the priced registration ENCRYPTED — this row holds full registrant
@@ -202,19 +203,39 @@ export async function createEventCheckoutSession(
   } catch (e) {
     // No staging row means a payment on this session could never be matched
     // to a registration. Close the Stripe page so it cannot be paid.
-    await expireOrphanSession(stripe, session.id)
+    if (await expireOrphanSession(stripe, session.id)) markNoPayableSession(e)
     throw e
   }
 
   return { url: session.url }
 }
 
+// Errors thrown by createEventCheckoutSession after the Stripe session was confirmed expired:
+// no payable session exists, so the caller may hand the form nonce back.
+const noPayableSession = new WeakSet<object>()
+
+function markNoPayableSession(e: unknown): void {
+  if (typeof e === "object" && e !== null) noPayableSession.add(e)
+}
+
+/**
+ * Whether a failure from `createEventCheckoutSession` left no payable Stripe session
+ * (the session was created, then confirmed expired), so the form nonce can be released.
+ * @param e the caught error
+ */
+export function leftNoPayableSession(e: unknown): boolean {
+  return typeof e === "object" && e !== null && noPayableSession.has(e)
+}
+
 // Best effort: a failure here must not mask the error that brought us here.
-async function expireOrphanSession(stripe: ReturnType<typeof getStripe>, sessionId: string): Promise<void> {
+// Returns true only when Stripe confirmed the session is expired (no longer payable).
+async function expireOrphanSession(stripe: ReturnType<typeof getStripe>, sessionId: string): Promise<boolean> {
   try {
     await stripe.checkout.sessions.expire(sessionId)
+    return true
   } catch (err) {
     console.error(`Stripe checkout: could not expire orphan session ${sessionId}`, err)
+    return false
   }
 }
 
@@ -456,6 +477,9 @@ async function dispatchStripeEvent(event: import("stripe").Stripe.Event): Promis
       // Only a settled payment counts: an unpaid `completed` (delayed method) waits for async_payment_succeeded.
       const settles = event.type === "checkout.session.async_payment_succeeded"
         || (event.type === "checkout.session.completed" && ssSession.payment_status === "paid")
+      // Defense in depth: Sunday School checkout is card-only, so Stripe never sends async_payment_failed today (a declined card
+      // is retried inside Stripe's page and a lapsed session is retried from the cancel link). Kept for if a delayed method is ever enabled.
+      if (event.type === "checkout.session.async_payment_failed") return failSundaySchoolPayment(ssSession)
       return settles ? completeSundaySchoolPayment(ssSession) : { status: 200 }
     }
   }

@@ -33,6 +33,10 @@
     "minimatch@^9.0.0": "^11.0.12",
     "minimatch@^10.0.0": "^11.0.12",
     "minimatch@^11.0.0": "^11.0.12",
-    "@opentelemetry/instrumentation-http": "^0.222.0"
+    "@opentelemetry/instrumentation-http": "^0.222.0",
+    "ws": "^8.23.3",
+    "semver@^7.0.0": "^7.8.6",
+    "semver@^6.0.0": "^6.3.2",
+    "test-exclude": "^8.0.0"
   }
 }

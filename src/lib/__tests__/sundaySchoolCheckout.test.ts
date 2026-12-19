@@ -14,7 +14,8 @@ import { prisma } from "@/lib/prisma"
 import { notifyStripeAlert } from "@/lib/notifications"
 import { logAuditTx } from "@/lib/audit"
 import { STRIPE_CURRENCY } from "@/lib/stripeAmount"
-import { checkoutIdempotencyKey, completeSundaySchoolPayment, createSundaySchoolCheckoutSession, isSundaySchoolSession } from "@/lib/sundaySchoolCheckout"
+import { verifyPayToken } from "@/lib/sundaySchoolPayToken"
+import { checkoutIdempotencyKey, completeSundaySchoolPayment, failSundaySchoolPayment, createSundaySchoolCheckoutSession, isSundaySchoolSession, replacementTokenAnchor } from "@/lib/sundaySchoolCheckout"
 
 const reg = prisma.sundaySchoolRegistration as unknown as Record<string, jest.Mock>
 const txReg = (prisma as unknown as { txRegistration: Record<string, jest.Mock> }).txRegistration
@@ -54,12 +55,35 @@ describe("createSundaySchoolCheckoutSession", () => {
     const args = create.mock.calls[0][0]
     expect(args.line_items[0]).toMatchObject({ quantity: 2, price_data: { unit_amount: 2500 } })
     expect(args.success_url).toBe("https://crm.example.com/sundayschoolform/success?paid=1")
-    expect(args.cancel_url).toBe("https://crm.example.com/sundayschoolform/success?paid=0&ref=SS-41&amt=5000")
+    // The cancel URL carries only a signed token naming the registration: no amount or reference a client could edit.
+    const cancel = new URL(args.cancel_url)
+    expect(cancel.origin + cancel.pathname).toBe("https://crm.example.com/sundayschoolform/success")
+    expect([...cancel.searchParams.keys()].sort()).toEqual(["paid", "t"])
+    expect(cancel.searchParams.get("paid")).toBe("0")
+    expect(verifyPayToken(cancel.searchParams.get("t"))).toBe(41)
     expect(args.allowed_payment_method_types).toEqual(["card"])
     expect(args.expires_at).toBeUndefined()
     expect(create.mock.calls[0][1]).toEqual({ idempotencyKey: "key-1" })
     expect(args.metadata).toEqual({ sundaySchoolRegistrationId: "41" })
     expect(args.payment_intent_data.metadata).toEqual({ sundaySchoolRegistrationId: "41" })
+  })
+
+  it("keeps the cancel_url identical on a later call for a registration created a day ago", async () => {
+    create.mockResolvedValue({ id: "cs_9", url: "https://checkout.stripe.com/c/pay/cs_9" })
+    const reg = { id: 41, perChildCents: 2500, childCount: 2, createdAt: new Date("2026-12-01T00:00:00Z") }
+    await createSundaySchoolCheckoutSession(reg, "https://crm.example.com", "k")
+    jest.useFakeTimers().setSystemTime(Date.now() + 3_600_000)
+    try { await createSundaySchoolCheckoutSession(reg, "https://crm.example.com", "k") } finally { jest.useRealTimers() }
+    expect(create.mock.calls[1][0].cancel_url).toBe(create.mock.calls[0][0].cancel_url)
+  })
+
+  it("builds an identical cancel_url on every call for one registration, so a retry under the same idempotency key matches", async () => {
+    create.mockResolvedValue({ id: "cs_9", url: "https://checkout.stripe.com/c/pay/cs_9" })
+    const reg = { id: 41, perChildCents: 2500, childCount: 2, createdAt: new Date(Date.now() - 86_400_000) }
+    await createSundaySchoolCheckoutSession(reg, "https://crm.example.com", "k")
+    jest.useFakeTimers().setSystemTime(Date.now() + 3_600_000)
+    try { await createSundaySchoolCheckoutSession(reg, "https://crm.example.com", "k") } finally { jest.useRealTimers() }
+    expect(create.mock.calls[1][0].cancel_url).toBe(create.mock.calls[0][0].cancel_url)
   })
 
   it("throws when Stripe returns no URL", async () => {
@@ -69,14 +93,14 @@ describe("createSundaySchoolCheckoutSession", () => {
 })
 
 describe("completeSundaySchoolPayment", () => {
-  const row = { id: 41, paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: "cs_1" }
+  const row = { id: 41, status: "PENDING", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: "cs_1" }
 
   it("marks the registration PAID once with the PaymentIntent and an audit row", async () => {
     reg.findUnique.mockResolvedValue(row)
     txReg.updateMany.mockResolvedValue({ count: 1 })
     expect(await completeSundaySchoolPayment(session())).toEqual({ status: 200 })
     expect(txReg.updateMany).toHaveBeenCalledWith({
-      where: { id: 41, paymentStatus: "UNPAID" }, data: { paymentStatus: "PAID", paymentMethod: "CARD", paymentRef: "pi_1" },
+      where: { id: 41, paymentStatus: "UNPAID", status: { not: "REJECTED" } }, data: { paymentStatus: "PAID", paymentMethod: "CARD", paymentRef: "pi_1" },
     })
     expect(reg.updateMany).not.toHaveBeenCalled() // the write went through the transaction client, not the root one
     expect(logAuditTx).toHaveBeenCalledWith({ sundaySchoolRegistration: txReg }, null, "SS_REGISTRATION_PAID_CARD", "SundaySchoolRegistration", 41, { feeCents: 5000 })
@@ -96,10 +120,33 @@ describe("completeSundaySchoolPayment", () => {
   })
 
   it("writes no second audit row when a concurrent delivery already won", async () => {
-    reg.findUnique.mockResolvedValue(row)
+    reg.findUnique.mockResolvedValueOnce(row).mockResolvedValueOnce({ paymentStatus: "PAID" })
     txReg.updateMany.mockResolvedValue({ count: 0 })
     await completeSundaySchoolPayment(session())
     expect(logAuditTx).not.toHaveBeenCalled()
+    expect(notifyStripeAlert).not.toHaveBeenCalled()
+  })
+
+  it("alerts ops when the guarded write matches nothing and the row is not PAID (rejected between read and write)", async () => {
+    reg.findUnique.mockResolvedValueOnce(row).mockResolvedValueOnce({ paymentStatus: "UNPAID" })
+    txReg.updateMany.mockResolvedValue({ count: 0 })
+    expect(await completeSundaySchoolPayment(session())).toEqual({ status: 200 })
+    expect(notifyStripeAlert).toHaveBeenCalledWith(expect.stringContaining("could not mark paid"), expect.stringContaining("41"))
+  })
+
+  it("alerts ops and does not mark a REJECTED registration paid", async () => {
+    reg.findUnique.mockResolvedValue({ ...row, status: "REJECTED" })
+    expect(await completeSundaySchoolPayment(session())).toEqual({ status: 200 })
+    expect(txReg.updateMany).not.toHaveBeenCalled()
+    expect(reg.updateMany).not.toHaveBeenCalled()
+    expect(notifyStripeAlert).toHaveBeenCalledWith(expect.stringContaining("rejected registration"), expect.stringContaining("41"))
+  })
+
+  it("still marks an APPROVED registration paid", async () => {
+    reg.findUnique.mockResolvedValue({ ...row, status: "APPROVED" })
+    txReg.updateMany.mockResolvedValue({ count: 1 })
+    await completeSundaySchoolPayment(session())
+    expect(txReg.updateMany).toHaveBeenCalled()
   })
 
   it("alerts and does not mark paid when the amount differs", async () => {
@@ -128,5 +175,42 @@ describe("completeSundaySchoolPayment", () => {
     await completeSundaySchoolPayment(session({ metadata: { sundaySchoolRegistrationId: "abc" } }))
     expect(notifyStripeAlert).toHaveBeenCalledTimes(2)
     expect(txReg.updateMany).not.toHaveBeenCalled()
+  })
+})
+
+describe("failSundaySchoolPayment", () => {
+  const row = { id: 41, paymentStatus: "UNPAID", stripeSessionId: "cs_1" }
+
+  it("writes an audit row in a transaction and alerts ops, leaving the registration unpaid", async () => {
+    reg.findUnique.mockResolvedValue(row)
+    expect(await failSundaySchoolPayment(session())).toEqual({ status: 200 })
+    expect(logAuditTx).toHaveBeenCalledWith({ sundaySchoolRegistration: txReg }, null, "SS_REGISTRATION_PAYMENT_FAILED", "SundaySchoolRegistration", 41, { sessionId: "cs_1" })
+    expect(notifyStripeAlert).toHaveBeenCalledWith(expect.stringContaining("failed"), expect.stringContaining("41"))
+    expect(txReg.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("does nothing for a registration that is already paid", async () => {
+    reg.findUnique.mockResolvedValue({ ...row, paymentStatus: "PAID" })
+    await failSundaySchoolPayment(session())
+    expect(logAuditTx).not.toHaveBeenCalled()
+    expect(notifyStripeAlert).not.toHaveBeenCalled()
+  })
+
+  it("alerts when no registration matches the session", async () => {
+    reg.findUnique.mockResolvedValue({ ...row, stripeSessionId: "cs_other" })
+    await failSundaySchoolPayment(session())
+    expect(logAuditTx).not.toHaveBeenCalled()
+    expect(notifyStripeAlert).toHaveBeenCalledWith(expect.stringContaining("no matching registration"), expect.any(String))
+  })
+})
+
+describe("replacementTokenAnchor", () => {
+  const now = new Date("2026-12-18T10:30:00Z")
+  it("lifts a long-expired session to the start of today so the cancel link stays usable", () => {
+    expect(replacementTokenAnchor(new Date("2026-11-02T00:00:00Z"), now).toISOString()).toBe("2026-12-18T00:00:00.000Z")
+  })
+  it("keeps a later expiry as is", () => {
+    const later = new Date("2026-12-18T20:00:00Z")
+    expect(replacementTokenAnchor(later, now)).toEqual(later)
   })
 })

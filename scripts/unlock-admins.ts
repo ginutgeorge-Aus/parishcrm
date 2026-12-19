@@ -31,9 +31,17 @@ async function main() {
     console.log("Dry run complete. Re-run with --apply --yes to write.")
     return
   }
-  const res = await prisma.user.updateMany({
-    where,
-    data: { failedLoginAttempts: 0, lockedUntil: null, failedOtpAttempts: 0, otpLockedUntil: null },
+  // One transaction: an audit failure rolls back the unlock, so no admin is unlocked without a record.
+  // Audit row written directly (src/lib/audit.ts is server-only); null userId = system actor (AUD-7-10).
+  const res = await prisma.$transaction(async (tx) => {
+    const updated = await tx.user.updateMany({
+      where,
+      data: { failedLoginAttempts: 0, lockedUntil: null, failedOtpAttempts: 0, otpLockedUntil: null },
+    })
+    await tx.auditLog.create({
+      data: { userId: null, action: "ADMIN_LOCKOUT_CLEARED", resourceType: "User", metadata: { count: updated.count, via: "unlock-admins script" } },
+    })
+    return updated
   })
   console.log(`Cleared lockout on ${res.count} ADMIN account(s).`)
 }

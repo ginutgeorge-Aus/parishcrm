@@ -15,6 +15,7 @@ jest.mock("@/lib/sundaySchoolPaymentSettings", () => ({ readSundaySchoolPaymentS
 jest.mock("@/lib/sundaySchoolCheckout", () => ({
   createSundaySchoolCheckoutSession: jest.fn(),
   checkoutIdempotencyKey: jest.requireActual("@/lib/sundaySchoolCheckout").checkoutIdempotencyKey,
+  replacementTokenAnchor: jest.requireActual("@/lib/sundaySchoolCheckout").replacementTokenAnchor,
 }))
 jest.mock("@/lib/stripe", () => ({ stripeConfigured: jest.fn(() => true), getStripe: jest.fn() }))
 jest.mock("@/lib/crypto", () => ({
@@ -48,26 +49,36 @@ import { verifyTurnstile } from "@/lib/turnstile"
 import { dbRateLimit } from "@/lib/dbRateLimit"
 import { readSundaySchoolPaymentSettings } from "@/lib/sundaySchoolPaymentSettings"
 import { createSundaySchoolCheckoutSession } from "@/lib/sundaySchoolCheckout"
-import { getStripe } from "@/lib/stripe"
+import { getStripe, stripeConfigured } from "@/lib/stripe"
+import { issuePayToken, verifyPayToken } from "@/lib/sundaySchoolPayToken"
 import { lockLiveClass } from "@/lib/sundaySchoolYearLock"
 import { logAuditGuardedTx } from "@/lib/auditGuard"
 import { PUBLIC_FEATURE_OFF_MESSAGE } from "@/lib/features"
 import { currentSchoolYear } from "@/lib/sundaySchool"
-import { encryptRegistrationPayload } from "@/lib/sundaySchoolRegistration"
+import { encryptRegistrationPayload, readRegistrationPayload } from "@/lib/sundaySchoolRegistration"
 import { sundaySchoolRegistrationSchema } from "@/lib/sundaySchoolRegistrationSchema"
 import {
   submitSundaySchoolRegistration, approveSundaySchoolRegistration, rejectSundaySchoolRegistration, findRegistrationMatches,
-  markSundaySchoolRegistrationPaid,
+  markSundaySchoolRegistrationPaid, retrySundaySchoolCardPayment,
 } from "@/lib/actions/sundaySchoolRegistration"
 
 const YEAR = currentSchoolYear()
 const mockAuth = auth as jest.Mock
 const regDb = prisma.sundaySchoolRegistration as unknown as Record<string, jest.Mock>
+/** The registration id named by the signed token in a same-site success path; also proves no amount/ref is in the URL. */
+function bankPathRegistrationId(next: string): number | null {
+  const u = new URL(next, "https://crm.example.com")
+  expect(u.pathname).toBe("/sundayschoolform/success")
+  expect([...u.searchParams.keys()].sort()).toEqual(["method", "t"])
+  expect(u.searchParams.get("method")).toBe("bank")
+  return verifyPayToken(u.searchParams.get("t"))
+}
 
 const payload = {
-  parent: { firstName: "Pat", lastName: "Example", email: "Pat@Example.com", mobile: "0400000000" },
+  father: { firstName: "Pat", lastName: "Example", email: "Pat@Example.com", mobile: "0400000000" },
+  mother: { firstName: "Maya", lastName: "Example", email: "Maya@Example.com", mobile: "0400000009" },
   children: [
-    { firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: null, grade: "Year 2", medicalNotes: "Peanut allergy" },
+    { firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: "MALE", grade: "Year 2", medicalNotes: "Peanut allergy" },
     { firstName: "Kim", lastName: "Example", dateOfBirth: "2020-05-06", gender: "FEMALE", grade: "Prep", medicalNotes: null },
   ],
   emergencyContact: { name: "Alex Example", phone: "0400000001" },
@@ -96,7 +107,7 @@ beforeEach(() => {
   tx.person.findMany.mockResolvedValue([])
   // Stable ids by who is being created (a Once queue would leak between tests).
   tx.person.create.mockReset()
-  tx.person.create.mockImplementation(async ({ data }: { data: { firstName: string } }) => ({ id: { Pat: 1, Sam: 11, Kim: 12 }[data.firstName] ?? 99 }))
+  tx.person.create.mockImplementation(async ({ data }: { data: { firstName: string } }) => ({ id: { Pat: 1, Maya: 2, Sam: 11, Kim: 12 }[data.firstName] ?? 99 }))
   tx.sundaySchoolClass.findMany.mockResolvedValue([{ id: 3, year: YEAR }])
   regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: stored(), linkedFamilyId: null })
 })
@@ -116,6 +127,29 @@ describe("submitSundaySchoolRegistration", () => {
     expect(JSON.stringify(columns)).not.toContain("Peanut")
     expect(JSON.stringify(columns)).not.toContain("2018-03-04")
     expect(JSON.stringify(columns)).not.toContain("Sam")
+  })
+
+  it("refuses a submit with the mother missing, labelled by parent, and burns no Turnstile token", async () => {
+    const { mother: _mother, ...onlyFather } = payload
+    const res = await submitSundaySchoolRegistration({ payload: onlyFather, turnstileToken: "t" })
+    expect(res).toMatchObject({ field: "mother", error: expect.stringContaining("Mother") })
+    expect(verifyTurnstile).not.toHaveBeenCalled()
+    expect(regDb.create).not.toHaveBeenCalled()
+  })
+
+  it("refuses a submit in the old single-parent shape", async () => {
+    const { father, mother: _mother, ...rest } = payload
+    expect(await submitSundaySchoolRegistration({ payload: { ...rest, parent: father } })).toMatchObject({ field: "father" })
+    expect(regDb.create).not.toHaveBeenCalled()
+  })
+
+  it("stores the father as the primary contact and both parents inside the encrypted payload only", async () => {
+    await submitSundaySchoolRegistration({ payload, turnstileToken: "t" })
+    const data = regDb.create.mock.calls[0][0].data
+    expect(data.parentName).toBe("Pat Example")
+    expect(data.emailHash).toBe("hash:pat@example.com")
+    expect(JSON.stringify({ ...data, payload: undefined })).not.toContain("Maya")
+    expect(readRegistrationPayload(data.payload).parents.map((x) => x.firstName)).toEqual(["Pat", "Maya"])
   })
 
   it("returns a generic failure and writes nothing when the honeypot is filled", async () => {
@@ -163,6 +197,28 @@ describe("submitSundaySchoolRegistration", () => {
     expect(regDb.create).not.toHaveBeenCalled()
     expect(verifyTurnstile).not.toHaveBeenCalled()
     expect(dbRateLimit).not.toHaveBeenCalled()
+  })
+
+  const legacyPayload = { ...payload, children: [{ ...payload.children[0], gender: "OTHER" }] }
+
+  it("replays a stored submit whose retry carries the legacy gender, without a new row", async () => {
+    regDb.findUnique.mockResolvedValue({ emailHash: "hash:pat@example.com" })
+    const res = await submitSundaySchoolRegistration({ payload: legacyPayload, turnstileToken: "spent", idempotencyKey: KEY })
+    expect(res).toMatchObject({ success: expect.stringContaining("received") })
+    expect(regDb.create).not.toHaveBeenCalled()
+  })
+
+  it("rejects a legacy-gender payload when no stored submit matches its key", async () => {
+    regDb.findUnique.mockResolvedValue(null)
+    const res = await submitSundaySchoolRegistration({ payload: legacyPayload, turnstileToken: "t", idempotencyKey: KEY })
+    expect(res).toHaveProperty("error")
+    expect(regDb.create).not.toHaveBeenCalled()
+  })
+
+  it("rejects a legacy-gender payload sent without an idempotency key", async () => {
+    const res = await submitSundaySchoolRegistration({ payload: legacyPayload, turnstileToken: "t" })
+    expect(res).toHaveProperty("error")
+    expect(regDb.findUnique).not.toHaveBeenCalled()
   })
 
   it("does not treat a key held by a different email as a retry", async () => {
@@ -214,11 +270,14 @@ describe("approveSundaySchoolRegistration", () => {
     ])
     expect(res).toEqual({ success: "Registration approved", familyId: 50 })
     expect(tx.family.create).toHaveBeenCalledTimes(1)
-    // parent + 2 children
-    expect(tx.person.create).toHaveBeenCalledTimes(3)
+    // father + mother + 2 children
+    expect(tx.person.create).toHaveBeenCalledTimes(4)
     const parent = tx.person.create.mock.calls[0][0].data
-    expect(parent).toMatchObject({ role: "HEAD", classification: "VISITOR" })
-    const kid = tx.person.create.mock.calls[1][0].data
+    expect(parent).toMatchObject({ firstName: "Pat", role: "HEAD", classification: "VISITOR", email: "enc:Pat@Example.com" })
+    expect(tx.person.create.mock.calls[1][0].data).toMatchObject({
+      firstName: "Maya", role: "SPOUSE", classification: "VISITOR", email: "enc:Maya@Example.com", mobile: "enc:0400000009", emailConsent: false,
+    })
+    const kid = tx.person.create.mock.calls[2][0].data
     expect(kid).toMatchObject({ role: "CHILD", classification: "STUDENT" })
     // grade/photo in general notes; health only in the role-gated pastoral field. Both encrypted.
     expect(kid.notes).toMatch(/^enc:/)
@@ -231,6 +290,33 @@ describe("approveSundaySchoolRegistration", () => {
     expect(logAuditGuardedTx).toHaveBeenCalledWith(tx, 7, "SS_REGISTRATION_APPROVED", "SundaySchoolRegistration", 9, expect.objectContaining({ mode: "create", placed: 1 }))
   })
 
+  it("approves a registration stored before two parents were collected (single `parent`) with one parent", async () => {
+    // The raw legacy object, as stored then (mocked crypto prefixes "enc:"): read-time normalisation must handle it.
+    const { father, mother: _mother, ...rest } = payload
+    regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: `enc:${JSON.stringify({ ...rest, parent: father })}`, linkedFamilyId: null })
+    expect(await approveSundaySchoolRegistration(9, { mode: "create" }, [])).toEqual({ success: "Registration approved", familyId: 50 })
+    // Pat + 2 children, no second parent invented.
+    expect(tx.person.create.mock.calls.map((c) => c[0].data.firstName)).toEqual(["Pat", "Sam", "Kim"])
+    expect(tx.person.create.mock.calls[0][0].data.role).toBe("HEAD")
+  })
+
+  it("does not duplicate either parent when both are already in the family", async () => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([
+      { id: 100, firstName: "Pat", lastName: "Example", archivedAt: null, role: "HEAD" },
+      { id: 103, firstName: "maya", lastName: "EXAMPLE", archivedAt: null, role: "SPOUSE" },
+    ])
+    await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])
+    expect(tx.person.create.mock.calls.map((c) => c[0].data.firstName)).toEqual(["Sam", "Kim"])
+  })
+
+  it("stops when the mother's name matches a child already in the family", async () => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([{ id: 105, firstName: "Maya", lastName: "Example", archivedAt: null, role: "CHILD" }])
+    expect(await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])).toMatchObject({ error: expect.stringContaining("same name as a child") })
+    expect(tx.person.create).not.toHaveBeenCalled()
+  })
+
   it("merges into an existing family without duplicating a parent or child already there", async () => {
     tx.family.findUnique.mockResolvedValue({ archivedAt: null })
     tx.person.findMany.mockResolvedValue([
@@ -241,9 +327,11 @@ describe("approveSundaySchoolRegistration", () => {
     // A matched child is named in the result so the reviewer knows an existing record was updated.
     expect(res).toEqual({ success: "Registration approved. Existing child updated: Sam Example.", familyId: 42 })
     expect(tx.family.create).not.toHaveBeenCalled()
-    // only Kim is new
-    expect(tx.person.create).toHaveBeenCalledTimes(1)
-    expect(tx.person.create.mock.calls[0][0].data.firstName).toBe("Kim")
+    // Pat and Sam are already there; Maya and Kim are new
+    expect(tx.person.create).toHaveBeenCalledTimes(2)
+    expect(tx.person.create.mock.calls.map((c) => c[0].data.firstName)).toEqual(["Maya", "Kim"])
+    // The family already has a head, so Maya joins as the spouse.
+    expect(tx.person.create.mock.calls[0][0].data.role).toBe("SPOUSE")
     expect(tx.sundaySchoolEnrolment.create).toHaveBeenCalledWith({ data: { classId: 3, personId: 101, year: YEAR } })
   })
 
@@ -281,6 +369,35 @@ describe("approveSundaySchoolRegistration", () => {
     const sam = tx.person.updateMany.mock.calls.find((c) => c[0].where.id === 101)?.[0].data
     expect(sam).toMatchObject(expected)
     for (const k of absent as string[]) expect(sam).not.toHaveProperty(k)
+  })
+
+  it.each([
+    ["has no gender: writes the submitted one", null, "MALE"],
+    ["already has a gender: keeps it", "FEMALE", undefined],
+  ])("matched child that %s", async (_n, stored, expected) => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([
+      { id: 101, firstName: "Sam", lastName: "Example", archivedAt: null, role: "CHILD", notes: null, pastoralNotes: null, dateOfBirth: null, gender: stored, emergencyContactName: null, emergencyContactPhone: null },
+    ])
+    await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])
+    const sam = tx.person.updateMany.mock.calls.find((c) => c[0].where.id === 101)?.[0].data
+    if (expected) expect(sam.gender).toBe(expected)
+    else expect(sam).not.toHaveProperty("gender")
+  })
+
+  it("never writes a legacy OTHER gender to a new or matched child", async () => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([
+      { id: 101, firstName: "Sam", lastName: "Example", archivedAt: null, role: "CHILD", notes: null, pastoralNotes: null, dateOfBirth: null, gender: null, emergencyContactName: null, emergencyContactPhone: null },
+    ])
+    const legacy = { ...payload, children: payload.children.map((c) => ({ ...c, gender: "OTHER" })) }
+    regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: encryptRegistrationPayload(legacy as never), linkedFamilyId: null })
+    await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])
+    const sam = tx.person.updateMany.mock.calls.find((c) => c[0].where.id === 101)?.[0].data
+    expect(sam).not.toHaveProperty("gender")
+    const kim = tx.person.create.mock.calls.map((c) => c[0].data).find((d) => d.firstName === "Kim")
+    expect(kim).toBeDefined()
+    expect(kim).not.toHaveProperty("gender")
   })
 
   it("treats a stored timestamp for the same day as the same date of birth", async () => {
@@ -357,6 +474,7 @@ describe("approveSundaySchoolRegistration", () => {
     tx.family.findUnique.mockResolvedValue({ archivedAt: null })
     tx.person.findMany.mockResolvedValue([
       { id: 100, firstName: "Pat", lastName: "Example", archivedAt: null, role: "HEAD" },
+      { id: 103, firstName: "Maya", lastName: "Example", archivedAt: null, role: "SPOUSE" },
       { id: 104, firstName: "Sam", lastName: "Example", archivedAt: new Date(), role: "CHILD" },
     ])
     expect(await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])).toMatchObject({ error: expect.stringContaining("archived person") })
@@ -483,14 +601,20 @@ describe("approveSundaySchoolRegistration", () => {
 
 describe("rejectSundaySchoolRegistration", () => {
   it("marks a pending registration rejected and stores the note encrypted", async () => {
-    regDb.findUnique.mockResolvedValue({ status: "PENDING" })
+    regDb.findUnique.mockResolvedValue({ status: "PENDING", paymentStatus: "UNPAID" })
     tx.sundaySchoolRegistration.updateMany.mockResolvedValue({ count: 1 })
     expect(await rejectSundaySchoolRegistration(9, " duplicate ")).toEqual({ success: "Registration rejected" })
     expect(tx.sundaySchoolRegistration.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 9, status: "PENDING" },
+      where: { id: 9, status: "PENDING", paymentStatus: "UNPAID" },
       data: expect.objectContaining({ status: "REJECTED", reviewNote: "enc:duplicate" }),
     }))
     expect(logAuditGuardedTx).toHaveBeenCalledWith(tx, 7, "SS_REGISTRATION_REJECTED", "SundaySchoolRegistration", 9, { hasNote: true })
+  })
+
+  it("will not reject a registration whose fee is already paid (money would be stranded)", async () => {
+    regDb.findUnique.mockResolvedValue({ status: "PENDING", paymentStatus: "PAID" })
+    expect(await rejectSundaySchoolRegistration(9)).toMatchObject({ error: expect.stringContaining("already paid") })
+    expect(tx.sundaySchoolRegistration.updateMany).not.toHaveBeenCalled()
   })
 
   it("will not reject one already reviewed", async () => {
@@ -507,11 +631,23 @@ describe("rejectSundaySchoolRegistration", () => {
 describe("findRegistrationMatches", () => {
   it("searches the submitted surname, not the tail of parentName, for a multi-word given name", async () => {
     mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "7" } })
-    const enc = encryptRegistrationPayload(sundaySchoolRegistrationSchema.parse({ ...payload, parent: { ...payload.parent, firstName: "Mary Jane", lastName: "Smith" } }))
+    const enc = encryptRegistrationPayload(sundaySchoolRegistrationSchema.parse({ ...payload, father: { ...payload.father, firstName: "Mary Jane", lastName: "Smith" } }))
     regDb.findUnique.mockResolvedValue({ emailHash: null, mobileHash: null, parentName: "Mary Jane Smith", payload: enc })
     ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
     await findRegistrationMatches(9)
-    expect((prisma.person.findMany as jest.Mock).mock.calls[0][0].where.lastName).toEqual({ equals: "Smith", mode: "insensitive" })
+    const surnames = (prisma.person.findMany as jest.Mock).mock.calls.map((c) => c[0].where.lastName).filter(Boolean)
+    // Father's surname first, then the mother's (a different surname from his).
+    expect(surnames).toEqual([{ equals: "Smith", mode: "insensitive" }, { equals: "Example", mode: "insensitive" }])
+  })
+
+  it("also matches on the mother's email and mobile, not only the father's", async () => {
+    mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "7" } })
+    regDb.findUnique.mockResolvedValue({ emailHash: "hash:pat@example.com", mobileHash: "mhash:0400000000", parentName: "Pat Example", payload: stored() })
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
+    await findRegistrationMatches(9)
+    const wheres = (prisma.person.findMany as jest.Mock).mock.calls.map((c) => c[0].where)
+    expect(wheres.filter((w) => w.emailHash).map((w) => w.emailHash)).toEqual(["hash:pat@example.com", "hash:maya@example.com"])
+    expect(wheres.filter((w) => w.mobileHash).map((w) => w.mobileHash)).toEqual(["mhash:0400000000", "mhash:0400000009"])
   })
 
   it.each(["VIEWER", "HEADMASTER"])("returns nothing to %s", async (role) => {
@@ -598,7 +734,7 @@ describe("approval hardening (review round 4)", () => {
 
   it("keeps a generated family name within the family edit limit", async () => {
     const long = "L".repeat(100)
-    regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: encryptRegistrationPayload(sundaySchoolRegistrationSchema.parse({ ...payload, parent: { ...payload.parent, firstName: "F".repeat(100), lastName: long } })), linkedFamilyId: null })
+    regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: encryptRegistrationPayload(sundaySchoolRegistrationSchema.parse({ ...payload, father: { ...payload.father, firstName: "F".repeat(100), lastName: long } })), linkedFamilyId: null })
     tx.family.findFirst.mockResolvedValue({ id: 1 }) // every candidate taken until the counter form
     tx.family.findFirst.mockResolvedValueOnce({ id: 1 }).mockResolvedValueOnce({ id: 1 }).mockResolvedValue(null)
     await approveSundaySchoolRegistration(9, { mode: "create" }, [])
@@ -662,6 +798,12 @@ describe("submitSundaySchoolRegistration: registration fee", () => {
     expect(regDb.create).not.toHaveBeenCalled()
   })
 
+  it("refuses card when the computed total is below Stripe's minimum, even if settings offer card", async () => {
+    ;(readSundaySchoolPaymentSettings as jest.Mock).mockResolvedValue({ ...WITH_FEE, feePerChildCents: 20 })
+    expect(await submitSundaySchoolRegistration({ payload, turnstileToken: "t", paymentMethod: "CARD" })).toMatchObject({ field: "paymentMethod", error: expect.stringContaining("bank transfer") })
+    expect(regDb.create).not.toHaveBeenCalled()
+  })
+
   it("rejects an unknown method string", async () => {
     await expect(submitSundaySchoolRegistration({ payload, paymentMethod: "CASH" as never })).resolves.toHaveProperty("error")
     expect(regDb.create).not.toHaveBeenCalled()
@@ -671,7 +813,8 @@ describe("submitSundaySchoolRegistration: registration fee", () => {
     regDb.create.mockResolvedValue(row("BANK_TRANSFER"))
     const res = await submitSundaySchoolRegistration({ payload, turnstileToken: "t", paymentMethod: "BANK_TRANSFER" })
     expect(regDb.create.mock.calls[0][0].data).toMatchObject({ paymentMethod: "BANK_TRANSFER", feeCents: 5000 })
-    expect(res).toMatchObject({ success: expect.any(String), next: "/sundayschoolform/success?method=bank&ref=SS-41&amt=5000" })
+    expect(res).toMatchObject({ success: expect.any(String), next: expect.stringMatching(/^\/sundayschoolform\/success\?method=bank&t=/) })
+    expect(bankPathRegistrationId((res as { next: string }).next)).toBe(41)
     expect(createSundaySchoolCheckoutSession).not.toHaveBeenCalled()
   })
 
@@ -730,8 +873,9 @@ describe("submitSundaySchoolRegistration: registration fee", () => {
     regDb.findUnique.mockResolvedValue({ id: 41, childCount: 2, emailHash: "hash:pat@example.com", paymentMethod: "CARD", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: "cs_done" })
     ;(getStripe as jest.Mock).mockReturnValue({ checkout: { sessions: { retrieve: jest.fn().mockResolvedValue({ status: "complete", url: null }) } } })
     const res = await submitSundaySchoolRegistration({ payload, paymentMethod: "CARD", idempotencyKey: KEY })
-    expect(res).not.toHaveProperty("next")
+    expect(res).toEqual({ success: expect.any(String) })
     expect(createSundaySchoolCheckoutSession).not.toHaveBeenCalled()
+    expect(regDb.update).not.toHaveBeenCalled()
   })
 
   it("recreates a row's missing first session under the first-request idempotency key, so Stripe returns the same session", async () => {
@@ -753,14 +897,99 @@ describe("submitSundaySchoolRegistration: registration fee", () => {
     ;(readSundaySchoolPaymentSettings as jest.Mock).mockResolvedValue({ ...WITH_FEE, bankAvailable: false })
     regDb.findUnique.mockResolvedValue({ id: 41, childCount: 2, emailHash: "hash:pat@example.com", paymentMethod: "BANK_TRANSFER", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: null })
     const res = await submitSundaySchoolRegistration({ payload, paymentMethod: "BANK_TRANSFER", idempotencyKey: KEY })
-    expect(res).toMatchObject({ next: expect.stringContaining("ref=SS-41") })
+    expect(bankPathRegistrationId((res as { next: string }).next)).toBe(41)
     expect(readSundaySchoolPaymentSettings).not.toHaveBeenCalled()
   })
 
   it("gives a retry of a bank-transfer registration its instructions page", async () => {
     regDb.findUnique.mockResolvedValue({ id: 41, emailHash: "hash:pat@example.com", paymentMethod: "BANK_TRANSFER", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: null })
     const res = await submitSundaySchoolRegistration({ payload, paymentMethod: "BANK_TRANSFER", idempotencyKey: KEY })
-    expect(res).toMatchObject({ next: expect.stringContaining("ref=SS-41") })
+    expect(bankPathRegistrationId((res as { next: string }).next)).toBe(41)
+  })
+
+  it("returns an error, not a plain success, for an unpaid card retry when Stripe is not configured", async () => {
+    ;(stripeConfigured as jest.Mock).mockReturnValueOnce(false)
+    regDb.findUnique.mockResolvedValue({ id: 41, childCount: 2, emailHash: "hash:pat@example.com", paymentMethod: "CARD", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: null })
+    const res = await submitSundaySchoolRegistration({ payload, paymentMethod: "CARD", idempotencyKey: KEY })
+    expect(res).toEqual({ error: "Card payment could not be reopened. Please try again, or contact the church." })
+    expect(createSundaySchoolCheckoutSession).not.toHaveBeenCalled()
+  })
+
+  it("refuses to replay payment for a rejected registration (card and bank), without touching Stripe", async () => {
+    for (const paymentMethod of ["CARD", "BANK_TRANSFER"]) {
+      regDb.findUnique.mockResolvedValueOnce({ id: 41, childCount: 2, emailHash: "hash:pat@example.com", paymentMethod, paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: null, status: "REJECTED" })
+      const res = await submitSundaySchoolRegistration({ payload, paymentMethod: paymentMethod as "CARD", idempotencyKey: KEY })
+      expect(res).toHaveProperty("error")
+      expect(res).not.toHaveProperty("next")
+    }
+    expect(createSundaySchoolCheckoutSession).not.toHaveBeenCalled()
+  })
+
+  it("passes the row's createdAt to the session so a retry under the same idempotency key sends identical params", async () => {
+    const createdAt = new Date("2026-12-01T00:00:00Z")
+    regDb.findUnique.mockResolvedValue({ id: 41, childCount: 2, emailHash: "hash:pat@example.com", paymentMethod: "CARD", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: null, status: "PENDING", createdAt })
+    ;(createSundaySchoolCheckoutSession as jest.Mock).mockResolvedValue({ id: "cs_1", url: "https://checkout.stripe.com/c/pay/cs_1" })
+    await submitSundaySchoolRegistration({ payload, paymentMethod: "CARD", idempotencyKey: KEY })
+    expect((createSundaySchoolCheckoutSession as jest.Mock).mock.calls[0][0]).toMatchObject({ id: 41, createdAt })
+  })
+
+  it("still answers a retry of an already-paid card registration with plain success", async () => {
+    regDb.findUnique.mockResolvedValue({ id: 41, childCount: 2, emailHash: "hash:pat@example.com", paymentMethod: "CARD", paymentStatus: "PAID", feeCents: 5000, stripeSessionId: "cs_x" })
+    const res = await submitSundaySchoolRegistration({ payload, paymentMethod: "CARD", idempotencyKey: KEY })
+    expect(res).toEqual({ success: expect.any(String) })
+  })
+})
+
+describe("retrySundaySchoolCardPayment", () => {
+  const card = { id: 41, status: "PENDING", childCount: 2, paymentMethod: "CARD", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: "cs_old" }
+  beforeEach(() => { process.env.AUTH_URL = "https://crm.example.com/api/auth" })
+
+  it("reopens card checkout from the stored row's fee, found only through the signed token", async () => {
+    regDb.findUnique.mockResolvedValue(card)
+    ;(getStripe as jest.Mock).mockReturnValue({ checkout: { sessions: { retrieve: jest.fn().mockResolvedValue({ status: "expired", url: null }) } } })
+    ;(createSundaySchoolCheckoutSession as jest.Mock).mockResolvedValue({ id: "cs_new", url: "https://checkout.stripe.com/c/pay/cs_new" })
+    const res = await retrySundaySchoolCardPayment(issuePayToken(41))
+    expect(regDb.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 41 } }))
+    expect(createSundaySchoolCheckoutSession).toHaveBeenCalledWith({ id: 41, perChildCents: 2500, childCount: 2 }, "https://crm.example.com", "ss-reg-41-after-cs_old")
+    expect(res).toMatchObject({ next: "https://checkout.stripe.com/c/pay/cs_new" })
+  })
+
+  it("anchors a replacement session's cancel link on the expired session's expiry when that is recent", async () => {
+    const createdAt = new Date("2026-11-01T00:00:00Z")
+    const expiresAt = Math.floor(Date.now() / 1000) + 3600
+    regDb.findUnique.mockResolvedValue({ ...card, createdAt })
+    ;(getStripe as jest.Mock).mockReturnValue({ checkout: { sessions: { retrieve: jest.fn().mockResolvedValue({ status: "expired", url: null, expires_at: expiresAt }) } } })
+    ;(createSundaySchoolCheckoutSession as jest.Mock).mockResolvedValue({ id: "cs_new", url: "https://checkout.stripe.com/c/pay/cs_new" })
+    await retrySundaySchoolCardPayment(issuePayToken(41))
+    expect((createSundaySchoolCheckoutSession as jest.Mock).mock.calls[0][0].createdAt).toEqual(new Date(expiresAt * 1000))
+  })
+
+  it("gives a long-expired session's replacement a link anchored today, so it is not already expired", async () => {
+    regDb.findUnique.mockResolvedValue({ ...card, createdAt: new Date("2026-01-01T00:00:00Z") })
+    ;(getStripe as jest.Mock).mockReturnValue({ checkout: { sessions: { retrieve: jest.fn().mockResolvedValue({ status: "expired", url: null, expires_at: 1_780_000_000 }) } } })
+    ;(createSundaySchoolCheckoutSession as jest.Mock).mockResolvedValue({ id: "cs_new", url: "https://checkout.stripe.com/c/pay/cs_new" })
+    await retrySundaySchoolCardPayment(issuePayToken(41))
+    const anchor = (createSundaySchoolCheckoutSession as jest.Mock).mock.calls[0][0].createdAt as Date
+    const d = new Date()
+    expect(anchor.getTime()).toBe(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()))
+  })
+
+  it("rejects a forged or malformed token before any DB read", async () => {
+    // Body of one registration's token with the signature of another's: well-formed but not genuine.
+    const forged = `${issuePayToken(42).split(".")[0]}.${issuePayToken(41).split(".")[1]}`
+    expect(await retrySundaySchoolCardPayment(forged)).toHaveProperty("error")
+    await expect(retrySundaySchoolCardPayment("SS-41")).resolves.toHaveProperty("error")
+    expect(regDb.findUnique).not.toHaveBeenCalled()
+  })
+
+  it("refuses a rejected registration, a bank-transfer row, and tells a paid one it is paid", async () => {
+    regDb.findUnique.mockResolvedValueOnce({ ...card, status: "REJECTED" })
+    expect(await retrySundaySchoolCardPayment(issuePayToken(41))).toHaveProperty("error")
+    regDb.findUnique.mockResolvedValueOnce({ ...card, paymentMethod: "BANK_TRANSFER" })
+    expect(await retrySundaySchoolCardPayment(issuePayToken(41))).toHaveProperty("error")
+    regDb.findUnique.mockResolvedValueOnce({ ...card, paymentStatus: "PAID" })
+    expect(await retrySundaySchoolCardPayment(issuePayToken(41))).toEqual({ success: expect.stringContaining("already paid") })
+    expect(createSundaySchoolCheckoutSession).not.toHaveBeenCalled()
   })
 })
 

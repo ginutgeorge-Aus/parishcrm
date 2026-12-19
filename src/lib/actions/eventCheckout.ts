@@ -2,7 +2,7 @@
 import { headers } from "next/headers"
 import { stripeConfigured } from "@/lib/stripe"
 import { fetchEventWithTickets, validateAndPriceRegistration } from "@/lib/eventRegistrationPricing"
-import { createEventCheckoutSession, createExistingRegistrationCheckoutSession, RegistrationNotPayableError } from "@/lib/stripeCheckout"
+import { createEventCheckoutSession, createExistingRegistrationCheckoutSession, leftNoPayableSession, RegistrationNotPayableError } from "@/lib/stripeCheckout"
 import { CurrencyPrecisionError } from "@/lib/stripeAmount"
 import { rateLimit } from "@/lib/rateLimit"
 import { isRegistrationClosed } from "@/lib/eventClose"
@@ -103,9 +103,10 @@ export async function startEventCheckout(
     if (!res.ok && formNonce) await releaseFormNonce(formNonce)
     return res
   } catch (e) {
-    // Only a Stripe rejection (nothing created) frees the nonce. A network/unknown error may have
-    // created a session, so keep it spent: releasing could allow a second payable session.
-    if (formNonce && isStripeRejection(e)) await releaseFormNonce(formNonce)
+    // Only a Stripe rejection (nothing created) or a session confirmed expired frees the nonce. A
+    // network/unknown error may have created a session, so keep it spent: releasing could allow a
+    // second payable session.
+    if (formNonce && (isStripeRejection(e) || leftNoPayableSession(e))) await releaseFormNonce(formNonce)
     throw e
   }
 }
@@ -114,11 +115,11 @@ export async function startEventCheckout(
  * Whether a Stripe error means the request was refused outright, so no session exists
  * and the form nonce can be released.
  * @param e the caught error
- * @returns true for invalid-request, authentication and permission errors
+ * @returns true for invalid-request, authentication, permission and rate-limit (429) errors
  */
 function isStripeRejection(e: unknown): boolean {
   const type = (e as { type?: unknown } | null)?.type
-  return type === "StripeInvalidRequestError" || type === "StripeAuthenticationError" || type === "StripePermissionError"
+  return type === "StripeInvalidRequestError" || type === "StripeAuthenticationError" || type === "StripePermissionError" || type === "StripeRateLimitError"
 }
 
 /**

@@ -255,20 +255,21 @@ export async function toggleAttendeeCheckIn(
   eventId: number,
   checkIn: boolean,
 ): Promise<ActionResult> {
-  const session = await auth()
   // Editors keep full access; an EVENT_ORGANISER assigned to this specific
   // event may also check attendees in on the day — the whole
   // organiser-delegation feature exists to let a non-admin volunteer run
   // their event, and check-in is the one action day-of that only admins
   // could previously perform.
-  if (!session?.user || !canEditOrOrganise(session.user.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEditOrOrganise)
+  if ("error" in gate) return gate
+  const { session, actor } = gate
   const off = await featureGuard("events")
   if (off) return off
   // AUD-4-13: validate BEFORE canManageEvent, which queries the DB with eventId
   // for organisers (an out-of-int4 id would throw there).
   if (!isValidPgId(attendeeId) || !isValidPgId(eventId)) return { error: "Attendee not found" }
   if (typeof checkIn !== "boolean") return { error: "Invalid request" }
-  if (!(await canManageEvent(actorId(session), eventId, session.user.role))) {
+  if (!(await canManageEvent(actor, eventId, session.user.role))) {
     return { error: "Unauthorized" }
   }
 
@@ -643,9 +644,9 @@ export async function sendPaymentReminders(
   rows: ReminderRow[],
   message: string
 ): Promise<SendRemindersResult> {
-  const session = await auth()
-  const userId = Number.parseInt(session?.user?.id ?? "", 10)
-  if (Number.isNaN(userId) || !canEditOrOrganise(session?.user?.role)) return { error: "Unauthorized" }
+  const gate = await requireRole(canEditOrOrganise)
+  if ("error" in gate) return gate
+  const { session, actor: userId } = gate
   const off = await featureGuard("events")
   if (off) return off
   // AUD-4-13: shape-check the untyped client payload before it reaches the DB.

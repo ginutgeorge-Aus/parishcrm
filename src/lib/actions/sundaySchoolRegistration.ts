@@ -27,12 +27,13 @@ import { PUBLIC_FEATURE_OFF_MESSAGE } from "@/lib/features"
 import { sydneyToday } from "@/lib/dates"
 import { stripeConfigured, getStripe } from "@/lib/stripe"
 import { trustedBaseUrl } from "@/lib/trustedBaseUrl"
-import { checkoutIdempotencyKey, createSundaySchoolCheckoutSession } from "@/lib/sundaySchoolCheckout"
+import { checkoutIdempotencyKey, createSundaySchoolCheckoutSession, replacementTokenAnchor } from "@/lib/sundaySchoolCheckout"
 import { readSundaySchoolPaymentSettings } from "@/lib/sundaySchoolPaymentSettings"
-import { SUNDAY_SCHOOL_PAYMENT_METHODS, paymentReference, registrationFeeCents } from "@/lib/sundaySchoolPayment"
+import { SUNDAY_SCHOOL_PAYMENT_METHODS, registrationFeeCents, MIN_CARD_TOTAL_CENTS } from "@/lib/sundaySchoolPayment"
+import { issuePayToken, verifyPayToken, PAY_TOKEN_RE } from "@/lib/sundaySchoolPayToken"
 import { currentSchoolYear } from "@/lib/sundaySchool"
 import {
-  MAX_REGISTRATION_CHILDREN, personNameKey, sundaySchoolRegistrationSchema, type SundaySchoolRegistrationPayload,
+  MAX_REGISTRATION_CHILDREN, personNameKey, sundaySchoolRegistrationSchema, storedSundaySchoolRegistrationSchema, submittedParentsSchema, type SundaySchoolRegistrationPayload,
 } from "@/lib/sundaySchoolRegistrationSchema"
 import { encryptRegistrationPayload, readRegistrationPayload, buildChildNotes, buildChildHealthNotes } from "@/lib/sundaySchoolRegistration"
 import type { Prisma } from "@/lib/generated/prisma/client"
@@ -92,7 +93,7 @@ const SUBMIT_SUCCESS = "Thank you — your registration has been received. The S
 async function findStoredSubmit(key: string, parentEmail: string): Promise<StoredSubmit | null> {
   const prior = await prisma.sundaySchoolRegistration.findUnique({
     where: { idempotencyKey: key },
-    select: { id: true, emailHash: true, childCount: true, paymentMethod: true, paymentStatus: true, feeCents: true, stripeSessionId: true },
+    select: { id: true, emailHash: true, childCount: true, paymentMethod: true, paymentStatus: true, feeCents: true, stripeSessionId: true, status: true, createdAt: true },
   })
   return prior !== null && prior.emailHash === hmacEmail(parentEmail) ? prior : null
 }
@@ -104,11 +105,13 @@ type StoredSubmit = {
   paymentStatus: "UNPAID" | "PAID"
   feeCents: number | null
   stripeSessionId: string | null
+  status: "PENDING" | "APPROVED" | "REJECTED"
+  createdAt: Date
 }
 
-/** Same-site success path for a bank-transfer registration: shows the amount, reference and bank details. */
-function bankTransferPath(reg: { id: number; feeCents: number | null }): string {
-  return `/sundayschoolform/success?method=bank&ref=${encodeURIComponent(paymentReference(reg.id))}&amt=${reg.feeCents ?? 0}`
+/** Same-site success path for a bank-transfer registration. Only a signed token: the page reads the amount and reference from the stored row. */
+function bankTransferPath(reg: { id: number }): string {
+  return `/sundayschoolform/success?method=bank&t=${encodeURIComponent(issuePayToken(reg.id))}`
 }
 
 /**
@@ -120,18 +123,29 @@ function bankTransferPath(reg: { id: number; feeCents: number | null }): string 
  * @param stored the registration stored under the retry's idempotency key
  */
 async function replaySubmit(stored: StoredSubmit): Promise<SubmitResult> {
+  // Staff rejected this registration: never reopen payment (bank details or a new card session) for it.
+  if (stored.status === "REJECTED" && stored.paymentMethod !== null && stored.paymentStatus === "UNPAID") {
+    return { error: "This registration is no longer open for payment. Please contact the church." }
+  }
   if (stored.paymentMethod === "BANK_TRANSFER" && stored.paymentStatus === "UNPAID") return { success: SUBMIT_SUCCESS, next: bankTransferPath(stored) }
-  if (stored.paymentMethod !== "CARD" || stored.paymentStatus !== "UNPAID" || !stripeConfigured()) return { success: SUBMIT_SUCCESS }
+  if (stored.paymentMethod !== "CARD" || stored.paymentStatus !== "UNPAID") return { success: SUBMIT_SUCCESS }
+  // An unpaid card registration that cannot reach Stripe must not look like a success: the parent would believe payment began.
   const unavailable: SubmitResult = { error: "Card payment could not be reopened. Please try again, or contact the church." }
+  if (!stripeConfigured()) return unavailable
   if (stored.feeCents == null || stored.childCount < 1) return unavailable
   const perChildCents = stored.feeCents / stored.childCount
   let idempotencyKey = checkoutIdempotencyKey(stored.id)
+  // Anchor for the cancel-link token: the registration's creation time for the first session; for a replacement, the
+  // expired session's expiry, but never earlier than the start of today (UTC), so a late replacement still gets a usable
+  // link while same-day concurrent retries send identical params (a midnight straddle only fails one retry, which re-runs).
+  let issuedAt = stored.createdAt
   if (stored.stripeSessionId) {
     try {
       const sess = await getStripe().checkout.sessions.retrieve(stored.stripeSessionId)
       if (sess.status === "open" && sess.url) return { success: SUBMIT_SUCCESS, next: sess.url }
       // Paid but the webhook has not landed yet: never open a second payable session.
       if (sess.status === "complete") return { success: SUBMIT_SUCCESS }
+      if (sess.expires_at) issuedAt = replacementTokenAnchor(new Date(sess.expires_at * 1000))
     } catch (e) {
       logger.warn("[ss-registration] could not read checkout on retry", { error: e instanceof Error ? e.message : String(e) })
       return unavailable
@@ -141,13 +155,37 @@ async function replaySubmit(stored: StoredSubmit): Promise<SubmitResult> {
   const origin = returnOrigin()
   if (!origin) return unavailable
   try {
-    const fresh = await createSundaySchoolCheckoutSession({ id: stored.id, perChildCents, childCount: stored.childCount }, origin, idempotencyKey)
+    const fresh = await createSundaySchoolCheckoutSession({ id: stored.id, perChildCents, childCount: stored.childCount, createdAt: issuedAt }, origin, idempotencyKey)
     await prisma.sundaySchoolRegistration.update({ where: { id: stored.id }, data: { stripeSessionId: fresh.id } })
     return { success: SUBMIT_SUCCESS, next: fresh.url }
   } catch (e) {
     logger.error("[ss-registration] could not open card checkout on retry", { error: e instanceof Error ? e.message : String(e) })
     return unavailable
   }
+}
+
+/**
+ * Reopen card payment for a registration whose parent backed out of Stripe. The registration is found from the signed
+ * token on the cancel link, never from a client-supplied id or amount, and the fee comes from the stored row. Reuses the
+ * replay path, so an open session is returned as-is and an expired one is replaced under one idempotency key.
+ * @param token the signed `t` value from the cancel return URL
+ */
+export async function retrySundaySchoolCardPayment(token: string): Promise<SubmitResult> {
+  return guardedAction({ guard: "public", args: z.tuple([z.string().regex(PAY_TOKEN_RE)]) }, [token], async (_ctx, [t]): Promise<SubmitResult> => {
+    const { key: rateKey } = resolveClientIp(await headers())
+    if (!rateLimit(`ssreg:retry:${rateKey}`, 20, 60_000)) return { error: "Too many attempts. Please try again later." }
+    if (await featureGuard("sundaySchoolRegistration")) return { error: PUBLIC_FEATURE_OFF_MESSAGE }
+    const id = verifyPayToken(t)
+    if (id === null) return { error: "This payment link is not valid. Please contact the church." }
+    const stored = await prisma.sundaySchoolRegistration.findUnique({
+      where: { id },
+      select: { id: true, childCount: true, paymentMethod: true, paymentStatus: true, feeCents: true, stripeSessionId: true, status: true, createdAt: true },
+    })
+    if (!stored || stored.status === "REJECTED") return { error: "This payment link is not valid. Please contact the church." }
+    if (stored.paymentMethod !== "CARD") return { error: "This registration is not set up for card payment. Please contact the church." }
+    if (stored.paymentStatus === "PAID") return { success: "This registration fee is already paid. Thank you." }
+    return replaySubmit(stored)
+  })
 }
 
 /**
@@ -171,7 +209,7 @@ function returnOrigin(): string {
  * @param perChildCents server-computed fee per child
  * @param childCount children on the request
  */
-async function startPayment(row: { id: number; paymentMethod: "CARD" | "BANK_TRANSFER" | null; feeCents: number | null }, perChildCents: number, childCount: number): Promise<SubmitResult> {
+async function startPayment(row: { id: number; paymentMethod: "CARD" | "BANK_TRANSFER" | null; feeCents: number | null; createdAt: Date }, perChildCents: number, childCount: number): Promise<SubmitResult> {
   if (row.paymentMethod === "BANK_TRANSFER") return { success: SUBMIT_SUCCESS, next: bankTransferPath(row) }
   if (row.paymentMethod !== "CARD") return { success: SUBMIT_SUCCESS }
   const origin = returnOrigin()
@@ -181,7 +219,7 @@ async function startPayment(row: { id: number; paymentMethod: "CARD" | "BANK_TRA
   }
   if (!origin) return fail()
   try {
-    const session = await createSundaySchoolCheckoutSession({ id: row.id, perChildCents, childCount }, origin, checkoutIdempotencyKey(row.id))
+    const session = await createSundaySchoolCheckoutSession({ id: row.id, perChildCents, childCount, createdAt: row.createdAt }, origin, checkoutIdempotencyKey(row.id))
     await prisma.sundaySchoolRegistration.update({ where: { id: row.id }, data: { stripeSessionId: session.id } })
     return { success: SUBMIT_SUCCESS, next: session.url }
   } catch (e) {
@@ -204,17 +242,34 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
     if (!rateLimit(`ssreg:pre:${rateKey}`, 30, 60_000)) return { error: "Too many submissions. Please try again later." }
     if (await featureGuard("sundaySchoolRegistration")) return { error: PUBLIC_FEATURE_OFF_MESSAGE }
 
+    // New submissions carry both parents (stored rows from before may hold one, but a submit may not).
+    const raw: Record<string, unknown> = typeof input.payload === "object" && input.payload !== null ? (input.payload as Record<string, unknown>) : {}
+    const bothParents = submittedParentsSchema.safeParse({ father: raw.father, mother: raw.mother })
+    if (!bothParents.success) return firstIssueMessage(bothParents.error)
     const parsed = sundaySchoolRegistrationSchema.safeParse(input.payload)
-    if (!parsed.success) return firstIssueMessage(parsed.error)
+    if (!parsed.success) {
+      // A retry of a registration stored before the male/female rule may carry the legacy gender. Replay it
+      // (read-only lookup) rather than reject it, so a rolling deploy does not strand the client.
+      if (input.idempotencyKey) {
+        const legacy = storedSundaySchoolRegistrationSchema.safeParse(input.payload)
+        if (legacy.success) {
+          const stored = await findStoredSubmit(input.idempotencyKey, legacy.data.parents[0].email)
+          if (stored) return replaySubmit(stored)
+        }
+      }
+      return firstIssueMessage(parsed.error, { trustCustom: true })
+    }
 
     const p = parsed.data
-    const email = p.parent.email.toLowerCase()
+    // The father is the primary contact: his details fill the row's contact columns and the quota keys.
+    const primary = p.parents[0]
+    const email = primary.email.toLowerCase()
     // A retry of a submit whose response was lost: answer with the first row's success. Checked before payment
     // validation (settings may have changed since the first submit: the stored row stays authoritative), before
     // Turnstile (its token is single-use, so a retry's token may be spent) and before the quotas (a retry is not a new request).
     const key = input.idempotencyKey
     if (key) {
-      const stored = await findStoredSubmit(key, p.parent.email)
+      const stored = await findStoredSubmit(key, primary.email)
       if (stored) return replaySubmit(stored)
     }
 
@@ -233,6 +288,10 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
       if (!allowed) return { error: "Choose how you will pay the registration fee.", field: "paymentMethod" }
     }
     const feeCents = pay.paymentRequired ? registrationFeeCents(pay.feePerChildCents, p.children.length) : null
+    // Stripe's minimum applies to the total charged, so check the computed total, not just the per-child fee.
+    if (method === "CARD" && feeCents !== null && feeCents < MIN_CARD_TOTAL_CENTS) {
+      return { error: "This total is too small to pay by card. Please choose bank transfer.", field: "paymentMethod" }
+    }
 
     if (!(await verifyTurnstile(input.turnstileToken, ip))) return { error: "Verification failed. Please try again." }
     // Keyed on the blind index so the parent's address is not stored in plain text in RateLimit.
@@ -241,24 +300,24 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
 
     const data = {
       payload: encryptRegistrationPayload(p),
-      parentName: `${p.parent.firstName} ${p.parent.lastName}`,
+      parentName: `${primary.firstName} ${primary.lastName}`,
       childCount: p.children.length,
-      email: encrypt(p.parent.email),
-      emailHash: hmacEmail(p.parent.email),
-      mobile: encrypt(p.parent.mobile),
-      mobileHash: hmacMobile(p.parent.mobile),
+      email: encrypt(primary.email),
+      emailHash: hmacEmail(primary.email),
+      mobile: encrypt(primary.mobile),
+      mobileHash: hmacMobile(primary.mobile),
       paymentMethod: method ?? null,
       feeCents,
     }
-    const select = { id: true, paymentMethod: true, feeCents: true } as const
-    let row: { id: number; paymentMethod: "CARD" | "BANK_TRANSFER" | null; feeCents: number | null }
+    const select = { id: true, paymentMethod: true, feeCents: true, createdAt: true } as const
+    let row: { id: number; paymentMethod: "CARD" | "BANK_TRANSFER" | null; feeCents: number | null; createdAt: Date }
     try {
       row = await prisma.sundaySchoolRegistration.create({ data: { ...data, idempotencyKey: key ?? null }, select })
     } catch (e) {
       if (!key || !isP2002(e)) throw e
       // The key is taken. Same parent: a concurrent twin already stored this request. Another parent
       // (e.g. a corrected email on a resubmit): store this one without the key so it is never dropped.
-      const twin = await findStoredSubmit(key, p.parent.email)
+      const twin = await findStoredSubmit(key, primary.email)
       if (twin) return replaySubmit(twin)
       row = await prisma.sundaySchoolRegistration.create({ data: { ...data, idempotencyKey: null }, select })
     }
@@ -294,26 +353,38 @@ async function matchesImpl(registrationId: number): Promise<RegistrationMatch[]>
     seen.add(h.familyId)
     out.push({ familyId: h.familyId, familyName: h.family.name, reason, memberCount: h.family._count.people })
   }
-  if (reg.emailHash) for (const h of await prisma.person.findMany({ where: { emailHash: reg.emailHash, archivedAt: null, family: { archivedAt: null } }, select: sel })) push(h, "email")
-  if (reg.mobileHash) for (const h of await prisma.person.findMany({ where: { mobileHash: reg.mobileHash, archivedAt: null, family: { archivedAt: null } }, select: sel })) push(h, "mobile")
-  const surname = registrationSurname(reg.payload, reg.parentName)
-  if (surname) for (const h of await prisma.person.findMany({ where: { lastName: { equals: surname, mode: "insensitive" }, archivedAt: null, family: { archivedAt: null } }, select: sel, distinct: ["familyId"], orderBy: { id: "asc" }, take: 10 })) push(h, "surname")
+  // The row's own hashes are the primary parent's; the payload adds the second parent's email and mobile.
+  const parents = registrationParents(reg.payload)
+  const emailHashes = [...new Set([reg.emailHash, ...(parents?.map((x) => hmacEmail(x.email)) ?? [])].filter((x): x is string => !!x))]
+  const mobileHashes = [...new Set([reg.mobileHash, ...(parents?.map((x) => hmacMobile(x.mobile)) ?? [])].filter((x): x is string => !!x))]
+  for (const emailHash of emailHashes) for (const h of await prisma.person.findMany({ where: { emailHash, archivedAt: null, family: { archivedAt: null } }, select: sel })) push(h, "email")
+  for (const mobileHash of mobileHashes) for (const h of await prisma.person.findMany({ where: { mobileHash, archivedAt: null, family: { archivedAt: null } }, select: sel })) push(h, "mobile")
+  for (const surname of registrationSurnames(parents, reg.parentName)) {
+    for (const h of await prisma.person.findMany({ where: { lastName: { equals: surname, mode: "insensitive" }, archivedAt: null, family: { archivedAt: null } }, select: sel, distinct: ["familyId"], orderBy: { id: "asc" }, take: 10 })) push(h, "surname")
+  }
   return out.slice(0, 10)
 }
 
+/** The submitted parents, or null when the stored payload cannot be read. */
+function registrationParents(payload: unknown): SundaySchoolRegistrationPayload["parents"] | null {
+  try {
+    return readRegistrationPayload(payload as string).parents
+  } catch {
+    return null
+  }
+}
+
 /**
- * Surname to match families on: the submitted `parent.lastName`, so "Mary Jane Smith" matches Smith and
+ * Surnames to match families on: each submitted parent's `lastName`, so "Mary Jane Smith" matches Smith and
  * "Ana de Silva" matches de Silva. An unreadable payload falls back to everything after the first token of
  * the display name.
- * @param payload stored encrypted payload
+ * @param parents parents from the stored payload, or null when unreadable
  * @param parentName plaintext "first last" display name
  */
-function registrationSurname(payload: unknown, parentName: string): string {
-  try {
-    return readRegistrationPayload(payload as string).parent.lastName.trim()
-  } catch {
-    return parentName.trim().split(/\s+/).slice(1).join(" ")
-  }
+function registrationSurnames(parents: SundaySchoolRegistrationPayload["parents"] | null, parentName: string): string[] {
+  const names = parents ? parents.map((x) => x.lastName.trim()) : [parentName.trim().split(/\s+/).slice(1).join(" ")]
+  const unique = new Map(names.filter(Boolean).map((n) => [n.toLowerCase(), n]))
+  return [...unique.values()]
 }
 
 const placementArg = z.object({
@@ -329,7 +400,7 @@ type ApproveOpts = z.infer<typeof approveOptsArg>
 
 type ExistingPerson = {
   id: number; firstName: string; lastName: string; role: FamilyRole; archivedAt: Date | null
-  notes?: string | null; pastoralNotes?: string | null; dateOfBirth?: string | null
+  notes?: string | null; pastoralNotes?: string | null; dateOfBirth?: string | null; gender?: string | null
   emergencyContactName?: string | null; emergencyContactPhone?: string | null
   updatedAt?: Date
 }
@@ -358,17 +429,27 @@ async function uniqueFamilyName(tx: Prisma.TransactionClient, surname: string, f
   }
 }
 
-function parentData(familyId: number, p: SundaySchoolRegistrationPayload, role: FamilyRole) {
+function parentData(familyId: number, p: SundaySchoolRegistrationPayload, parent: SundaySchoolRegistrationPayload["parents"][number], primary: boolean, role: FamilyRole) {
   const data: Record<string, unknown> = {
-    familyId, firstName: p.parent.firstName, lastName: p.parent.lastName, role,
+    familyId, firstName: parent.firstName, lastName: parent.lastName, role,
     // Not a member just because they registered a child: staff reclassify if they join.
-    classification: "VISITOR", email: p.parent.email, mobile: p.parent.mobile,
+    classification: "VISITOR", email: parent.email, mobile: parent.mobile,
     // The form collects no email-marketing consent: do not inherit the column default of true.
     emailConsent: false,
   }
-  if (p.notes) data.notes = p.notes
+  // The registration note goes on the primary parent only.
+  if (primary && p.notes) data.notes = p.notes
   encryptPersonFields(data)
   return data
+}
+
+/**
+ * Gender to store on a child. A pending row saved before the male/female rule may carry OTHER (or null): those
+ * leave the gender empty for staff to set, rather than recording a value the form no longer offers.
+ * @param g the payload child's gender
+ */
+function approvedGender(g: string | null | undefined): "MALE" | "FEMALE" | null {
+  return g === "MALE" || g === "FEMALE" ? g : null
 }
 
 function childData(familyId: number, p: SundaySchoolRegistrationPayload, c: SundaySchoolRegistrationPayload["children"][number]) {
@@ -377,7 +458,8 @@ function childData(familyId: number, p: SundaySchoolRegistrationPayload, c: Sund
     dateOfBirth: c.dateOfBirth, notes: buildChildNotes(p, c),
     emergencyContactName: p.emergencyContact.name, emergencyContactPhone: p.emergencyContact.phone,
   }
-  if (c.gender) data.gender = c.gender
+  const gender = approvedGender(c.gender)
+  if (gender) data.gender = gender
   // Health data goes to the role-gated pastoral field, not the general notes every viewer can read.
   const health = buildChildHealthNotes(c)
   if (health) data.pastoralNotes = health
@@ -461,7 +543,7 @@ function emergencyContactFill(e: ExistingPerson, contact: SundaySchoolRegistrati
 
 /**
  * Update data for a child already in the family: the registration's grade/photo line and health notes are
- * appended (never replace), date of birth fills only an empty field, and the emergency contact follows
+ * appended (never replace), date of birth and gender fill only an empty field, and the emergency contact follows
  * {@link emergencyContactFill}. A stored date of birth on a different day means a different child with the
  * same name, so approval stops instead of merging them.
  * @param e the matched existing child
@@ -475,6 +557,9 @@ function matchedChildData(e: ExistingPerson, p: SundaySchoolRegistrationPayload,
   const health = buildChildHealthNotes(c)
   if (health) data.pastoralNotes = appendNote(e.pastoralNotes, health, PASTORAL_NOTES_MAX)
   if (!storedDob) data.dateOfBirth = c.dateOfBirth
+  // Fill an empty gender only: a value staff already recorded is never overwritten.
+  const gender = approvedGender(c.gender)
+  if (!e.gender && gender) data.gender = gender
   Object.assign(data, emergencyContactFill(e, p.emergencyContact))
   encryptPersonFields(data)
   return data
@@ -535,7 +620,7 @@ async function runApproval(
   let familyId: number
   let activeRoles: FamilyRole[] = []
   if (opts.mode === "create") {
-    const name = await uniqueFamilyName(tx, p.parent.lastName.trim(), p.parent.firstName.trim())
+    const name = await uniqueFamilyName(tx, p.parents[0].lastName.trim(), p.parents[0].firstName.trim())
     const famData: Record<string, unknown> = { name, joinedDate: sydneyToday() }
     encryptFamilyFields(famData as never)
     familyId = (await tx.family.create({ data: famData as never, select: { id: true } })).id
@@ -555,7 +640,7 @@ async function runApproval(
     where: { familyId },
     select: {
       id: true, firstName: true, lastName: true, role: true, archivedAt: true,
-      notes: true, pastoralNotes: true, dateOfBirth: true, emergencyContactName: true, emergencyContactPhone: true, updatedAt: true,
+      notes: true, pastoralNotes: true, dateOfBirth: true, gender: true, emergencyContactName: true, emergencyContactPhone: true, updatedAt: true,
     },
   })
   const active = existing.filter((e) => e.archivedAt === null)
@@ -574,20 +659,26 @@ async function runApproval(
   }
   const archivedKeys = new Set(existing.filter((e) => e.archivedAt !== null).map((e) => personKey(e.firstName, e.lastName)))
 
-  const parentKey = personKey(p.parent.firstName, p.parent.lastName)
-  if (childrenByKey.has(parentKey)) throw new NameClashError()
-  if (archivedKeys.has(parentKey)) throw new ArchivedNameError()
-  const parentMatches = adultsByKey.get(parentKey) ?? []
-  if (parentMatches.length > 1 && p.notes) throw new AmbiguousParentError()
-  const existingParent = parentMatches[0]
-  if (!existingParent) {
-    const role = resolveMergedRole("HEAD", activeRoles)
-    await tx.person.create({ data: parentData(familyId, p, role) as never })
-  } else if (p.notes) {
-    // Keep the parent's message: it would otherwise reach no Person record once the payload is purged.
-    const data: Record<string, unknown> = { notes: appendNote(existingParent.notes, `Sunday School registration note: ${p.notes}`, NOTES_MAX) }
-    encryptPersonFields(data)
-    await updateExistingPerson(tx, existingParent, data)
+  // Every name check runs before the first write. The first parent (father) is the primary: he gets the HEAD
+  // seed role and the registration note; the second gets SPOUSE (both fall back to OTHER via resolveMergedRole).
+  for (const parent of p.parents) {
+    const parentKey = personKey(parent.firstName, parent.lastName)
+    if (childrenByKey.has(parentKey)) throw new NameClashError()
+    if (archivedKeys.has(parentKey)) throw new ArchivedNameError()
+  }
+  if (p.notes && (adultsByKey.get(personKey(p.parents[0].firstName, p.parents[0].lastName))?.length ?? 0) > 1) throw new AmbiguousParentError()
+  for (const [i, parent] of p.parents.entries()) {
+    const existingParent = adultsByKey.get(personKey(parent.firstName, parent.lastName))?.[0]
+    if (!existingParent) {
+      const role = resolveMergedRole(i === 0 ? "HEAD" : "SPOUSE", activeRoles)
+      activeRoles.push(role)
+      await tx.person.create({ data: parentData(familyId, p, parent, i === 0, role) as never })
+    } else if (i === 0 && p.notes) {
+      // Keep the parent's message: it would otherwise reach no Person record once the payload is purged.
+      const data: Record<string, unknown> = { notes: appendNote(existingParent.notes, `Sunday School registration note: ${p.notes}`, NOTES_MAX) }
+      encryptPersonFields(data)
+      await updateExistingPerson(tx, existingParent, data)
+    }
   }
   // The schema already rejects two submitted people with one name, so each key here is one distinct child.
   const childIds: number[] = []
@@ -776,9 +867,12 @@ export async function rejectSundaySchoolRegistration(id: number, note?: string):
 }
 
 async function rejectImpl(session: Session, id: number, note?: string): Promise<ActionResultWithSuccess> {
-  const reg = await prisma.sundaySchoolRegistration.findUnique({ where: { id }, select: { status: true } })
+  const reg = await prisma.sundaySchoolRegistration.findUnique({ where: { id }, select: { status: true, paymentStatus: true } })
   if (!reg) return { error: "Registration not found" }
   if (reg.status !== "PENDING") return { error: "This registration has already been reviewed." }
+  // A paid fee would be stranded on a rejected row (the webhook never marks a rejected row paid, and nothing refunds it).
+  // There is no refund-reconciliation action yet, so a PAID row is blocked here and handled by the administrator.
+  if (reg.paymentStatus !== "UNPAID") return { error: "This registration's fee is already paid, so it cannot be rejected here. Ask the administrator to reconcile the payment first." }
   const reviewerId = actorId(session)
   const reviewNote = note?.trim().slice(0, 1000) || null
 
@@ -787,7 +881,7 @@ async function rejectImpl(session: Session, id: number, note?: string): Promise<
     rejected = await prisma.$transaction(async (tx) => {
       // Guarded updateMany: a concurrent approve/reject can't overwrite each other.
       const res = await tx.sundaySchoolRegistration.updateMany({
-        where: { id, status: "PENDING" },
+        where: { id, status: "PENDING", paymentStatus: "UNPAID" },
         data: { status: "REJECTED", reviewNote: reviewNote ? encrypt(reviewNote) : null, reviewedById: reviewerId, reviewedAt: new Date() },
       })
       if (res.count > 0) await logAuditGuardedTx(tx, reviewerId, "SS_REGISTRATION_REJECTED", ENTITY, id, { hasNote: reviewNote !== null })
@@ -798,7 +892,7 @@ async function rejectImpl(session: Session, id: number, note?: string): Promise<
     if (audited) return audited
     throw e
   }
-  if (rejected.count === 0) return { error: "This registration has already been reviewed." }
+  if (rejected.count === 0) return { error: "This registration has already been reviewed or paid." }
   revalidatePath("/sunday-school/registrations")
   return { success: "Registration rejected" }
 }
