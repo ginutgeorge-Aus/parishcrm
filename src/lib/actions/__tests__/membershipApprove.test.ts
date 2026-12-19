@@ -271,6 +271,18 @@ describe("approveMembershipApplication — merge", () => {
     expect(prisma.$transaction).toHaveBeenCalledTimes(1) // not retried as a concurrency error
   })
 
+  it("does not advise restoring an archived SPOUSE when an active SPOUSE already holds the role", async () => {
+    ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
+    const tx = mergeTx([
+      { firstName: "Mary", lastName: "Miller", role: "SPOUSE", archivedAt: new Date() } as never,
+      { firstName: "Sue", lastName: "Miller", role: "SPOUSE", archivedAt: null } as never,
+    ])
+    ;(prisma.$transaction as jest.Mock).mockImplementation((cb) => cb(tx))
+    const r = await approveMembershipApplication(1, { mode: "merge", familyId: 7 })
+    expect(r).toEqual({ error: expect.stringContaining("would duplicate a Head or Spouse role") })
+    expect(r).toEqual({ error: expect.not.stringContaining("Restore them first") })
+  })
+
   it("does not block on an archived member whose name differs only in case (DB unique is case-sensitive)", async () => {
     ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
     const tx = mergeTx([{ firstName: "mary", lastName: "miller", role: "SPOUSE", archivedAt: new Date() } as never])

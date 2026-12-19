@@ -48,7 +48,7 @@ class ArchivedFamilyError extends Error {}
 // target family: Person is unique on (familyId, firstName, lastName) including archived rows,
 // so the insert would fail. Caught to return a clear message instead of a concurrency error.
 class ArchivedMemberNameError extends Error {
-  constructor(readonly names: string[]) {
+  constructor(readonly names: string[], readonly roleConflicts: string[] = []) {
     super("archived member name collision")
   }
 }
@@ -356,7 +356,14 @@ async function insertMissingMembers(
   const activeRoles = existing.map((e) => e.role)
   const missing = seeds.filter((s) => !have.has(key(s.firstName, s.lastName)))
   const blocked = missing.filter((s) => archivedExact.has(exact(s.firstName, s.lastName)))
-  if (blocked.length) throw new ArchivedMemberNameError(blocked.map((s) => `${s.firstName} ${s.lastName}`))
+  if (blocked.length) {
+    // Restoring an archived HEAD/SPOUSE while another active member holds that role would leave two.
+    const conflicts = blocked.filter((s) => {
+      const role = archived.find((a) => exact(a.firstName, a.lastName) === exact(s.firstName, s.lastName))?.role
+      return (role === "HEAD" || role === "SPOUSE") && activeRoles.includes(role)
+    })
+    throw new ArchivedMemberNameError(blocked.map((s) => `${s.firstName} ${s.lastName}`), conflicts.map((s) => `${s.firstName} ${s.lastName}`))
+  }
   if (missing.length)
     await tx.person.createMany({
       data: missing.map((s) => personCreateData(familyId, { ...s, role: resolveMergedRole(s.role, activeRoles) })) as never,
@@ -468,7 +475,11 @@ function approvalErrorResult(e: unknown, attempt: number): ActionResultWithSucce
   if (audited) return audited
   if (e instanceof ArchivedFamilyError) return { error: "That family is archived — restore it before merging, or create a new family." }
   if (e instanceof ArchivedMemberNameError) {
-    return { error: `${e.names.join(", ")} ${e.names.length === 1 ? "is" : "are"} archived in that family. Restore them first, or create a new family.` }
+    const verb = e.names.length === 1 ? "is" : "are"
+    if (e.roleConflicts.length) {
+      return { error: `${e.names.join(", ")} ${verb} archived in that family, and restoring ${e.roleConflicts.join(", ")} would duplicate a Head or Spouse role. Change the active member's role first, or create a new family.` }
+    }
+    return { error: `${e.names.join(", ")} ${verb} archived in that family. Restore them first, or create a new family.` }
   }
   if (isP2002(e) && attempt === 0) return null
   logger.error("approveMembershipApplication failed", { message: e instanceof Error ? e.message : "unknown" })
@@ -511,7 +522,7 @@ export async function approveMembershipApplication(
   // same name could never be inserted; say so instead of blaming another approval.
   const seen = new Set<string>()
   for (const s of seeds) {
-    const k = `${s.firstName.toLowerCase()}|${s.lastName.toLowerCase()}`
+    const k = JSON.stringify([s.firstName.toLowerCase(), s.lastName.toLowerCase()])
     if (seen.has(k)) return { error: `Duplicate member name "${s.firstName} ${s.lastName}" in this application. Two people in one family cannot share a name; reject it and ask the applicant to resubmit.` }
     seen.add(k)
   }
