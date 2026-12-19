@@ -69,7 +69,10 @@ describe("GET /api/sunday-school/[id]/roster", () => {
     })
     const res = await call()
     expect(res.headers.get("x-export-truncated")).toBe("true")
-    expect((await res.text()).trim().split("\r\n")).toHaveLength(5001)
+    const lines = (await res.text()).trim().split("\r\n")
+    expect(lines).toHaveLength(5002)
+    expect(lines[5001]).toBe("INCOMPLETE: export stopped at 5000 students")
+    expect(res.headers.get("content-disposition")).toContain("sunday-school-kindy-2026-partial.csv")
     expect(prisma.sundaySchoolClass.findUnique).toHaveBeenCalledWith(expect.objectContaining({
       select: expect.objectContaining({ enrolments: expect.objectContaining({ take: 5001 }) }),
     }))

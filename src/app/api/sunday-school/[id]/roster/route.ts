@@ -47,7 +47,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
 
   const truncated = cls.enrolments.length > ROSTER_CAP
   const enrolments = truncated ? cls.enrolments.slice(0, ROSTER_CAP) : cls.enrolments
-  const csv = buildRosterCsv(cls, enrolments.map(({ person: p }) => ({ firstName: p.firstName, lastName: p.lastName, familyName: p.family.name })))
+  const csv = buildRosterCsv(cls, enrolments.map(({ person: p }) => ({ firstName: p.firstName, lastName: p.lastName, familyName: p.family.name })), truncated)
   await logAudit(actorId(session), "SS_ROSTER_EXPORTED", "SundaySchoolClass", id, { count: enrolments.length, truncated }, auditIpFromRequest(req))
-  return csvResponse(csv, rosterFilename(cls), { truncated })
+  return csvResponse(csv, rosterFilename(cls, truncated), { truncated })
 }

@@ -107,11 +107,13 @@ export type RosterRow = { firstName: string; lastName: string; familyName: strin
 export function buildRosterCsv(
   cls: { name: string; level: number; location: string; year: number },
   students: RosterRow[],
+  truncated = false,
 ): string {
   const lines = [["Student", "Family", "Class", "Level", "Location", "Year"].join(",")]
   for (const s of students) {
     lines.push([`${s.firstName} ${s.lastName}`, s.familyName, cls.name, cls.level, cls.location, cls.year].map(escapeCsv).join(","))
   }
+  if (truncated) lines.push(escapeCsv(`INCOMPLETE: export stopped at ${students.length} students`))
   return `${lines.join("\r\n")}\r\n`
 }
 
@@ -119,7 +121,7 @@ export function buildRosterCsv(
  * Download filename for a class roster, safe for a Content-Disposition header.
  * @param cls the class (name, year)
  */
-export function rosterFilename(cls: { name: string; year: number }): string {
+export function rosterFilename(cls: { name: string; year: number }, truncated = false): string {
   const slug = cls.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "class"
-  return `sunday-school-${slug}-${cls.year}.csv`
+  return `sunday-school-${slug}-${cls.year}${truncated ? "-partial" : ""}.csv`
 }

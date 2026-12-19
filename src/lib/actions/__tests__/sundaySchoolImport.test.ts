@@ -27,6 +27,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { logAuditTx } from "@/lib/audit"
 import * as prismaMod from "@/lib/prisma"
+import { planEnrolmentImport } from "@/lib/sundaySchoolImport"
 import { commitEnrolmentImport, previewEnrolmentImport } from "@/lib/actions/sundaySchoolImport"
 
 const txClient = (prismaMod as unknown as { __tx: typeof prisma }).__tx
@@ -111,6 +112,8 @@ describe("previewEnrolmentImport", () => {
     const r = await previewEnrolmentImport(2026, file(CSV))
     if (!("preview" in r)) throw new Error("expected preview")
     expect(r.preview.rows.map((x) => x.status)).toEqual(["enrol", "enrol"])
+    const plan = await planEnrolmentImport(prisma as never, 2026, CSV)
+    expect(plan.rows.map((x) => x.classId)).toEqual([5, 5])
   })
   it("flags a class name shared across locations", async () => {
     ;(prisma.sundaySchoolClass.findMany as jest.Mock).mockResolvedValue([{ id: 5, name: "Kindy", location: "A" }, { id: 6, name: "Kindy", location: "B" }])
