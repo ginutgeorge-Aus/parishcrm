@@ -36,6 +36,10 @@ export function WaitlistForm({ slug, soldOutTypes, allSoldOut, formToken }: Read
   // when enabled (no site key configured = always solved, no gating).
   const [turnstileToken, setTurnstileToken] = useState("")
   const turnstileSolved = !TURNSTILE_SITE_KEY || turnstileToken.length > 0
+  // A Turnstile token is single use, so a failed write consumes it. Bumping the key remounts the
+  // widget for a fresh challenge (the widget exposes no reset handle).
+  const [widgetKey, setWidgetKey] = useState(0)
+  const retryHint = TURNSTILE_SITE_KEY ? " Complete the verification again, then retry." : " Please try again."
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -49,11 +53,15 @@ export function WaitlistForm({ slug, soldOutTypes, allSoldOut, formToken }: Read
         body: JSON.stringify({ ticketTypeId, name, email, website, formToken, turnstileToken }),
       })
       const data = await res.json()
-      if (!res.ok) { setError(data.error ?? "Failed to join waitlist"); return }
+      if (!res.ok) { setError(data.error ?? `Failed to join waitlist.${retryHint}`); return }
       setSuccess(true)
     } catch {
-      setError("Network error. Please try again.")
+      setError(`Network error.${retryHint}`)
     } finally {
+      if (TURNSTILE_SITE_KEY) {
+        setTurnstileToken("")
+        setWidgetKey(k => k + 1)
+      }
       setSubmitting(false)
     }
   }
@@ -137,7 +145,7 @@ export function WaitlistForm({ slug, soldOutTypes, allSoldOut, formToken }: Read
         />
       </div>
 
-      <TurnstileWidget onToken={setTurnstileToken} />
+      <TurnstileWidget key={widgetKey} onToken={setTurnstileToken} />
 
       <FormFeedback state={{ error }} />
 

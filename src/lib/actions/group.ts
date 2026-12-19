@@ -189,10 +189,10 @@ export async function searchGroupCandidates(groupId: number, query: string): Pro
   // A leader's add is only a request, so their search is narrower: longer query, no family name.
   const staff = g.staff
   if (q.length < (staff ? MIN_PERSON_SEARCH : MIN_ORGANISER_PERSON_SEARCH)) return { people: [] }
-  if (!rateLimit(`group-search:${g.actor}`, SEARCH_LIMIT, SEARCH_WINDOW_MS)) return { error: TOO_MANY_SEARCHES }
   // A retained organiser link must not search for an archived group.
   const live = await prisma.group.findFirst({ where: { id: groupId, archivedAt: null }, select: { id: true } })
   if (!live) return { error: GROUP_GONE }
+  if (!rateLimit(`group-search:${g.actor}`, SEARCH_LIMIT, SEARCH_WINDOW_MS)) return { error: TOO_MANY_SEARCHES }
   const terms = q.split(/\s+/).slice(0, 3)
   const people = await prisma.person.findMany({
     where: {

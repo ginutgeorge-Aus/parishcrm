@@ -399,6 +399,14 @@ describe("membership actions", () => {
     expect((rateLimit as jest.Mock).mock.calls[0][0]).toBe("group-search:9") // key carries the user id
   })
 
+  it("does not charge the search limit when the group is archived", async () => {
+    as(UserRole.EVENT_ORGANISER)
+    p.groupLeaderAccess.findUnique.mockResolvedValue({ id: 1 })
+    p.group.findFirst.mockResolvedValueOnce(null)
+    await expect(searchGroupCandidates(4, "joe")).resolves.toEqual({ error: "Group not found" })
+    expect(rateLimit).not.toHaveBeenCalled()
+  })
+
   it("refuses an archived group or an archived person, inside the tx", async () => {
     locks(false)
     await expect(addGroupMember(4, 3)).resolves.toEqual({ error: "Group not found" })
