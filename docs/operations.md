@@ -61,6 +61,10 @@ Unlike those, it cannot be rebuilt from a new key once the backfill has run (the
 `rotate-encryption-key` reporting 0 rows on v1 does not make v1 retirable: without it bank import fails closed
 (`BANKREF_HASH_ERROR`) and dedup against stored hashed refs is lost permanently.
 
+The same v1 rule covers Sunday School QR badges: the badge signing key is HKDF-derived from `ENCRYPTION_KEY_V1`
+only (`deriveDomainKey("ss-badge")`). Rotating to a newer key keeps every printed badge valid; retiring or changing v1
+makes all printed badges fail with "Invalid badge" until they are reprinted.
+
 Migration status:
 
 1. **Dual-format matching (shipped with #459)** — parse (`findDuplicateBankRefs`) and confirm

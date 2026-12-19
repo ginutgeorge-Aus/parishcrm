@@ -109,27 +109,39 @@ Set **Settings → General → App Settings → Sunday School fee per child** to
 blank (or 0) for no fee: the form then asks for no payment, as before. With a fee set, the form shows
 the per-child fee and a total that follows the number of children, and the parent must choose how to
 pay before they can submit. The server works out the fee from your setting and the number of children;
-the browser never sends an amount.
+the browser never sends an amount. The smallest fee is 0.50 per child (Stripe's card minimum).
 
 - **Pay online by card**: offered when Stripe is configured on the server (see
   [Card Payments (Stripe)](/parishcrm/docs/card-payments-stripe/)). The parent is sent to Stripe's
   hosted page (cards only). The webhook marks the request **Paid** once the charge matches the stored fee.
   No card fee is added on top (the church absorbs it). If the parent backs out of the Stripe page, the
-  request stays on file as **Not yet paid** and the team contacts them; pressing Send again on the same
-  form reopens the checkout, including after it expired.
+  request stays on file as **Not yet paid** and the page they return to offers **Try card payment again**
+  (card only: there is no switch to bank transfer from there); pressing Send again on the same form also
+  reopens the checkout, including after it expired. If a payment settles for a request staff already
+  rejected, it is not marked paid and the ops alert email asks you to refund or reinstate it by hand. Card
+  checkout is card only, so a declined card is simply retried on Stripe's page and is not recorded. If a delayed
+  payment method is ever enabled, its failure is recorded in the audit log and alerts ops; the request stays
+  **Not yet paid**.
 - **Pay by bank transfer**: offered when **Sunday School bank BSB** and **Sunday School bank account
-  number** are both set. After submitting, the parent sees the BSB, account number, amount and a
-  reference such as `SS-42`. When the money arrives, press **Mark paid** on the request. Approving a
+  number** are both set (the BSB must be 6 digits, e.g. `123-456`). After submitting, the parent sees the
+  BSB, account number, amount and a reference such as `SS-42`. The amount and reference come from the
+  stored request through a signed link, never from the web address. When the money arrives, press
+  **Mark paid** on the request and confirm the prompt. Approving a
   request does not require payment first: once approved it leaves the review queue and appears under
   **Approved, awaiting bank transfer** on the same page until you mark it paid. Only an unpaid
   bank-transfer request can be marked by hand; card payments are marked only by Stripe.
 - If the fee setting cannot be read when a parent submits, the form asks them to try again rather than
   saving a request without a fee.
-- If a fee is set but neither card nor bank transfer is available, the form asks for no payment.
+- The registrations page shows 50 requests at a time in each list (pending, and approved awaiting
+  bank transfer); use **Next 50 / Previous 50** under the list to see the rest.
+- If a fee is set but neither card nor bank transfer is available, the form asks for no payment. The exception
+  is a fee below 0.50 per child with card as the only way to pay: card cannot charge that, so the form cannot be
+  submitted until you raise the fee or add bank details (it never turns into a free registration).
 
 Each request shows its fee, method and **Paid / Not yet paid** status in the review queue. Payment does
 not decide approval: staff still approve or reject as usual. Refunds are done in the Stripe dashboard
-and are not reflected in the queue; reconcile them by hand.
+and are not reflected in the queue; reconcile them by hand. A request whose fee is marked **Paid** cannot be
+rejected until the administrator reconciles the payment.
 
 Submitting creates a **pending request only**: no person, family or enrolment exists yet. Editors
 (ADMIN, PASTOR, OFFICE_ADMIN) review requests under **Sunday School → Registrations**
@@ -173,6 +185,26 @@ Reports list enrolled children only (adults are never included) and carry at mos
 The numbers use the same rules as the progress pages (rolls before a child joined are left out, unmarked
 is not absent). Everyone who can open progress pages can export; each export is written to the audit log.
 CSV cells that start with `=`, `+`, `-` or `@` are prefixed with `'` so spreadsheets never run them as formulas.
+
+### Badges and QR check-in
+
+On a class page, **Print badges** opens an A4 sheet of cut-out cards (eight per page), one for each
+enrolled child, with their name, class, year, church name and a QR code. Only people who can set up
+classes (ADMIN, PASTOR, OFFICE_ADMIN, Headmaster) can print them.
+
+On the roll page, **Scan badges** opens the camera. Point it at a badge and the child is marked
+present; the screen shows their name and "marked present". The camera stays open so you can scan a
+queue of children. A child already marked Present or Late is left as is ("already marked"), and one
+marked Absent becomes Present, the same as tapping Present by hand. The QR identifies the child only;
+the class name on the card is just a label. A scan is accepted when the child is enrolled in the class
+being scanned right now, so after a class move an old card still works in the new class and fails in
+the old one. A badge scanned in a class the child is not in, a
+child who has left the class, or a code that did not come from this app shows an error and marks
+nothing. Scanning follows the same rules as marking by hand: assigned teachers and roll markers can
+scan for their own classes, and a locked year cannot be changed.
+
+The QR holds only a number and a signature made with a key derived from your server's encryption
+key, so it carries no name or contact detail and cannot be forged. It needs no new setting.
 
 ### Who sees what
 

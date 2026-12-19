@@ -80,7 +80,10 @@ export default async function PublicEventPage(props: Readonly<Props>) {
   // Per-request bot-protection token. Date.now() is intentionally impure
   // here — this is a dynamic server component that must stamp each render.
   // eslint-disable-next-line react-hooks/purity
-  const formToken = issueNoncedFormToken(Date.now(), `event:${params.slug}`)
+  const issuedAt = Date.now()
+  const formToken = issueNoncedFormToken(issuedAt, `event:${params.slug}`)
+  // Separate nonce for the waitlist form, so a join does not spend the registration form's token.
+  const waitlistToken = issueNoncedFormToken(issuedAt, `event:${params.slug}:waitlist`)
 
   // Card-fee rate for the display-only surcharge preview — only read when the
   // event passes the fee (avoids a needless AppSetting query otherwise).
@@ -141,7 +144,7 @@ export default async function PublicEventPage(props: Readonly<Props>) {
       </div>
       {!closed && soldOutTypes.length > 0 && (
         <div className="px-4 sm:px-6 py-4">
-          <WaitlistForm slug={params.slug} soldOutTypes={soldOutTypes} allSoldOut={allSoldOut} formToken={formToken} />
+          <WaitlistForm slug={params.slug} soldOutTypes={soldOutTypes} allSoldOut={allSoldOut} formToken={waitlistToken} />
         </div>
       )}
       <footer className="px-6 py-4 text-xs text-muted-foreground text-center">
