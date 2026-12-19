@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button"
+import { MAX_REPORT_ROWS } from "@/lib/sundaySchoolReports"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 
 const FIELD = "h-10 w-full rounded-md border border-input bg-background px-2 text-sm"
@@ -40,7 +41,7 @@ export function ExportPanel({ classId, year }: Readonly<{ classId: number; year:
           </label>
           <Button type="submit">Download</Button>
         </form>
-        <p className="mt-2 text-xs text-muted-foreground">Up to 2 years per export.</p>
+        <p className="mt-2 text-xs text-muted-foreground">Up to 2 years and {MAX_REPORT_ROWS} rows per export; a longer report is cut and the file says so.</p>
       </CardContent>
     </Card>
   )

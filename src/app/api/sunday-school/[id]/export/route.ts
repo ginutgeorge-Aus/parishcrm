@@ -64,7 +64,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   const fromYmd = start.toISOString().slice(0, 10)
   const toYmd = end.toISOString().slice(0, 10)
   // Called only once the response body exists, so a failed render is never logged as exported.
-  const audit = () => logAudit(actorId(session), "SUNDAY_SCHOOL_REPORT_EXPORTED", "SundaySchoolClass", id, { report: kind, format, from: fromYmd, to: toYmd, rowCount: table.rows.length }, auditIpFromRequest(req))
+  const audit = () => logAudit(actorId(session), "SUNDAY_SCHOOL_REPORT_EXPORTED", "SundaySchoolClass", id, { report: kind, format, from: fromYmd, to: toYmd, rowCount: table.rows.length, truncated: table.note !== undefined }, auditIpFromRequest(req))
   const filename = `sunday-school-${slugify(input.className)}-${kind}-${fromYmd}-to-${toYmd}.${format}`
   if (format === "pdf") {
     const church = await getChurchSettings()

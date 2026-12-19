@@ -168,6 +168,8 @@ school year; the most you can export at once is 2 years) and CSV or PDF:
 - **Student attendance history**: one row per child per roll date.
 - **Exam results**: children by exams, score / total in each cell, plus each child's average. Archived exams are left out.
 
+Reports list enrolled children only (adults are never included) and carry at most 5,000 rows; a longer report is cut and the file ends with a note saying so, so narrow the date range.
+
 The numbers use the same rules as the progress pages (rolls before a child joined are left out, unmarked
 is not absent). Everyone who can open progress pages can export; each export is written to the audit log.
 CSV cells that start with `=`, `+`, `-` or `@` are prefixed with `'` so spreadsheets never run them as formulas.

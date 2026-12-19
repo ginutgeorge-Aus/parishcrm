@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import {
-  attendanceHistoryTable, attendanceSummaryTable, buildReport, examResultsTable, parseYmd, reportToCsv, slugify, validRange,
+  MAX_REPORT_ROWS, attendanceHistoryTable, attendanceSummaryTable, buildReport, examResultsTable, parseYmd, reportToCsv, slugify, validRange,
   type ReportInput,
 } from "@/lib/sundaySchoolReports"
 
@@ -70,6 +70,24 @@ describe("reportToCsv", () => {
     expect(csv.split("\n")[0]).toBe("Student,Present,Late,Absent,Unmarked,Attendance rate")
     expect(csv).toContain("'=cmd|calc,0,0,0,3")
     expect(csv).not.toMatch(/^=cmd/m)
+  })
+})
+
+describe("row cap", () => {
+  const many: ReportInput = { ...input, students: Array.from({ length: 7 }, (_, i) => ({ personId: i + 1, name: `S${i}`, enrolledAt: d("2026-01-01") })) }
+  it("exports a sane cap", () => expect(MAX_REPORT_ROWS).toBe(5000))
+  it("leaves a table at or under the cap alone", () => {
+    const t = buildReport("summary", many, 7)
+    expect(t.rows).toHaveLength(7)
+    expect(t.note).toBeUndefined()
+  })
+  it("cuts rows beyond the cap and says so in the note and the CSV", () => {
+    const t = buildReport("summary", many, 5)
+    expect(t.rows).toHaveLength(5)
+    expect(t.note).toBe("Truncated: only the first 5 of 7 rows are shown. Narrow the date range to see the rest.")
+    const lines = reportToCsv(t).split("\n")
+    expect(lines).toHaveLength(7)
+    expect(lines[6]).toContain("Truncated")
   })
 })
 

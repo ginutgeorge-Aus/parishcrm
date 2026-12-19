@@ -12,7 +12,7 @@ export async function classYear(classId: number): Promise<number | null> {
 
 /**
  * Load one class's rolls, live exams and enrolled children for a date range
- * (inclusive `@db.Date` bounds). Children are enrolled, non-archived, ordered by
+ * (inclusive `@db.Date` bounds). Children are enrolled, non-archived, role CHILD (adults enrolled by mistake never ship), ordered by
  * last then first name (same as the progress pages). Callers gate access first.
  * @param classId the class
  * @param from range start (UTC midnight)
@@ -25,7 +25,7 @@ export async function loadReportInput(classId: number, from: Date, to: Date): Pr
     select: {
       name: true,
       enrolments: {
-        where: { person: { archivedAt: null } },
+        where: { person: { archivedAt: null, role: "CHILD" } },
         orderBy: [{ person: { lastName: "asc" } }, { person: { firstName: "asc" } }],
         select: { enrolledAt: true, person: { select: { id: true, firstName: true, lastName: true } } },
       },

@@ -79,6 +79,13 @@ function draw(doc: PDFKit.PDFDocument, t: ReportTable, church: string, subtitle:
     if (t.rows.length === 0) row(["No data for this range."], false)
     for (const r of t.rows) row(pick(r), false)
   })
+  if (t.note) {
+    if (doc.y + 30 > bottom()) {
+      doc.addPage()
+      doc.y = MARGIN
+    }
+    doc.font("Helvetica-Oblique").fontSize(9).fillColor(SLATE_500).text(t.note, MARGIN, doc.y + 8, { width: contentW })
+  }
 }
 
 /**

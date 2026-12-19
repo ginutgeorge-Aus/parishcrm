@@ -32,7 +32,10 @@ export type ReportInput = {
 }
 
 /** A titled table of string cells. */
-export type ReportTable = { title: string; headers: string[]; rows: string[][] }
+export type ReportTable = { title: string; headers: string[]; rows: string[][]; /** Set when rows were cut at MAX_REPORT_ROWS. */ note?: string }
+
+/** Most data rows one export carries; longer reports are cut and say so. */
+export const MAX_REPORT_ROWS = 5000
 
 /**
  * One student's rolls in range: marked ones always, unmarked ones only from
@@ -116,11 +119,12 @@ export function examResultsTable(input: ReportInput): ReportTable {
  * Build the requested report table.
  * @param kind which report
  * @param input the loaded rows
+ * @param cap most rows to keep (default MAX_REPORT_ROWS); beyond it the table is cut and `note` says so
  */
-export function buildReport(kind: ReportKind, input: ReportInput): ReportTable {
-  if (kind === "history") return attendanceHistoryTable(input)
-  if (kind === "exams") return examResultsTable(input)
-  return attendanceSummaryTable(input)
+export function buildReport(kind: ReportKind, input: ReportInput, cap = MAX_REPORT_ROWS): ReportTable {
+  const t = kind === "history" ? attendanceHistoryTable(input) : kind === "exams" ? examResultsTable(input) : attendanceSummaryTable(input)
+  if (t.rows.length <= cap) return t
+  return { ...t, rows: t.rows.slice(0, cap), note: `Truncated: only the first ${cap} of ${t.rows.length} rows are shown. Narrow the date range to see the rest.` }
 }
 
 /**
@@ -129,7 +133,9 @@ export function buildReport(kind: ReportKind, input: ReportInput): ReportTable {
  * @param t the table
  */
 export function reportToCsv(t: ReportTable): string {
-  return [t.headers, ...t.rows].map((line) => line.map(escapeCsv).join(",")).join("\n")
+  const lines = [t.headers, ...t.rows]
+  if (t.note) lines.push([t.note])
+  return lines.map((line) => line.map(escapeCsv).join(",")).join("\n")
 }
 
 /**

@@ -12,12 +12,12 @@ const to = new Date("2026-12-31T00:00:00Z")
 beforeEach(() => jest.clearAllMocks())
 
 describe("loadReportInput", () => {
-  it("queries non-archived enrolments by name, sessions and live exams inside the date range", async () => {
+  it("queries non-archived CHILD enrolments by name, sessions and live exams inside the date range", async () => {
     findUnique.mockResolvedValue(null)
     await loadReportInput(4, from, to)
     const args = findUnique.mock.calls[0][0]
     expect(args.where).toEqual({ id: 4 })
-    expect(args.select.enrolments.where).toEqual({ person: { archivedAt: null } })
+    expect(args.select.enrolments.where).toEqual({ person: { archivedAt: null, role: "CHILD" } })
     expect(args.select.enrolments.orderBy).toEqual([{ person: { lastName: "asc" } }, { person: { firstName: "asc" } }])
     expect(args.select.sessions.where).toEqual({ date: { gte: from, lte: to } })
     expect(args.select.sessions.orderBy).toEqual({ date: "asc" })

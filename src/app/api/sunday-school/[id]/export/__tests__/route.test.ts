@@ -80,7 +80,7 @@ describe("GET /api/sunday-school/[id]/export", () => {
     expect(res.headers.get("Content-Disposition")).toBe('attachment; filename="sunday-school-year-1-blue-summary-2026-01-01-to-2026-12-31.csv"')
     expect(await res.text()).toContain("'=cmd,1,0,0,0,100%")
     expect(loadReportInput).toHaveBeenCalledWith(4, new Date("2026-01-01T00:00:00Z"), new Date("2026-12-31T00:00:00Z"))
-    expect(logAudit).toHaveBeenCalledWith(7, "SUNDAY_SCHOOL_REPORT_EXPORTED", "SundaySchoolClass", 4, expect.objectContaining({ report: "summary", format: "csv" }), undefined)
+    expect(logAudit).toHaveBeenCalledWith(7, "SUNDAY_SCHOOL_REPORT_EXPORTED", "SundaySchoolClass", 4, expect.objectContaining({ report: "summary", format: "csv", truncated: false }), undefined)
   })
   it("does not audit an export whose file could not be generated", async () => {
     ;(getChurchSettings as jest.Mock).mockRejectedValueOnce(new Error("boom"))
