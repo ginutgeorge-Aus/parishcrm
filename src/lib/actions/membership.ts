@@ -350,7 +350,7 @@ async function insertMissingMembers(
   const existing = rows.filter((e) => !e.archivedAt)
   const archived = rows.filter((e) => e.archivedAt)
   const key = (f: string, l: string) => `${f.toLowerCase()}|${l.toLowerCase()}`
-  const exact = (f: string, l: string) => `${f}|${l}`
+  const exact = (f: string, l: string) => JSON.stringify([f, l]) // names may contain "|"
   const have = new Set(existing.map((e) => key(e.firstName, e.lastName)))
   const archivedExact = new Set(archived.map((e) => exact(e.firstName, e.lastName)))
   const activeRoles = existing.map((e) => e.role)

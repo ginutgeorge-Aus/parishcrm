@@ -333,8 +333,10 @@ export async function archiveFamily(id: number): Promise<ActionResult> {
   const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
 
-  const family = await prisma.family.findUnique({ where: { id }, select: { id: true } })
+  const family = await prisma.family.findUnique({ where: { id }, select: { id: true, archivedAt: true } })
   if (!family) return { error: "Not found" }
+  // Re-archiving would move the family timestamp off its members' and break unarchiveFamily's match.
+  if (family.archivedAt) return { error: "Family is already archived" }
 
   // Family + members archive together or not at all — a partial failure
   // must never leave an archived family with still-active members.

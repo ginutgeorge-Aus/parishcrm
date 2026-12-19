@@ -239,7 +239,8 @@ describe("approveMembershipApplication — merge", () => {
 
   it("does not let an ARCHIVED same-name person suppress creating the active member", async () => {
     ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
-    const findMany = jest.fn().mockResolvedValue([]) // no ACTIVE persons; a same-name archived one exists
+    // no ACTIVE persons; a different-name archived one exists (loaded, but must not suppress or block)
+    const findMany = jest.fn().mockResolvedValue([{ firstName: "Zed", lastName: "Other", role: "CHILD", archivedAt: new Date() }])
     const tx = {
       $queryRaw: jest.fn().mockResolvedValue([{ id: 7 }]),
       family: {
