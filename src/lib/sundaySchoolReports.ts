@@ -124,7 +124,7 @@ export function examResultsTable(input: ReportInput): ReportTable {
 export function buildReport(kind: ReportKind, input: ReportInput, cap = MAX_REPORT_ROWS): ReportTable {
   const t = kind === "history" ? attendanceHistoryTable(input) : kind === "exams" ? examResultsTable(input) : attendanceSummaryTable(input)
   if (t.rows.length <= cap) return t
-  return { ...t, rows: t.rows.slice(0, cap), note: `Truncated: only the first ${cap} of ${t.rows.length} rows are shown. Narrow the date range to see the rest.` }
+  return { ...t, rows: t.rows.slice(0, cap), note: `Truncated: only the first ${cap} of ${t.rows.length} rows are shown.${kind === "history" ? " Narrow the date range to see the rest." : ""}` }
 }
 
 /**

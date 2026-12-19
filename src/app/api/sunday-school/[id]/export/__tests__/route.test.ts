@@ -82,6 +82,12 @@ describe("GET /api/sunday-school/[id]/export", () => {
     expect(loadReportInput).toHaveBeenCalledWith(4, new Date("2026-01-01T00:00:00Z"), new Date("2026-12-31T00:00:00Z"))
     expect(logAudit).toHaveBeenCalledWith(7, "SUNDAY_SCHOOL_REPORT_EXPORTED", "SundaySchoolClass", 4, expect.objectContaining({ report: "summary", format: "csv", truncated: false }), undefined)
   })
+  it("sends X-Export-Truncated only when the CSV was cut at the row cap", async () => {
+    expect((await GET(req(), ctx())).headers.get("X-Export-Truncated")).toBeNull()
+    const students = Array.from({ length: 5001 }, (_, i) => ({ personId: i + 1, name: `S${i}`, enrolledAt: new Date("2026-01-01T00:00:00Z") }))
+    ;(loadReportInput as jest.Mock).mockResolvedValue({ ...input, students })
+    expect((await GET(req(), ctx())).headers.get("X-Export-Truncated")).toBe("true")
+  })
   it("does not audit an export whose file could not be generated", async () => {
     ;(getChurchSettings as jest.Mock).mockRejectedValueOnce(new Error("boom"))
     await expect(GET(req("?format=pdf"), ctx())).rejects.toThrow("boom")

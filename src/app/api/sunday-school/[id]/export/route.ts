@@ -75,7 +75,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     await audit()
     return res
   }
-  const res = csvResponse(reportToCsv(table), filename)
+  const res = csvResponse(reportToCsv(table), filename, { truncated: table.note !== undefined })
   await audit()
   return res
 }

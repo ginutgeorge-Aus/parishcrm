@@ -81,10 +81,15 @@ describe("row cap", () => {
     expect(t.rows).toHaveLength(7)
     expect(t.note).toBeUndefined()
   })
+  it("only suggests narrowing the date range for the history report", () => {
+    const manyDays: ReportInput = { ...many, sessions: [{ date: d("2026-02-01"), marks: many.students.map((x) => ({ personId: x.personId, status: "PRESENT" })) }] }
+    expect(buildReport("history", manyDays, 5).note).toContain("Narrow the date range")
+    expect(buildReport("exams", many, 5).note).not.toContain("Narrow")
+  })
   it("cuts rows beyond the cap and says so in the note and the CSV", () => {
     const t = buildReport("summary", many, 5)
     expect(t.rows).toHaveLength(5)
-    expect(t.note).toBe("Truncated: only the first 5 of 7 rows are shown. Narrow the date range to see the rest.")
+    expect(t.note).toBe("Truncated: only the first 5 of 7 rows are shown.")
     const lines = reportToCsv(t).split("\n")
     expect(lines).toHaveLength(7)
     expect(lines[6]).toContain("Truncated")
