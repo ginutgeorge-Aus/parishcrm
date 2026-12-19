@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { encrypt, decrypt } from "@/lib/crypto"
-import { isRealCalendarDate, isValidEmail, EMAIL_MSG, GENDER_MSG } from "@/lib/validation"
+import { isRealCalendarDate, isValidEmail, EMAIL_MSG, GENDER_MSG, DATE_MSG } from "@/lib/validation"
 
 // Same isValidEmail the client form uses, so "mary@bad" is caught before submit.
 const emailRule = z.string().trim().max(255, EMAIL_MSG).refine(isValidEmail, EMAIL_MSG)
@@ -8,7 +8,6 @@ const emailRule = z.string().trim().max(255, EMAIL_MSG).refine(isValidEmail, EMA
 // Public, unauthenticated endpoint — every free-text string needs a .max() bound
 // so an oversized field can't drive a ~10MB encrypt + PDF-layout pass (security.md
 // requires .max() on all Zod strings on public/action surfaces).
-const DATE_MSG = "Enter a valid date"
 
 const person = z.object({
   name: z.string().trim().min(1).max(200),
@@ -116,6 +115,8 @@ function firstValidEmail(text: string): string | null {
 }
 
 const SECTION_LABELS: Record<string, string> = { personal: "Your", spouse: "Spouse", father: "Father", mother: "Mother", parents: "Parent", children: "Child", emergencyContact: "Emergency contact", dependents: "Dependent", relativesInAustralia: "Relative" }
+/** Label for an error on a whole section (no sub-field in the path), e.g. a list that is too long. */
+const SECTION_TITLES: Record<string, string> = { emergencyContact: "Emergency contact", notes: "Notes", children: "Children", parents: "Parents", dependents: "Dependents", relativesInAustralia: "Relatives in Australia" }
 const FIELD_LABELS: Record<string, string> = {
   name: "Name", firstName: "First name", lastName: "Last name", gender: "Sex", dateOfBirth: "Date of birth", email: "Email", mobile: "Mobile", address: "Address", suburb: "Suburb",
   state: "State", postcode: "Postcode", qualificationProfession: "Profession", motherParish: "Mother parish",
@@ -129,6 +130,7 @@ const FIELD_LABELS: Record<string, string> = {
 /** Plain label for a dotted payload path, e.g. "spouse.dateOfBirth" -> "Spouse date of birth". */
 export function labelForPath(path: ReadonlyArray<PropertyKey>): string {
   const [section, ...rest] = path.map(String)
+  if (rest.length === 0 && SECTION_TITLES[section]) return SECTION_TITLES[section]
   const field = rest.filter((k) => !/^\d+$/.test(k)).pop() ?? section
   const idx = rest.find((k) => /^\d+$/.test(k))
   // Sunday School child form labels the select "Gender" (membership form says "Sex"): match what the user sees.
@@ -155,7 +157,7 @@ export function firstIssueMessage(error: z.ZodError, opts: { trustCustom?: boole
   // Our own messages (EMAIL_MSG, DATE_MSG) are plain; anything else is mapped from the issue code.
   let reason: string
   if (issue.message === EMAIL_MSG || issue.message === DATE_MSG || issue.message === GENDER_MSG || (opts.trustCustom && issue.code === "custom")) reason = issue.message
-  else if (issue.code === "too_big") reason = "Too long"
+  else if (issue.code === "too_big") reason = issue.origin === "array" ? "Too many entries" : "Too long"
   else if (issue.code === "too_small") reason = "This field is required"
   else if (issue.code === "invalid_type" && issue.input === undefined) reason = "This field is required"
   else reason = "Check this value"
