@@ -30,6 +30,7 @@ import { sendEmail } from "@/lib/email"
 import { logAudit } from "@/lib/audit"
 import { readAutoEmailFlags } from "@/lib/celebrationSettings"
 import { logger } from "@/lib/logger"
+import { DeliveryStatus } from "@/lib/generated/prisma/enums"
 
 const NOW = new Date("2026-06-15T02:00:00.000Z") // Sydney 2026-06-15 (UTC+10)
 const flags = readAutoEmailFlags as jest.Mock
@@ -376,9 +377,27 @@ test("AUD-5-50: the sweep prunes send-log rows older than 7 Sydney days, and sti
   const deleteMany = prisma.celebrationSend.deleteMany as jest.Mock
   deleteMany.mockResolvedValueOnce({ count: 3 })
   await runCelebrationSweep(NOW)
-  expect(deleteMany).toHaveBeenCalledWith({ where: { sendDate: { lt: "2026-06-08" } } })
+  // Normal rows go after 7 Sydney days; UNKNOWN rows (may mean mail is out) after 90.
+  expect(deleteMany).toHaveBeenCalledWith({
+    where: {
+      OR: [
+        { sendDate: { lt: "2026-06-08" }, status: { not: DeliveryStatus.UNKNOWN } },
+        { sendDate: { lt: "2026-03-17" }, status: DeliveryStatus.UNKNOWN },
+      ],
+    },
+  })
 
   deleteMany.mockRejectedValueOnce(new Error("db down"))
   flags.mockResolvedValue({ birthday: true, anniversary: false })
-  await expect(runCelebrationSweep(NOW)).resolves.toBeDefined()
+  const errSpy = jest.spyOn(logger, "error").mockImplementation(() => {})
+  try {
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([
+      { id: 1, firstName: "Sam", lastName: "X", dateOfBirth: "2000-06-15T00:00:00.000Z", email: "enc:sam@x.com", emailConsent: true, gender: "MALE", family: { name: "Fam" } },
+    ])
+    const body = await runCelebrationSweep(NOW)
+    expect(errSpy).toHaveBeenCalledWith("[celebration] send-log cleanup failed: db down")
+    expect(body).toMatchObject({ birthdays: { sent: 1, skipped: 0, failed: 0 } })
+  } finally {
+    errSpy.mockRestore()
+  }
 })

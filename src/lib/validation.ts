@@ -182,3 +182,5 @@ export function isP2003(e: unknown): boolean {
 }
 
 export const EMAIL_MSG = "Enter a valid email address"
+/** Shown when a child gender is missing or not male/female. Plain text, safe to show publicly. */
+export const GENDER_MSG = "Select male or female"

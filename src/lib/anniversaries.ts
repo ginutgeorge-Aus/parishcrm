@@ -14,8 +14,12 @@ function coupleOf(people: AnniversaryPerson[]): AnniversaryPerson[] {
   return [...couple].sort((a, b) => (a.role === "HEAD" ? -1 : 1) - (b.role === "HEAD" ? -1 : 1))
 }
 
-// AUD-5-49: the anniversary message goes only while BOTH spouses are active on the family, so a
-// widowed member is not sent a blessing. `people` already excludes archived members.
+/**
+ * AUD-5-49: the anniversary message goes only while BOTH spouses are active on the family, so a
+ * widowed member is not sent a blessing. `people` already excludes archived members.
+ * @param people - Active couple members of the family.
+ * @returns True when both a HEAD and a SPOUSE are present.
+ */
 export function hasBothSpouses(people: AnniversaryPerson[]): boolean {
   return people.some((p) => p.role === "HEAD") && people.some((p) => p.role === "SPOUSE")
 }

@@ -104,7 +104,7 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
           user: {
             select: {
               id: true, name: true, email: true, role: true, personId: true,
-              person: { select: { id: true, clearances: { where: { type: "WWCC" }, take: showWwcc ? undefined : 0, select: { verifiedAt: true, expiresAt: true } } } },
+              person: { select: { id: true, firstName: true, lastName: true, archivedAt: true, clearances: { where: { type: "WWCC" }, take: showWwcc ? undefined : 0, select: { verifiedAt: true, expiresAt: true } } } },
             },
           },
         },
@@ -136,6 +136,17 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
   ])
   const enrolCandidates = [...childCandidates, ...otherCandidates]
     .sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName))
+
+  // Keep an archived linked person in the dropdown so the Select is not blank.
+  const linkableOptions = linkablePeople.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}` }))
+  if (editor) {
+    for (const { user } of rollMarkers) {
+      const lp = user.person
+      if (lp?.archivedAt && !linkableOptions.some((o) => o.id === lp.id)) {
+        linkableOptions.push({ id: lp.id, name: `${lp.firstName} ${lp.lastName} (archived)` })
+      }
+    }
+  }
 
   const today = sydneyToday()
   const teachers = cls.teachers.map(({ person: p }) => ({
@@ -233,14 +244,18 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
         <Card>
           <CardHeader><CardTitle>Roll markers</CardTitle></CardHeader>
           <CardContent>
-            <RollMarkersPanel classId={cls.id} markers={rollMarkers.map(({ user: { role, person, personId, ...u } }) => ({
+            <RollMarkersPanel classId={cls.id} markers={rollMarkers.map(({ user: { role, person, personId, ...u } }) => {
+              // An archived linked person counts as "not linked" for the clearance check.
+              const linked = personId !== null && person?.archivedAt === null
+              return {
               ...u,
               active: role === UserRole.TEACHER || role === UserRole.EVENT_ORGANISER,
               personId,
               // Clearance detail only for roles that may see clearance status; the unlinked notice leaks none.
               // No warning at all while the Clearances feature is off: there is no WWCC to check.
-              warning: clearancesOn && (personId === null || showWwcc) ? teacherClearanceWarning(personId !== null, person?.clearances[0] ?? null, today) : null,
-            }))} assignable={assignableMarkers} people={linkablePeople.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}` }))} readOnly={!editor} removable={markerViewer} />
+              warning: clearancesOn && (!linked || showWwcc) ? teacherClearanceWarning(linked, person?.clearances[0] ?? null, today) : null,
+              }
+            })} assignable={assignableMarkers} people={linkableOptions} readOnly={!editor} removable={markerViewer} />
           </CardContent>
         </Card>
       )}
