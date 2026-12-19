@@ -181,8 +181,9 @@ export async function createEventCheckoutSession(
     },
   })
   if (!session.url) {
-    await expireOrphanSession(stripe, session.id)
-    throw new Error("Stripe returned no checkout URL")
+    const err = new Error("Stripe returned no checkout URL")
+    if (await expireOrphanSession(stripe, session.id)) markNoPayableSession(err)
+    throw err
   }
 
   // Stage the priced registration ENCRYPTED — this row holds full registrant
@@ -202,19 +203,39 @@ export async function createEventCheckoutSession(
   } catch (e) {
     // No staging row means a payment on this session could never be matched
     // to a registration. Close the Stripe page so it cannot be paid.
-    await expireOrphanSession(stripe, session.id)
+    if (await expireOrphanSession(stripe, session.id)) markNoPayableSession(e)
     throw e
   }
 
   return { url: session.url }
 }
 
+// Errors thrown by createEventCheckoutSession after the Stripe session was confirmed expired:
+// no payable session exists, so the caller may hand the form nonce back.
+const noPayableSession = new WeakSet<object>()
+
+function markNoPayableSession(e: unknown): void {
+  if (typeof e === "object" && e !== null) noPayableSession.add(e)
+}
+
+/**
+ * Whether a failure from `createEventCheckoutSession` left no payable Stripe session
+ * (the session was created, then confirmed expired), so the form nonce can be released.
+ * @param e the caught error
+ */
+export function leftNoPayableSession(e: unknown): boolean {
+  return typeof e === "object" && e !== null && noPayableSession.has(e)
+}
+
 // Best effort: a failure here must not mask the error that brought us here.
-async function expireOrphanSession(stripe: ReturnType<typeof getStripe>, sessionId: string): Promise<void> {
+// Returns true only when Stripe confirmed the session is expired (no longer payable).
+async function expireOrphanSession(stripe: ReturnType<typeof getStripe>, sessionId: string): Promise<boolean> {
   try {
     await stripe.checkout.sessions.expire(sessionId)
+    return true
   } catch (err) {
     console.error(`Stripe checkout: could not expire orphan session ${sessionId}`, err)
+    return false
   }
 }
 
