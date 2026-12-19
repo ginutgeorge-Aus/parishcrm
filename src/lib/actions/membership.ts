@@ -6,9 +6,9 @@ import { isValidSignatureDataUrl } from "@/lib/signatureImage"
 import { headers } from "next/headers"
 import { prisma } from "@/lib/prisma"
 import { auth } from "@/auth"
+import { requireRole } from "@/lib/requireRole"
 import { logger } from "@/lib/logger"
 import { canEdit } from "@/lib/roleGuard"
-import { actorId } from "@/lib/actor"
 import { encrypt, safeDecrypt, hmacEmail, hmacMobile } from "@/lib/crypto"
 import { encryptPersonFields } from "@/lib/personFields"
 import { verifyTurnstile } from "@/lib/turnstile"
@@ -456,8 +456,9 @@ export async function approveMembershipApplication(
   id: number,
   opts: { mode: "create" } | { mode: "merge"; familyId: number },
 ): Promise<ActionResultWithSuccess | { success: string; familyId: number }> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Not authorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
+  const { actor: reviewerId } = gate
   const off = await featureGuard("memberships")
   if (off) return off
   // Allow-list the mode: it is copied into the audit record (AUD-5-57).
@@ -472,7 +473,6 @@ export async function approveMembershipApplication(
   if (app.status !== "PENDING") return { error: "This application has already been reviewed." }
 
   const p = readPayload(app.payload as string)
-  const reviewerId = actorId(session)
   const notes = buildNotesBlock(p, await getMembershipSettings())
   // Recorded even while Subscription dues is off, on purpose: the public form
   // still collects the amount, and turning the feature off keeps data (it is
@@ -513,8 +513,9 @@ export async function approveMembershipApplication(
 
 /** Reject a membership application. Editors only. */
 export async function rejectMembershipApplication(id: number, note?: string): Promise<ActionResultWithSuccess> {
-  const session = await auth()
-  if (!canEdit(session?.user?.role)) return { error: "Not authorized" }
+  const gate = await requireRole(canEdit)
+  if ("error" in gate) return gate
+  const { actor: reviewerId } = gate
   const off = await featureGuard("memberships")
   if (off) return off
 
@@ -523,7 +524,6 @@ export async function rejectMembershipApplication(id: number, note?: string): Pr
   // Only a pending application can be rejected — rejecting an already-approved
   // one would strand the family/members it created.
   if (app.status !== "PENDING") return { error: "This application has already been reviewed." }
-  const reviewerId = actorId(session)
 
   // Trim + cap the caller-supplied note, matching the family-update review path
   //: whitespace-only → null, oversized → truncated to 1000 chars.

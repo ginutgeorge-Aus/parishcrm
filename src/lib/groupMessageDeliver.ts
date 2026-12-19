@@ -3,7 +3,7 @@ import { DeliveryStatus } from "@/lib/generated/prisma/enums"
 import { decrypt } from "@/lib/crypto"
 import { logger } from "@/lib/logger"
 import { sendEmail, isAmbiguousDeliveryError, alertOwnerEmailFailure } from "@/lib/email"
-import { getChurchSettings } from "@/lib/churchSettings"
+import { getChurchSettings, getChurchContactEmail } from "@/lib/churchSettings"
 import { escapeHtml } from "@/lib/escapeHtml"
 
 /**
@@ -90,6 +90,24 @@ export async function resolveGroupRecipient(id: number, status: Status): Promise
   await prisma.groupMessageRecipient.update({ where: { id }, data: { status } })
 }
 
+// A message that keeps aborting on a real outage is retried every sweep; alert the owner at most
+// once per window per message instead of once per sweep. Process-local, like the in-process scheduler.
+const OWNER_ALERT_INTERVAL_MS = 6 * 60 * 60 * 1000
+const lastOwnerAlert = new Map<number, number>()
+
+function shouldAlertOwner(messageId: number, now: number = Date.now()): boolean {
+  const last = lastOwnerAlert.get(messageId)
+  if (last !== undefined && now - last < OWNER_ALERT_INTERVAL_MS) return false
+  for (const [id, at] of lastOwnerAlert) if (now - at >= OWNER_ALERT_INTERVAL_MS) lastOwnerAlert.delete(id)
+  lastOwnerAlert.set(messageId, now)
+  return true
+}
+
+/** Test-only: forget which messages the owner was already alerted about. */
+export function __resetOwnerAlertThrottle(): void {
+  lastOwnerAlert.clear()
+}
+
 /**
  * Render the plain-text body: greeting, the sender's text, and a branding signature.
  * The shared email chokepoint appends the admin-configured footer.
@@ -97,11 +115,11 @@ export async function resolveGroupRecipient(id: number, status: Status): Promise
  * @param body the message text
  * @param groupName the group's name
  * @param churchName church name from settings
- * @param contactEmail church contact address (the reply-to); when set, an opt-out line points to it
+ * @param contactEmail church contact address an admin saved explicitly (never the SMTP sender fallback); when set, an opt-out line points to it. Replies are not processed automatically: the office turns consent off by hand.
  */
 export function renderGroupMessageText(firstName: string, body: string, groupName: string, churchName: string, contactEmail?: string): string {
   const optOut = contactEmail
-    ? `\n\nYou receive this because you are a member of ${groupName}. To stop group emails, reply to this message or write to ${contactEmail}.`
+    ? `\n\nYou receive this because you are a member of ${groupName}. To stop group emails, write to ${contactEmail}.`
     : ""
   return `Hello ${firstName},\n\n${body.trim()}\n\n—\n${groupName}\n${churchName}${optOut}`
 }
@@ -243,7 +261,8 @@ export async function deliverGroupMessage(messageId: number): Promise<DeliverCou
     select: { groupId: true, subject: true, body: true, group: { select: { name: true } } },
   })
   if (!msg) return counts
-  const { name: churchName, email: contactEmail } = await getChurchSettings()
+  const { name: churchName } = await getChurchSettings()
+  const contactEmail = await getChurchContactEmail()
   const ctx: MessageCtx = { groupId: msg.groupId, subject: msg.subject, body: decrypt(msg.body), groupName: msg.group.name, churchName, contactEmail: contactEmail?.trim() || undefined }
 
   const open = await prisma.groupMessageRecipient.findMany({
@@ -313,7 +332,7 @@ export async function deliverGroupMessage(messageId: number): Promise<DeliverCou
   if (firstSendError !== undefined) {
     // One alert per pass, never per recipient. Counts only, never an address.
     const summary = `Group email "${ctx.subject}" (${ctx.groupName}): ${counts.failed} failed, ${counts.unknown} unknown${counts.aborted ? ", pass stopped early" : ""}`
-    await alertOwnerEmailFailure(summary, firstSendError, sawAmbiguous)
+    if (shouldAlertOwner(messageId)) await alertOwnerEmailFailure(summary, firstSendError, sawAmbiguous)
   }
   if (thrown) throw thrown.reason
   return counts

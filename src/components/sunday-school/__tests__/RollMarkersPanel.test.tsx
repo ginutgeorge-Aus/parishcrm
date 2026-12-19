@@ -33,6 +33,13 @@ describe("RollMarkersPanel", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Working With Children Check has expired.")
     expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument()
   })
+  it("hides the person link for an inactive unlinked marker, keeps it when linked (to unlink)", () => {
+    const people = [{ id: 7, name: "Tina Teacher" }]
+    const { rerender } = render(<RollMarkersPanel classId={1} markers={[{ ...markers[0], active: false }]} assignable={assignable} people={people} />)
+    expect(screen.queryByLabelText("Person record for Volunteer One")).toBeNull()
+    rerender(<RollMarkersPanel classId={1} markers={[{ ...markers[0], active: false, personId: 7 }]} assignable={assignable} people={people} />)
+    expect(screen.getByLabelText("Person record for Volunteer One")).toBeInTheDocument()
+  })
   it("offers the person link only when people are supplied and editable", () => {
     const people = [{ id: 7, name: "Tina Teacher" }]
     const { rerender } = render(<RollMarkersPanel classId={1} markers={markers} assignable={assignable} people={people} />)

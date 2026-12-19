@@ -28,7 +28,8 @@ export async function linkLoginToPerson(userId: number, personId: number | null)
     async ({ session }, [userId, personId]) => {
       const user = await prisma.user.findFirst({ where: { id: userId, archivedAt: null }, select: { role: true, personId: true } })
       if (!user) return { error: "User not found" }
-      if (user.role !== UserRole.TEACHER && user.role !== UserRole.EVENT_ORGANISER) {
+      // Unlinking is always allowed, even once the login lost its teacher role.
+      if (personId !== null && user.role !== UserRole.TEACHER && user.role !== UserRole.EVENT_ORGANISER) {
         return { error: "User is not a teacher or event organiser" }
       }
       if (personId !== null) {
