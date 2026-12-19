@@ -6,6 +6,7 @@ export const FAMILY_NOTES_MAX = 2000
 
 type MergeSide = {
   memberNo?: string | null
+  status?: string | null
   address?: string | null
   suburb?: string | null
   suburbHash?: string | null
@@ -106,6 +107,8 @@ export function planFamilyMergeFill(source: MergeSide, target: MergeSide): { pat
   fillEncrypted(source, target, patch, dropped)
   fillPlain(source, target, patch, dropped)
   if (source.memberNo) dropped.push("Member number")
+  // The target keeps its own status; say so when the source had a different one.
+  if (source.status && target.status && source.status !== target.status) dropped.push("Status")
   const notes = appendText(source.notes, target.notes)
   if (notes?.unreadable) dropped.push("Notes (could not be read, so they were not combined)")
   else if (notes) {

@@ -4,6 +4,16 @@ import { encrypt, safeDecrypt } from "@/lib/crypto"
 import { FAMILY_NOTES_MAX, planFamilyMergeFill } from "@/lib/familyMergeFill"
 
 describe("planFamilyMergeFill", () => {
+  it("reports a differing source status (the target keeps its own)", () => {
+    const { patch, dropped } = planFamilyMergeFill({ status: "INACTIVE" }, { status: "ACTIVE" })
+    expect(patch).toEqual({})
+    expect(dropped).toEqual(["Status"])
+  })
+
+  it("does not report status when both match", () => {
+    expect(planFamilyMergeFill({ status: "ACTIVE" }, { status: "ACTIVE" }).dropped).toEqual([])
+  })
+
   it("returns an empty plan when the source has nothing", () => {
     expect(planFamilyMergeFill({}, { address: encrypt("1 Main St") })).toEqual({ patch: {}, dropped: [] })
   })
