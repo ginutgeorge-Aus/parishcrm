@@ -53,7 +53,8 @@ describe("renderSundaySchoolReportPdf", () => {
   })
   it("prints the truncation note", async () => {
     const pdf = await renderSundaySchoolReportPdf({ title: "T", headers: ["Student", "P"], rows: [["Ann", "1"]], note: "Truncated: NOTEMARK" }, "Example Church", "x")
-    expect(pageTexts(pdf).join(" ")).toContain("NOTEMARK")
+    // PDF text extraction can split glyph runs ("NO TEMARK"), so compare without whitespace.
+    expect(pageTexts(pdf).join(" ").replace(/\s+/g, "")).toContain("NOTEMARK")
   })
   it("renders 90 columns, repeated headers over many pages and an over-tall cell", async () => {
     const headers = ["Student", ...Array.from({ length: 89 }, (_, i) => `Term 1 Bible (12/01/2026) #${i} /100`)]
