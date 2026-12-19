@@ -344,8 +344,14 @@ export async function archiveFamily(id: number): Promise<ActionResult> {
   // Members are locked in id order first: bulk WWCC verify takes Person
   // locks in the same order, so the two can't deadlock.
   // The audit row commits with the archive (logAuditTx), so a failed write rolls it back.
+  let alreadyArchived = false
   await prisma.$transaction(async (tx) => {
-    await tx.family.update({ where: { id }, data: { archivedAt: now } })
+    // Atomic claim: only one concurrent archive wins; the loser must not overwrite archivedAt.
+    const claimed = await tx.family.updateMany({ where: { id, archivedAt: null }, data: { archivedAt: now } })
+    if (claimed.count === 0) {
+      alreadyArchived = true
+      return
+    }
     // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
     await tx.$queryRaw`SELECT id FROM "Person" WHERE "familyId" = ${id} ORDER BY id FOR UPDATE`
     // Only active members: a member archived on their own keeps their own timestamp, so
@@ -353,6 +359,7 @@ export async function archiveFamily(id: number): Promise<ActionResult> {
     await tx.person.updateMany({ where: { familyId: id, archivedAt: null }, data: { archivedAt: now } })
     await logAuditTx(tx, gate.actor, "FAMILY_ARCHIVED", "Family", id)
   })
+  if (alreadyArchived) return { error: "Family is already archived" }
   revalidatePath("/families")
   // parity with updateFamily, which revalidates both the list and the
   // detail page — a tab open on /families/[id] otherwise keeps showing

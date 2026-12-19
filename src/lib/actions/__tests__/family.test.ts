@@ -502,9 +502,14 @@ describe("archiveFamily / unarchiveFamily", () => {
   it("archiveFamily archives the family and its members in one transaction", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
     ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({ id: 3 })
+    ;(prisma.family.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    directTx() // run the tx callback against the shared mock so the claim call is observable
     await expect(archiveFamily(3)).rejects.toThrow("NEXT_REDIRECT")
     expect(prisma.$transaction).toHaveBeenCalledTimes(1)
-    expect(prisma.family.update).toHaveBeenCalled()
+    expect(prisma.family.updateMany).toHaveBeenCalledWith({
+      where: { id: 3, archivedAt: null }, // atomic claim: a concurrent archive loses
+      data: { archivedAt: expect.any(Date) },
+    })
     expect(prisma.person.updateMany).toHaveBeenCalledWith({
       where: { familyId: 3, archivedAt: null }, // individually archived members keep their own timestamp
       data: { archivedAt: expect.any(Date) },

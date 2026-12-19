@@ -605,11 +605,11 @@ describe("archiveFamily", () => {
   it("archives family and members atomically", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
     mockFindUnique.mockResolvedValue({ id: 5 })
-    mockUpdate.mockResolvedValue({})
+    mockUpdateMany.mockResolvedValue({ count: 1 })
     mockPersonUpdateMany.mockResolvedValue({})
     await archiveFamily(5)
     expect(mockBatch).toHaveBeenCalledTimes(1)
-    expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 5 } }))
+    expect(mockUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 5, archivedAt: null } }))
     expect(mockPersonUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { familyId: 5, archivedAt: null } }))
   })
 
