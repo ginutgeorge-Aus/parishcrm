@@ -78,7 +78,7 @@ export function SundaySchoolRegistrationForm({ churchName, year, payment = NO_PA
     const payload = {
       father,
       mother,
-      children: children.map((c) => ({ ...c, gender: c.gender || null, medicalNotes: c.medicalNotes.trim() || null })),
+      children: children.map((c) => ({ ...c, medicalNotes: c.medicalNotes.trim() || null })),
       emergencyContact: emergency,
       photoConsent,
       privacyConsent,
@@ -144,12 +144,11 @@ export function SundaySchoolRegistrationForm({ churchName, year, payment = NO_PA
             <div className="space-y-1.5"><Label htmlFor={`c${i}-last`}>Last name</Label><Input id={`c${i}-last`} required maxLength={100} value={c.lastName} onChange={(e) => setChild(i, { lastName: e.target.value })} /></div>
             <div className="space-y-1.5"><Label htmlFor={`c${i}-dob`}>Date of birth</Label><Input id={`c${i}-dob`} type="date" required min="1900-01-01" max={sydneyTodayYMD()} value={c.dateOfBirth} onChange={(e) => setChild(i, { dateOfBirth: e.target.value })} /></div>
             <div className="space-y-1.5">
-              <Label htmlFor={`c${i}-gender`}>Gender (optional)</Label>
-              <select id={`c${i}-gender`} className={selectClass} value={c.gender} onChange={(e) => setChild(i, { gender: e.target.value })}>
-                <option value="">Prefer not to say</option>
+              <Label htmlFor={`c${i}-gender`}>Gender</Label>
+              <select id={`c${i}-gender`} required className={selectClass} value={c.gender} onChange={(e) => setChild(i, { gender: e.target.value })}>
+                <option value="" disabled>Select…</option>
                 <option value="MALE">Male</option>
                 <option value="FEMALE">Female</option>
-                <option value="OTHER">Other</option>
               </select>
             </div>
             <div className="space-y-1.5 sm:col-span-2"><Label htmlFor={`c${i}-grade`}>School grade this year</Label><Input id={`c${i}-grade`} required maxLength={50} placeholder="e.g. Prep, Year 3" value={c.grade} onChange={(e) => setChild(i, { grade: e.target.value })} /></div>

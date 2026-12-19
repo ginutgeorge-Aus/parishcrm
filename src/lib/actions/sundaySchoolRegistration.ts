@@ -32,7 +32,7 @@ import { readSundaySchoolPaymentSettings } from "@/lib/sundaySchoolPaymentSettin
 import { SUNDAY_SCHOOL_PAYMENT_METHODS, paymentReference, registrationFeeCents } from "@/lib/sundaySchoolPayment"
 import { currentSchoolYear } from "@/lib/sundaySchool"
 import {
-  MAX_REGISTRATION_CHILDREN, personNameKey, sundaySchoolRegistrationSchema, submittedParentsSchema, type SundaySchoolRegistrationPayload,
+  MAX_REGISTRATION_CHILDREN, personNameKey, sundaySchoolRegistrationSchema, storedSundaySchoolRegistrationSchema, submittedParentsSchema, type SundaySchoolRegistrationPayload,
 } from "@/lib/sundaySchoolRegistrationSchema"
 import { encryptRegistrationPayload, readRegistrationPayload, buildChildNotes, buildChildHealthNotes } from "@/lib/sundaySchoolRegistration"
 import type { Prisma } from "@/lib/generated/prisma/client"
@@ -209,7 +209,18 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
     const bothParents = submittedParentsSchema.safeParse({ father: raw.father, mother: raw.mother })
     if (!bothParents.success) return firstIssueMessage(bothParents.error)
     const parsed = sundaySchoolRegistrationSchema.safeParse(input.payload)
-    if (!parsed.success) return firstIssueMessage(parsed.error)
+    if (!parsed.success) {
+      // A retry of a registration stored before the male/female rule may carry the legacy gender. Replay it
+      // (read-only lookup) rather than reject it, so a rolling deploy does not strand the client.
+      if (input.idempotencyKey) {
+        const legacy = storedSundaySchoolRegistrationSchema.safeParse(input.payload)
+        if (legacy.success) {
+          const stored = await findStoredSubmit(input.idempotencyKey, legacy.data.parents[0].email)
+          if (stored) return replaySubmit(stored)
+        }
+      }
+      return firstIssueMessage(parsed.error, { trustCustom: true })
+    }
 
     const p = parsed.data
     // The father is the primary contact: his details fill the row's contact columns and the quota keys.
@@ -347,7 +358,7 @@ type ApproveOpts = z.infer<typeof approveOptsArg>
 
 type ExistingPerson = {
   id: number; firstName: string; lastName: string; role: FamilyRole; archivedAt: Date | null
-  notes?: string | null; pastoralNotes?: string | null; dateOfBirth?: string | null
+  notes?: string | null; pastoralNotes?: string | null; dateOfBirth?: string | null; gender?: string | null
   emergencyContactName?: string | null; emergencyContactPhone?: string | null
   updatedAt?: Date
 }
@@ -390,13 +401,23 @@ function parentData(familyId: number, p: SundaySchoolRegistrationPayload, parent
   return data
 }
 
+/**
+ * Gender to store on a child. A pending row saved before the male/female rule may carry OTHER (or null): those
+ * leave the gender empty for staff to set, rather than recording a value the form no longer offers.
+ * @param g the payload child's gender
+ */
+function approvedGender(g: string | null | undefined): "MALE" | "FEMALE" | null {
+  return g === "MALE" || g === "FEMALE" ? g : null
+}
+
 function childData(familyId: number, p: SundaySchoolRegistrationPayload, c: SundaySchoolRegistrationPayload["children"][number]) {
   const data: Record<string, unknown> = {
     familyId, firstName: c.firstName, lastName: c.lastName, role: "CHILD", classification: "STUDENT",
     dateOfBirth: c.dateOfBirth, notes: buildChildNotes(p, c),
     emergencyContactName: p.emergencyContact.name, emergencyContactPhone: p.emergencyContact.phone,
   }
-  if (c.gender) data.gender = c.gender
+  const gender = approvedGender(c.gender)
+  if (gender) data.gender = gender
   // Health data goes to the role-gated pastoral field, not the general notes every viewer can read.
   const health = buildChildHealthNotes(c)
   if (health) data.pastoralNotes = health
@@ -480,7 +501,7 @@ function emergencyContactFill(e: ExistingPerson, contact: SundaySchoolRegistrati
 
 /**
  * Update data for a child already in the family: the registration's grade/photo line and health notes are
- * appended (never replace), date of birth fills only an empty field, and the emergency contact follows
+ * appended (never replace), date of birth and gender fill only an empty field, and the emergency contact follows
  * {@link emergencyContactFill}. A stored date of birth on a different day means a different child with the
  * same name, so approval stops instead of merging them.
  * @param e the matched existing child
@@ -494,6 +515,9 @@ function matchedChildData(e: ExistingPerson, p: SundaySchoolRegistrationPayload,
   const health = buildChildHealthNotes(c)
   if (health) data.pastoralNotes = appendNote(e.pastoralNotes, health, PASTORAL_NOTES_MAX)
   if (!storedDob) data.dateOfBirth = c.dateOfBirth
+  // Fill an empty gender only: a value staff already recorded is never overwritten.
+  const gender = approvedGender(c.gender)
+  if (!e.gender && gender) data.gender = gender
   Object.assign(data, emergencyContactFill(e, p.emergencyContact))
   encryptPersonFields(data)
   return data
@@ -574,7 +598,7 @@ async function runApproval(
     where: { familyId },
     select: {
       id: true, firstName: true, lastName: true, role: true, archivedAt: true,
-      notes: true, pastoralNotes: true, dateOfBirth: true, emergencyContactName: true, emergencyContactPhone: true, updatedAt: true,
+      notes: true, pastoralNotes: true, dateOfBirth: true, gender: true, emergencyContactName: true, emergencyContactPhone: true, updatedAt: true,
     },
   })
   const active = existing.filter((e) => e.archivedAt === null)

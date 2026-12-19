@@ -1,9 +1,10 @@
 /** @jest-environment node */
 // Real AES-GCM on purpose: a mocked crypto would let a plaintext regression pass these security tests.
 import { encryptRegistrationPayload, readRegistrationPayload, buildChildNotes, buildChildHealthNotes } from "@/lib/sundaySchoolRegistration"
+import { firstIssueMessage } from "@/lib/membership"
 import { sundaySchoolRegistrationSchema, MAX_REGISTRATION_CHILDREN } from "@/lib/sundaySchoolRegistrationSchema"
 
-const child = { firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: null, grade: "Year 2", medicalNotes: null }
+const child = { firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: "MALE" as const, grade: "Year 2", medicalNotes: null }
 const valid = {
   father: { firstName: "Pat", lastName: "Example", email: "pat@example.com", mobile: "0400 000 000" },
   mother: { firstName: "Maya", lastName: "Example", email: "maya@example.com", mobile: "0400 000 009" },
@@ -39,6 +40,8 @@ describe("sundaySchoolRegistrationSchema", () => {
     ["privacy not accepted", { ...valid, privacyConsent: false }],
     ["oversized medical note", { ...valid, children: [{ ...child, medicalNotes: "x".repeat(1001) }] }],
     ["unknown gender", { ...valid, children: [{ ...child, gender: "X" }] }],
+    ["blank gender", { ...valid, children: [{ ...child, gender: null }] }],
+    ["gender OTHER", { ...valid, children: [{ ...child, gender: "OTHER" }] }],
   ])("rejects %s", (_name, input) => {
     expect(sundaySchoolRegistrationSchema.safeParse(input).success).toBe(false)
   })
@@ -92,7 +95,68 @@ describe("two-parent payloads", () => {
   })
 })
 
+describe("duplicate-name error message", () => {
+  it("shows the real reason and a field label, not 'Check this value'", () => {
+    const r = sundaySchoolRegistrationSchema.safeParse({ ...valid, children: [{ ...child, firstName: "Pat", lastName: "Example" }] })
+    if (r.success) throw new Error("expected failure")
+    const { error } = firstIssueMessage(r.error, { trustCustom: true })
+    expect(error).toMatch(/^Child 1 first name: Each child needs a different name/)
+  })
+})
+
+describe("gender error message", () => {
+  it.each([["OTHER"], [null]])("shows the selection prompt for gender %s", (gender) => {
+    const r = sundaySchoolRegistrationSchema.safeParse({ ...valid, children: [{ ...child, gender }] })
+    if (r.success) throw new Error("expected failure")
+    expect(firstIssueMessage(r.error).error).toBe("Child 1 gender: Select male or female")
+  })
+})
+
+describe("section labels", () => {
+  it("names the parent and emergency contact sections", () => {
+    const { father, mother: _mother, ...rest } = valid
+    // A legacy single `parent` normalises to `parents[0]`, labelled "Parent".
+    const parent = sundaySchoolRegistrationSchema.safeParse({ ...rest, parent: { ...father, mobile: "" } })
+    const emergency = sundaySchoolRegistrationSchema.safeParse({ ...valid, emergencyContact: { name: "Alex", phone: "" } })
+    if (parent.success || emergency.success) throw new Error("expected failure")
+    expect(firstIssueMessage(parent.error).error).toBe("Parent 1 mobile: This field is required")
+    expect(firstIssueMessage(emergency.error).error).toBe("Emergency contact phone: This field is required")
+  })
+})
+
+describe("custom issue messages", () => {
+  it("are shown only when the caller opts in", () => {
+    const r = sundaySchoolRegistrationSchema.safeParse({ ...valid, children: [{ ...child, firstName: "Pat", lastName: "Example" }] })
+    if (r.success) throw new Error("expected failure")
+    expect(firstIssueMessage(r.error).error).toMatch(/: Check this value$/)
+    expect(firstIssueMessage(r.error, { trustCustom: true }).error).toMatch(/Each child needs a different name/)
+  })
+})
+
+describe("custom issue messages are static", () => {
+  it("never echo submitted values (trustCustom shows them verbatim)", () => {
+    const S = "ZZSENTINEL"
+    const r = sundaySchoolRegistrationSchema.safeParse({
+      ...valid,
+      parent: { firstName: S, lastName: S, email: "zz@example.com", mobile: S },
+      children: [{ ...child, firstName: S, lastName: S, grade: S }, { ...child, firstName: S, lastName: S, grade: S }],
+      emergencyContact: { name: S, phone: S },
+      notes: S,
+    })
+    if (r.success) throw new Error("expected failure")
+    const custom = r.error.issues.filter((i) => i.code === "custom")
+    expect(custom.length).toBeGreaterThan(0)
+    for (const i of custom) expect(i.message).not.toContain(S)
+  })
+})
+
 describe("payload encryption round trip", () => {
+  it("still reads a pending registration stored before gender became required", () => {
+    const legacy = { ...valid, children: [{ ...child, gender: null }, { ...child, firstName: "Kim", gender: "OTHER" }] }
+    const stored = encryptRegistrationPayload(legacy as never)
+    expect(readRegistrationPayload(stored).children.map((c) => c.gender)).toEqual([null, "OTHER"])
+  })
+
   it("leaves no plaintext in the stored string and reads back equal", () => {
     const p = sundaySchoolRegistrationSchema.parse({ ...valid, children: [{ ...child, medicalNotes: "Peanut allergy" }] })
     const stored = encryptRegistrationPayload(p)

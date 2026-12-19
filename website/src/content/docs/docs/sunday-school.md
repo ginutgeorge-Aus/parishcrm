@@ -94,7 +94,7 @@ cannot yet.
 
 Turn on **Settings → Features → Sunday School parent registration** (off by default) to publish a
 public form at `/sundayschoolform`. A parent enters their own details, one to six children (name,
-date of birth, school grade, optional allergies or medical needs), an emergency contact, a photo
+date of birth, gender (male or female, required), school grade, optional allergies or medical needs), an emergency contact, a photo
 consent tick and a privacy-notice tick. Link to it from your parish website; it needs no login and is
 protected by the same spam checks as the membership form (hidden honeypot field, Cloudflare Turnstile
 when configured, and per-address rate limits).

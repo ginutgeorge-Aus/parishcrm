@@ -68,7 +68,7 @@ const payload = {
   father: { firstName: "Pat", lastName: "Example", email: "Pat@Example.com", mobile: "0400000000" },
   mother: { firstName: "Maya", lastName: "Example", email: "Maya@Example.com", mobile: "0400000009" },
   children: [
-    { firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: null, grade: "Year 2", medicalNotes: "Peanut allergy" },
+    { firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: "MALE", grade: "Year 2", medicalNotes: "Peanut allergy" },
     { firstName: "Kim", lastName: "Example", dateOfBirth: "2020-05-06", gender: "FEMALE", grade: "Prep", medicalNotes: null },
   ],
   emergencyContact: { name: "Alex Example", phone: "0400000001" },
@@ -187,6 +187,28 @@ describe("submitSundaySchoolRegistration", () => {
     expect(regDb.create).not.toHaveBeenCalled()
     expect(verifyTurnstile).not.toHaveBeenCalled()
     expect(dbRateLimit).not.toHaveBeenCalled()
+  })
+
+  const legacyPayload = { ...payload, children: [{ ...payload.children[0], gender: "OTHER" }] }
+
+  it("replays a stored submit whose retry carries the legacy gender, without a new row", async () => {
+    regDb.findUnique.mockResolvedValue({ emailHash: "hash:pat@example.com" })
+    const res = await submitSundaySchoolRegistration({ payload: legacyPayload, turnstileToken: "spent", idempotencyKey: KEY })
+    expect(res).toMatchObject({ success: expect.stringContaining("received") })
+    expect(regDb.create).not.toHaveBeenCalled()
+  })
+
+  it("rejects a legacy-gender payload when no stored submit matches its key", async () => {
+    regDb.findUnique.mockResolvedValue(null)
+    const res = await submitSundaySchoolRegistration({ payload: legacyPayload, turnstileToken: "t", idempotencyKey: KEY })
+    expect(res).toHaveProperty("error")
+    expect(regDb.create).not.toHaveBeenCalled()
+  })
+
+  it("rejects a legacy-gender payload sent without an idempotency key", async () => {
+    const res = await submitSundaySchoolRegistration({ payload: legacyPayload, turnstileToken: "t" })
+    expect(res).toHaveProperty("error")
+    expect(regDb.findUnique).not.toHaveBeenCalled()
   })
 
   it("does not treat a key held by a different email as a retry", async () => {
@@ -337,6 +359,35 @@ describe("approveSundaySchoolRegistration", () => {
     const sam = tx.person.updateMany.mock.calls.find((c) => c[0].where.id === 101)?.[0].data
     expect(sam).toMatchObject(expected)
     for (const k of absent as string[]) expect(sam).not.toHaveProperty(k)
+  })
+
+  it.each([
+    ["has no gender: writes the submitted one", null, "MALE"],
+    ["already has a gender: keeps it", "FEMALE", undefined],
+  ])("matched child that %s", async (_n, stored, expected) => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([
+      { id: 101, firstName: "Sam", lastName: "Example", archivedAt: null, role: "CHILD", notes: null, pastoralNotes: null, dateOfBirth: null, gender: stored, emergencyContactName: null, emergencyContactPhone: null },
+    ])
+    await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])
+    const sam = tx.person.updateMany.mock.calls.find((c) => c[0].where.id === 101)?.[0].data
+    if (expected) expect(sam.gender).toBe(expected)
+    else expect(sam).not.toHaveProperty("gender")
+  })
+
+  it("never writes a legacy OTHER gender to a new or matched child", async () => {
+    tx.family.findUnique.mockResolvedValue({ archivedAt: null })
+    tx.person.findMany.mockResolvedValue([
+      { id: 101, firstName: "Sam", lastName: "Example", archivedAt: null, role: "CHILD", notes: null, pastoralNotes: null, dateOfBirth: null, gender: null, emergencyContactName: null, emergencyContactPhone: null },
+    ])
+    const legacy = { ...payload, children: payload.children.map((c) => ({ ...c, gender: "OTHER" })) }
+    regDb.findUnique.mockResolvedValue({ id: 9, status: "PENDING", payload: encryptRegistrationPayload(legacy as never), linkedFamilyId: null })
+    await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [])
+    const sam = tx.person.updateMany.mock.calls.find((c) => c[0].where.id === 101)?.[0].data
+    expect(sam).not.toHaveProperty("gender")
+    const kim = tx.person.create.mock.calls.map((c) => c[0].data).find((d) => d.firstName === "Kim")
+    expect(kim).toBeDefined()
+    expect(kim).not.toHaveProperty("gender")
   })
 
   it("treats a stored timestamp for the same day as the same date of birth", async () => {
