@@ -265,6 +265,11 @@ function blindIndexKey(label: string): Buffer {
  * info = `<label>-domain-key-v1`). Distinct from every blind-index key and from
  * the encryption key itself, and stable across key rotation like the blind
  * indexes. Use for signing tokens that must verify with no new env var.
+ *
+ * ROTATION RULE: the key derives from `ENCRYPTION_KEY_V1` ONLY, never the current
+ * key. Rotating to v2+ leaves every signature valid; retiring or changing v1
+ * invalidates every token already issued (all printed Sunday School badges stop
+ * scanning until reprinted). Never retire v1.
  * @param label domain-separation label, unique per use (e.g. "ss-badge")
  */
 export function deriveDomainKey(label: string): Buffer {

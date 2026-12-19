@@ -379,9 +379,15 @@ describe("scanBadge", () => {
   it("looks the child up in this class, live people only", async () => {
     await scanBadge(4, D, badge())
     expect(p.sundaySchoolEnrolment.findFirst).toHaveBeenCalledWith({
-      where: { classId: 4, personId: 3, person: { archivedAt: null } },
+      where: { classId: 4, personId: 3, person: { archivedAt: null, role: "CHILD" } },
       select: { person: { select: { firstName: true, lastName: true } } },
     })
+  })
+  it("refuses an adult badge: no CHILD-role enrolment row, nothing written", async () => {
+    p.sundaySchoolEnrolment.findFirst.mockResolvedValue(null)
+    expect(await scanBadge(4, D, badge())).toEqual({ error: "Not in this class" })
+    expect(p.sundaySchoolEnrolment.findFirst.mock.calls[0][0].where.person.role).toBe("CHILD")
+    expect(p.sundaySchoolAttendance.createMany).not.toHaveBeenCalled()
   })
   it("refuses an archived person (no live enrolment row) and writes nothing", async () => {
     p.sundaySchoolEnrolment.findFirst.mockResolvedValue(null)

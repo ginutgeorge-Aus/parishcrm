@@ -1,4 +1,7 @@
 import { auth } from "@/auth"
+import { actorId } from "@/lib/actor"
+import { logAudit } from "@/lib/audit"
+import { auditIpFromRequest } from "@/lib/clientIp"
 import { canManageSundaySchool } from "@/lib/roleGuard"
 import { featureNotFound } from "@/lib/featureFlags"
 import { prisma } from "@/lib/prisma"
@@ -8,7 +11,7 @@ import { signBadge } from "@/lib/sundaySchoolBadge"
 import { renderSundaySchoolBadgesPdf } from "@/lib/pdf/SundaySchoolBadgesPdf"
 
 /** GET /api/sunday-school/[id]/badges — printable QR badge sheet for the class's enrolled children. Managers only. */
-export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const session = await auth()
   if (!session?.user) return new Response("Unauthorized", { status: 401 })
   if (!canManageSundaySchool(session.user.role)) return new Response("Forbidden", { status: 403 })
@@ -21,7 +24,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     where: { id, archivedAt: null },
     select: {
       name: true, year: true,
-      enrolments: { where: { person: { archivedAt: null } }, select: { person: { select: { id: true, firstName: true, lastName: true } } } },
+      enrolments: { where: { person: { archivedAt: null, role: "CHILD" } }, select: { person: { select: { id: true, firstName: true, lastName: true } } } },
     },
   })
   if (!cls) return new Response("Not found", { status: 404 })
@@ -32,6 +35,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     .map((p) => ({ name: `${p.firstName} ${p.lastName}`.trim(), qr: signBadge(p.id) }))
   const { name: churchName } = await getChurchSettings()
   const pdf = await renderSundaySchoolBadgesPdf({ className: cls.name, year: cls.year, churchName, students })
+  // After a successful render: the sheet lists children's names, so every issue is audited.
+  await logAudit(actorId(session), "EXPORT_SS_BADGES", "SundaySchoolClass", id, { count: students.length }, auditIpFromRequest(req))
   return new Response(new Uint8Array(pdf), {
     headers: {
       "Content-Type": "application/pdf",

@@ -22,22 +22,23 @@ export function BadgeScanner({ classId, date }: Readonly<{ classId: number; date
   const [open, setOpen] = useState(false)
   const [cameraError, setCameraError] = useState<string | null>(null)
   const [result, setResult] = useState<ScanResult | null>(null)
-  const scannerRef = useRef<{ stop: () => Promise<void>; clear: () => void } | null>(null)
   const last = useRef<{ text: string; at: number }>({ text: "", at: 0 })
   const busy = useRef(false)
 
   useEffect(() => {
     if (!open) return
+    // Per-open state: a stale cleanup from a closed dialog must never touch the scanner of a reopened one.
     let cancelled = false
     let started = false
+    let scanner: { stop: () => Promise<void>; clear: () => void } | null = null
 
     void (async () => {
       try {
         const { Html5Qrcode } = await import("html5-qrcode")
         if (cancelled) return
-        const scanner = new Html5Qrcode(CONTAINER_ID)
-        scannerRef.current = scanner
-        await scanner.start(
+        const mine = new Html5Qrcode(CONTAINER_ID)
+        scanner = mine
+        await mine.start(
           { facingMode: "environment" },
           { fps: 10, qrbox: { width: 220, height: 220 } },
           async (decoded: string) => {
@@ -61,12 +62,8 @@ export function BadgeScanner({ classId, date }: Readonly<{ classId: number; date
         started = true
         if (cancelled) {
           // Closed while the camera was starting: stop() throws mid-startup, so stop now.
-          if (scannerRef.current === scanner) {
-            scannerRef.current = null
-            scanner.stop().then(() => scanner.clear()).catch(() => {})
-          } else {
-            scanner.stop().catch(() => {})
-          }
+          scanner = null
+          mine.stop().then(() => mine.clear()).catch(() => {})
         }
       } catch {
         if (!cancelled) setCameraError("Could not start the camera. Check camera permission and try again.")
@@ -75,9 +72,9 @@ export function BadgeScanner({ classId, date }: Readonly<{ classId: number; date
 
     return () => {
       cancelled = true
-      const s = scannerRef.current
+      const s = scanner
       if (s && started) {
-        scannerRef.current = null
+        scanner = null
         s.stop().then(() => s.clear()).catch(() => {})
       }
     }

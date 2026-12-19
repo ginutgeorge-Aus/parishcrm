@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { readFileSync } from "node:fs"
-import { createHmac } from "node:crypto"
+import { createHmac, hkdfSync } from "node:crypto"
 import { signBadge, verifyBadge } from "@/lib/sundaySchoolBadge"
 
 describe("sundaySchoolBadge", () => {
@@ -48,5 +48,35 @@ describe("sundaySchoolBadge", () => {
     const src = readFileSync(require.resolve("@/lib/sundaySchoolBadge"), "utf8")
     expect(src).toContain("timingSafeEqual")
     expect(src).not.toMatch(/===\s*want|want\s*===/)
+  })
+  describe("key rotation rule (v1-rooted)", () => {
+    const saved = { id: process.env.ENCRYPTION_KEY_ID, v1: process.env.ENCRYPTION_KEY_V1, v2: process.env.ENCRYPTION_KEY_V2 }
+    const restore = (k: string, v: string | undefined) => { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+    afterEach(() => {
+      restore("ENCRYPTION_KEY_ID", saved.id)
+      restore("ENCRYPTION_KEY_V1", saved.v1)
+      restore("ENCRYPTION_KEY_V2", saved.v2)
+    })
+    const v1Key = () => Buffer.from(process.env.ENCRYPTION_KEY!, "base64")
+    const expected = (id: number, key: Buffer) =>
+      createHmac("sha256", Buffer.from(hkdfSync("sha256", key, Buffer.alloc(0), "ss-badge-domain-key-v1", 32)))
+        .update(`ss-badge:${id}`).digest().subarray(0, 16).toString("base64url")
+
+    it("signs under a key HKDF-derived from v1", () => {
+      expect(signBadge(5)).toBe(`ss1.5.${expected(5, v1Key())}`)
+    })
+    it("keeps printed badges valid after rotating the current key to v2", () => {
+      const printed = signBadge(5)
+      process.env.ENCRYPTION_KEY_V1 = process.env.ENCRYPTION_KEY
+      process.env.ENCRYPTION_KEY_V2 = Buffer.alloc(32, 9).toString("base64")
+      process.env.ENCRYPTION_KEY_ID = "v2"
+      expect(signBadge(5)).toBe(printed)
+      expect(verifyBadge(printed)).toBe(5)
+    })
+    it("invalidates every printed badge if v1 changes (never retire v1)", () => {
+      const printed = signBadge(5)
+      process.env.ENCRYPTION_KEY_V1 = Buffer.alloc(32, 7).toString("base64")
+      expect(verifyBadge(printed)).toBeNull()
+    })
   })
 })

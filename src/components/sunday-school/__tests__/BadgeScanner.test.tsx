@@ -105,4 +105,24 @@ describe("BadgeScanner", () => {
     await waitFor(() => expect(stop).toHaveBeenCalled())
     await waitFor(() => expect(clear).toHaveBeenCalled())
   })
+
+  it("a stale close does not stop or clear the scanner of a reopened dialog", async () => {
+    const scanners: { start: jest.Mock; stop: jest.Mock; clear: jest.Mock }[] = []
+    const { Html5Qrcode } = jest.requireMock("html5-qrcode") as { Html5Qrcode: jest.Mock }
+    Html5Qrcode.mockImplementation(() => {
+      const sc = { start: jest.fn().mockResolvedValue(undefined), stop: jest.fn().mockResolvedValue(undefined), clear: jest.fn() }
+      scanners.push(sc)
+      return sc
+    })
+    render(<BadgeScanner classId={7} date="2026-12-13" />)
+    fireEvent.click(screen.getByRole("button", { name: "Scan badges" }))
+    await waitFor(() => expect(scanners).toHaveLength(1))
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" })
+    fireEvent.click(screen.getByRole("button", { name: "Scan badges" }))
+    await waitFor(() => expect(scanners).toHaveLength(2))
+    await waitFor(() => expect(scanners[0].clear).toHaveBeenCalled())
+    expect(scanners[0].stop).toHaveBeenCalledTimes(1)
+    expect(scanners[1].stop).not.toHaveBeenCalled()
+    expect(scanners[1].clear).not.toHaveBeenCalled()
+  })
 })

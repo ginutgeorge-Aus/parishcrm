@@ -4,9 +4,11 @@ import { UserRole } from "@/lib/generated/prisma/enums"
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/featureFlags", () => ({ featureNotFound: jest.fn(async () => null) }))
 jest.mock("@/lib/churchSettings", () => ({ getChurchSettings: jest.fn(async () => ({ name: "Test Church" })) }))
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(async () => true) }))
 jest.mock("@/lib/prisma", () => ({ prisma: { sundaySchoolClass: { findFirst: jest.fn() } } }))
 
 import { auth } from "@/auth"
+import { logAudit } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
 import { GET } from "@/app/api/sunday-school/[id]/badges/route"
 
@@ -47,8 +49,21 @@ describe("GET /api/sunday-school/[id]/badges", () => {
       where: { id: 4, archivedAt: null },
       select: {
         name: true, year: true,
-        enrolments: { where: { person: { archivedAt: null } }, select: { person: { select: { id: true, firstName: true, lastName: true } } } },
+        enrolments: { where: { person: { archivedAt: null, role: "CHILD" } }, select: { person: { select: { id: true, firstName: true, lastName: true } } } },
       },
     })
+  })
+  it("audits a successful render with class id and child count", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "9", role: UserRole.HEADMASTER } })
+    await call()
+    expect(logAudit).toHaveBeenCalledWith(9, "EXPORT_SS_BADGES", "SundaySchoolClass", 4, { count: 2 }, undefined)
+  })
+  it("does not audit a refused or missing request", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: UserRole.TEACHER } })
+    await call()
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: UserRole.ADMIN } })
+    find.mockResolvedValue(null)
+    await call()
+    expect(logAudit).not.toHaveBeenCalled()
   })
 })

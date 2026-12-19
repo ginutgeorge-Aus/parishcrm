@@ -202,7 +202,7 @@ async function scanBadgeFor(classId: number, ymd: string, payload: string): Prom
   const r = await withAuditedLiveClass("scanBadge", classId, async (tx): Promise<ScanResult> => {
     if ((await lockEnrolled(tx, classId, [personId])).length === 0) return { error: "Not in this class" }
     const enrolment = await tx.sundaySchoolEnrolment.findFirst({
-      where: { classId, personId, person: { archivedAt: null } },
+      where: { classId, personId, person: { archivedAt: null, role: "CHILD" } },
       select: { person: { select: { firstName: true, lastName: true } } },
     })
     if (!enrolment) return { error: "Not in this class" }
