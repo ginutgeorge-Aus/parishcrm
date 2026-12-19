@@ -24,6 +24,8 @@ export function BadgeScanner({ classId, date }: Readonly<{ classId: number; date
   const [result, setResult] = useState<ScanResult | null>(null)
   const last = useRef<{ text: string; at: number }>({ text: "", at: 0 })
   const busy = useRef(false)
+  // The scanner that currently owns the reader element; a late clear() from a closed one must not wipe it.
+  const active = useRef<unknown>(null)
 
   useEffect(() => {
     if (!open) return
@@ -38,6 +40,7 @@ export function BadgeScanner({ classId, date }: Readonly<{ classId: number; date
         if (cancelled) return
         const mine = new Html5Qrcode(CONTAINER_ID)
         scanner = mine
+        active.current = mine
         await mine.start(
           { facingMode: "environment" },
           { fps: 10, qrbox: { width: 220, height: 220 } },
@@ -63,7 +66,8 @@ export function BadgeScanner({ classId, date }: Readonly<{ classId: number; date
         if (cancelled) {
           // Closed while the camera was starting: stop() throws mid-startup, so stop now.
           scanner = null
-          mine.stop().then(() => mine.clear()).catch(() => {})
+          if (active.current === mine) active.current = null
+          mine.stop().then(() => { if (active.current === null) mine.clear() }).catch(() => {})
         }
       } catch {
         if (!cancelled) setCameraError("Could not start the camera. Check camera permission and try again.")
@@ -75,7 +79,9 @@ export function BadgeScanner({ classId, date }: Readonly<{ classId: number; date
       const s = scanner
       if (s && started) {
         scanner = null
-        s.stop().then(() => s.clear()).catch(() => {})
+        if (active.current === s) active.current = null
+        // Skip clear() if a reopened dialog's scanner has taken over the reader element meanwhile.
+        s.stop().then(() => { if (active.current === null) s.clear() }).catch(() => {})
       }
     }
   }, [open, classId, date, router])

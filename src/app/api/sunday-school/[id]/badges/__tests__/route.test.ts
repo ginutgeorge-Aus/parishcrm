@@ -5,11 +5,13 @@ jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/featureFlags", () => ({ featureNotFound: jest.fn(async () => null) }))
 jest.mock("@/lib/churchSettings", () => ({ getChurchSettings: jest.fn(async () => ({ name: "Test Church" })) }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(async () => true) }))
+jest.mock("@/lib/pdf/SundaySchoolBadgesPdf", () => ({ renderSundaySchoolBadgesPdf: jest.fn(async () => Buffer.from("%PDF-1.4 stub")) }))
 jest.mock("@/lib/prisma", () => ({ prisma: { sundaySchoolClass: { findFirst: jest.fn() } } }))
 
 import { auth } from "@/auth"
 import { logAudit } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
+import { renderSundaySchoolBadgesPdf } from "@/lib/pdf/SundaySchoolBadgesPdf"
 import { GET } from "@/app/api/sunday-school/[id]/badges/route"
 
 const find = (prisma as unknown as { sundaySchoolClass: { findFirst: jest.Mock } }).sundaySchoolClass.findFirst
@@ -49,9 +51,27 @@ describe("GET /api/sunday-school/[id]/badges", () => {
       where: { id: 4, archivedAt: null },
       select: {
         name: true, year: true,
-        enrolments: { where: { person: { archivedAt: null, role: "CHILD" } }, select: { person: { select: { id: true, firstName: true, lastName: true } } } },
+        enrolments: {
+          where: { person: { archivedAt: null, role: "CHILD" } },
+          orderBy: { id: "asc" },
+          take: 501,
+          select: { person: { select: { id: true, firstName: true, lastName: true } } },
+        },
       },
     })
+    expect(res.headers.get("x-export-truncated")).toBeNull()
+  })
+  it("prints the first 500 and flags truncation when the class has more", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: UserRole.HEADMASTER } })
+    find.mockResolvedValue({
+      name: "Grade 1", year: 2026,
+      enrolments: Array.from({ length: 501 }, (_, i) => ({ person: { id: i + 1, firstName: "A", lastName: `L${i}` } })),
+    })
+    const res = await call()
+    expect(res.status).toBe(200)
+    expect(res.headers.get("x-export-truncated")).toBe("true")
+    expect((renderSundaySchoolBadgesPdf as jest.Mock).mock.calls[0][0].students).toHaveLength(500)
+    expect(logAudit).toHaveBeenCalledWith(1, "EXPORT_SS_BADGES", "SundaySchoolClass", 4, { count: 500, truncated: true }, undefined)
   })
   it("audits a successful render with class id and child count", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "9", role: UserRole.HEADMASTER } })

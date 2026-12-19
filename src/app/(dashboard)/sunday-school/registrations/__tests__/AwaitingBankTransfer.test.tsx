@@ -50,4 +50,6 @@ it("shows the server error and does not refresh when marking fails", async () =>
   fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Mark paid" }))
   expect(await screen.findByRole("alert")).toHaveTextContent("not an unpaid bank transfer")
   expect(refresh).not.toHaveBeenCalled()
+  // Focus returns to the row button once the dialog closes, so the failure is not announced from <body>.
+  await waitFor(() => expect(screen.getByRole("button", { name: "Mark paid" })).toHaveFocus())
 })

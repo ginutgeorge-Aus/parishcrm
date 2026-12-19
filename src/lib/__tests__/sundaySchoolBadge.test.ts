@@ -32,6 +32,10 @@ describe("sundaySchoolBadge", () => {
     expect(verifyBadge(`ss1.2147483648.${sig}`)).toBeNull()
     expect(verifyBadge(`ss1.9999999999.${sig}`)).toBeNull()
   })
+  it("signBadge refuses an id above the int32 range, matching verifyBadge", () => {
+    expect(() => signBadge(2_147_483_648)).toThrow("invalid person id")
+    expect(verifyBadge(signBadge(2_147_483_647))).toBe(2_147_483_647)
+  })
   it("rejects a signature made with a different key", () => {
     const other = createHmac("sha256", Buffer.alloc(32, 1)).update("ss-badge:5").digest().subarray(0, 16).toString("base64url")
     expect(verifyBadge(`ss1.5.${other}`)).toBeNull()

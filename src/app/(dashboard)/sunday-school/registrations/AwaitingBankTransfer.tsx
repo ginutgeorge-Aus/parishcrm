@@ -37,17 +37,20 @@ export function AwaitingBankTransfer({ rows }: Readonly<{ rows: AwaitingRow[] }>
       return
     }
     const id = row.id
+    // The row stays on a failure; hand focus back to its button (skip if the refresh already removed it).
+    const restoreFocus = () => { if (opener.isConnected) opener.focus() }
     setError(null)
     startTransition(async () => {
       try {
         const res = await markSundaySchoolRegistrationPaid(id)
-        if (res && "error" in res) setError(res.error)
+        if (res && "error" in res) { setError(res.error); restoreFocus() }
         else {
           if (res) toastResult(res)
           router.refresh()
         }
       } catch {
         setError("Something went wrong. Please try again.")
+        restoreFocus()
       }
     })
   }

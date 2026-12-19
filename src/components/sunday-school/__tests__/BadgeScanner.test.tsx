@@ -108,9 +108,12 @@ describe("BadgeScanner", () => {
 
   it("a stale close does not stop or clear the scanner of a reopened dialog", async () => {
     const scanners: { start: jest.Mock; stop: jest.Mock; clear: jest.Mock }[] = []
+    // The first scanner's stop() stays pending until the reopened dialog's scanner is running.
+    let finishFirstStop: () => void = () => {}
     const { Html5Qrcode } = jest.requireMock("html5-qrcode") as { Html5Qrcode: jest.Mock }
     Html5Qrcode.mockImplementation(() => {
-      const sc = { start: jest.fn().mockResolvedValue(undefined), stop: jest.fn().mockResolvedValue(undefined), clear: jest.fn() }
+      const stop = scanners.length === 0 ? jest.fn(() => new Promise<void>((r) => { finishFirstStop = r })) : jest.fn().mockResolvedValue(undefined)
+      const sc = { start: jest.fn().mockResolvedValue(undefined), stop, clear: jest.fn() }
       scanners.push(sc)
       return sc
     })
@@ -118,10 +121,12 @@ describe("BadgeScanner", () => {
     fireEvent.click(screen.getByRole("button", { name: "Scan badges" }))
     await waitFor(() => expect(scanners).toHaveLength(1))
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" })
+    await waitFor(() => expect(scanners[0].stop).toHaveBeenCalledTimes(1))
     fireEvent.click(screen.getByRole("button", { name: "Scan badges" }))
     await waitFor(() => expect(scanners).toHaveLength(2))
-    await waitFor(() => expect(scanners[0].clear).toHaveBeenCalled())
-    expect(scanners[0].stop).toHaveBeenCalledTimes(1)
+    await act(async () => { finishFirstStop(); await Promise.resolve() })
+    // The old scanner's late clear() would wipe the reopened reader's DOM, so it is skipped.
+    expect(scanners[0].clear).not.toHaveBeenCalled()
     expect(scanners[1].stop).not.toHaveBeenCalled()
     expect(scanners[1].clear).not.toHaveBeenCalled()
   })

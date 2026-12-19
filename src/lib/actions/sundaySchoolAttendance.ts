@@ -221,7 +221,8 @@ async function scanBadgeFor(classId: number, ymd: string, payload: string): Prom
       if (wrote === 0) previous = await current()
     }
     if (wrote === 0) {
-      if (previous === null) return { error: "Could not mark the badge, please scan again" }
+      // Still Absent after our conditional update missed: the row changed under us, so never report it as "already".
+      if (previous === null || previous === "ABSENT") return { error: "Could not mark the badge, please scan again" }
       return { name, outcome: "already", status: previous }
     }
     await logAuditGuardedTx(tx, g.actor, "SS_ATTENDANCE_MARKED", ENTITY, classId, { date: g.ymd, personId, status: "PRESENT", previousStatus: previous })

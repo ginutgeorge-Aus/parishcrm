@@ -126,9 +126,13 @@ const FIELD_LABELS: Record<string, string> = {
   monthlyAmount: "Monthly subscription", date: "Declaration date",
 }
 
+const TOP_LEVEL_LABELS: Record<string, string> = { privacyConsent: "Privacy notice", photoConsent: "Photo consent", children: "Children" }
+
 /** Plain label for a dotted payload path, e.g. "spouse.dateOfBirth" -> "Spouse date of birth". */
 export function labelForPath(path: ReadonlyArray<PropertyKey>): string {
   const [section, ...rest] = path.map(String)
+  // Top-level fields with no section: label them by name instead of "Entry field".
+  if (rest.length === 0 && TOP_LEVEL_LABELS[section]) return TOP_LEVEL_LABELS[section]
   const field = rest.filter((k) => !/^\d+$/.test(k)).pop() ?? section
   const idx = rest.find((k) => /^\d+$/.test(k))
   // Sunday School child form labels the select "Gender" (membership form says "Sex"): match what the user sees.
@@ -155,6 +159,7 @@ export function firstIssueMessage(error: z.ZodError, opts: { trustCustom?: boole
   // Our own messages (EMAIL_MSG, DATE_MSG) are plain; anything else is mapped from the issue code.
   let reason: string
   if (issue.message === EMAIL_MSG || issue.message === DATE_MSG || issue.message === GENDER_MSG || (opts.trustCustom && issue.code === "custom")) reason = issue.message
+  else if (issue.path.length === 1 && ((issue.path[0] === "privacyConsent" && issue.code === "invalid_value") || (issue.path[0] === "children" && issue.code === "too_small"))) reason = issue.message
   else if (issue.code === "too_big") reason = "Too long"
   else if (issue.code === "too_small") reason = "This field is required"
   else if (issue.code === "invalid_type" && issue.input === undefined) reason = "This field is required"

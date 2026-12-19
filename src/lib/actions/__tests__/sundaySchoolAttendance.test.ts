@@ -422,6 +422,12 @@ describe("scanBadge", () => {
     expect(p.sundaySchoolAttendance.createMany).not.toHaveBeenCalled()
     expect(p.sundaySchoolAttendance.updateMany).not.toHaveBeenCalled()
   })
+  it("asks for a retry when the reread still shows Absent after the conditional update missed", async () => {
+    p.sundaySchoolAttendance.findUnique.mockResolvedValue({ status: "ABSENT" })
+    p.sundaySchoolAttendance.updateMany.mockResolvedValue({ count: 0 })
+    expect(await scanBadge(4, D, badge())).toEqual({ error: "Could not mark the badge, please scan again" })
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
   it("keeps a Late set by a concurrent write after the Absent read (no overwrite)", async () => {
     p.sundaySchoolAttendance.findUnique.mockResolvedValueOnce({ status: "ABSENT" }).mockResolvedValueOnce({ status: "LATE" })
     p.sundaySchoolAttendance.updateMany.mockResolvedValue({ count: 0 })
