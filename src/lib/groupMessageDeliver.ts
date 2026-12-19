@@ -95,12 +95,16 @@ export async function resolveGroupRecipient(id: number, status: Status): Promise
 const OWNER_ALERT_INTERVAL_MS = 6 * 60 * 60 * 1000
 const lastOwnerAlert = new Map<number, number>()
 
+/** True when this message was not alerted about within the window. Read-only: see `recordOwnerAlert`. */
 function shouldAlertOwner(messageId: number, now: number = Date.now()): boolean {
   const last = lastOwnerAlert.get(messageId)
-  if (last !== undefined && now - last < OWNER_ALERT_INTERVAL_MS) return false
+  return last === undefined || now - last >= OWNER_ALERT_INTERVAL_MS
+}
+
+/** Start the throttle window for a message. Called only after the alert was actually sent. */
+function recordOwnerAlert(messageId: number, now: number = Date.now()): void {
   for (const [id, at] of lastOwnerAlert) if (now - at >= OWNER_ALERT_INTERVAL_MS) lastOwnerAlert.delete(id)
   lastOwnerAlert.set(messageId, now)
-  return true
 }
 
 /** Test-only: forget which messages the owner was already alerted about. */
@@ -332,7 +336,11 @@ export async function deliverGroupMessage(messageId: number): Promise<DeliverCou
   if (firstSendError !== undefined) {
     // One alert per pass, never per recipient. Counts only, never an address.
     const summary = `Group email "${ctx.subject}" (${ctx.groupName}): ${counts.failed} failed, ${counts.unknown} unknown${counts.aborted ? ", pass stopped early" : ""}`
-    if (shouldAlertOwner(messageId)) await alertOwnerEmailFailure(summary, firstSendError, sawAmbiguous)
+    // An UNKNOWN outcome (mail may have gone out) always alerts: a human must check before resending, so the
+    // throttle must not hide it. The window starts only once an alert was actually sent.
+    if (sawAmbiguous || shouldAlertOwner(messageId)) {
+      if (await alertOwnerEmailFailure(summary, firstSendError, sawAmbiguous)) recordOwnerAlert(messageId)
+    }
   }
   if (thrown) throw thrown.reason
   return counts

@@ -158,14 +158,15 @@ export function isAmbiguousDeliveryError(err: unknown): boolean {
  * @param failedSubject subject (or summary) of what failed
  * @param cause the send error
  * @param ambiguous true when delivery is unknown rather than failed
+ * @returns true only when the alert email was handed to the transport (false: no owner address, or the send failed)
  */
-export async function alertOwnerEmailFailure(failedSubject: string, cause: unknown, ambiguous = false): Promise<void> {
+export async function alertOwnerEmailFailure(failedSubject: string, cause: unknown, ambiguous = false): Promise<boolean> {
   try {
     // Dynamic import so email.ts's module graph never pulls in Prisma at load —
     // only the (rare) failure path touches the DB.
     const { prisma } = await import("@/lib/prisma")
     const setting = await prisma.appSetting.findUnique({ where: { key: "ownerNotificationEmail" } })
-    if (!setting?.value) return
+    if (!setting?.value) return false
     const { transporter, user } = makeTransporter()
     const churchName = await getChurchName()
     const reason = cause instanceof Error ? cause.message : String(cause)
@@ -185,8 +186,10 @@ export async function alertOwnerEmailFailure(failedSubject: string, cause: unkno
       subject,
       text,
     })
+    return true
   } catch {
     // Nothing more we can do — the mail system itself is unavailable.
+    return false
   }
 }
 

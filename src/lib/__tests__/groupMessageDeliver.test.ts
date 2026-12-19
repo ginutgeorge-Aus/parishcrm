@@ -42,6 +42,7 @@ beforeEach(() => {
   p.groupMessageRecipient.update.mockResolvedValue({})
   setPerson({})
   send.mockResolvedValue(undefined)
+  ;(alertOwnerEmailFailure as jest.Mock).mockResolvedValue(true)
   ;(isAmbiguousDeliveryError as jest.Mock).mockReturnValue(false)
 })
 
@@ -241,6 +242,23 @@ describe("deliverGroupMessage", () => {
     await deliverGroupMessage(1)
     expect(alertOwnerEmailFailure).toHaveBeenCalledTimes(3)
     jest.restoreAllMocks()
+  })
+
+  it("does not start the throttle window when the alert could not be sent", async () => {
+    send.mockRejectedValue(new Error("connect refused"))
+    ;(alertOwnerEmailFailure as jest.Mock).mockResolvedValueOnce(false)
+    await deliverGroupMessage(1)
+    await deliverGroupMessage(1) // the first alert never went out, so this pass retries it
+    expect(alertOwnerEmailFailure).toHaveBeenCalledTimes(2)
+  })
+
+  it("an UNKNOWN outcome alerts even inside the throttle window", async () => {
+    send.mockRejectedValue(new Error("x"))
+    await deliverGroupMessage(1) // clean failure: alert, window starts
+    ;(isAmbiguousDeliveryError as jest.Mock).mockReturnValue(true)
+    await deliverGroupMessage(1) // ambiguous: must not be swallowed by the 6h window
+    expect(alertOwnerEmailFailure).toHaveBeenCalledTimes(2)
+    expect((alertOwnerEmailFailure as jest.Mock).mock.calls[1][2]).toBe(true)
   })
 
   it("a success resets the failure streak", async () => {
