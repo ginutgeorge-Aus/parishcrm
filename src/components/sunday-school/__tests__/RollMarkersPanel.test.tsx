@@ -47,4 +47,10 @@ describe("RollMarkersPanel", () => {
     rerender(<RollMarkersPanel classId={1} markers={markers} assignable={assignable} people={people} readOnly />)
     expect(screen.queryByLabelText("Person record for Volunteer One")).toBeNull()
   })
+  it("shows a marker's own linked person even when not in the shared options (live but untagged, or archived)", () => {
+    const people = [{ id: 7, name: "Tina Teacher" }]
+    const linked = { ...markers[0], personId: 9, linkedPerson: { id: 9, name: "Una Untagged" } }
+    render(<RollMarkersPanel classId={1} markers={[linked]} assignable={assignable} people={people} />)
+    expect(screen.getByLabelText("Person record for Volunteer One")).toHaveTextContent("Una Untagged")
+  })
 })

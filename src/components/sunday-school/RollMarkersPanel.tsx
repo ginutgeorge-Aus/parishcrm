@@ -11,8 +11,9 @@ import { linkLoginToPerson } from "@/lib/actions/sundaySchoolTeacherLink"
 
 type Login = { id: number; name: string; email: string }
 /** An assigned marker; `active` false = the login is no longer a Teacher or Event organiser, so it grants nothing. */
-type Marker = Login & { active: boolean; personId: number | null; warning: string | null }
 type PersonOption = { id: number; name: string }
+/** `linkedPerson`: the marker's current person, offered in its own Select even when it is not in the shared `people` list (untagged, or archived), so the Select is never blank and no other marker can pick it. */
+type Marker = Login & { active: boolean; personId: number | null; warning: string | null; linkedPerson?: PersonOption | null }
 
 /**
  * Assign teacher logins (TEACHER, or legacy EVENT_ORGANISER) that may take this
@@ -81,7 +82,8 @@ export function RollMarkersPanel({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="none">Not linked</SelectItem>
-                    {people.map((p) => <SelectItem key={p.id} value={String(p.id)}>{p.name}</SelectItem>)}
+                    {(m.linkedPerson && !people.some((p) => p.id === m.linkedPerson?.id) ? [...people, m.linkedPerson] : people)
+                      .map((p) => <SelectItem key={p.id} value={String(p.id)}>{p.name}</SelectItem>)}
                   </SelectContent>
                 </Select>
               )}
