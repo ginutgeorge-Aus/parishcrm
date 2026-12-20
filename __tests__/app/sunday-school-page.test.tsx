@@ -13,6 +13,7 @@ jest.mock("@/lib/prisma", () => ({
     sundaySchoolYearLock: { findMany: jest.fn().mockResolvedValue([]) },
     sundaySchoolRegistration: { count: jest.fn().mockResolvedValue(0) },
     sundaySchoolMessage: { findMany: jest.fn().mockResolvedValue([]) },
+    sundaySchoolMessageRecipient: { groupBy: jest.fn().mockResolvedValue([]) },
   },
 }))
 jest.mock("next/navigation", () => ({
@@ -228,6 +229,24 @@ describe("/sunday-school/[id]", () => {
     expect(html).toContain('href="/sunday-school/1/message"')
     expect(html).toContain("Parent emails")
     expect(html).toContain("No parent emails sent yet.")
+  })
+
+  it("lists sent parent emails with their tally and links older ones to the message page", async () => {
+    as("ADMIN")
+    ;(prisma.sundaySchoolClass.findUnique as jest.Mock).mockResolvedValue(cls())
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
+    const at = new Date("2026-12-01T01:00:00Z")
+    const page = Array.from({ length: 21 }, (_, i) => ({ id: 40 - i, subject: i === 0 ? "No class Sunday" : `Older ${i}`, body: "See you soon", createdAt: at, sentBy: { name: "Sam" } }))
+    ;(prisma.sundaySchoolMessage.findMany as jest.Mock).mockResolvedValueOnce(page)
+    ;(prisma.sundaySchoolMessageRecipient.groupBy as jest.Mock).mockResolvedValueOnce([
+      { messageId: 40, status: "SENT", _count: { _all: 2 } },
+      { messageId: 40, status: "FAILED", _count: { _all: 1 } },
+    ])
+    const html = await renderClass()
+    expect(html).toContain("No class Sunday")
+    expect(html).toContain("2 sent, 1 failed")
+    expect(html).not.toContain("No parent emails sent yet.")
+    expect(html).toContain('href="/sunday-school/1/message?before=21"')
   })
 
   it("loads candidates for an editor, flagging children and current class", async () => {

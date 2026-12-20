@@ -9,12 +9,12 @@ jest.mock("@/lib/prisma", () => ({
 jest.mock("@/lib/crypto", () => ({ decrypt: jest.fn((v: string) => v.replace(/^enc:/, "")) }))
 jest.mock("@/lib/logger", () => ({ logger: { error: jest.fn(), info: jest.fn(), warn: jest.fn() } }))
 jest.mock("@/lib/churchSettings", () => ({ getChurchSettings: jest.fn(async () => ({ name: "Test Church" })) }))
-jest.mock("@/lib/email", () => ({ sendEmail: jest.fn(), isAmbiguousDeliveryError: jest.fn(() => false) }))
+jest.mock("@/lib/email", () => ({ sendEmail: jest.fn(), isAmbiguousDeliveryError: jest.fn(() => false), alertOwnerEmailFailure: jest.fn(async () => {}) }))
 
 import { prisma } from "@/lib/prisma"
-import { sendEmail, isAmbiguousDeliveryError } from "@/lib/email"
-import { MAX_DELIVERY_ATTEMPTS } from "@/lib/groupMessageDeliver"
-import { claimSsRecipient, deliverSsMessage, runSsMessageSweep } from "@/lib/sundaySchoolMessageDeliver"
+import { sendEmail, isAmbiguousDeliveryError, alertOwnerEmailFailure } from "@/lib/email"
+import { MAX_DELIVERY_ATTEMPTS, GROUP_MESSAGE_LEASE_MS } from "@/lib/groupMessageDeliver"
+import { claimSsRecipient, deliverSsMessage, runSsMessageSweep, __resetSsOwnerAlertThrottle } from "@/lib/sundaySchoolMessageDeliver"
 
 const p = prisma as unknown as {
   sundaySchoolMessage: { findUnique: jest.Mock; findMany: jest.Mock }
@@ -26,6 +26,7 @@ const updates = () => p.sundaySchoolMessageRecipient.update.mock.calls.map((c) =
 
 beforeEach(() => {
   jest.clearAllMocks()
+  __resetSsOwnerAlertThrottle()
   p.sundaySchoolMessage.findUnique.mockResolvedValue({ subject: "No class", body: "enc:See you next week", class: { name: "Year 3" } })
   p.sundaySchoolMessageRecipient.findMany.mockResolvedValue([{ id: 11, personId: 1, status: "PENDING", claimedAt: null }])
   p.sundaySchoolMessageRecipient.updateMany.mockResolvedValue({ count: 1 })
@@ -38,7 +39,11 @@ beforeEach(() => {
 describe("claimSsRecipient", () => {
   it("closes a stale claim as UNKNOWN, then claims only queued PENDING or retryable FAILED", async () => {
     expect(await claimSsRecipient(5)).toBe(true)
-    expect(p.sundaySchoolMessageRecipient.updateMany.mock.calls[0][0].data).toEqual({ status: "UNKNOWN" })
+    const stale = p.sundaySchoolMessageRecipient.updateMany.mock.calls[0][0]
+    // Only a PENDING row whose lease has lapsed is closed: a fresh claim or a FAILED row must never match.
+    expect(stale.where).toEqual({ id: 5, status: "PENDING", claimedAt: { lt: expect.any(Date) } })
+    expect(stale.where.claimedAt.lt.getTime()).toBeLessThanOrEqual(Date.now() - GROUP_MESSAGE_LEASE_MS + 1000)
+    expect(stale.data).toEqual({ status: "UNKNOWN" })
     const arg = p.sundaySchoolMessageRecipient.updateMany.mock.calls[1][0]
     expect(arg.where).toEqual({ id: 5, OR: [{ status: "FAILED", attempts: { lt: MAX_DELIVERY_ATTEMPTS } }, { status: "PENDING", claimedAt: null }] })
     expect(arg.data.attempts).toEqual({ increment: 1 })
@@ -79,11 +84,15 @@ describe("deliverSsMessage", () => {
     expect(send.mock.calls[1][3]).not.toContain("ann@example.com")
   })
 
-  it("an undecryptable message body sends nothing", async () => {
+  it("an undecryptable message body sends nothing, alerts the owner once and throws", async () => {
     const { decrypt } = jest.requireMock("@/lib/crypto") as { decrypt: jest.Mock }
     decrypt.mockImplementationOnce(() => { throw new Error("bad key") })
-    expect(await deliverSsMessage(7)).toEqual({ sent: 0, failed: 0, unknown: 0, inFlight: 0 })
+    await expect(deliverSsMessage(7)).rejects.toThrow("could not be decrypted")
     expect(send).not.toHaveBeenCalled()
+    expect(alertOwnerEmailFailure).toHaveBeenCalledTimes(1)
+    decrypt.mockImplementationOnce(() => { throw new Error("bad key") })
+    await expect(deliverSsMessage(7)).rejects.toThrow()
+    expect(alertOwnerEmailFailure).toHaveBeenCalledTimes(1) // throttled
   })
 
   it("clean send failure is retryable FAILED; ambiguous is terminal UNKNOWN", async () => {
@@ -134,7 +143,7 @@ describe("deliverSsMessage", () => {
   it("an undecryptable subject sends nothing", async () => {
     const { decrypt } = jest.requireMock("@/lib/crypto") as { decrypt: jest.Mock }
     decrypt.mockImplementationOnce((v: string) => v).mockImplementationOnce(() => { throw new Error("bad key") })
-    expect(await deliverSsMessage(7)).toEqual({ sent: 0, failed: 0, unknown: 0, inFlight: 0 })
+    await expect(deliverSsMessage(7)).rejects.toThrow("could not be decrypted")
     expect(send).not.toHaveBeenCalled()
   })
 
@@ -148,7 +157,38 @@ describe("deliverSsMessage", () => {
     send.mockRejectedValue(new Error("down"))
     expect((await deliverSsMessage(7)).aborted).toBe(true)
     const refund = p.sundaySchoolMessageRecipient.updateMany.mock.calls.map((c) => c[0]).find((a) => a.data.attempts?.decrement)
-    expect(refund).toEqual({ where: { id: { in: [1, 2, 3] }, status: "FAILED", attempts: { gt: 0 } }, data: { attempts: { decrement: 1 } } })
+    // Fenced to each failure's own claim: claimedAt is the timestamp that claim wrote.
+    const claimTimes = p.sundaySchoolMessageRecipient.updateMany.mock.calls.map((c) => c[0]).filter((a) => a.data.attempts?.increment).map((a) => a.data.claimedAt)
+    expect(refund).toEqual({
+      where: { OR: [1, 2, 3].map((id, i) => ({ id, claimedAt: claimTimes[i], status: "FAILED", attempts: { gt: 0 } })) },
+      data: { attempts: { decrement: 1 } },
+    })
+    expect(refund.where.OR.every((w: { claimedAt: unknown }) => w.claimedAt instanceof Date)).toBe(true)
+  })
+
+  it("sends one throttled owner summary per pass when any send failed, counts only", async () => {
+    send.mockRejectedValueOnce(new Error("refused"))
+    await deliverSsMessage(7)
+    expect(alertOwnerEmailFailure).toHaveBeenCalledTimes(1)
+    const [summary, cause, ambiguous] = (alertOwnerEmailFailure as jest.Mock).mock.calls[0]
+    expect(summary).toBe('Sunday School email "No class" (Year 3): 1 failed, 0 unknown')
+    expect(cause).toBeInstanceOf(Error)
+    expect(ambiguous).toBe(false)
+    send.mockRejectedValueOnce(new Error("refused"))
+    await deliverSsMessage(7)
+    expect(alertOwnerEmailFailure).toHaveBeenCalledTimes(1)
+  })
+
+  it("no owner alert when every send succeeds or a parent is only skipped", async () => {
+    await deliverSsMessage(7)
+    expect(alertOwnerEmailFailure).not.toHaveBeenCalled()
+  })
+
+  it("a failing FAILED write is retried once so the row is not left PENDING", async () => {
+    send.mockRejectedValueOnce(new Error("refused"))
+    p.sundaySchoolMessageRecipient.update.mockRejectedValueOnce(new Error("db")).mockResolvedValue({})
+    expect((await deliverSsMessage(7)).failed).toBe(1)
+    expect(updates()).toEqual([{ status: "FAILED" }, { status: "FAILED" }])
   })
 
   it("permanently rejected addresses close terminal FAILED and never count toward the outage streak", async () => {
@@ -226,11 +266,11 @@ describe("runSsMessageSweep", () => {
     expect(stale.data).toEqual({ status: "UNKNOWN" })
   })
 
-  it("one message that throws does not starve the later ones", async () => {
+  it("one message that throws does not starve the later ones, but the sweep still reports failure", async () => {
     p.sundaySchoolMessage.findMany.mockResolvedValue([{ id: 7 }, { id: 8 }])
     p.sundaySchoolMessageRecipient.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 0 })
     p.sundaySchoolMessage.findUnique.mockRejectedValueOnce(new Error("boom")).mockResolvedValue({ subject: "S", body: "enc:B", class: { name: "Y3" } })
-    const c = await runSsMessageSweep(new Date())
-    expect(c).toMatchObject({ messages: 1, sent: 1 })
+    await expect(runSsMessageSweep(new Date())).rejects.toThrow("1 message(s) failed")
+    expect(send).toHaveBeenCalledTimes(1) // message 8 was still delivered
   })
 })

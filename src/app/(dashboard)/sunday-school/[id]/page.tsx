@@ -97,7 +97,9 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
       adultsAllowed ? enrolQuery({ not: "CHILD" }) : Promise.resolve([]),
     ])
     : [[], [], []]
-  const [rollMarkers, assignableMarkers, sessions, linkablePeople] = await Promise.all([
+  // Parent-email history (OSS-14): staff who can send see it; VIEWER does not.
+  const showMessages = canManageSundaySchool(session.user.role)
+  const [rollMarkers, assignableMarkers, sessions, linkablePeople, parentHistory] = await Promise.all([
     markerViewer
       ? prisma.sundaySchoolRollMarker.findMany({
         where: { classId: id, user: { archivedAt: null } },
@@ -134,10 +136,8 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
         orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
       })
       : [],
+    showMessages ? loadSsMessageHistory(id) : Promise.resolve({ messages: [], nextBefore: null }),
   ])
-  // Parent-email history (OSS-14): staff who can send see it; VIEWER does not.
-  const showMessages = canManageSundaySchool(session.user.role)
-  const parentMessages = showMessages ? await loadSsMessageHistory(id) : []
   const enrolCandidates = [...childCandidates, ...otherCandidates]
     .sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName))
 
@@ -256,7 +256,7 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
         <Card>
           <CardHeader><CardTitle>Parent emails</CardTitle></CardHeader>
           <CardContent>
-            <ParentMessageHistory messages={parentMessages} />
+            <ParentMessageHistory messages={parentHistory.messages} nextBefore={parentHistory.nextBefore} olderHref={`/sunday-school/${id}/message`} />
           </CardContent>
         </Card>
       )}

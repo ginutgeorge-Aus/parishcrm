@@ -27,11 +27,15 @@ describe("ParentMessageForm", () => {
     expect(body.maxLength).toBe(10000)
   })
 
-  it("pre-selects only the given children and disables send when nobody is reachable", () => {
+  it("pre-selects only the given children; send is aria-disabled and described by the count when nobody is reachable", () => {
     render(<ParentMessageForm action={action} students={students} preselected={[3]} />)
     expect(screen.getByText("This email will go to 0 parents.")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Send email" })).toBeDisabled()
+    const send = screen.getByRole("button", { name: "Send email" })
+    expect(send).toHaveAttribute("aria-disabled", "true")
+    expect(send).toHaveAttribute("aria-describedby", "parent-count")
     fireEvent.click(screen.getByRole("button", { name: "Whole class" }))
+    expect(screen.getByRole("button", { name: "Send email" })).toBeEnabled()
+    expect(screen.getByRole("button", { name: "Send email" })).toHaveAttribute("aria-disabled", "false")
     expect(screen.getByText("This email will go to 2 parents.")).toBeInTheDocument()
     fireEvent.click(screen.getByLabelText("Amy Kid"))
     expect(screen.getByText("This email will go to 2 parents.")).toBeInTheDocument()

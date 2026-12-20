@@ -10,7 +10,7 @@ export const SS_MESSAGE_WINDOW_MS = 5 * 60 * 1000
 
 /** Most parents one send may reach (a class is far smaller): bounds one message's email volume. */
 export const SS_MESSAGE_MAX_RECIPIENTS = 200
-/** Most sends one login may make per rolling day, on top of the hourly cap (GROUP_MESSAGE_USER_LIMIT sends per hour). */
+/** Most sends one login may make per fixed 24-hour window, on top of the hourly cap (GROUP_MESSAGE_USER_LIMIT sends per hour). */
 export const SS_MESSAGE_USER_DAILY_LIMIT = 30
 export const SS_MESSAGE_USER_DAILY_WINDOW_MS = 24 * 60 * 60 * 1000
 

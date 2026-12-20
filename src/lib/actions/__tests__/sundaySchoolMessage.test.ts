@@ -89,6 +89,11 @@ describe("sendSsParentMessage", () => {
     await expect(run()).rejects.toThrow("REDIRECT")
     expect(lockEnrolled).toHaveBeenCalledWith(prisma, 4, [1, 2])
     expect(selectParentRecipients).toHaveBeenLastCalledWith(4, [1, 2], prisma)
+    // The lock must be taken before the in-transaction re-selection, or the re-check races an enrolment change.
+    const lockOrder = (lockEnrolled as jest.Mock).mock.invocationCallOrder[0]
+    const selects = (selectParentRecipients as jest.Mock).mock.invocationCallOrder
+    expect(lockOrder).toBeGreaterThan(selects[0])
+    expect(lockOrder).toBeLessThan(selects[1])
     expect(p.sundaySchoolMessageRecipient.createMany).toHaveBeenCalledWith({ data: [{ messageId: 70, personId: 10 }] })
     expect(logAuditGuardedTx).toHaveBeenCalledWith(expect.anything(), 9, "SS_PARENT_MESSAGE_SENT", "SundaySchoolClass", 4, { messageId: 70, students: 1, recipients: 1, skipped: 1 })
   })
@@ -182,6 +187,9 @@ describe("sendSsParentMessage", () => {
   it("accepts a 200-char subject and a 10,000-char body (CRLF counted as one)", async () => {
     const body = "a\r\n".repeat(3333) + "a"
     await expect(run(4, form({ subject: "x".repeat(200), body, studentIds: ["1"] }))).rejects.toThrow("REDIRECT")
+    // The stored (encrypted) body is the normalised text: LF only, 3333 + 1 line characters.
+    expect(p.sundaySchoolMessage.create.mock.calls[0][0].data.body).toBe(`enc:${"a\n".repeat(3333)}a`)
+    expect(p.sundaySchoolMessage.create.mock.calls[0][0].data.subject).toBe(`enc:${"x".repeat(200)}`)
   })
 
   it("refuses when no selected child has a reachable parent", async () => {

@@ -1,12 +1,13 @@
 "use client"
 
-import { useActionState, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { FormFeedback } from "@/components/ui/FormFeedback"
+import { FormError } from "@/components/shared/FormError"
+import { useRetainedForm } from "@/components/shared/useRetainedForm"
 import { MAX_SS_MESSAGE_BODY, MAX_SS_MESSAGE_SUBJECT } from "@/lib/sundaySchoolMessageSchema"
 import type { ActionResult } from "@/lib/actions/types"
 
@@ -16,7 +17,7 @@ export type FormStudent = { personId: number; name: string; parentIds: number[];
 /**
  * Compose form for a Sunday School parent email: pick children, then subject +
  * plain-text body. Shows the deduped parent count live (siblings share parents).
- * The send action redirects on success, so only errors render here.
+ * The send action redirects on success, so only errors render here (as a `FormError`).
  * @param action `sendSsParentMessage` bound to the class id
  * @param students the class's live children
  * @param preselected ids checked on load (all, or the session's absentees)
@@ -30,8 +31,8 @@ export function ParentMessageForm({
   students: FormStudent[]
   preselected: number[]
 }>) {
-  const [state, formAction, isPending] = useActionState(action, undefined)
-  // Controlled: React 19 resets uncontrolled fields after a form action, which would wipe the draft on an error.
+  // useRetainedForm submits via onSubmit so a rejected send never resets the form; the fields stay controlled for the parent count.
+  const [state, onSubmit, isPending, errorSeq] = useRetainedForm(action)
   const [subject, setSubject] = useState("")
   const [body, setBody] = useState("")
   const [selected, setSelected] = useState<Set<number>>(() => new Set(preselected))
@@ -56,8 +57,8 @@ export function ParentMessageForm({
   }
 
   return (
-    <form action={formAction} className="max-w-2xl space-y-4">
-      <FormFeedback state={state} />
+    <form onSubmit={onSubmit} className="max-w-2xl space-y-4">
+      <FormError error={state?.error} errorKey={errorSeq} />
       <fieldset className="space-y-2 rounded-lg border bg-card p-4">
         <legend className="px-1 text-sm font-medium text-foreground">Children</legend>
         <div className="flex flex-wrap gap-2">
@@ -83,7 +84,7 @@ export function ParentMessageForm({
             </li>
           ))}
         </ul>
-        <p className="text-sm font-medium text-foreground" aria-live="polite">
+        <p id="parent-count" className="text-sm font-medium text-foreground" aria-live="polite">
           This email will go to {parentCount} {parentCount === 1 ? "parent" : "parents"}.
         </p>
       </fieldset>
@@ -96,7 +97,14 @@ export function ParentMessageForm({
         <Textarea id="body" name="body" value={body} onChange={(e) => setBody(e.target.value)} rows={10} maxLength={MAX_SS_MESSAGE_BODY} required />
         <p className="text-xs text-muted-foreground">Plain text. Each parent is greeted by first name; the class and church name are added below.</p>
       </div>
-      <Button type="submit" disabled={isPending || parentCount === 0} className="w-full sm:w-auto">
+      <Button
+        type="submit"
+        disabled={isPending}
+        aria-disabled={isPending || parentCount === 0}
+        aria-describedby={parentCount === 0 ? "parent-count" : undefined}
+        onClick={(e) => { if (parentCount === 0) e.preventDefault() }}
+        className="w-full sm:w-auto"
+      >
         {isPending ? "Sending…" : "Send email"}
       </Button>
     </form>

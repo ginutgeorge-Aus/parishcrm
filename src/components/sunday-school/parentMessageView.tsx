@@ -12,6 +12,8 @@ import { CHILD_SKIP_LABELS, loadStudentParents } from "@/lib/sundaySchoolParents
 import { loadSsMessageHistory, type SsHistoryMessage } from "@/lib/sundaySchoolMessageHistory"
 import { STATUS_LABELS } from "@/lib/groupMessageHistory"
 import { sendSsParentMessage } from "@/lib/actions/sundaySchoolMessage"
+import { PageHeader } from "@/components/shared/PageHeader"
+import { Button } from "@/components/ui/button"
 import { ParentMessageForm } from "@/components/sunday-school/ParentMessageForm"
 
 /** Route specifics that differ between the staff dashboard and the volunteer portal. */
@@ -32,9 +34,11 @@ function isRealYmd(v: unknown): v is string {
  * Sent parent emails for a class, newest first, with a per-status tally. Names
  * and counts only, never an address. The caller loads them (loadSsMessageHistory)
  * after checking access; kept synchronous so it renders inside any page.
- * @param messages the class's recent messages
+ * @param messages one page of the class's messages
+ * @param nextBefore cursor for the next older page, or null/undefined when there is none
+ * @param olderHref message-page path the "Older messages" link points at (`?before=<cursor>` is appended)
  */
-export function ParentMessageHistory({ messages }: Readonly<{ messages: SsHistoryMessage[] }>) {
+export function ParentMessageHistory({ messages, nextBefore = null, olderHref }: Readonly<{ messages: SsHistoryMessage[]; nextBefore?: number | null; olderHref?: string }>) {
   if (messages.length === 0) return <p className="text-sm text-muted-foreground">No parent emails sent yet.</p>
   return (
     <div className="space-y-2">
@@ -50,6 +54,9 @@ export function ParentMessageHistory({ messages }: Readonly<{ messages: SsHistor
           <p className="mt-3 whitespace-pre-wrap text-sm">{m.body}</p>
         </details>
       ))}
+      {nextBefore !== null && olderHref && (
+        <Button asChild variant="outline" className="w-full sm:w-auto"><Link href={`${olderHref}?before=${nextBefore}`}>Older messages</Link></Button>
+      )}
     </div>
   )
 }
@@ -62,12 +69,12 @@ export function ParentMessageHistory({ messages }: Readonly<{ messages: SsHistor
  * no compose form. `?absent=YYYY-MM-DD` pre-selects the children marked ABSENT
  * on that date's roll; otherwise the whole class is selected.
  * @param params route params promise holding the class id
- * @param searchParams `absent` (roll date) and `sent` (success notice)
+ * @param searchParams `absent` (roll date), `sent` (success notice) and `before` (older-history cursor, a message id)
  * @param scope "dashboard" or "organiser"
  */
 export async function renderParentMessagePage(
   params: Promise<{ id: string }>,
-  searchParams: Promise<{ absent?: string | string[]; sent?: string | string[] }>,
+  searchParams: Promise<{ absent?: string | string[]; sent?: string | string[]; before?: string | string[] }>,
   scope: keyof typeof SCOPES,
 ) {
   const session = await auth()
@@ -95,14 +102,16 @@ export async function renderParentMessagePage(
     preselected = marks.map((m) => m.personId)
   }
   const backHref = scope === "dashboard" ? `${base}/${id}` : base
+  const before = typeof sp.before === "string" ? parseRouteId(sp.before) : null
+  const history = await loadSsMessageHistory(id, before ?? undefined)
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
-      <div>
-        <Link href={backHref} className="mb-1 inline-block text-xs text-muted-foreground hover:text-foreground">← {backLabel}</Link>
-        <h1 className="text-2xl font-bold text-foreground">Email parents · {cls.name}</h1>
-        {absent && <p className="text-sm text-muted-foreground">Children marked absent on {absent} are selected.</p>}
-      </div>
+      <PageHeader
+        eyebrow={<Link href={backHref} className="mb-1 inline-block text-xs text-muted-foreground hover:text-foreground">← {backLabel}</Link>}
+        title={`Email parents · ${cls.name}`}
+        description={absent ? `Children marked absent on ${absent} are selected.` : undefined}
+      />
       {typeof sp.sent === "string" && <p role="status" className="rounded-lg border bg-card p-3 text-sm">Email queued. Delivery status shows below.</p>}
       {locked ? (
         <p className="text-sm text-muted-foreground">This school year is locked, so parents can no longer be emailed from this class.</p>
@@ -115,7 +124,7 @@ export async function renderParentMessagePage(
       )}
       <section className="space-y-2">
         <h2 className="text-lg font-semibold text-foreground">Sent emails</h2>
-        <ParentMessageHistory messages={await loadSsMessageHistory(id)} />
+        <ParentMessageHistory messages={history.messages} nextBefore={history.nextBefore} olderHref={`${base}/${id}/message`} />
       </section>
     </div>
   )

@@ -41,7 +41,7 @@ const p = prisma as unknown as {
   sundaySchoolAttendance: { findMany: jest.Mock }
 }
 const params = Promise.resolve({ id: "4" })
-const render = async (scope: "dashboard" | "organiser", sp: { absent?: string | string[]; sent?: string | string[] } = {}, id = params) =>
+const render = async (scope: "dashboard" | "organiser", sp: { absent?: string | string[]; sent?: string | string[]; before?: string | string[] } = {}, id = params) =>
   renderToStaticMarkup(await renderParentMessagePage(id, Promise.resolve(sp), scope))
 
 beforeEach(() => {
@@ -54,7 +54,7 @@ beforeEach(() => {
     { personId: 1, name: "Amy Kid", parentIds: [10], reason: null },
     { personId: 2, name: "Ben Kid", parentIds: [], reason: "NO_PARENT" },
   ])
-  ;(loadSsMessageHistory as jest.Mock).mockResolvedValue([])
+  ;(loadSsMessageHistory as jest.Mock).mockResolvedValue({ messages: [], nextBefore: null })
   p.sundaySchoolAttendance.findMany.mockResolvedValue([])
 })
 
@@ -112,6 +112,23 @@ describe("renderParentMessagePage", () => {
     expect(p.sundaySchoolAttendance.findMany).not.toHaveBeenCalled()
   })
 
+  it("passes a valid ?before cursor to the history and links older messages from nextBefore", async () => {
+    ;(loadSsMessageHistory as jest.Mock).mockResolvedValue({
+      messages: [{ id: 5, subject: "Older one", body: "x", createdAt: new Date("2026-12-01T01:00:00Z"), sentBy: "Sam", counts: {} }],
+      nextBefore: 5,
+    })
+    const html = await render("organiser", { before: "9" })
+    expect(loadSsMessageHistory).toHaveBeenCalledWith(4, 9)
+    expect(html).toContain("Older one")
+    expect(html).toContain('href="/my-classes/4/message?before=5"')
+    expect(html).toContain("Older messages")
+  })
+
+  it.each(["abc", "0", ["9"]])("ignores a junk ?before %p", async (before) => {
+    await render("dashboard", { before })
+    expect(loadSsMessageHistory).toHaveBeenCalledWith(4, undefined)
+  })
+
   it("replaces the compose form with a notice when the school year is locked, without loading parents", async () => {
     ;(lockedYears as jest.Mock).mockResolvedValue(new Set([2026]))
     const html = await render("dashboard")
@@ -135,5 +152,12 @@ describe("ParentMessageHistory", () => {
     expect(html).toContain("See you next week")
     expect(html).toMatch(/2 sent, 1 failed/i)
     expect(html).toContain("no recipients")
+    expect(html).not.toContain("Older messages")
+  })
+
+  it("links to older messages only when there is a cursor and a target", () => {
+    const m = [{ id: 1, subject: "S", body: "b", createdAt: new Date("2026-12-01T01:00:00Z"), sentBy: "Sam", counts: {} }]
+    expect(renderToStaticMarkup(<ParentMessageHistory messages={m} nextBefore={7} olderHref="/sunday-school/4/message" />)).toContain('href="/sunday-school/4/message?before=7"')
+    expect(renderToStaticMarkup(<ParentMessageHistory messages={m} nextBefore={null} olderHref="/sunday-school/4/message" />)).not.toContain("Older messages")
   })
 })

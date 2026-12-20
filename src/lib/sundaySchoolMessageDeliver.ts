@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma"
 import { decrypt } from "@/lib/crypto"
 import { logger } from "@/lib/logger"
-import { sendEmail, isAmbiguousDeliveryError } from "@/lib/email"
+import { sendEmail, isAmbiguousDeliveryError, alertOwnerEmailFailure } from "@/lib/email"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { escapeHtml } from "@/lib/escapeHtml"
 import { DeliveryStatus, FamilyRole } from "@/lib/generated/prisma/enums"
@@ -26,6 +26,28 @@ const SWEEP_MESSAGE_LIMIT = 50
 
 type Status = "SENT" | "FAILED" | "UNKNOWN"
 
+// One owner summary per message per 6h (own map: Sunday School and group message ids are separate sequences).
+const OWNER_ALERT_INTERVAL_MS = 6 * 60 * 60 * 1000
+const lastOwnerAlert = new Map<number, number>()
+
+/**
+ * Throttle the owner alert so a message stuck in an outage mails the owner once per interval, not per sweep.
+ * @param messageId SundaySchoolMessage id
+ * @param now current epoch ms
+ */
+function shouldAlertOwner(messageId: number, now: number = Date.now()): boolean {
+  const last = lastOwnerAlert.get(messageId)
+  if (last !== undefined && now - last < OWNER_ALERT_INTERVAL_MS) return false
+  for (const [id, at] of lastOwnerAlert) if (now - at >= OWNER_ALERT_INTERVAL_MS) lastOwnerAlert.delete(id)
+  lastOwnerAlert.set(messageId, now)
+  return true
+}
+
+/** Test-only: forget which messages the owner was already alerted about. */
+export function __resetSsOwnerAlertThrottle(): void {
+  lastOwnerAlert.clear()
+}
+
 /**
  * Prisma filter for recipients a pass must look at: queued, retryable FAILED,
  * and PENDING rows whose lease went stale (closed as UNKNOWN, never resent).
@@ -48,6 +70,15 @@ function openRecipientWhere(now: Date) {
  * @returns true if this caller won the claim and must send
  */
 export async function claimSsRecipient(id: number): Promise<boolean> {
+  return (await claimSs(id)) !== null
+}
+
+/**
+ * Claim with the claim's own timestamp, which fences later writes (the outage refund) to this claim.
+ * @param id SundaySchoolMessageRecipient id
+ * @returns the claim's `claimedAt` when this caller won it, otherwise null
+ */
+async function claimSs(id: number): Promise<Date | null> {
   const at = new Date()
   const staleBefore = new Date(at.getTime() - GROUP_MESSAGE_LEASE_MS)
   await prisma.sundaySchoolMessageRecipient.updateMany({
@@ -64,7 +95,7 @@ export async function claimSsRecipient(id: number): Promise<boolean> {
     },
     data: { status: DeliveryStatus.PENDING, claimedAt: at, attempts: { increment: 1 } },
   })
-  return r.count > 0
+  return r.count > 0 ? at : null
 }
 
 /**
@@ -109,10 +140,11 @@ export function renderSsMessageText(firstName: string, body: string, className: 
  * @param recipientId the ledger row
  * @param personId the parent
  * @param ctx message text and names
+ * @param onError called with each send error, so the pass can report one owner alert
  * @returns the outcome; "SKIPPED" when the parent is no longer mailable; "REJECTED" when the mail server permanently
  *   refused this one address (terminal FAILED, not an outage signal)
  */
-async function sendClaimed(recipientId: number, personId: number, ctx: MessageCtx): Promise<Status | "SKIPPED" | "REJECTED"> {
+async function sendClaimed(recipientId: number, personId: number, ctx: MessageCtx, onError: (err: unknown) => void): Promise<Status | "SKIPPED" | "REJECTED"> {
   let person
   try {
     person = await prisma.person.findUnique({
@@ -146,8 +178,16 @@ async function sendClaimed(recipientId: number, personId: number, ctx: MessageCt
       await prisma.sundaySchoolMessageRecipient.update({ where: { id: recipientId }, data: { status: "FAILED", attempts: MAX_DELIVERY_ATTEMPTS } })
       return "REJECTED"
     }
+    onError(err)
     const status: Status = isAmbiguousDeliveryError(err) ? "UNKNOWN" : "FAILED"
-    await resolveSsRecipient(recipientId, status)
+    try {
+      await resolveSsRecipient(recipientId, status)
+    } catch (writeErr) {
+      // A failed terminal write would leave the row PENDING until its lease lapsed, then UNKNOWN. Nothing was
+      // delivered on a clean failure, so retry the write once; an ambiguous send must stay unresent either way.
+      logger.error(`[ssMessage] recipient ${recipientId} could not record ${status} (${writeErr instanceof Error ? writeErr.name : "error"})`)
+      if (status === "FAILED") await resolveSsRecipient(recipientId, "FAILED").catch(() => {})
+    }
     return status
   }
   try {
@@ -173,7 +213,10 @@ async function sendClaimed(recipientId: number, personId: number, ctx: MessageCt
 export async function deliverSsMessage(messageId: number): Promise<DeliverCounts & { aborted?: boolean }> {
   const counts: DeliverCounts & { aborted?: boolean } = { sent: 0, failed: 0, unknown: 0, inFlight: 0 }
   let streak = 0
-  let streakIds: number[] = []
+  let streakClaims: { id: number; claimedAt: Date }[] = []
+  let firstSendError: unknown
+  let sawAmbiguous = false
+  const onError = (err: unknown) => { firstSendError ??= err; if (isAmbiguousDeliveryError(err)) sawAmbiguous = true }
   const msg = await prisma.sundaySchoolMessage.findUnique({
     where: { id: messageId },
     select: { subject: true, body: true, class: { select: { name: true } } },
@@ -188,7 +231,10 @@ export async function deliverSsMessage(messageId: number): Promise<DeliverCounts
     subject = decrypt(msg.subject)
   } catch {
     logger.error(`[ssMessage] message ${messageId} text undecryptable — not sent (run rotation/backfill)`)
-    return counts
+    // Throw so the sweep and cron report the failure instead of a clean run, and tell the owner (throttled).
+    const cause = new Error(`Sunday School message ${messageId} text could not be decrypted`)
+    if (shouldAlertOwner(messageId)) await alertOwnerEmailFailure(`Sunday School email (message ${messageId}): text undecryptable, nothing sent`, cause).catch(() => {})
+    throw cause
   }
   const ctx: MessageCtx = { subject, body, className: msg.class.name, churchName, contactEmail: contactEmail?.trim() || undefined }
 
@@ -200,27 +246,35 @@ export async function deliverSsMessage(messageId: number): Promise<DeliverCounts
   })
   const staleBefore = new Date(Date.now() - GROUP_MESSAGE_LEASE_MS)
   for (const r of open) {
-    if (!(await claimSsRecipient(r.id))) {
+    const claimedAt = await claimSs(r.id)
+    if (!claimedAt) {
       if (r.status === "PENDING" && r.claimedAt && r.claimedAt < staleBefore) counts.unknown++
       else counts.inFlight++
       continue
     }
-    const outcome = await sendClaimed(r.id, r.personId, ctx)
+    const outcome = await sendClaimed(r.id, r.personId, ctx, onError)
     if (outcome === "SENT") counts.sent++
     else if (outcome === "UNKNOWN") counts.unknown++
     else counts.failed++
     // Only a transient failure counts toward the outage streak. A skipped (no longer mailable) or permanently
     // rejected recipient says nothing about SMTP health: skipped leaves the streak alone, rejected proves the server is up.
-    if (outcome === "FAILED") { streak++; streakIds.push(r.id) }
-    else if (outcome !== "SKIPPED") { streak = 0; streakIds = [] }
+    if (outcome === "FAILED") { streak++; streakClaims.push({ id: r.id, claimedAt }) }
+    else if (outcome !== "SKIPPED") { streak = 0; streakClaims = [] }
     if (streak >= MAX_CONSECUTIVE_FAILURES) { counts.aborted = true; break }
   }
-  if (counts.aborted && streakIds.length > 0) {
-    // Outage: give back the attempt those failures used. Best-effort; a lost refund only costs an attempt.
+  if (counts.aborted && streakClaims.length > 0) {
+    // Outage: give back the attempt those failures used. Fenced to each failure's own claim (claimedAt), so a row a
+    // concurrent pass has since re-claimed or failed again is not decremented past what this pass consumed.
+    // Best-effort; a lost refund only costs an attempt.
     await prisma.sundaySchoolMessageRecipient.updateMany({
-      where: { id: { in: streakIds }, status: "FAILED", attempts: { gt: 0 } },
+      where: { OR: streakClaims.map((c) => ({ id: c.id, claimedAt: c.claimedAt, status: DeliveryStatus.FAILED, attempts: { gt: 0 } })) },
       data: { attempts: { decrement: 1 } },
     }).catch(() => logger.error("[ssMessage] outage attempt refund failed — attempts stay consumed"))
+  }
+  if (firstSendError !== undefined) {
+    // One alert per pass, never per recipient. Counts only, never an address.
+    const summary = `Sunday School email "${ctx.subject}" (${ctx.className}): ${counts.failed} failed, ${counts.unknown} unknown${counts.aborted ? ", pass stopped early" : ""}`
+    if (shouldAlertOwner(messageId)) await alertOwnerEmailFailure(summary, firstSendError, sawAmbiguous).catch(() => {})
   }
   return counts
 }
@@ -254,7 +308,7 @@ export async function closeStaleSsRecipients(now: Date): Promise<number> {
  * Scheduler job: close out recipients of messages past the retry window, then
  * retry recent Sunday School messages that still have queued or failed recipients.
  * One message that throws (e.g. an undecryptable body) is logged and skipped, so it
- * cannot starve the rest.
+ * cannot starve the rest; the sweep then throws after the loop so the failure is reported.
  * @param now current instant
  * @returns summed counts (numbers only, so the scheduler log never carries PII)
  */
@@ -270,11 +324,13 @@ export async function runSsMessageSweep(now: Date): Promise<DeliverCounts & { me
     orderBy: { id: "asc" },
     take: SWEEP_MESSAGE_LIMIT,
   })
+  let errors = 0
   for (const m of messages) {
     let c: Awaited<ReturnType<typeof deliverSsMessage>>
     try {
       c = await deliverSsMessage(m.id)
     } catch (err) {
+      errors++
       logger.error(`[ssMessage] sweep: delivery of message ${m.id} threw — skipped (${err instanceof Error ? err.name : "error"})`)
       continue
     }
@@ -282,5 +338,7 @@ export async function runSsMessageSweep(now: Date): Promise<DeliverCounts & { me
     total.messages++
     if (c.aborted) break
   }
+  // The other messages were still tried; now surface the failure so the cron route and scheduler do not report success.
+  if (errors > 0) throw new Error(`Sunday School message sweep: ${errors} message(s) failed to deliver`)
   return total
 }
