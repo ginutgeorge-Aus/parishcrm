@@ -30,6 +30,7 @@ type Family = {
   marriageDate?: Date | null
   monthlyDues?: number | null
   notes?: string | null
+  noGreetings?: boolean
   // Last-seen version for optimistic concurrency. Serialized across the
   // RSC boundary as a Date or ISO string depending on Next's transport.
   updatedAt?: Date | string
@@ -149,6 +150,20 @@ export function FamilyForm({
           />
         </div>
       )}
+
+      <div className="flex min-h-11 items-start gap-3">
+        <input
+          id="noGreetings"
+          name="noGreetings"
+          type="checkbox"
+          defaultChecked={family?.noGreetings ?? false}
+          className="mt-1 size-5 shrink-0 accent-primary"
+        />
+        <Label htmlFor="noGreetings" className="flex-col items-start gap-0.5 font-normal">
+          <span className="font-medium">No greetings</span>
+          <span className="text-sm text-muted-foreground">Never send this family&apos;s members birthday or anniversary emails.</span>
+        </Label>
+      </div>
 
       <div className="space-y-2">
         <Label htmlFor="notes">Notes</Label>

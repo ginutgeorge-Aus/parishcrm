@@ -202,7 +202,7 @@ async function sendCelebrationBirthday(
  */
 async function sendDueBirthdays(pass: Pass): Promise<Counts> {
   const rows = await prisma.person.findMany({
-    where: { dateOfBirth: { not: null }, archivedAt: null },
+    where: { dateOfBirth: { not: null }, archivedAt: null, family: { noGreetings: false } },
     select: {
       id: true, firstName: true, lastName: true, dateOfBirth: true,
       email: true, emailConsent: true, gender: true, family: { select: { name: true } },
@@ -246,7 +246,7 @@ async function sendDueBirthdays(pass: Pass): Promise<Counts> {
 async function sendDueAnniversaries(pass: Pass): Promise<Counts> {
   const { sendDate } = pass
   const rows = await prisma.family.findMany({
-    where: { marriageDate: { not: null }, archivedAt: null },
+    where: { marriageDate: { not: null }, archivedAt: null, noGreetings: false },
     select: {
       id: true, name: true, marriageDate: true,
       people: {

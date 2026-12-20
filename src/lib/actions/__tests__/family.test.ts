@@ -192,7 +192,7 @@ describe("createFamily", () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
     ;(prisma.family.create as jest.Mock).mockResolvedValue({ id: 7 })
     await expect(createFamily(undefined, form(VALID))).rejects.toThrow("NEXT_REDIRECT")
-    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "FAMILY_CREATED", "Family", 7, { monthlyDues: null })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "FAMILY_CREATED", "Family", 7, { monthlyDues: null, noGreetings: false })
   })
 
   it("keeps a blank submitted dues field as no obligation", async () => {
@@ -265,6 +265,33 @@ describe("updateFamily", () => {
         if (field === "suburb") expect(data).not.toHaveProperty("suburbHash")
       }
     )
+  })
+
+  describe("no-greetings switch", () => {
+    beforeEach(() => {
+      ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "OFFICE_ADMIN" } })
+      ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({ id: 3, archivedAt: null })
+      ;(prisma.family.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    })
+
+    it("saves a ticked box and audits it", async () => {
+      await expect(updateFamily(3, undefined, form({ ...VALID, noGreetings: "on" }))).rejects.toThrow()
+      expect((prisma.family.updateMany as jest.Mock).mock.calls[0][0].data.noGreetings).toBe(true)
+      expect(logAuditTx).toHaveBeenCalled()
+      expect(JSON.stringify((logAuditTx as jest.Mock).mock.calls[0])).toContain('"noGreetings":true')
+    })
+
+    it("an unticked (absent) box clears the flag", async () => {
+      await expect(updateFamily(3, undefined, form(VALID))).rejects.toThrow()
+      expect((prisma.family.updateMany as jest.Mock).mock.calls[0][0].data.noGreetings).toBe(false)
+    })
+
+    it("a VIEWER cannot set it", async () => {
+      ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "VIEWER" } })
+      const r = await updateFamily(3, undefined, form({ ...VALID, noGreetings: "on" }))
+      expect(r).toEqual({ error: "Unauthorized" })
+      expect(prisma.family.updateMany).not.toHaveBeenCalled()
+    })
   })
 
   describe("optimistic concurrency", () => {

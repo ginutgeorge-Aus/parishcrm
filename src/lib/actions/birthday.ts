@@ -26,9 +26,10 @@ export async function sendBirthdayEmail(personId: number): Promise<ActionResultW
 
   const person = await prisma.person.findUnique({
     where: { id: personId },
-    select: { id: true, firstName: true, email: true, emailConsent: true, archivedAt: true, gender: true, dateOfBirth: true },
+    select: { id: true, firstName: true, email: true, emailConsent: true, archivedAt: true, gender: true, dateOfBirth: true, family: { select: { noGreetings: true } } },
   })
   if (!person || person.archivedAt) return { error: "Member not found" }
+  if (person.family?.noGreetings) return { error: "This family is set to receive no greetings" }
   if (!person.emailConsent) return { error: "Member has not consented to email" }
   // decrypt throws on a corrupt/rotated-key ciphertext — catch it so the action
   // returns a clean error instead of an unhandled 500. Mirrors the per-row
@@ -137,7 +138,7 @@ export async function sendBirthdayEmailsBulk(
   }
 
   const rows = await prisma.person.findMany({
-    where: { dateOfBirth: { not: null }, archivedAt: null },
+    where: { dateOfBirth: { not: null }, archivedAt: null, family: { noGreetings: false } },
     select: {
       id: true, firstName: true, lastName: true, dateOfBirth: true,
       email: true, emailConsent: true, gender: true, family: { select: { name: true } },

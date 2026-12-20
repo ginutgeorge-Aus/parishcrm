@@ -30,11 +30,12 @@ export async function sendAnniversaryEmail(familyId: number): Promise<ActionResu
   const family = await prisma.family.findUnique({
     where: { id: familyId },
     select: {
-      id: true, marriageDate: true, archivedAt: true,
+      id: true, marriageDate: true, archivedAt: true, noGreetings: true,
       people: { where: { archivedAt: null, role: COUPLE }, select: { id: true, firstName: true, role: true, email: true, emailConsent: true } },
     },
   })
   if (!family || family.archivedAt) return { error: "Family not found" }
+  if (family.noGreetings) return { error: "This family is set to receive no greetings" }
   if (!family.marriageDate) return { error: "Family has no marriage date" }
 
   const couple = [...family.people].sort((a, b) => (a.role === "HEAD" ? -1 : 1) - (b.role === "HEAD" ? -1 : 1))
@@ -100,7 +101,7 @@ export async function sendAnniversaryEmailsBulk(
   if (!ANNIVERSARY_WINDOWS.includes(windowDays as (typeof ANNIVERSARY_WINDOWS)[number])) return { error: "Invalid window" }
 
   const rows = await prisma.family.findMany({
-    where: { marriageDate: { not: null }, archivedAt: null },
+    where: { marriageDate: { not: null }, archivedAt: null, noGreetings: false },
     select: {
       id: true, name: true, marriageDate: true,
       people: { where: { archivedAt: null, role: COUPLE }, select: { id: true, firstName: true, role: true, email: true, emailConsent: true } },

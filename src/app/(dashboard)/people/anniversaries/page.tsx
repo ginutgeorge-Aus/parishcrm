@@ -23,7 +23,7 @@ export default async function AnniversariesPage(props: Readonly<{ searchParams: 
     orderBy: { id: "asc" },
     take: PERSON_FETCH_CAP + 1,
     select: {
-      id: true, name: true, marriageDate: true,
+      id: true, name: true, marriageDate: true, noGreetings: true,
       people: { where: { archivedAt: null, role: { in: ["HEAD", "SPOUSE"] } }, select: { id: true, firstName: true, role: true, email: true, emailConsent: true } },
     },
   })
@@ -34,11 +34,12 @@ export default async function AnniversariesPage(props: Readonly<{ searchParams: 
     people: f.people.map((p) => ({ id: p.id, firstName: p.firstName, role: p.role as FamilyRoleLite, email: p.email ? safeDecrypt(p.email) : null, emailConsent: p.emailConsent })),
   }))
 
+  const noGreetingsIds = new Set(rows.filter((f) => f.noGreetings).map((f) => f.id))
   const upcoming = upcomingAnniversaries(families, windowDays, sydneyToday())
   const clientRows = upcoming.map((d) => {
     const hasEmail = d.recipients.some((r) => r.email && r.email !== "[decryption error]")
     const emailConsent = d.recipients.some((r) => r.emailConsent && r.email && r.email !== "[decryption error]")
-    return { familyId: d.familyId, names: d.coupleNames, family: d.familyName, date: d.dateLabel, years: d.yearsMarried, daysUntil: d.daysUntil, hasEmail, emailConsent }
+    return { familyId: d.familyId, names: d.coupleNames, family: d.familyName, date: d.dateLabel, years: d.yearsMarried, daysUntil: d.daysUntil, hasEmail, emailConsent, noGreetings: noGreetingsIds.has(d.familyId) }
   })
 
   return <AnniversariesClient rows={clientRows} windowDays={windowDays} canEdit={canEdit(session.user.role)} truncated={truncated} />

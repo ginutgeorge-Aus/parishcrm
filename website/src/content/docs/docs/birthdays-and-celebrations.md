@@ -18,6 +18,7 @@ Same pattern for wedding anniversaries — reads `Family.marriageDate`, shows th
 ### Sending rules
 - A birthday/anniversary email is only ever sent to someone with `emailConsent` still set and a usable email address — anyone who has withdrawn consent, or has no email on file, is skipped and counted separately from a real send.
 - A person can never be emailed twice for the same celebration, no matter whether the send came from a manual click, a bulk "send all", or the automatic daily sweep (see below) — they all share one delivery lock, keyed to the celebration's own day. A manual **Send** a few days early therefore also stops the sweep from emailing again on the day.
+- A family can be set to **No greetings** (tick the box on the family's create/edit form; editors only, recorded in the audit log). Nobody in that family receives a birthday or anniversary email: the daily sweep and **Send all due today** leave them out, and a single **Send** is refused. They still appear on the Birthdays and Anniversaries pages, badged **No greetings** with Send disabled.
 - The email's wording adapts to the member's recorded gender (he/she/they pronouns); an unset gender defaults to "they/them".
 - ADMIN can customise the birthday and anniversary email templates (subject/intro/body/signoff) in Settings, and send a test copy to themselves.
 
@@ -45,6 +46,8 @@ The dashboard home page shows a **Birthday widget** and an **Anniversary widget*
 
 ### Idempotent delivery (no double-sends)
 Both the manual send and the automatic sweep share one mechanism: before sending, the code inserts a `CelebrationSend` reservation row (unique on person + action + date). The **insert itself** is the race decision point — if two triggers (say, an admin's manual click and the daily cron) try to claim the same person/day at once, only one insert succeeds; the loser sees a conflict and skips. A `FAILED` reservation (the send attempt itself errored) can be retried; a `SENT` reservation is final. A `PENDING` reservation whose 10-minute lease has gone stale (an invocation crashed mid-send) is never resent: the next send attempt for that person and day marks it `UNKNOWN` and logs it, because the email may already have gone out. A missed greeting is preferred to a duplicate. Each sweep deletes reservation rows older than 7 days.
+
+The switch is the `Family.noGreetings` column. The sweep and the bulk sends filter it in the database query, and the single sends check it before claiming a delivery slot.
 
 ## Configuration
 

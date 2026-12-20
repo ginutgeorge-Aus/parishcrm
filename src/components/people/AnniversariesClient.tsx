@@ -25,6 +25,7 @@ type Row = {
   daysUntil: number
   hasEmail: boolean
   emailConsent: boolean
+  noGreetings?: boolean // family opted out of greetings: blocked, never sent
 }
 
 export function AnniversariesClient({
@@ -47,11 +48,11 @@ export function AnniversariesClient({
   const [sentIds, setSentIds] = useState<Set<number>>(new Set())
 
   const isSent = (r: Row) => sentIds.has(r.familyId)
-  const eligible = (r: Row) => r.hasEmail && r.emailConsent && !isSent(r)
+  const eligible = (r: Row) => r.hasEmail && r.emailConsent && !r.noGreetings && !isSent(r)
   // Bulk send covers anniversaries due today only (PO-approved).
   const bulkEligible = (r: Row) => eligible(r) && r.daysUntil === 0
   const reason = (r: Row) =>
-    isSent(r) ? "Sent" : !r.hasEmail ? "No email" : !r.emailConsent ? "No consent" : "Ready"
+    isSent(r) ? "Sent" : r.noGreetings ? "No greetings" : !r.hasEmail ? "No email" : !r.emailConsent ? "No consent" : "Ready"
 
   const sendOne = (r: Row) => {
     setMessage(null)
