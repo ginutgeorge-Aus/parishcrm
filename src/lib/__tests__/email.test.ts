@@ -130,6 +130,23 @@ describe("email", () => {
     })
   })
 
+  describe("owner alert redaction", () => {
+    it("does not forward raw SMTP error text (which may echo a recipient address) to the owner", async () => {
+      appSettingFindUnique.mockResolvedValue({ value: "owner@example.com" })
+      sendMailMock.mockRejectedValueOnce(
+        Object.assign(new Error("Invalid recipient parent@example.com: 550 5.1.1 user unknown"), {
+          code: "EENVELOPE",
+          responseCode: 550,
+        }),
+      )
+      await expect(sendPasswordResetEmail("parent@example.com", "https://reset/x")).rejects.toBeDefined()
+      const alertText = String(sendMailMock.mock.calls[1][0].text)
+      expect(alertText).not.toContain("parent@example.com")
+      expect(alertText).toContain("EENVELOPE")
+      expect(alertText).toContain("550")
+    })
+  })
+
   describe("not-configured error code", () => {
     it("rejects with code EMAIL_NOT_CONFIGURED when no SMTP creds and no Resend key", async () => {
       delete process.env.GMAIL_USER
