@@ -359,9 +359,12 @@ export async function archiveFamily(id: number): Promise<ActionResult> {
     }
     // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
     await tx.$queryRaw`SELECT id FROM "Person" WHERE "familyId" = ${id} ORDER BY id FOR UPDATE`
-    // Only active members: a member archived on their own keeps their own timestamp, so
-    // unarchiveFamily can tell them apart from members archived with the family.
-    await tx.person.updateMany({ where: { familyId: id, archivedAt: null }, data: { archivedAt: now } })
+    // Only active members: a member archived on their own is not marked, so unarchiveFamily
+    // can tell them apart from members archived with the family (explicit marker, not timestamp equality).
+    await tx.person.updateMany({
+      where: { familyId: id, archivedAt: null },
+      data: { archivedAt: now, archivedWithFamilyAt: now },
+    })
     await logAuditTx(tx, gate.actor, "FAMILY_ARCHIVED", "Family", id)
   })
   if (gone) return { error: "Not found" }
@@ -392,11 +395,13 @@ export async function unarchiveFamily(id: number): Promise<ActionResult> {
     }
     const archivedAt = locked[0].archivedAt
     await tx.family.update({ where: { id }, data: { archivedAt: null } })
-    // Restore only members archived together with the family (same timestamp, set by
-    // archiveFamily). Individually archived members stay archived. A family that was not
-    // archived has nothing to restore.
+    // Restore only members carrying this archive's marker (set by archiveFamily). Individually
+    // archived members stay archived. A family that was not archived has nothing to restore.
     if (archivedAt) {
-      await tx.person.updateMany({ where: { familyId: id, archivedAt }, data: { archivedAt: null } })
+      await tx.person.updateMany({
+        where: { familyId: id, archivedWithFamilyAt: archivedAt },
+        data: { archivedAt: null, archivedWithFamilyAt: null },
+      })
     }
     await logAuditTx(tx, gate.actor, "FAMILY_UNARCHIVED", "Family", id)
   })

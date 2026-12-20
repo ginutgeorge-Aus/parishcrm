@@ -82,6 +82,8 @@ model Person {
   emailConsent            Boolean                        @default(true)
   consentUpdatedAt        DateTime?
   archivedAt              DateTime?
+  // Set only by archiveFamily (= the family's archivedAt); unarchiveFamily restores members carrying it.
+  archivedWithFamilyAt    DateTime?
   bankingName             String?
   ministryRoles           MinistryRole[]                 @default([])
   transactions            Transaction[]

@@ -277,7 +277,7 @@ describe("restorePerson (AUD-5-07)", () => {
     expect(await restorePerson(3, 5)).toBeUndefined()
     expect(prisma.person.updateMany).toHaveBeenCalledWith({
       where: { id: 3, familyId: 5, archivedAt: { not: null }, family: { archivedAt: null } },
-      data: { archivedAt: null },
+      data: { archivedAt: null, archivedWithFamilyAt: null },
     })
     expect(logAuditTx).toHaveBeenCalledWith(tx, 1, "PERSON_RESTORED", "Person", 3, { familyId: 5 })
     expect(revalidatePath).toHaveBeenCalledWith("/families/5")
