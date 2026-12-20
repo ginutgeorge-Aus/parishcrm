@@ -37,8 +37,9 @@ function isRealYmd(v: unknown): v is string {
  * @param messages one page of the class's messages
  * @param nextBefore cursor for the next older page, or null/undefined when there is none
  * @param olderHref message-page path the "Older messages" link points at (`?before=<cursor>` is appended)
+ * @param absent roll date (YYYY-MM-DD) to keep in the "Older messages" link so the compose page keeps its absentee selection
  */
-export function ParentMessageHistory({ messages, nextBefore = null, olderHref }: Readonly<{ messages: SsHistoryMessage[]; nextBefore?: number | null; olderHref?: string }>) {
+export function ParentMessageHistory({ messages, nextBefore = null, olderHref, absent = null }: Readonly<{ messages: SsHistoryMessage[]; nextBefore?: number | null; olderHref?: string; absent?: string | null }>) {
   if (messages.length === 0) return <p className="text-sm text-muted-foreground">No parent emails sent yet.</p>
   return (
     <div className="space-y-2">
@@ -55,7 +56,7 @@ export function ParentMessageHistory({ messages, nextBefore = null, olderHref }:
         </details>
       ))}
       {nextBefore !== null && olderHref && (
-        <Button asChild variant="outline" className="w-full sm:w-auto"><Link href={`${olderHref}?before=${nextBefore}`}>Older messages</Link></Button>
+        <Button asChild variant="outline" className="w-full sm:w-auto"><Link href={`${olderHref}?${new URLSearchParams({ ...(absent ? { absent } : {}), before: String(nextBefore) })}`}>Older messages</Link></Button>
       )}
     </div>
   )
@@ -65,8 +66,8 @@ export function ParentMessageHistory({ messages, nextBefore = null, olderHref }:
  * Shared body of the staff (`/sunday-school/[id]/message`) and volunteer
  * (`/my-classes/[id]/message`) parent-email pages. Page guard: canMarkRoll (the
  * send action re-checks it). Staff without access go home; volunteers get a 404
- * so class ids can't be probed. A missing, archived or locked-year class shows
- * no compose form. `?absent=YYYY-MM-DD` pre-selects the children marked ABSENT
+ * so class ids can't be probed. A missing class is a 404; an archived or locked-year class
+ * shows its history but no compose form. `?absent=YYYY-MM-DD` pre-selects the children marked ABSENT
  * on that date's roll; otherwise the whole class is selected.
  * @param params route params promise holding the class id
  * @param searchParams `absent` (roll date), `sent` (success notice) and `before` (older-history cursor, a message id)
@@ -86,13 +87,15 @@ export async function renderParentMessagePage(
     if (deniedRedirectsHome) redirect("/")
     notFound()
   }
-  const cls = await prisma.sundaySchoolClass.findFirst({ where: { id, archivedAt: null }, select: { id: true, name: true, year: true } })
+  const cls = await prisma.sundaySchoolClass.findFirst({ where: { id }, select: { id: true, name: true, year: true, archivedAt: true } })
   if (!cls) notFound()
+  // An archived class stays readable (its history is linked from the class page) but can no longer be emailed.
+  const archived = Boolean(cls.archivedAt)
   const locked = (await lockedYears([cls.year])).has(cls.year)
 
   const sp = await searchParams
   const absent = isRealYmd(sp.absent) ? sp.absent : null
-  const students = locked ? [] : await loadStudentParents(id)
+  const students = locked || archived ? [] : await loadStudentParents(id)
   let preselected = students.map((s) => s.personId)
   if (absent) {
     const marks = await prisma.sundaySchoolAttendance.findMany({
@@ -113,7 +116,9 @@ export async function renderParentMessagePage(
         description={absent ? `Children marked absent on ${absent} are selected.` : undefined}
       />
       {typeof sp.sent === "string" && <p role="status" className="rounded-lg border bg-card p-3 text-sm">Email queued. Delivery status shows below.</p>}
-      {locked ? (
+      {archived ? (
+        <p className="text-sm text-muted-foreground">This class is archived, so parents can no longer be emailed from it. Past emails are below.</p>
+      ) : locked ? (
         <p className="text-sm text-muted-foreground">This school year is locked, so parents can no longer be emailed from this class.</p>
       ) : (
         <ParentMessageForm
@@ -124,7 +129,7 @@ export async function renderParentMessagePage(
       )}
       <section className="space-y-2">
         <h2 className="text-lg font-semibold text-foreground">Sent emails</h2>
-        <ParentMessageHistory messages={history.messages} nextBefore={history.nextBefore} olderHref={`${base}/${id}/message`} />
+        <ParentMessageHistory messages={history.messages} nextBefore={history.nextBefore} olderHref={`${base}/${id}/message`} absent={absent} />
       </section>
     </div>
   )

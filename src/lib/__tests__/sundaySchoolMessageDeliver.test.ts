@@ -188,7 +188,19 @@ describe("deliverSsMessage", () => {
     send.mockRejectedValueOnce(new Error("refused"))
     p.sundaySchoolMessageRecipient.update.mockRejectedValueOnce(new Error("db")).mockResolvedValue({})
     expect((await deliverSsMessage(7)).failed).toBe(1)
-    expect(updates()).toEqual([{ status: "FAILED" }, { status: "FAILED" }])
+    expect(updates()).toEqual([{ status: "FAILED" }])
+    // The retry is fenced to this pass's claim so it cannot overwrite a later pass's SENT.
+    const claimedAt = p.sundaySchoolMessageRecipient.updateMany.mock.calls.map((c) => c[0]).find((a) => a.data.attempts?.increment).data.claimedAt
+    const retry = p.sundaySchoolMessageRecipient.updateMany.mock.calls.map((c) => c[0]).find((a) => a.where.claimedAt === claimedAt && a.data.status === "FAILED")
+    expect(retry).toEqual({ where: { id: 11, claimedAt }, data: { status: "FAILED" } })
+  })
+
+  it("passes the owner alert only a sanitized error category, never the SMTP response text", async () => {
+    send.mockRejectedValueOnce(Object.assign(new Error("450 mailbox ann@example.com unavailable"), { code: "EENVELOPE", responseCode: 450 }))
+    await deliverSsMessage(7)
+    const [, cause] = (alertOwnerEmailFailure as jest.Mock).mock.calls[0]
+    expect(cause.message).toBe("Send failed: EENVELOPE (SMTP 450)")
+    expect(cause.message).not.toContain("ann@example.com")
   })
 
   it("permanently rejected addresses close terminal FAILED and never count toward the outage streak", async () => {

@@ -134,17 +134,31 @@ export function renderSsMessageText(firstName: string, body: string, className: 
 }
 
 /**
+ * Reduce a send error to a category safe for the owner email. Nodemailer appends the SMTP
+ * response (which can echo a parent's address) to `message`, so only the code, response code and name pass.
+ * @param err the thrown send error
+ */
+function sanitizeSendError(err: unknown): Error {
+  const e = (typeof err === "object" && err !== null ? err : {}) as { code?: unknown; responseCode?: unknown; name?: unknown }
+  const code = typeof e.code === "string" && /^[A-Z0-9_]{1,40}$/.test(e.code) ? e.code : null
+  const smtp = typeof e.responseCode === "number" ? ` (SMTP ${e.responseCode})` : ""
+  const name = typeof e.name === "string" && /^\w{1,40}$/.test(e.name) ? e.name : "Error"
+  return new Error(`Send failed: ${code ?? name}${smtp}`)
+}
+
+/**
  * Send to one already-claimed parent and durably resolve it. A parent who is no
  * longer mailable (archived, opted out, address gone, no longer HEAD/SPOUSE) is
  * closed as a terminal FAILED without sending.
  * @param recipientId the ledger row
+ * @param claimedAt this pass's claim timestamp; fences the FAILED retry write so it cannot overwrite a later pass's outcome
  * @param personId the parent
  * @param ctx message text and names
  * @param onError called with each send error, so the pass can report one owner alert
  * @returns the outcome; "SKIPPED" when the parent is no longer mailable; "REJECTED" when the mail server permanently
  *   refused this one address (terminal FAILED, not an outage signal)
  */
-async function sendClaimed(recipientId: number, personId: number, ctx: MessageCtx, onError: (err: unknown) => void): Promise<Status | "SKIPPED" | "REJECTED"> {
+async function sendClaimed(recipientId: number, claimedAt: Date, personId: number, ctx: MessageCtx, onError: (err: unknown) => void): Promise<Status | "SKIPPED" | "REJECTED"> {
   let person
   try {
     person = await prisma.person.findUnique({
@@ -186,7 +200,8 @@ async function sendClaimed(recipientId: number, personId: number, ctx: MessageCt
       // A failed terminal write would leave the row PENDING until its lease lapsed, then UNKNOWN. Nothing was
       // delivered on a clean failure, so retry the write once; an ambiguous send must stay unresent either way.
       logger.error(`[ssMessage] recipient ${recipientId} could not record ${status} (${writeErr instanceof Error ? writeErr.name : "error"})`)
-      if (status === "FAILED") await resolveSsRecipient(recipientId, "FAILED").catch(() => {})
+      // Fenced to this claim: a row since re-claimed by another pass keeps its newer claimedAt and does not match.
+      if (status === "FAILED") await prisma.sundaySchoolMessageRecipient.updateMany({ where: { id: recipientId, claimedAt }, data: { status: "FAILED" } }).catch(() => {})
     }
     return status
   }
@@ -252,7 +267,7 @@ export async function deliverSsMessage(messageId: number): Promise<DeliverCounts
       else counts.inFlight++
       continue
     }
-    const outcome = await sendClaimed(r.id, r.personId, ctx, onError)
+    const outcome = await sendClaimed(r.id, claimedAt, r.personId, ctx, onError)
     if (outcome === "SENT") counts.sent++
     else if (outcome === "UNKNOWN") counts.unknown++
     else counts.failed++
@@ -274,7 +289,7 @@ export async function deliverSsMessage(messageId: number): Promise<DeliverCounts
   if (firstSendError !== undefined) {
     // One alert per pass, never per recipient. Counts only, never an address.
     const summary = `Sunday School email "${ctx.subject}" (${ctx.className}): ${counts.failed} failed, ${counts.unknown} unknown${counts.aborted ? ", pass stopped early" : ""}`
-    if (shouldAlertOwner(messageId)) await alertOwnerEmailFailure(summary, firstSendError, sawAmbiguous).catch(() => {})
+    if (shouldAlertOwner(messageId)) await alertOwnerEmailFailure(summary, sanitizeSendError(firstSendError), sawAmbiguous).catch(() => {})
   }
   return counts
 }

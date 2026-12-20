@@ -48,7 +48,7 @@ beforeEach(() => {
   jest.clearAllMocks()
   ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
   ;(canMarkRoll as jest.Mock).mockResolvedValue(true)
-  p.sundaySchoolClass.findFirst.mockResolvedValue({ id: 4, name: "Year 3", year: 2026 })
+  p.sundaySchoolClass.findFirst.mockResolvedValue({ id: 4, name: "Year 3", year: 2026, archivedAt: null })
   ;(lockedYears as jest.Mock).mockResolvedValue(new Set())
   ;(loadStudentParents as jest.Mock).mockResolvedValue([
     { personId: 1, name: "Amy Kid", parentIds: [10], reason: null },
@@ -74,10 +74,30 @@ describe("renderParentMessagePage", () => {
     await expect(render("organiser")).rejects.toThrow("NOT_FOUND")
   })
 
-  it("404s a missing or archived class", async () => {
+  it("404s a missing class", async () => {
     p.sundaySchoolClass.findFirst.mockResolvedValue(null)
     await expect(render("dashboard")).rejects.toThrow("NOT_FOUND")
-    expect(p.sundaySchoolClass.findFirst.mock.calls[0][0].where).toEqual({ id: 4, archivedAt: null })
+  })
+
+  it("shows an archived class's history read-only: no compose form, no parents loaded", async () => {
+    p.sundaySchoolClass.findFirst.mockResolvedValue({ id: 4, name: "Year 3", year: 2026, archivedAt: new Date("2026-11-01T00:00:00Z") })
+    ;(loadSsMessageHistory as jest.Mock).mockResolvedValue({
+      messages: [{ id: 5, subject: "Old one", body: "x", createdAt: new Date("2026-10-01T01:00:00Z"), sentBy: "Sam", counts: {} }],
+      nextBefore: 5,
+    })
+    const html = await render("dashboard", { before: "9" })
+    expect(html).toContain("This class is archived")
+    expect(html).toContain("Old one")
+    expect(html).toContain('href="/sunday-school/4/message?before=5"')
+    expect(html).not.toContain('data-testid="form"')
+    expect(loadStudentParents).not.toHaveBeenCalled()
+    expect(loadSsMessageHistory).toHaveBeenCalledWith(4, 9)
+  })
+
+  it("keeps a valid ?absent date in the Older messages link", async () => {
+    ;(loadSsMessageHistory as jest.Mock).mockResolvedValue({ messages: [{ id: 5, subject: "S", body: "x", createdAt: new Date(), sentBy: "Sam", counts: {} }], nextBefore: 5 })
+    const html = await render("dashboard", { absent: "2026-12-06" })
+    expect(html).toContain('href="/sunday-school/4/message?absent=2026-12-06&amp;before=5"')
   })
 
   it("selects the whole class, links back to the class and shows the sent notice (staff)", async () => {
@@ -158,6 +178,7 @@ describe("ParentMessageHistory", () => {
   it("links to older messages only when there is a cursor and a target", () => {
     const m = [{ id: 1, subject: "S", body: "b", createdAt: new Date("2026-12-01T01:00:00Z"), sentBy: "Sam", counts: {} }]
     expect(renderToStaticMarkup(<ParentMessageHistory messages={m} nextBefore={7} olderHref="/sunday-school/4/message" />)).toContain('href="/sunday-school/4/message?before=7"')
+    expect(renderToStaticMarkup(<ParentMessageHistory messages={m} nextBefore={7} olderHref="/sunday-school/4/message" absent="2026-12-06" />)).toContain('href="/sunday-school/4/message?absent=2026-12-06&amp;before=7"')
     expect(renderToStaticMarkup(<ParentMessageHistory messages={m} nextBefore={null} olderHref="/sunday-school/4/message" />)).not.toContain("Older messages")
   })
 })
