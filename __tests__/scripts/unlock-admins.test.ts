@@ -5,11 +5,13 @@ export {} // module scope
 
 const updateMany = jest.fn(async () => ({ count: 2 }))
 const findMany = jest.fn(async () => [{ id: 1 }, { id: 4 }])
+const auditCreate = jest.fn(async () => ({}))
 const disconnect = jest.fn(async () => {})
 
 jest.mock("../../src/lib/generated/prisma/client", () => ({
   PrismaClient: jest.fn(() => ({
-    user: { updateMany, findMany },
+    user: { findMany }, // writes only via the transaction client below
+    $transaction: jest.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb({ user: { updateMany }, auditLog: { create: auditCreate } })),
     $disconnect: disconnect,
   })),
 }))
@@ -22,6 +24,7 @@ describe("unlock-admins script", () => {
   beforeEach(() => {
     jest.resetModules()
     updateMany.mockClear()
+    auditCreate.mockClear()
     findMany.mockClear()
     process.env.DATABASE_URL = "postgresql://u:p@localhost:5432/db"
     jest.spyOn(console, "error").mockImplementation(() => {})
@@ -38,6 +41,7 @@ describe("unlock-admins script", () => {
     require("../../scripts/unlock-admins")
     await flush()
     expect(updateMany).not.toHaveBeenCalled()
+    expect(auditCreate).not.toHaveBeenCalled()
     expect(findMany).toHaveBeenCalledWith({ where: { role: "ADMIN" }, select: { id: true } })
   })
 
@@ -62,5 +66,18 @@ describe("unlock-admins script", () => {
       where: { role: "ADMIN" },
       data: { failedLoginAttempts: 0, lockedUntil: null, failedOtpAttempts: 0, otpLockedUntil: null },
     })
+    expect(auditCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ userId: null, action: "ADMIN_LOCKOUT_CLEARED", metadata: expect.objectContaining({ count: 2 }) }),
+    })
+  })
+
+  it("audit failure fails the run: unlock and audit share one transaction", async () => {
+    process.argv = ["node", "unlock-admins.ts", "--apply", "--yes"]
+    auditCreate.mockRejectedValueOnce(new Error("audit down"))
+    const exit = jest.spyOn(process, "exit").mockImplementation((() => {}) as never)
+    require("../../scripts/unlock-admins")
+    await flush()
+    expect(exit).toHaveBeenCalledWith(1)
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Cleared lockout"))
   })
 })

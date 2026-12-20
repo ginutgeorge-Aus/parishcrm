@@ -6,7 +6,7 @@ import { sundaySchoolRegistrationSchema } from "@/lib/sundaySchoolRegistrationSc
 const parent = { firstName: "A", lastName: "B", email: "a@example.com", mobile: "0400000000" }
 const base = {
   parents: [parent],
-  children: [{ firstName: "C", lastName: "D", dateOfBirth: "2018-01-01", gender: null, grade: "Prep", medicalNotes: "" }],
+  children: [{ firstName: "C", lastName: "D", dateOfBirth: "2018-01-01", gender: "MALE", grade: "Prep", medicalNotes: "" }],
   emergencyContact: { name: "E", phone: "0400000001" },
   photoConsent: true,
   privacyConsent: true,
@@ -20,7 +20,7 @@ const base = {
 function issueFor(payload: unknown) {
   const r = sundaySchoolRegistrationSchema.safeParse(payload)
   if (r.success) throw new Error("expected failure")
-  return firstIssueMessage(r.error)
+  return firstIssueMessage(r.error, { trustCustom: true })
 }
 
 describe("firstIssueMessage for Sunday School top-level fields", () => {

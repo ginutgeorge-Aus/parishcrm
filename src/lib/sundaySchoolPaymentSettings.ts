@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma"
 import { parseMoneyInput } from "@/lib/moneyInput"
 import { hasBankDetails } from "@/lib/eventPaymentRule"
 import { stripeConfigured } from "@/lib/stripe"
-import { MAX_FEE_PER_CHILD, SUNDAY_SCHOOL_PAYMENT_KEYS } from "@/lib/sundaySchoolPayment"
+import { MAX_FEE_PER_CHILD, MIN_CARD_TOTAL_CENTS, SUNDAY_SCHOOL_PAYMENT_KEYS } from "@/lib/sundaySchoolPayment"
 
 // Plain server module (NOT "use server"): a normal function call, not a client-callable RPC.
 
@@ -40,10 +40,13 @@ export async function readSundaySchoolPaymentSettings(): Promise<SundaySchoolPay
   const bankBsb = get("sundaySchoolBankBsb")
   const bankAccount = get("sundaySchoolBankAccount")
   const feePerChildCents = parseFeePerChildCents(get("sundaySchoolFeePerChild"))
-  const cardAvailable = stripeConfigured()
+  // A legacy fee below Stripe's minimum can never be charged by card for one child: card is not offered (the submit also checks the total).
+  const stripeOn = stripeConfigured()
+  const cardAvailable = stripeOn && feePerChildCents >= MIN_CARD_TOTAL_CENTS
   const bankAvailable = hasBankDetails(bankBsb, bankAccount)
   return {
     feePerChildCents, bankBsb, bankAccount, cardAvailable, bankAvailable,
-    paymentRequired: feePerChildCents > 0 && (cardAvailable || bankAvailable),
+    // Keyed on card being configured, not on the fee clearing the minimum: a legacy low fee must block the form, never silently become a free registration.
+    paymentRequired: feePerChildCents > 0 && (stripeOn || bankAvailable),
   }
 }

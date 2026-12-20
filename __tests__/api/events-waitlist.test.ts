@@ -2,17 +2,19 @@
 jest.mock("@/lib/featureFlags")
 import { POST } from "@/app/api/events/[slug]/waitlist/route"
 import { prisma } from "@/lib/prisma"
-import { Prisma } from "@/lib/generated/prisma/client"
 import { NextRequest } from "next/server"
 import { verifyTurnstile } from "@/lib/turnstile"
 import { featureNotFound } from "@/lib/featureFlags"
 import { rateLimit } from "@/lib/rateLimit"
+import { verifyFormToken } from "@/lib/formToken"
+import { spendFormNonce, purgeExpiredFormNonces } from "@/lib/formNonce"
 
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     event: { findUnique: jest.fn() },
     registrationItem: { aggregate: jest.fn() },
-    waitlist: { create: jest.fn() },
+    waitlist: { createMany: jest.fn() },
+    $transaction: jest.fn(),
   },
 }))
 jest.mock("@/lib/crypto", () => ({
@@ -24,6 +26,12 @@ jest.mock("@/lib/rateLimit", () => ({
 }))
 jest.mock("@/lib/formToken", () => ({
   verifyFormToken: jest.fn(() => "ok"),
+  formTokenNonce: jest.fn(() => "nonce-1"),
+}))
+jest.mock("@/lib/formNonce", () => ({
+  spendFormNonce: jest.fn(async () => true),
+  releaseFormNonce: jest.fn(),
+  purgeExpiredFormNonces: jest.fn(),
 }))
 jest.mock("@/lib/turnstile", () => ({
   verifyTurnstile: jest.fn(() => Promise.resolve(true)),
@@ -42,7 +50,11 @@ const req = (body: object) =>
 const ctx = (slug: string) => ({ params: Promise.resolve({ slug }) })
 
 describe("POST /api/events/[slug]/waitlist", () => {
-  beforeEach(() => jest.clearAllMocks())
+  beforeEach(() => {
+    jest.clearAllMocks()
+    // Run the callback with the same mock client as the transaction client.
+    ;(prisma.$transaction as jest.Mock).mockImplementation((fn: (tx: unknown) => unknown) => fn(prisma))
+  })
 
   // Sold-out ticket type: capacity 5, 5 already sold → waitlist allowed.
   const soldOut = () => {
@@ -55,28 +67,91 @@ describe("POST /api/events/[slug]/waitlist", () => {
 
   it("creates an encrypted waitlist row for a valid join", async () => {
     soldOut()
-    ;(prisma.waitlist.create as jest.Mock).mockResolvedValue({ id: 1 })
+    ;(prisma.waitlist.createMany as jest.Mock).mockResolvedValue({ count: 1 })
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(200)
-    expect(prisma.waitlist.create).toHaveBeenCalledWith({
-      data: { eventId: 1, ticketTypeId: 7, name: "Ann", email: "enc:a@b.com", emailHash: "hash:a@b.com" },
+    expect(prisma.waitlist.createMany).toHaveBeenCalledWith({
+      data: [{ eventId: 1, ticketTypeId: 7, name: "Ann", email: "enc:a@b.com", emailHash: "hash:a@b.com" }],
+      skipDuplicates: true,
     })
   })
 
-  it("treats a duplicate join (P2002) as success without erroring", async () => {
+  it("treats a duplicate join (skipped insert) as success without erroring", async () => {
     soldOut()
-    ;(prisma.waitlist.create as jest.Mock).mockRejectedValue(
-      new Prisma.PrismaClientKnownRequestError("dup", { code: "P2002", clientVersion: "x" }),
-    )
+    ;(prisma.waitlist.createMany as jest.Mock).mockResolvedValue({ count: 0 })
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(200)
+  })
+
+  describe("single-use form nonce (#1193)", () => {
+    const join = () => POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
+
+    it("verifies the token under the waitlist scope and requires a nonce", async () => {
+      soldOut()
+      await join()
+      expect(verifyFormToken).toHaveBeenCalledWith("t", expect.any(Number), "event:camp:waitlist", { requireNonce: true })
+    })
+
+    it("spends the nonce when joining", async () => {
+      soldOut()
+      expect((await join()).status).toBe(200)
+      expect(spendFormNonce).toHaveBeenCalledWith(prisma, "nonce-1")
+    })
+
+    it("purges expired nonces after a successful spend, not after a refused one", async () => {
+      soldOut()
+      expect((await join()).status).toBe(200)
+      expect(purgeExpiredFormNonces).toHaveBeenCalledTimes(1)
+      ;(purgeExpiredFormNonces as jest.Mock).mockClear()
+      ;(spendFormNonce as jest.Mock).mockResolvedValueOnce(false)
+      await join()
+      expect(purgeExpiredFormNonces).not.toHaveBeenCalled()
+    })
+
+    it("refuses a second join with the same token and writes nothing", async () => {
+      soldOut()
+      ;(spendFormNonce as jest.Mock).mockResolvedValueOnce(false)
+      const res = await join()
+      expect(res.status).toBe(400)
+      expect((await res.json()).error).toMatch(/already submitted/i)
+      expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
+    })
+
+    it("does not spend the nonce when an earlier gate rejects (bad token, seats still available)", async () => {
+      soldOut()
+      ;(verifyFormToken as jest.Mock).mockReturnValueOnce("bad")
+      expect((await join()).status).toBe(400)
+      ;(prisma.registrationItem.aggregate as jest.Mock).mockResolvedValueOnce({ _sum: { quantity: 3 } })
+      expect((await join()).status).toBe(400)
+      expect(spendFormNonce).not.toHaveBeenCalled()
+    })
+
+    it("spends the nonce and writes inside one transaction (same client)", async () => {
+      soldOut()
+      await join()
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+      expect(spendFormNonce).toHaveBeenCalledWith(prisma, "nonce-1")
+    })
+
+    it("keeps the nonce spent (commits) on a repeat join", async () => {
+      soldOut()
+      ;(prisma.waitlist.createMany as jest.Mock).mockResolvedValueOnce({ count: 0 })
+      expect((await join()).status).toBe(200)
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+    })
+
+    it("propagates a write failure out of the transaction so the spend rolls back", async () => {
+      soldOut()
+      ;(prisma.waitlist.createMany as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+      await expect(join()).rejects.toThrow("db down")
+    })
   })
 
   it("rejects an unknown ticket type with 400", async () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 1, isPublished: true, date: null, endDate: null, ticketTypes: [{ id: 7 }] })
     const res = await POST(req({ ticketTypeId: 999, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(400)
-    expect(prisma.waitlist.create).not.toHaveBeenCalled()
+    expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
   it("rejects a join for a ticket type that still has seats", async () => {
@@ -86,7 +161,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     ;(prisma.registrationItem.aggregate as jest.Mock).mockResolvedValue({ _sum: { quantity: 3 } })
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(400)
-    expect(prisma.waitlist.create).not.toHaveBeenCalled()
+    expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
   it("rejects a join for an unlimited ticket type", async () => {
@@ -96,7 +171,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     ;(prisma.registrationItem.aggregate as jest.Mock).mockResolvedValue({ _sum: { quantity: 100 } })
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(400)
-    expect(prisma.waitlist.create).not.toHaveBeenCalled()
+    expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
   it("passes the validated client IP (not the rate-limit key) to Turnstile as remoteip", async () => {
@@ -122,14 +197,14 @@ describe("POST /api/events/[slug]/waitlist", () => {
     ;(verifyTurnstile as jest.Mock).mockResolvedValueOnce(false)
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t", turnstileToken: "bad" }), ctx("camp"))
     expect(res.status).toBe(400)
-    expect(prisma.waitlist.create).not.toHaveBeenCalled()
+    expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
   it("rejects a filled honeypot with 400 and no insert", async () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 1, isPublished: true, date: null, endDate: null, ticketTypes: [{ id: 7 }] })
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", website: "bot", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(400)
-    expect(prisma.waitlist.create).not.toHaveBeenCalled()
+    expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
   it("returns 400 for a malformed JSON body instead of crashing", async () => {
@@ -150,7 +225,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     )
     expect(res.status).toBe(400)
     expect((await res.json()).error).toBe("Invalid request")
-    expect(prisma.waitlist.create).not.toHaveBeenCalled()
+    expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
   it("404 for unpublished event", async () => {
@@ -168,7 +243,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(400)
     expect((await res.json()).error).toBe("Registration for this event is closed.")
-    expect(prisma.waitlist.create).not.toHaveBeenCalled()
+    expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
   it("400 Registration for this event is closed when registrationDeadline has passed", async () => {
@@ -180,7 +255,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(400)
     expect((await res.json()).error).toBe("Registration for this event is closed.")
-    expect(prisma.waitlist.create).not.toHaveBeenCalled()
+    expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
   it("throttles before the feature check: a rate-limited request never reads the DB", async () => {

@@ -127,6 +127,7 @@ const GUARDED_ROUTES: Record<string, string> = {
   "src/app/api/cron/send-reminders/route.ts": "events",
   "src/app/api/cron/send-celebrations/route.ts": "celebrations",
   "src/app/api/cron/send-clearance-digest/route.ts": "clearances",
+  "src/app/api/sunday-school/[id]/badges/route.ts": "sundaySchool",
   // Route handlers inside gated page segments: a segment layout never wraps a route.ts.
   "src/app/(dashboard)/accounting/dgr-receipts/[id]/pdf/route.ts": "dgrReceipts",
   "src/app/(dashboard)/accounting/giving-statements/[familyId]/pdf/route.ts": "receipts",
@@ -424,6 +425,7 @@ it("every Server Action file is classified (feature-owned, mixed, or core)", () 
 const PUBLIC_ACTIONS = new Set([
   "membership.ts:submitMembershipApplication",
   "sundaySchoolRegistration.ts:submitSundaySchoolRegistration",
+  "sundaySchoolRegistration.ts:retrySundaySchoolCardPayment",
   "familyUpdate.ts:submitFamilyUpdate",
   "eventCheckout.ts:startEventCheckout",
   "eventCheckout.ts:startExistingRegistrationCheckout",

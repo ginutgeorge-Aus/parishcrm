@@ -702,6 +702,7 @@ settings.updateMembershipSettings:isAdmin
 sundaySchool.lockSundaySchoolYear:isAdmin
 sundaySchool.unlockSundaySchoolYear:isAdmin
 sundaySchoolAttendance.removeRollMarker:canManageSundaySchool
+sundaySchoolAttendance.scanBadge:canMarkSomeSundaySchool
 sundaySchoolExam.archiveExam:canManageSundaySchool
 sundaySchoolTeacherLink.linkLoginToPerson:canManageSundaySchool
 sundaySchoolRegistration.approveSundaySchoolRegistration:canEdit
@@ -764,6 +765,7 @@ const PINNED_ALLOWED: Record<string, Role[]> = {
   canEditOrOrganise: ["ADMIN", "PASTOR", "OFFICE_ADMIN", "EVENT_ORGANISER"] as Role[],
   canViewPeople: ["ADMIN", "PASTOR", "VIEWER", "OFFICE_ADMIN"] as Role[],
   canManageSundaySchool: [...EDITORS, "HEADMASTER"] as Role[],
+  canMarkSomeSundaySchool: [...EDITORS, "HEADMASTER", "TEACHER", "EVENT_ORGANISER"] as Role[],
   canManageUsers: ["ADMIN", "OFFICE_ADMIN"] as Role[],
 }
 

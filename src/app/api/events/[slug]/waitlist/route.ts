@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { z } from "zod"
-import { Prisma } from "@/lib/generated/prisma/client"
 import { encrypt, hmacEmail } from "@/lib/crypto"
-import { verifyFormToken } from "@/lib/formToken"
+import { formTokenNonce, verifyFormToken } from "@/lib/formToken"
+import { spendFormNonce, purgeExpiredFormNonces } from "@/lib/formNonce"
+import { FORM_ALREADY_SUBMITTED_MESSAGE } from "@/lib/formNonceMessages"
 import { verifyTurnstile } from "@/lib/turnstile"
 import { rateLimit } from "@/lib/rateLimit"
 import { rateKeyFromRequest, auditIpFromRequest } from "@/lib/clientIp"
@@ -41,6 +42,9 @@ function eventCloseResponse(event: {
   return null
 }
 
+/** Token scope for the waitlist form: its nonce is independent of the registration form's, so joining a waitlist never spends the registration token. */
+const waitlistFormScope = (slug: string) => `event:${slug}:waitlist`
+
 // Honeypot + signed timing token + optional CAPTCHA, in that order — same
 // defence-in-depth gate as the sibling register endpoint. Returns the
 // rejection response, or null when all three checks pass.
@@ -52,7 +56,7 @@ async function antiBotRejection(
   remoteIp: string | undefined,
 ): Promise<NextResponse | null> {
   if (website && website.trim().length > 0) return NextResponse.json({ error: "Waitlist failed" }, { status: 400 })
-  switch (verifyFormToken(formToken, Date.now(), `event:${slug}`)) {
+  switch (verifyFormToken(formToken, Date.now(), waitlistFormScope(slug), { requireNonce: true })) {
     case "ok":
       break
     case "tooFast":
@@ -107,25 +111,30 @@ async function createWaitlistEntry(
   ticketTypeId: number,
   name: string,
   email: string,
+  nonce: string,
 ): Promise<NextResponse> {
-  try {
-    await prisma.waitlist.create({
-      data: {
+  // Single use: one rendered form can join the waitlist once. The nonce spend and the write share one
+  // transaction: a failed write rolls the spend back (form stays resubmittable, no best-effort release
+  // that could itself fail). A repeat join inserts nothing (skipDuplicates) but commits, keeping it spent.
+  const spent = await prisma.$transaction(async (tx) => {
+    if (!(await spendFormNonce(tx, nonce))) return false
+    await tx.waitlist.createMany({
+      data: [{
         eventId,
         ticketTypeId,
         name: name.trim(),
         email: encrypt(email),
         emailHash: hmacEmail(email),
-      },
+      }],
+      // Already on this waitlist: treat as success so we don't leak membership or
+      // surface a scary error for a harmless repeat submit.
+      skipDuplicates: true,
     })
-  } catch (e) {
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
-      // Already on this waitlist — treat as success so we don't leak membership
-      // or surface a scary error for a harmless repeat submit.
-      return NextResponse.json({ ok: true })
-    }
-    throw e
-  }
+    return true
+  })
+  // Waitlist-only traffic never reaches the registration persist purge, so expired rows are cleared here.
+  if (spent) purgeExpiredFormNonces()
+  if (!spent) return NextResponse.json({ error: FORM_ALREADY_SUBMITTED_MESSAGE }, { status: 400 })
   return NextResponse.json({ ok: true })
 }
 
@@ -178,5 +187,6 @@ export async function POST(req: NextRequest, props: { params: Promise<{ slug: st
   const soldOutError = await notSoldOutResponse(ticketTypeId, ticketType)
   if (soldOutError) return soldOutError
 
-  return createWaitlistEntry(event.id, ticketTypeId, name, email)
+  // verifyFormToken (requireNonce) returned "ok" above, so the token carries a nonce.
+  return createWaitlistEntry(event.id, ticketTypeId, name, email, formTokenNonce(formToken as string) as string)
 }
