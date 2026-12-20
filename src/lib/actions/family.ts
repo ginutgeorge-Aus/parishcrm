@@ -570,6 +570,8 @@ export async function mergeFamilies(
       // Audit commits with the merge (no family name: the audit log is never purged and holds no PII).
       await logAuditTx(tx, actor, "FAMILY_MERGED", "Family", targetId, {
         sourceId,
+        // #1253: whether the source's opt-out was carried onto the surviving family.
+        noGreetingsCarried: fillPatch.noGreetings === true,
         fundraiserEntries: { moved: fundraiser.moved, folded: fundraiser.folded, unlinked: fundraiser.unlinked },
       })
     })

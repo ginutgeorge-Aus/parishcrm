@@ -125,10 +125,14 @@ async function sendBulkBirthdayEmail(
   return (await deliverCelebration(p.email, subject, html, text, p.id, BIRTHDAY_ACTION, sendDate)) ? "sent" : "failed"
 }
 
-/** Send birthday emails in bulk. Editors only. */
+/**
+ * Send birthday emails in bulk. Editors only.
+ * @param windowDays page window, validated only (bulk send is due-today only)
+ * @returns tallies plus `sentIds`, the person ids actually emailed (so a client never marks a row the server excluded or skipped as sent)
+ */
 export async function sendBirthdayEmailsBulk(
   windowDays: number,
-): Promise<{ sent: number; skipped: number; failed: number } | { error: string }> {
+): Promise<{ sent: number; skipped: number; failed: number; sentIds: number[] } | { error: string }> {
   const gate = await requireRole(canEdit)
   if ("error" in gate) return gate
   const off = await featureGuard("celebrations")
@@ -159,10 +163,11 @@ export async function sendBirthdayEmailsBulk(
   let sent = 0
   let failed = 0
   let skipped = 0
+  const sentIds: number[] = []
   for (const p of upcoming) {
     // Claim the birthday's own day (AUD-5-48): pressing the button again, or the daily sweep on the day, finds it sent.
     const result = await sendBulkBirthdayEmail(p, template, churchName, occasionSendDate(p.daysUntil, today))
-    if (result === "sent") sent++
+    if (result === "sent") { sent++; sentIds.push(p.id) }
     else if (result === "skipped") skipped++
     else failed++
   }
@@ -170,5 +175,5 @@ export async function sendBirthdayEmailsBulk(
   const userId = gate.actor
   // window: 0 = due-today only (bulk send ignores the page window; windowDays only validates the input)
   await logAudit(userId, "BIRTHDAY_EMAIL_BATCH_SENT", "Person", undefined, { window: 0, sent, skipped, failed })
-  return { sent, skipped, failed }
+  return { sent, skipped, failed, sentIds }
 }

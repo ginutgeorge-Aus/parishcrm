@@ -1,3 +1,4 @@
+/** @jest-environment node */
 jest.mock("@/lib/featureFlags")
 jest.mock("@/auth", () => ({ auth: jest.fn(async () => ({ user: { id: "1", role: "ADMIN" } })) }))
 jest.mock("@/lib/prisma", () => ({
@@ -22,12 +23,14 @@ beforeEach(() => jest.clearAllMocks())
 
 test("#1253: single birthday send to a no-greetings family is blocked before any claim or email", async () => {
   ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({
-    id: 1, firstName: "Sam", email: "enc:sam@x.com", emailConsent: true, archivedAt: null, gender: "MALE",
+    id: 1, firstName: "Sam", email: "enc:sam@example.com", emailConsent: true, archivedAt: null, gender: "MALE",
     dateOfBirth: "enc:2000-06-15T00:00:00.000Z", family: { noGreetings: true },
   })
   expect(await sendBirthdayEmail(1)).toEqual({ error: expect.stringContaining("no greetings") })
   expect(prisma.celebrationSend.create).not.toHaveBeenCalled()
   expect(sendEmail).not.toHaveBeenCalled()
+  // The block only works if the query actually loads the family flag.
+  expect((prisma.person.findUnique as jest.Mock).mock.calls[0][0].select).toMatchObject({ family: { select: { noGreetings: true } } })
 })
 
 test("#1253: bulk birthday send only loads members of families that have not opted out", async () => {

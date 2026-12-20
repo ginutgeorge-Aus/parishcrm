@@ -76,7 +76,6 @@ export function AnniversariesClient({
 
   const sendAll = () => {
     setMessage(null)
-    const targetIds = rows.filter(bulkEligible).map((r) => r.familyId)
     startTransition(async () => {
       try {
         const res = await sendAnniversaryEmailsBulk(windowDays)
@@ -84,12 +83,9 @@ export function AnniversariesClient({
           setMessage(`❌ ${res.error}`)
         } else {
           setMessage(`✅ Sent ${res.sent}, skipped ${res.skipped}, failed ${res.failed}`)
-          // Bulk API returns only aggregate counts, not per-row ids. Mark the batch
-          // Sent only when every target went out cleanly — on any skip/failure leave
-          // rows eligible so the unsent ones can be retried (mirrors birthday/).
-          if (res.failed === 0 && res.skipped === 0) {
-            setSentIds((prev) => new Set([...prev, ...targetIds]))
-          }
+          // Mark only the families the server confirms it emailed: one flagged
+          // no-greetings after this page loaded is excluded server-side and must stay unsent.
+          setSentIds((prev) => new Set([...prev, ...res.sentIds]))
         }
       } catch {
         setMessage(`❌ Failed to send bulk anniversary emails`)

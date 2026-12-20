@@ -117,7 +117,7 @@ describe("sendAnniversaryEmailsBulk is due-today only", () => {
       { id: 2, name: "Soon", marriageDate: onDay(3), people: spouses(2) },
     ])
     const res = await sendAnniversaryEmailsBulk(7)
-    expect(res).toEqual({ sent: 2, skipped: 0, failed: 0 })
+    expect(res).toEqual({ sent: 2, skipped: 0, failed: 0, sentIds: [1] })
     expect(sendEmail).toHaveBeenCalledTimes(2)
   })
 
@@ -126,7 +126,7 @@ describe("sendAnniversaryEmailsBulk is due-today only", () => {
       { id: 3, name: "Widow", marriageDate: onDay(0), people: [spouses(3)[0]] },
     ])
     const res = await sendAnniversaryEmailsBulk(7)
-    expect(res).toEqual({ sent: 0, skipped: 0, failed: 0 })
+    expect(res).toEqual({ sent: 0, skipped: 0, failed: 0, sentIds: [] })
     expect(sendEmail).not.toHaveBeenCalled()
   })
 })
@@ -160,6 +160,8 @@ describe("per-family no-greetings switch (#1253)", () => {
     expect(await sendAnniversaryEmail(12)).toEqual({ error: expect.stringContaining("no greetings") })
     expect(create).not.toHaveBeenCalled()
     expect(sendEmail).not.toHaveBeenCalled()
+    // The block only works if the query actually loads the flag.
+    expect((prisma.family.findUnique as jest.Mock).mock.calls[0][0].select).toMatchObject({ noGreetings: true })
   })
 
   test("bulk send only loads families that have not opted out", async () => {

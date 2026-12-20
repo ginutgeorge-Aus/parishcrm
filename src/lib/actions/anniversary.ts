@@ -90,10 +90,14 @@ function singleSendResult(sent: number, alreadySent: number, total: number, coup
   return { error: "Email delivery failed" }
 }
 
-/** Send anniversary emails in bulk. Editors only. */
+/**
+ * Send anniversary emails in bulk. Editors only.
+ * @param windowDays page window, validated only (bulk send is due-today only)
+ * @returns tallies plus `sentIds`, the family ids with at least one spouse emailed and none failed (so a client never marks a family the server excluded or skipped as sent)
+ */
 export async function sendAnniversaryEmailsBulk(
   windowDays: number,
-): Promise<{ sent: number; skipped: number; failed: number } | { error: string }> {
+): Promise<{ sent: number; skipped: number; failed: number; sentIds: number[] } | { error: string }> {
   const gate = await requireRole(canEdit)
   if ("error" in gate) return gate
   const off = await featureGuard("celebrations")
@@ -124,7 +128,9 @@ export async function sendAnniversaryEmailsBulk(
   const { name: churchName } = await getChurchSettings()
 
   let sent = 0, skipped = 0, failed = 0
+  const sentIds: number[] = []
   for (const d of due) {
+    let familySent = 0, familyFailed = 0
     // Claim the anniversary's own day (AUD-5-48) so a repeat press or the daily sweep doesn't email again.
     const sendDate = occasionSendDate(d.daysUntil, today)
     const { subject, html, text } = renderAnniversaryEmail(template, { names: d.coupleNames, years: String(d.yearsMarried), churchName })
@@ -137,10 +143,15 @@ export async function sendAnniversaryEmailsBulk(
       if (await deliverCelebration(r.email, subject, html, text, r.id, ANNIVERSARY_ACTION, sendDate)) {
         await logAudit(gate.actor, "ANNIVERSARY_EMAIL_SENT", "Person", r.id)
         sent++
-      } else failed++
+        familySent++
+      } else {
+        failed++
+        familyFailed++
+      }
     }
+    if (familySent > 0 && familyFailed === 0) sentIds.push(d.familyId)
   }
   // window: 0 = due-today only (bulk send ignores the page window; windowDays only validates the input)
   await logAudit(gate.actor, "ANNIVERSARY_EMAIL_BATCH_SENT", "Family", undefined, { window: 0, sent, skipped, failed })
-  return { sent, skipped, failed }
+  return { sent, skipped, failed, sentIds }
 }

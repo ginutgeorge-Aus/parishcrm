@@ -405,6 +405,11 @@ test("AUD-5-50: the sweep prunes send-log rows older than 7 Sydney days, and sti
 test("#1253: the sweep never loads members or couples of a no-greetings family", async () => {
   flags.mockResolvedValue({ birthday: true, anniversary: true })
   await sendDueCelebrations("Bearer s3cret", NOW)
-  expect((prisma.person.findMany as jest.Mock).mock.calls[0][0].where).toMatchObject({ family: { noGreetings: false } })
-  expect((prisma.family.findMany as jest.Mock).mock.calls[0][0].where).toMatchObject({ noGreetings: false })
+  // The sweep queries again for catch-up, so every call must carry the filter.
+  const personCalls = (prisma.person.findMany as jest.Mock).mock.calls
+  const familyCalls = (prisma.family.findMany as jest.Mock).mock.calls
+  expect(personCalls.length).toBeGreaterThan(0)
+  expect(familyCalls.length).toBeGreaterThan(0)
+  for (const c of personCalls) expect(c[0].where).toMatchObject({ family: { noGreetings: false } })
+  for (const c of familyCalls) expect(c[0].where).toMatchObject({ noGreetings: false })
 })

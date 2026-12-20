@@ -1,5 +1,6 @@
 "use client"
 
+import { useId } from "react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -49,6 +50,7 @@ export function FamilyForm({
   showDues?: boolean
 }>) {
   const [state, onSubmit, isPending, errorSeq] = useRetainedForm(action)
+  const noGreetingsId = useId()
 
   return (
     <form onSubmit={onSubmit} className="space-y-6 max-w-lg">
@@ -153,13 +155,13 @@ export function FamilyForm({
 
       <div className="flex min-h-11 items-start gap-3">
         <input
-          id="noGreetings"
+          id={noGreetingsId}
           name="noGreetings"
           type="checkbox"
           defaultChecked={family?.noGreetings ?? false}
           className="mt-1 size-5 shrink-0 accent-primary"
         />
-        <Label htmlFor="noGreetings" className="flex-col items-start gap-0.5 font-normal">
+        <Label htmlFor={noGreetingsId} className="flex-col items-start gap-0.5 font-normal">
           <span className="font-medium">No greetings</span>
           <span className="text-sm text-muted-foreground">Never send this family&apos;s members birthday or anniversary emails.</span>
         </Label>
