@@ -18,6 +18,7 @@ type MergeSide = {
   joinedDate?: Date | null
   marriageDate?: Date | null
   monthlyDues?: { toString(): string } | null
+  noGreetings?: boolean
 }
 
 const ENCRYPTED = [
@@ -106,6 +107,8 @@ export function planFamilyMergeFill(source: MergeSide, target: MergeSide): { pat
   const dropped: string[] = []
   fillEncrypted(source, target, patch, dropped)
   fillPlain(source, target, patch, dropped)
+  // #1253: an opt-out must survive the merge, or the moved members get greetings again.
+  if (source.noGreetings && !target.noGreetings) patch.noGreetings = true
   if (source.memberNo) dropped.push("Member number")
   // The target keeps its own status; say so when the source had a different one.
   if (source.status && target.status && source.status !== target.status) dropped.push("Status")

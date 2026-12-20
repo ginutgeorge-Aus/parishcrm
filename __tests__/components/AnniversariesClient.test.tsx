@@ -54,12 +54,35 @@ describe("AnniversariesClient bulk filter (due today only)", () => {
   })
 
   it("calls the bulk action with no window argument and shows the summary", async () => {
-    mockSendAll.mockResolvedValue({ sent: 1, skipped: 0, failed: 0 })
+    mockSendAll.mockResolvedValue({ sent: 1, skipped: 0, failed: 0, sentIds: [1] })
     render(<AnniversariesClient rows={[dueToday]} windowDays={14} canEdit={true} />)
     fireEvent.click(screen.getByRole("button", { name: /send all due today/i }))
     await waitFor(() => {
       expect(mockSendAll).toHaveBeenCalledWith()
       expect(screen.getByText(/Sent 1, skipped 0, failed 0/)).toBeInTheDocument()
     })
+  })
+
+  it("marks only the families the server confirms as sent", async () => {
+    mockSendAll.mockResolvedValue({ sent: 1, skipped: 0, failed: 0, sentIds: [1] })
+    render(<AnniversariesClient rows={[dueToday, { ...dueToday, familyId: 2, names: "Cy & Di" }]} windowDays={7} canEdit={true} />)
+    fireEvent.click(screen.getByRole("button", { name: /send all due today \(2\)/i }))
+    await waitFor(() => expect(screen.getByText(/Sent 1, skipped 0, failed 0/)).toBeInTheDocument())
+    // One family confirmed (mobile card + desktop table); the other stays eligible.
+    expect(screen.getAllByText("Sent")).toHaveLength(2)
+    expect(screen.getByRole("button", { name: /send all due today \(1\)/i })).toBeInTheDocument()
+  })
+
+  it("does not mark a family sent when the server excluded it (flagged after page load)", async () => {
+    mockSendAll.mockResolvedValue({ sent: 0, skipped: 0, failed: 0, sentIds: [] })
+    render(<AnniversariesClient rows={[dueToday]} windowDays={7} canEdit={true} />)
+    fireEvent.click(screen.getByRole("button", { name: /send all due today/i }))
+    await waitFor(() => expect(screen.getByText(/Sent 0, skipped 0, failed 0/)).toBeInTheDocument())
+    expect(screen.queryByText("Sent")).not.toBeInTheDocument()
+  })
+
+  it("never counts a no-greetings family in the due-today bulk filter", () => {
+    render(<AnniversariesClient rows={[{ ...dueToday, noGreetings: true }]} windowDays={7} canEdit={true} />)
+    expect(screen.getByRole("button", { name: /send all due today \(0\)/i })).toBeDisabled()
   })
 })

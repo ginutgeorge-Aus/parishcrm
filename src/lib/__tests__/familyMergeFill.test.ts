@@ -18,6 +18,12 @@ describe("planFamilyMergeFill", () => {
     expect(planFamilyMergeFill({}, { address: encrypt("1 Main St") })).toEqual({ patch: {}, dropped: [] })
   })
 
+  it("#1253: carries no-greetings from the source so merged members are not emailed again", () => {
+    expect(planFamilyMergeFill({ noGreetings: true }, { noGreetings: false }).patch).toEqual({ noGreetings: true })
+    expect(planFamilyMergeFill({ noGreetings: true }, { noGreetings: true }).patch).toEqual({})
+    expect(planFamilyMergeFill({ noGreetings: false }, { noGreetings: true }).patch).toEqual({})
+  })
+
   it("fills blank encrypted fields with the source ciphertext and carries the suburb hash", () => {
     const address = encrypt("1 Main St")
     const suburb = encrypt("Richmond")

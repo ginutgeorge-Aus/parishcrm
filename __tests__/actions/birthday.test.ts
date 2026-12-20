@@ -171,7 +171,7 @@ describe("sendBirthdayEmailsBulk", () => {
       { id: 3, firstName: "C", email: null, emailConsent: true, archivedAt: null, dateOfBirth: `enc:${iso()}`, family: { name: "F" } },
     ])
     const res = await sendBirthdayEmailsBulk()
-    expect(res).toEqual({ sent: 1, skipped: 2, failed: 0 })
+    expect(res).toEqual({ sent: 1, skipped: 2, failed: 0, sentIds: [1] })
     expect(sendEmail).toHaveBeenCalledTimes(1)
   })
 
@@ -187,7 +187,7 @@ describe("sendBirthdayEmailsBulk", () => {
     ])
     ;(prisma.celebrationSend.create as jest.Mock).mockResolvedValue({ id: 1 })
     const res = await sendBirthdayEmailsBulk()
-    expect(res).toEqual({ sent: 1, skipped: 0, failed: 0 })
+    expect(res).toEqual({ sent: 1, skipped: 0, failed: 0, sentIds: [1] })
     expect(sendEmail).toHaveBeenCalledTimes(1)
     expect((prisma.celebrationSend.create as jest.Mock).mock.calls[0][0].data.sendDate).toBe(sydneyTodayYMD())
   })
@@ -210,7 +210,7 @@ describe("sendBirthdayEmailsBulk", () => {
     ])
     const res = await sendBirthdayEmailsBulk()
     // Corrupt row dropped before windowing; valid member still emailed.
-    expect(res).toEqual({ sent: 1, skipped: 0, failed: 0 })
+    expect(res).toEqual({ sent: 1, skipped: 0, failed: 0, sentIds: [2] })
     expect(sendEmail).toHaveBeenCalledTimes(1)
   })
 

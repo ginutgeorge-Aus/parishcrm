@@ -124,7 +124,7 @@ describe("sendAnniversaryEmailsBulk is due-today only", () => {
       { id: 2, name: "Soon", marriageDate: onDay(3), people: spouses(2) },
     ])
     const res = await sendAnniversaryEmailsBulk()
-    expect(res).toEqual({ sent: 2, skipped: 0, failed: 0 })
+    expect(res).toEqual({ sent: 2, skipped: 0, failed: 0, sentIds: [1] })
     expect(sendEmail).toHaveBeenCalledTimes(2)
   })
 
@@ -133,7 +133,7 @@ describe("sendAnniversaryEmailsBulk is due-today only", () => {
       { id: 3, name: "Widow", marriageDate: onDay(0), people: [spouses(3)[0]] },
     ])
     const res = await sendAnniversaryEmailsBulk()
-    expect(res).toEqual({ sent: 0, skipped: 0, failed: 0 })
+    expect(res).toEqual({ sent: 0, skipped: 0, failed: 0, sentIds: [] })
     expect(sendEmail).not.toHaveBeenCalled()
   })
 })
@@ -153,4 +153,27 @@ test("AUD-5-48: an early single send claims the anniversary's own day, so the sw
   } finally {
     jest.useRealTimers()
   }
+})
+
+describe("per-family no-greetings switch (#1253)", () => {
+  test("single send is blocked and nothing is claimed or emailed", async () => {
+    ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({
+      id: 12, archivedAt: null, noGreetings: true, marriageDate: new Date("2020-06-15T00:00:00.000Z"),
+      people: [
+        { id: 5, firstName: "Sam", role: "HEAD", email: "enc:sam@x.com", emailConsent: true },
+        { id: 6, firstName: "Pat", role: "SPOUSE", email: "enc:pat@x.com", emailConsent: true },
+      ],
+    })
+    expect(await sendAnniversaryEmail(12)).toEqual({ error: expect.stringContaining("no greetings") })
+    expect(create).not.toHaveBeenCalled()
+    expect(sendEmail).not.toHaveBeenCalled()
+    // The block only works if the query actually loads the flag.
+    expect((prisma.family.findUnique as jest.Mock).mock.calls[0][0].select).toMatchObject({ noGreetings: true })
+  })
+
+  test("bulk send only loads families that have not opted out", async () => {
+    ;(prisma.family.findMany as jest.Mock).mockResolvedValue([])
+    await sendAnniversaryEmailsBulk()
+    expect((prisma.family.findMany as jest.Mock).mock.calls[0][0].where).toMatchObject({ noGreetings: false })
+  })
 })

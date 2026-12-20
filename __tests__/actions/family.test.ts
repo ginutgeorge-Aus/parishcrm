@@ -155,7 +155,7 @@ describe("createFamily", () => {
         action: "FAMILY_CREATED",
         resourceType: "Family",
         resourceId: 42,
-        metadata: { monthlyDues: "25" },
+        metadata: { monthlyDues: "25", noGreetings: false },
       }),
     })
   })
@@ -286,7 +286,7 @@ describe("updateFamily", () => {
         action: "FAMILY_UPDATED",
         resourceType: "Family",
         resourceId: 5,
-        metadata: { monthlyDues: "40" },
+        metadata: { monthlyDues: "40", noGreetings: false },
       }),
     })
   })

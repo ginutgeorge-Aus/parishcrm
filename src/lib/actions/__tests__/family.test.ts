@@ -192,7 +192,7 @@ describe("createFamily", () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
     ;(prisma.family.create as jest.Mock).mockResolvedValue({ id: 7 })
     await expect(createFamily(undefined, form(VALID))).rejects.toThrow("NEXT_REDIRECT")
-    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "FAMILY_CREATED", "Family", 7, { monthlyDues: null })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "FAMILY_CREATED", "Family", 7, { monthlyDues: null, noGreetings: false })
   })
 
   it("keeps a blank submitted dues field as no obligation", async () => {
@@ -265,6 +265,33 @@ describe("updateFamily", () => {
         if (field === "suburb") expect(data).not.toHaveProperty("suburbHash")
       }
     )
+  })
+
+  describe("no-greetings switch", () => {
+    beforeEach(() => {
+      ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "OFFICE_ADMIN" } })
+      ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({ id: 3, archivedAt: null })
+      ;(prisma.family.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    })
+
+    it("saves a ticked box and audits it", async () => {
+      await expect(updateFamily(3, undefined, form({ ...VALID, noGreetings: "on" }))).rejects.toThrow("NEXT_REDIRECT")
+      expect((prisma.family.updateMany as jest.Mock).mock.calls[0][0].data.noGreetings).toBe(true)
+      expect(logAuditTx).toHaveBeenCalled()
+      expect(JSON.stringify((logAuditTx as jest.Mock).mock.calls[0])).toContain('"noGreetings":true')
+    })
+
+    it("an unticked (absent) box clears the flag", async () => {
+      await expect(updateFamily(3, undefined, form(VALID))).rejects.toThrow("NEXT_REDIRECT")
+      expect((prisma.family.updateMany as jest.Mock).mock.calls[0][0].data.noGreetings).toBe(false)
+    })
+
+    it("a VIEWER cannot set it", async () => {
+      ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "VIEWER" } })
+      const r = await updateFamily(3, undefined, form({ ...VALID, noGreetings: "on" }))
+      expect(r).toEqual({ error: "Unauthorized" })
+      expect(prisma.family.updateMany).not.toHaveBeenCalled()
+    })
   })
 
   describe("optimistic concurrency", () => {
@@ -675,8 +702,26 @@ describe("previewMerge / mergeFamilies", () => {
       .toBeLessThan(familyDeleteTx.mock.invocationCallOrder[0])
     // Audited inside the transaction, with ids and counts only (no family name).
     expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "FAMILY_MERGED", "Family", 2, {
-      sourceId: 1, fundraiserEntries: { moved: 1, folded: 1, unlinked: 1 },
+      sourceId: 1, noGreetingsCarried: false, fundraiserEntries: { moved: 1, folded: 1, unlinked: 1 },
     })
+  })
+
+  it("mergeFamilies carries the source's no-greetings opt-out onto the survivor and audits it (#1253)", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    stubPreview()
+    familyNameTx.mockResolvedValueOnce({ name: "Old", noGreetings: true }).mockResolvedValueOnce({ name: "New", noGreetings: false })
+    expect(await mergeFamilies(1, 2)).toMatchObject({ success: true })
+    expect(prisma.family.update).toHaveBeenCalledWith({ where: { id: 2 }, data: expect.objectContaining({ noGreetings: true }) })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "FAMILY_MERGED", "Family", 2, expect.objectContaining({ noGreetingsCarried: true }))
+  })
+
+  it("mergeFamilies does not touch the flag when the survivor already opted out", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    stubPreview()
+    familyNameTx.mockResolvedValueOnce({ name: "Old", noGreetings: true }).mockResolvedValueOnce({ name: "New", noGreetings: true })
+    expect(await mergeFamilies(1, 2)).toMatchObject({ success: true })
+    for (const c of (prisma.family.update as jest.Mock).mock.calls) expect(c[0].data).not.toHaveProperty("noGreetings")
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "FAMILY_MERGED", "Family", 2, expect.objectContaining({ noGreetingsCarried: false }))
   })
 
   it("mergeFamilies audits each re-homed follow-up task in the transaction", async () => {

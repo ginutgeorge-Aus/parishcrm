@@ -60,6 +60,8 @@ const FamilySchema = z.object({
       "Monthly dues must be a positive amount"
     ),
   notes: z.string().max(2000).optional().transform((v) => v?.trim() || null),
+  // Checkbox: present ("on") when ticked, absent when not.
+  noGreetings: z.string().optional().transform((v) => v === "on"),
 })
 
 import type { ActionResult } from "./types"
@@ -95,7 +97,7 @@ export async function createFamily(
     // Audit row commits with the create (AuditWriteError rolls it back).
     newId = await prisma.$transaction(async (tx) => {
       const family = await tx.family.create({ data: createData })
-      await logAuditGuardedTx(tx, gate.actor, "FAMILY_CREATED", "Family", family.id, { monthlyDues: createData.monthlyDues })
+      await logAuditGuardedTx(tx, gate.actor, "FAMILY_CREATED", "Family", family.id, { monthlyDues: createData.monthlyDues, noGreetings: createData.noGreetings })
       return family.id
     })
   } catch (e: unknown) {
@@ -154,7 +156,7 @@ export async function updateFamily(
         where: seenAt ? { id, updatedAt: seenAt } : { id },
         data: updateData,
       })
-      if (res.count > 0) await logAuditGuardedTx(tx, gate.actor, "FAMILY_UPDATED", "Family", id, { monthlyDues: updateData.monthlyDues })
+      if (res.count > 0) await logAuditGuardedTx(tx, gate.actor, "FAMILY_UPDATED", "Family", id, { monthlyDues: updateData.monthlyDues, noGreetings: updateData.noGreetings })
       return res
     })
   } catch (e: unknown) {
@@ -597,6 +599,8 @@ export async function mergeFamilies(
       // Audit commits with the merge (no family name: the audit log is never purged and holds no PII).
       await logAuditTx(tx, actor, "FAMILY_MERGED", "Family", targetId, {
         sourceId,
+        // #1253: whether the source's opt-out was carried onto the surviving family.
+        noGreetingsCarried: fillPatch.noGreetings === true,
         fundraiserEntries: { moved: fundraiser.moved, folded: fundraiser.folded, unlinked: fundraiser.unlinked },
       })
     })

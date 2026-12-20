@@ -20,6 +20,7 @@ model Family {
   status                 FamilyStatus             @default(ACTIVE)
   joinedDate             DateTime?
   marriageDate           DateTime?
+  noGreetings            Boolean                  @default(false) // OSS-1253: excluded from birthday + anniversary emails
   monthlyDues            Decimal?                 @db.Decimal(10, 2)
   notes                  String?
   intakeNotes            String? // encrypted at rest; staff-only (AUD-5-09): membership intake block, never shown to VIEWER
