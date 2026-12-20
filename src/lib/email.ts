@@ -156,10 +156,11 @@ export function isAmbiguousDeliveryError(err: unknown): boolean {
  * @returns e.g. "EENVELOPE, SMTP 550", or "unknown error" when neither is present
  */
 export function describeSendError(cause: unknown): string {
-  const e = cause as { code?: unknown; responseCode?: unknown } | null | undefined
+  const e = cause as { code?: unknown; responseCode?: unknown; status?: unknown } | null | undefined
   const parts: string[] = []
   if (typeof e?.code === "string" && /^[A-Za-z0-9_]{1,40}$/.test(e.code)) parts.push(e.code)
   if (typeof e?.responseCode === "number") parts.push(`SMTP ${e.responseCode}`)
+  if (typeof e?.status === "number") parts.push(`HTTP ${e.status}`) // Resend transport
   return parts.length ? parts.join(", ") : "unknown error"
 }
 

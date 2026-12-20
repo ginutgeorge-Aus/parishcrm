@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import * as React from "react"
 import { render } from "@react-email/render"
-import { sendWelcomeEmail, sendPasswordResetEmail, sendRegistrationConfirmationEmail, sendMembershipNotificationEmail, isTransientSmtpError, isAmbiguousDeliveryError, EMAIL_NOT_CONFIGURED, sendEmail, appendEmailFooter } from "@/lib/email"
+import { sendWelcomeEmail, sendPasswordResetEmail, sendRegistrationConfirmationEmail, sendMembershipNotificationEmail, isTransientSmtpError, isAmbiguousDeliveryError, EMAIL_NOT_CONFIGURED, describeSendError, sendEmail, appendEmailFooter } from "@/lib/email"
 import { WelcomeEmail } from "@/lib/emails/WelcomeEmail"
 import { ReceiptEmail, type ReceiptData } from "@/lib/emails/ReceiptEmail"
 
@@ -144,6 +144,19 @@ describe("email", () => {
       expect(alertText).not.toContain("parent@example.com")
       expect(alertText).toContain("EENVELOPE")
       expect(alertText).toContain("550")
+    })
+  })
+
+  describe("describeSendError", () => {
+    it.each([
+      [{ code: "EAUTH", responseCode: 535 }, "EAUTH, SMTP 535"],
+      [{ code: "validation_error", status: 422 }, "validation_error, HTTP 422"],
+      [{ code: "bad@example.com" }, "unknown error"],
+      [new Error("550 parent@example.com rejected"), "unknown error"],
+      ["parent@example.com", "unknown error"],
+      [null, "unknown error"],
+    ])("describes %p as %s", (cause, expected) => {
+      expect(describeSendError(cause)).toBe(expected)
     })
   })
 
