@@ -14,18 +14,16 @@ import {
 } from "@/components/ui/table"
 import { BIRTHDAY_WINDOWS } from "@/lib/birthdays"
 import { sendBirthdayEmail, sendBirthdayEmailsBulk } from "@/lib/actions/birthday"
+import { greetingEligible, greetingReason, type GreetingRow } from "@/lib/greetingStatus"
 import { FetchCapNotice } from "@/components/people/FetchCapNotice"
 
-type Row = {
+type Row = GreetingRow & {
   id: number
   name: string
   family: string
   dob: string
   ageTurning: number
   daysUntil: number
-  hasEmail: boolean
-  emailConsent: boolean
-  noGreetings?: boolean // family opted out of greetings: blocked, never sent
 }
 
 export function BirthdaysClient({
@@ -48,16 +46,10 @@ export function BirthdaysClient({
   const [sentIds, setSentIds] = useState<Set<number>>(new Set())
 
   const isSent = (r: Row) => sentIds.has(r.id)
-  const eligible = (r: Row) => r.hasEmail && r.emailConsent && !r.noGreetings && !isSent(r)
+  const eligible = (r: Row) => greetingEligible(r, isSent(r))
   // Bulk send covers birthdays due today only (PO-approved).
   const bulkEligible = (r: Row) => eligible(r) && r.daysUntil === 0
-  const reason = (r: Row) => {
-    if (isSent(r)) return "Sent"
-    if (r.noGreetings) return "No greetings"
-    if (!r.hasEmail) return "No email"
-    if (!r.emailConsent) return "No consent"
-    return "Ready"
-  }
+  const reason = (r: Row) => greetingReason(r, isSent(r))
 
   const sendOne = (r: Row) => {
     setMessage(null)
