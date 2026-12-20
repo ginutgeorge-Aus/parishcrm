@@ -112,6 +112,7 @@ const GUARDED_ROUTES: Record<string, string> = {
   "src/app/api/events/[slug]/export-csv/route.ts": "events",
   "src/app/api/event-exports/[id]/csv/route.ts": "events",
   "src/app/api/events/[slug]/image/[kind]/route.ts": "events",
+  "src/app/api/sunday-school/[id]/export/route.ts": "sundaySchool",
   "src/app/api/welcome-letter/preview/route.ts": "welcomeLetter",
   "src/app/api/clearances/export/route.ts": "clearances",
   "src/app/api/people/[id]/clearances/[clearanceId]/route.ts": "clearances",
