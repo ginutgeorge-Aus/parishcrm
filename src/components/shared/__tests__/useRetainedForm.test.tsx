@@ -25,8 +25,10 @@ function Form({ action }: Readonly<{ action: (p: R, f: FormData) => Promise<R> }
 describe("useRetainedForm", () => {
   it("shows a generic error for an ordinary thrown action and keeps the form", async () => {
     render(<Form action={async () => { throw new Error("boom") }} />)
+    fireEvent.change(screen.getByLabelText("x"), { target: { value: "typed" } })
     await act(async () => { fireEvent.click(screen.getByText("go")) })
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong"))
+    expect(screen.getByLabelText("x")).toHaveValue("typed")
   })
 
   it("rethrows a Next redirect so the boundary can navigate instead of showing an error", async () => {

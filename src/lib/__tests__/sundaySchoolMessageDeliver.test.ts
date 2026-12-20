@@ -203,6 +203,13 @@ describe("deliverSsMessage", () => {
     expect(cause.message).not.toContain("ann@example.com")
   })
 
+  it("keeps a Resend error's lower-case code and HTTP status in the owner alert", async () => {
+    send.mockRejectedValueOnce(Object.assign(new Error("Resend API error 403 (validation_error)"), { name: "ResendError", code: "validation_error", status: 403 }))
+    await deliverSsMessage(7)
+    const [, cause] = (alertOwnerEmailFailure as jest.Mock).mock.calls[0]
+    expect(cause.message).toBe("Send failed: validation_error (HTTP 403)")
+  })
+
   it("permanently rejected addresses close terminal FAILED and never count toward the outage streak", async () => {
     const bad = Object.assign(new Error("no such user"), { command: "RCPT TO", responseCode: 550 })
     p.sundaySchoolMessageRecipient.findMany.mockResolvedValue([1, 2, 3, 4, 5].map((id) => ({ id, personId: id, status: "PENDING", claimedAt: null })))

@@ -135,15 +135,18 @@ export function renderSsMessageText(firstName: string, body: string, className: 
 
 /**
  * Reduce a send error to a category safe for the owner email. Nodemailer appends the SMTP
- * response (which can echo a parent's address) to `message`, so only the code, response code and name pass.
+ * response (which can echo a parent's address) to `message`, so only the code, SMTP response code,
+ * HTTP status (Resend) and name pass.
  * @param err the thrown send error
  */
 function sanitizeSendError(err: unknown): Error {
-  const e = (typeof err === "object" && err !== null ? err : {}) as { code?: unknown; responseCode?: unknown; name?: unknown }
-  const code = typeof e.code === "string" && /^[A-Z0-9_]{1,40}$/.test(e.code) ? e.code : null
+  const e = (typeof err === "object" && err !== null ? err : {}) as { code?: unknown; responseCode?: unknown; status?: unknown; name?: unknown }
+  // Nodemailer codes are upper case (EAUTH); Resend's are lower case (validation_error).
+  const code = typeof e.code === "string" && /^\w{1,40}$/.test(e.code) ? e.code : null
   const smtp = typeof e.responseCode === "number" ? ` (SMTP ${e.responseCode})` : ""
+  const http = typeof e.status === "number" && Number.isInteger(e.status) ? ` (HTTP ${e.status})` : ""
   const name = typeof e.name === "string" && /^\w{1,40}$/.test(e.name) ? e.name : "Error"
-  return new Error(`Send failed: ${code ?? name}${smtp}`)
+  return new Error(`Send failed: ${code ?? name}${smtp}${http}`)
 }
 
 /**
