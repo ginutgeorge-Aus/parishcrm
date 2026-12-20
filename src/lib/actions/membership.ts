@@ -358,9 +358,12 @@ async function insertMissingMembers(
   const blocked = missing.filter((s) => archivedExact.has(exact(s.firstName, s.lastName)))
   if (blocked.length) {
     // Restoring an archived HEAD/SPOUSE while another active member holds that role would leave two.
+    // Also two blocked archived holders of the same role: restoring both would leave two.
+    const roleOf = (s: PersonSeed) => archived.find((a) => exact(a.firstName, a.lastName) === exact(s.firstName, s.lastName))?.role
+    const blockedRoleCount = (role: string) => blocked.filter((s) => roleOf(s) === role).length
     const conflicts = blocked.filter((s) => {
-      const role = archived.find((a) => exact(a.firstName, a.lastName) === exact(s.firstName, s.lastName))?.role
-      return (role === "HEAD" || role === "SPOUSE") && activeRoles.includes(role)
+      const role = roleOf(s)
+      return (role === "HEAD" || role === "SPOUSE") && (activeRoles.includes(role) || blockedRoleCount(role) > 1)
     })
     throw new ArchivedMemberNameError(blocked.map((s) => `${s.firstName} ${s.lastName}`), conflicts.map((s) => `${s.firstName} ${s.lastName}`))
   }

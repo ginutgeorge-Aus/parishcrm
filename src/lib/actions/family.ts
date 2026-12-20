@@ -345,11 +345,14 @@ export async function archiveFamily(id: number): Promise<ActionResult> {
   // locks in the same order, so the two can't deadlock.
   // The audit row commits with the archive (logAuditTx), so a failed write rolls it back.
   let alreadyArchived = false
+  let gone = false
   await prisma.$transaction(async (tx) => {
     // Atomic claim: only one concurrent archive wins; the loser must not overwrite archivedAt.
     const claimed = await tx.family.updateMany({ where: { id, archivedAt: null }, data: { archivedAt: now } })
     if (claimed.count === 0) {
-      alreadyArchived = true
+      // Zero rows: already archived, or deleted since the read above — tell them apart.
+      gone = !(await tx.family.findUnique({ where: { id }, select: { id: true } }))
+      alreadyArchived = !gone
       return
     }
     // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
@@ -359,6 +362,7 @@ export async function archiveFamily(id: number): Promise<ActionResult> {
     await tx.person.updateMany({ where: { familyId: id, archivedAt: null }, data: { archivedAt: now } })
     await logAuditTx(tx, gate.actor, "FAMILY_ARCHIVED", "Family", id)
   })
+  if (gone) return { error: "Not found" }
   if (alreadyArchived) return { error: "Family is already archived" }
   revalidatePath("/families")
   // parity with updateFamily, which revalidates both the list and the
@@ -372,20 +376,29 @@ export async function unarchiveFamily(id: number): Promise<ActionResult> {
   const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
 
-  const family = await prisma.family.findUnique({ where: { id }, select: { id: true, archivedAt: true } })
-  if (!family) return { error: "Not found" }
-
   // Atomic with members — same rationale as archiveFamily.
+  let gone = false
   await prisma.$transaction(async (tx) => {
+    // Lock the family row and read archivedAt under the lock: a concurrent unarchive/archive
+    // cycle can't change the timestamp between this read and the member restore below.
+    // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
+    const locked = await tx.$queryRaw<{ archivedAt: Date | null }[]>`
+      SELECT "archivedAt" FROM "Family" WHERE id = ${id} FOR UPDATE`
+    if (locked.length === 0) {
+      gone = true
+      return
+    }
+    const archivedAt = locked[0].archivedAt
     await tx.family.update({ where: { id }, data: { archivedAt: null } })
     // Restore only members archived together with the family (same timestamp, set by
     // archiveFamily). Individually archived members stay archived. A family that was not
     // archived has nothing to restore.
-    if (family.archivedAt) {
-      await tx.person.updateMany({ where: { familyId: id, archivedAt: family.archivedAt }, data: { archivedAt: null } })
+    if (archivedAt) {
+      await tx.person.updateMany({ where: { familyId: id, archivedAt }, data: { archivedAt: null } })
     }
     await logAuditTx(tx, gate.actor, "FAMILY_UNARCHIVED", "Family", id)
   })
+  if (gone) return { error: "Not found" }
   revalidatePath("/families")
   revalidatePath("/families/archived")
   // same parity gap as archiveFamily above.
