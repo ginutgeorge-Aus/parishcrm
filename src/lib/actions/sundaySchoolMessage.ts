@@ -69,7 +69,7 @@ export async function sendSsParentMessage(classId: number, _prev: ActionResult, 
       })
       if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input" }
 
-      const { students, recipients, skipped } = await selectParentRecipients(classId, parsed.data.studentIds)
+      const { students, recipients } = await selectParentRecipients(classId, parsed.data.studentIds)
       if (students === 0) return { error: "Select at least one child in this class" }
       if (recipients.length === 0) return { error: "None of the selected children has a parent who can receive email" }
       if (recipients.length > SS_MESSAGE_MAX_RECIPIENTS) return { error: tooManyRecipients(recipients.length) }
