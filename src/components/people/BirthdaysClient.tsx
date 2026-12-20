@@ -72,7 +72,7 @@ export function BirthdaysClient({
     setMessage(null)
     const targetIds = rows.filter(bulkEligible).map((r) => r.id)
     startTransition(async () => {
-      const res = await sendBirthdayEmailsBulk(windowDays)
+      const res = await sendBirthdayEmailsBulk()
       if ("error" in res) {
         setMessage(`❌ ${res.error}`)
       } else {
