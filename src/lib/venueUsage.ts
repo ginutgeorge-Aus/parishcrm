@@ -339,11 +339,12 @@ function commonVars(i: { churchName: string; venueName: string; contactName: str
 
 /**
  * Replace the template intro with a neutral greeting when there is no contact name.
+ * An intro the admin saved blank stays blank.
  * @param template the template to use
  * @param contactName trimmed contact name
  */
 function withGreeting(template: EmailTemplateFields, contactName: string): EmailTemplateFields {
-  return contactName ? template : { ...template, intro: "Hello," }
+  return contactName || !template.intro.trim() ? template : { ...template, intro: "Hello," }
 }
 
 /**

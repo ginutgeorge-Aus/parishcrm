@@ -235,6 +235,15 @@ describe("buildRequestEmail", () => {
     expect(text).toContain(evil)
   })
 
+  it("keeps an intro the admin saved blank when there is no contact name", () => {
+    const { text } = buildRequestEmail({
+      churchName: "Example Church", venueName: "Example Hall", contactName: "", month: "2026-09", rows, senderName: null,
+      template: { subject: "S", intro: "", body: "Body", signoff: "Bye" },
+    })
+    expect(text.startsWith("Hello,")).toBe(false)
+    expect(text).toContain("Body")
+  })
+
   it("falls back for blank contact / venue / sender", () => {
     const { text } = buildRequestEmail({
       churchName: "Example Church", venueName: " ", contactName: "", month: "2026-09", rows, senderName: null,

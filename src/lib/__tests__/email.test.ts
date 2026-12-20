@@ -395,6 +395,11 @@ describe("scrubAddresses (AUD-5-47)", () => {
       "550 5.1.1 <[address removed]>: Recipient rejected; also [address removed]",
     )
   })
+  it("removes addresses whose local part contains or ends with an apostrophe", () => {
+    expect(scrubAddresses("rejected o'connor@example.com and jane'@example.org")).toBe(
+      "rejected [address removed] and [address removed]",
+    )
+  })
   it("leaves a message without addresses alone", () => {
     expect(scrubAddresses("Connection timeout")).toBe("Connection timeout")
   })

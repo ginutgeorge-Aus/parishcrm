@@ -244,3 +244,8 @@ it.each(["javascript:alert(1)", "data:text/html,x", "mailto:a@b.test"])("does no
   render(<MembershipForm churchName="Demo Church" churchWebsite={url} parishFields={false} minDues={null} homeAddressLabel="" arrivalDateLabel="" />)
   expect(screen.queryByText("Not now")).not.toBeInTheDocument()
 })
+
+it("renders an https website as a Not now link (AUD-5-43)", () => {
+  render(<MembershipForm churchName="Demo Church" churchWebsite="https://example.org" parishFields={false} minDues={null} homeAddressLabel="" arrivalDateLabel="" />)
+  expect(screen.getByRole("link", { name: "Not now" })).toHaveAttribute("href", "https://example.org")
+})

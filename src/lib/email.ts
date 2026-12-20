@@ -157,7 +157,7 @@ export function isAmbiguousDeliveryError(err: unknown): boolean {
  * @param message raw error message
  */
 export function scrubAddresses(message: string): string {
-  return message.replace(/[^\s<>"',;()]+@[^\s<>"',;()]+/g, "[address removed]")
+  return message.replace(/[^\s<>",;()]+@[^\s<>"',;()]+/g, "[address removed]")
 }
 
 /**
@@ -176,6 +176,7 @@ export async function alertOwnerEmailFailure(failedSubject: string, cause: unkno
     if (!setting?.value) return
     const { transporter, user } = makeTransporter()
     const churchName = await getChurchName()
+    const subjectText = scrubAddresses(failedSubject)
     const reason = scrubAddresses(cause instanceof Error ? cause.message : String(cause))
     const at = new Date()
     const now = `${at.toLocaleString(APP_LOCALE, { timeZone: APP_TIMEZONE })} (${zoneLabel(at)})`
@@ -185,8 +186,8 @@ export async function alertOwnerEmailFailure(failedSubject: string, cause: unkno
       ? `Email delivery UNKNOWN — ${churchName}`
       : `Email delivery failure — ${churchName}`
     const text = ambiguous
-      ? `A transactional email had an ambiguous delivery result (a socket error after the message was submitted). It MAY already have been delivered and was NOT automatically resent, to avoid a duplicate. Check with the recipient before resending.\nSubject: ${failedSubject}\nReason: ${reason}\nTime: ${now}`
-      : `A transactional email failed to send after retries.\nSubject: ${failedSubject}\nReason: ${reason}\nTime: ${now}`
+      ? `A transactional email had an ambiguous delivery result (a socket error after the message was submitted). It MAY already have been delivered and was NOT automatically resent, to avoid a duplicate. Check with the recipient before resending.\nSubject: ${subjectText}\nReason: ${reason}\nTime: ${now}`
+      : `A transactional email failed to send after retries.\nSubject: ${subjectText}\nReason: ${reason}\nTime: ${now}`
     await transporter.sendMail({
       from: mailFrom(churchName, user),
       to: setting.value,
