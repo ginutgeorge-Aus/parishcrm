@@ -36,17 +36,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   const id = parseRouteId((await ctx.params).id)
   if (id === null) return NextResponse.json({ error: "Not found" }, { status: 404 })
 
-  const q = req.nextUrl.searchParams
-  const kind = (q.get("report") ?? "summary") as ReportKind
-  if (!REPORT_KINDS.includes(kind)) return bad("Unknown report")
-  const format = q.get("format") ?? "csv"
-  if (format !== "csv" && format !== "pdf") return bad("Unknown format")
-  const fromRaw = q.get("from")
-  const toRaw = q.get("to")
-  const from = fromRaw ? parseYmd(fromRaw) : null
-  const to = toRaw ? parseYmd(toRaw) : null
-  if ((fromRaw && !from) || (toRaw && !to)) return bad("Dates must be YYYY-MM-DD")
-  if (from && to && !validRange(from, to)) return bad(RANGE_ERROR)
+  const parsed = parseQuery(req.nextUrl.searchParams)
+  if (!parsed.ok) return parsed.res
+  const { kind, format, from, to } = parsed
 
   if (!rateLimit(`export:sunday-school:${actorId(session)}`, 10, 60_000)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 })
@@ -66,16 +58,49 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   // Called only once the response body exists, so a failed render is never logged as exported.
   const audit = () => logAudit(actorId(session), "SUNDAY_SCHOOL_REPORT_EXPORTED", "SundaySchoolClass", id, { report: kind, format, from: fromYmd, to: toYmd, rowCount: table.rows.length, truncated: table.note !== undefined }, auditIpFromRequest(req))
   const filename = `sunday-school-${slugify(input.className)}-${kind}-${fromYmd}-to-${toYmd}.${format}`
+  const res = await buildFileResponse(table, format, filename, start, end)
+  await audit()
+  return res
+}
+
+type ParsedQuery =
+  | { ok: false; res: NextResponse }
+  | { ok: true; kind: ReportKind; format: "csv" | "pdf"; from: Date | null; to: Date | null }
+
+/**
+ * Validates the report, format and optional from/to query params (400 on any bad value).
+ * The class-year defaults for missing bounds are applied later by the caller.
+ */
+function parseQuery(q: URLSearchParams): ParsedQuery {
+  const kind = (q.get("report") ?? "summary") as ReportKind
+  if (!REPORT_KINDS.includes(kind)) return { ok: false, res: bad("Unknown report") }
+  const format = q.get("format") ?? "csv"
+  if (format !== "csv" && format !== "pdf") return { ok: false, res: bad("Unknown format") }
+  const fromRaw = q.get("from")
+  const toRaw = q.get("to")
+  const from = fromRaw ? parseYmd(fromRaw) : null
+  const to = toRaw ? parseYmd(toRaw) : null
+  if ((fromRaw && !from) || (toRaw && !to)) return { ok: false, res: bad("Dates must be YYYY-MM-DD") }
+  if (from && to && !validRange(from, to)) return { ok: false, res: bad(RANGE_ERROR) }
+  return { ok: true, kind, format, from, to }
+}
+
+/**
+ * Builds the downloadable PDF or CSV response for a report table. Does not write the audit entry.
+ */
+async function buildFileResponse(
+  table: ReturnType<typeof buildReport>,
+  format: "csv" | "pdf",
+  filename: string,
+  start: Date,
+  end: Date,
+): Promise<NextResponse> {
   if (format === "pdf") {
     const church = await getChurchSettings()
     const pdf = await renderSundaySchoolReportPdf(table, church.name, `${formatDMY(start)} to ${formatDMY(end)}`)
-    const res = new NextResponse(pdf as unknown as BodyInit, {
+    return new NextResponse(pdf as unknown as BodyInit, {
       headers: { "Content-Disposition": `attachment; filename="${filename}"`, "Cache-Control": "no-store", "Content-Type": "application/pdf" },
     })
-    await audit()
-    return res
   }
-  const res = csvResponse(reportToCsv(table), filename, { truncated: table.note !== undefined })
-  await audit()
-  return res
+  return csvResponse(reportToCsv(table), filename, { truncated: table.note !== undefined })
 }
