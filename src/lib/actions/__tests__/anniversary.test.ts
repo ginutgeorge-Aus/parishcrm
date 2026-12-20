@@ -22,6 +22,7 @@ jest.mock("@/lib/churchSettings", () => ({
 import { sendAnniversaryEmail, sendAnniversaryEmailsBulk } from "@/lib/actions/anniversary"
 import { prisma } from "@/lib/prisma"
 import { sendEmail } from "@/lib/email"
+import { logAudit } from "@/lib/audit"
 
 const create = prisma.celebrationSend.create as jest.Mock
 const updateMany = prisma.celebrationSend.updateMany as jest.Mock
@@ -110,6 +111,13 @@ describe("sendAnniversaryEmailsBulk is due-today only", () => {
     const d = new Date(sydneyToday().getTime() + offsetDays * 86_400_000)
     return new Date(Date.UTC(d.getUTCFullYear() - 6, d.getUTCMonth(), d.getUTCDate()))
   }
+
+  test("takes no window argument and logs the batch audit row with window 0", async () => {
+    ;(prisma.family.findMany as jest.Mock).mockResolvedValue([])
+    expect(sendAnniversaryEmailsBulk.length).toBe(0)
+    await sendAnniversaryEmailsBulk()
+    expect(logAudit).toHaveBeenCalledWith(1, "ANNIVERSARY_EMAIL_BATCH_SENT", "Family", undefined, { window: 0, sent: 0, skipped: 0, failed: 0 })
+  })
 
   test("emails today's couple, not one 3 days out, though inside the 7-day window", async () => {
     ;(prisma.family.findMany as jest.Mock).mockResolvedValue([
