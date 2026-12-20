@@ -571,7 +571,7 @@ describe("archiveFamily / unarchiveFamily", () => {
     expect(prisma.$transaction).toHaveBeenCalledTimes(1)
     expect(prisma.family.update).toHaveBeenCalledWith({ where: { id: 3 }, data: { archivedAt: null } })
     expect(prisma.person.updateMany).toHaveBeenCalledWith({
-      where: { familyId: 3, archivedWithFamilyAt: archivedAt },
+      where: { familyId: 3, archivedWithFamilyAt: { not: null } },
       data: { archivedAt: null, archivedWithFamilyAt: null },
     })
   })
@@ -608,7 +608,7 @@ describe("archiveFamily / unarchiveFamily", () => {
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: unknown) => unknown) => fn({ ...prisma, $queryRaw: queryRaw }))
     await unarchiveFamily(3)
     expect(queryRaw.mock.calls[0][0].join("?")).toMatch(/FROM "Family" WHERE id = \? FOR UPDATE/)
-    expect(prisma.person.updateMany).toHaveBeenCalledWith({ where: { familyId: 3, archivedWithFamilyAt: archivedAt }, data: { archivedAt: null, archivedWithFamilyAt: null } })
+    expect(prisma.person.updateMany).toHaveBeenCalledWith({ where: { familyId: 3, archivedWithFamilyAt: { not: null } }, data: { archivedAt: null, archivedWithFamilyAt: null } })
   })
 
   it("unarchiveFamily on a missing family returns Not found", async () => {

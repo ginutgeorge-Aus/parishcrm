@@ -395,11 +395,11 @@ export async function unarchiveFamily(id: number): Promise<ActionResult> {
     }
     const archivedAt = locked[0].archivedAt
     await tx.family.update({ where: { id }, data: { archivedAt: null } })
-    // Restore only members carrying this archive's marker (set by archiveFamily). Individually
+    // Restore only members carrying the marker (set by archiveFamily). Individually
     // archived members stay archived. A family that was not archived has nothing to restore.
     if (archivedAt) {
       await tx.person.updateMany({
-        where: { familyId: id, archivedWithFamilyAt: archivedAt },
+        where: { familyId: id, archivedWithFamilyAt: { not: null } },
         data: { archivedAt: null, archivedWithFamilyAt: null },
       })
     }
