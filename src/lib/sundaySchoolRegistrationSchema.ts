@@ -73,14 +73,19 @@ function normaliseParents(raw: unknown): unknown {
   return raw
 }
 
+/** Plain-English messages this schema sets itself; safe to show a public submitter as-is. */
+export const PRIVACY_MSG = "You must accept the privacy notice"
+export const NO_CHILD_MSG = "Add at least one child"
+export const NO_PARENT_MSG = "Add a parent"
+
 const buildSchema = <G extends z.ZodType>(gender: G) => z.preprocess(normaliseParents, z.object({
   // First = primary contact (father on new submissions). Registrations stored before the form collected two
   // parents carry one entry, so a read accepts 1 or 2; the submit action requires both.
-  parents: z.array(parentSchema).min(1, "Add a parent").max(2),
-  children: z.array(buildChild(gender)).min(1, "Add at least one child").max(MAX_REGISTRATION_CHILDREN),
+  parents: z.array(parentSchema).min(1, NO_PARENT_MSG).max(2),
+  children: z.array(buildChild(gender)).min(1, NO_CHILD_MSG).max(MAX_REGISTRATION_CHILDREN),
   emergencyContact: z.object({ name: text(EMERGENCY_NAME_MAX), phone: text(50) }),
   photoConsent: z.boolean(),
-  privacyConsent: z.literal(true, { error: "You must accept the privacy notice" }),
+  privacyConsent: z.literal(true, { error: PRIVACY_MSG }),
   notes: optionalText(1000),
 }).superRefine((v, ctx) => {
   // Person is unique per family + name, so two people in one submission cannot share a name.
