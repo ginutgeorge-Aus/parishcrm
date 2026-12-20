@@ -16,6 +16,7 @@ import { TeachersPanel } from "@/components/sunday-school/TeachersPanel"
 import { EnrolPanel } from "@/components/sunday-school/EnrolPanel"
 import { RollMarkersPanel } from "@/components/sunday-school/RollMarkersPanel"
 import { enrolCandidateWhere } from "@/lib/sundaySchoolAccess"
+import { ExportPanel } from "@/components/sunday-school/ExportPanel"
 import { rollCounts } from "@/lib/sundaySchoolRollView"
 import { lockedYears } from "@/lib/sundaySchoolYearLock"
 
@@ -183,6 +184,9 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
             <Button variant="outline" asChild>
               <Link href={`/sunday-school/${cls.id}/progress`}>Progress</Link>
             </Button>
+            <Button variant="outline" asChild>
+              <a href={`/api/sunday-school/${cls.id}/roster`} download>Export roster (CSV)</a>
+            </Button>
             {editor && !cls.archivedAt && (
               <Button variant="outline" asChild>
                 <a href={`/api/sunday-school/${cls.id}/badges`} target="_blank" rel="noreferrer">Print badges</a>
@@ -241,6 +245,8 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
           )}
         </CardContent>
       </Card>
+
+      <ExportPanel classId={cls.id} year={cls.year} />
 
       {markerViewer && (
         <Card>

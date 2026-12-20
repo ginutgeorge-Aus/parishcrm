@@ -27,7 +27,7 @@ describe("isTeacherAllowedPath", () => {
 })
 
 describe("isHeadmasterAllowedPath", () => {
-  test.each(["/sunday-school", "/sunday-school/3", "/sunday-school/3/roll", "/account", "/help", ...INFRA])(
+  test.each(["/sunday-school", "/sunday-school/3", "/sunday-school/3/roll", "/api/sunday-school/3/export", "/api/sunday-school/3/roster", "/account", "/help", ...INFRA])(
     "allows %s",
     (p) => expect(isHeadmasterAllowedPath(p)).toBe(true),
   )
@@ -46,7 +46,12 @@ describe("isHeadmasterAllowedPath", () => {
     "/my-classes",
     "/sunday-schoolx",
     "/api/cron/x",
+    "/api/sunday-school/3/roster/x",
+    "/api/sunday-school/abc/roster",
     "/api/people/search",
     "/api/events/summer-fete/export-csv",
+    "/api/sunday-school/3",
+    "/api/sunday-school/3/export/extra",
+    "/api/sunday-school/x/export",
   ])("blocks %s", (p) => expect(isHeadmasterAllowedPath(p)).toBe(false))
 })

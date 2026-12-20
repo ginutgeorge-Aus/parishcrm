@@ -1,6 +1,7 @@
 /** @jest-environment node */
 jest.mock("@/lib/featureFlags")
 import { sendBirthdayEmail, sendBirthdayEmailsBulk } from "@/lib/actions/birthday"
+import { logAudit } from "@/lib/audit"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({
@@ -148,12 +149,14 @@ describe("sendBirthdayEmailsBulk", () => {
 
   it("rejects unauthorized", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { role: "VIEWER", id: "3" } })
-    expect(await sendBirthdayEmailsBulk(7)).toEqual({ error: "Unauthorized" })
+    expect(await sendBirthdayEmailsBulk()).toEqual({ error: "Unauthorized" })
   })
 
-  it("rejects invalid window", async () => {
+  it("logs the batch audit row as due-today only (window 0) and takes no window argument", async () => {
     ;(auth as jest.Mock).mockResolvedValue(admin)
-    expect(await sendBirthdayEmailsBulk(99)).toEqual({ error: "Invalid window" })
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
+    await sendBirthdayEmailsBulk()
+    expect(logAudit).toHaveBeenCalledWith(1, "BIRTHDAY_EMAIL_BATCH_SENT", "Person", undefined, { window: 0, sent: 0, skipped: 0, failed: 0 })
   })
 
   it("sends to consenting upcoming members and skips the rest", async () => {
@@ -167,7 +170,7 @@ describe("sendBirthdayEmailsBulk", () => {
       { id: 2, firstName: "B", email: "enc:b@x.com", emailConsent: false, archivedAt: null, dateOfBirth: `enc:${iso()}`, family: { name: "F" } },
       { id: 3, firstName: "C", email: null, emailConsent: true, archivedAt: null, dateOfBirth: `enc:${iso()}`, family: { name: "F" } },
     ])
-    const res = await sendBirthdayEmailsBulk(7)
+    const res = await sendBirthdayEmailsBulk()
     expect(res).toEqual({ sent: 1, skipped: 2, failed: 0, sentIds: [1] })
     expect(sendEmail).toHaveBeenCalledTimes(1)
   })
@@ -183,7 +186,7 @@ describe("sendBirthdayEmailsBulk", () => {
       { id: 2, firstName: "B", email: "enc:b@x.com", emailConsent: true, archivedAt: null, dateOfBirth: `enc:${day(3)}`, family: { name: "F" } },
     ])
     ;(prisma.celebrationSend.create as jest.Mock).mockResolvedValue({ id: 1 })
-    const res = await sendBirthdayEmailsBulk(7)
+    const res = await sendBirthdayEmailsBulk()
     expect(res).toEqual({ sent: 1, skipped: 0, failed: 0, sentIds: [1] })
     expect(sendEmail).toHaveBeenCalledTimes(1)
     expect((prisma.celebrationSend.create as jest.Mock).mock.calls[0][0].data.sendDate).toBe(sydneyTodayYMD())
@@ -205,7 +208,7 @@ describe("sendBirthdayEmailsBulk", () => {
       { id: 1, firstName: "Corrupt", email: "enc:c@x.com", emailConsent: true, archivedAt: null, dateOfBirth: "enc:CORRUPT", family: { name: "F" } },
       { id: 2, firstName: "Valid", email: "enc:v@x.com", emailConsent: true, archivedAt: null, dateOfBirth: `enc:${iso()}`, family: { name: "F" } },
     ])
-    const res = await sendBirthdayEmailsBulk(7)
+    const res = await sendBirthdayEmailsBulk()
     // Corrupt row dropped before windowing; valid member still emailed.
     expect(res).toEqual({ sent: 1, skipped: 0, failed: 0, sentIds: [2] })
     expect(sendEmail).toHaveBeenCalledTimes(1)
@@ -226,7 +229,7 @@ describe("sendBirthdayEmailsBulk", () => {
       },
     ])
     const spy = jest.spyOn(console, "error").mockImplementation(() => {})
-    await sendBirthdayEmailsBulk(7)
+    await sendBirthdayEmailsBulk()
     expect(spy).toHaveBeenCalled()
     const logged = spy.mock.calls.map((c) => c.map(String).join(" ")).join("\n")
     expect(logged).not.toContain("4242") // no Person.id

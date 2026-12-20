@@ -53,12 +53,12 @@ describe("AnniversariesClient bulk filter (due today only)", () => {
     expect(screen.queryByRole("button", { name: /send all/i })).toBeNull()
   })
 
-  it("calls the bulk action with windowDays and shows the summary", async () => {
+  it("calls the bulk action with no window argument and shows the summary", async () => {
     mockSendAll.mockResolvedValue({ sent: 1, skipped: 0, failed: 0, sentIds: [1] })
     render(<AnniversariesClient rows={[dueToday]} windowDays={14} canEdit={true} />)
     fireEvent.click(screen.getByRole("button", { name: /send all due today/i }))
     await waitFor(() => {
-      expect(mockSendAll).toHaveBeenCalledWith(14)
+      expect(mockSendAll).toHaveBeenCalledWith()
       expect(screen.getByText(/Sent 1, skipped 0, failed 0/)).toBeInTheDocument()
     })
   })

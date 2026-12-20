@@ -51,8 +51,13 @@ export function BirthdaysClient({
   const eligible = (r: Row) => r.hasEmail && r.emailConsent && !r.noGreetings && !isSent(r)
   // Bulk send covers birthdays due today only (PO-approved).
   const bulkEligible = (r: Row) => eligible(r) && r.daysUntil === 0
-  const reason = (r: Row) =>
-    isSent(r) ? "Sent" : r.noGreetings ? "No greetings" : !r.hasEmail ? "No email" : !r.emailConsent ? "No consent" : "Ready"
+  const reason = (r: Row) => {
+    if (isSent(r)) return "Sent"
+    if (r.noGreetings) return "No greetings"
+    if (!r.hasEmail) return "No email"
+    if (!r.emailConsent) return "No consent"
+    return "Ready"
+  }
 
   const sendOne = (r: Row) => {
     setMessage(null)
@@ -72,7 +77,7 @@ export function BirthdaysClient({
   const sendAll = () => {
     setMessage(null)
     startTransition(async () => {
-      const res = await sendBirthdayEmailsBulk(windowDays)
+      const res = await sendBirthdayEmailsBulk()
       if ("error" in res) {
         setMessage(`❌ ${res.error}`)
       } else {

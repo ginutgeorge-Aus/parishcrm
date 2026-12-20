@@ -19,6 +19,19 @@ VIEWER can look but not change anything. **Teacher** logins only see the classes
 - **Children** — *Add children* lists people not in this class; *Children only* (on by default)
   shows people whose family role is Child. A child can be in one class per year: enrolling a child
   who is already in another class moves them. The child's class also shows on their profile.
+- **Import enrolments (CSV)** — on the class list, *Import enrolments (CSV)* enrols many children at once
+  into the classes of the year you are viewing. Columns: `family_name`, `first_name`, `last_name`,
+  `class_name`, and an optional `location` (only needed when two classes that year share a name).
+  Each student must already be in People: they are matched by family name plus first and last name
+  (ignoring case), the same way the family CSV import identifies a person, and the class by name
+  within the year. *Check file* shows a row-by-row preview (Enrol, Move, Already in class, or Error
+  with the reason). Nothing is written until every row is valid; fix the file and check again.
+  Importing runs in one step and is safe to repeat: students already in their class are left
+  alone, and a student enrolled in another class that year is moved, as with *Add children*. Locked
+  years cannot be imported into. Up to 2000 rows and 1 MB per file. The import is in the audit log.
+- **Export roster (CSV)** — on a class, *Export roster (CSV)* downloads the class's children (student,
+  family, class, level, location, year), the same names the class page shows. Anyone who can open the
+  class page can export it.
 - **Archive** — removing a class archives it; enrolments and attendance history are kept.
 - **Roll over to next year** — on the class list, once per year: copies every active class and its
   still-tagged teachers into next year and moves each child up one level at the same location. Children in the
@@ -170,6 +183,21 @@ the parent name is replaced with "Redacted"; the decision, reviewer and linked f
 same monthly purge as membership applications (with `IN_APP_CRON=false`, run `scripts/purge-sunday-school-registration-pii.ts` monthly instead; see [Scheduled Jobs](/parishcrm/docs/scheduled-jobs/)). The page is unavailable, and the form returns "no longer
 available", while the feature is off. The queue shows the 50 oldest pending requests and says so
 when more are waiting.
+
+### Reports and export
+
+The class page has a "Reports and export" card. Pick a report, a date range (it starts as the class's
+school year; the most you can export at once is 2 years) and CSV or PDF:
+
+- **Class attendance summary**: one row per child with present, late, absent, unmarked and attendance rate.
+- **Student attendance history**: one row per child per roll date.
+- **Exam results**: children by exams, score / total in each cell, plus each child's average. Archived exams are left out.
+
+Reports list enrolled children only (adults are never included) and carry at most 5,000 rows; a longer report is cut and the file ends with a note saying so (CSV downloads also send `X-Export-Truncated`). For the history report, narrow the date range to see the rest.
+
+The numbers use the same rules as the progress pages (rolls before a child joined are left out, unmarked
+is not absent). Everyone who can open progress pages can export; each export is written to the audit log.
+CSV cells that start with `=`, `+`, `-` or `@` are prefixed with `'` so spreadsheets never run them as formulas.
 
 ### Badges and QR check-in
 

@@ -313,7 +313,7 @@ describe("BirthdaysClient", () => {
   })
 
   describe("sendAll", () => {
-    it("calls sendBirthdayEmailsBulk with windowDays and shows summary", async () => {
+    it("calls sendBirthdayEmailsBulk with no window argument and shows summary", async () => {
       mockSendAll.mockResolvedValue({ sent: 3, skipped: 1, failed: 0, sentIds: [] })
 
       render(
@@ -327,7 +327,7 @@ describe("BirthdaysClient", () => {
       fireEvent.click(screen.getByRole("button", { name: /send all/i }))
 
       await waitFor(() => {
-        expect(mockSendAll).toHaveBeenCalledWith(14)
+        expect(mockSendAll).toHaveBeenCalledWith()
         expect(screen.getByText(/✅ Sent 3, skipped 1, failed 0/)).toBeInTheDocument()
       })
     })

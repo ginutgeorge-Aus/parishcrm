@@ -35,6 +35,6 @@ test("#1253: single birthday send to a no-greetings family is blocked before any
 
 test("#1253: bulk birthday send only loads members of families that have not opted out", async () => {
   ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
-  await sendBirthdayEmailsBulk(7)
+  await sendBirthdayEmailsBulk()
   expect((prisma.person.findMany as jest.Mock).mock.calls[0][0].where).toMatchObject({ family: { noGreetings: false } })
 })
