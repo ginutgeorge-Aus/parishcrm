@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState, useTransition } from "react"
+import { useEffect, useRef, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { approveSundaySchoolRegistration, markSundaySchoolRegistrationPaid, rejectSundaySchoolRegistration, type RegistrationMatch } from "@/lib/actions/sundaySchoolRegistration"
@@ -80,6 +80,14 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
   const [note, setNote] = useState("")
   const { confirm, dialog } = useConfirm()
   const markPaidButton = useRef<HTMLButtonElement>(null)
+  const refocusMarkPaid = useRef(false)
+  // The button is disabled while the action runs and a disabled button cannot take focus, so restore it once pending ends.
+  useEffect(() => {
+    if (!pending && refocusMarkPaid.current) {
+      refocusMarkPaid.current = false
+      markPaidButton.current?.focus()
+    }
+  }, [pending])
 
   /** Marking paid is not undoable from the UI, so ask first. */
   async function confirmMarkPaid() {
@@ -88,7 +96,7 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
       description: `Confirm the ${reg.payment.feeCents == null ? "" : fmtAUD(centsToNumber(reg.payment.feeCents)) + " "}transfer with reference ${paymentReference(reg.id)} has arrived in the bank account.`,
       confirmLabel: "Mark paid",
     })
-    if (ok) run(() => markSundaySchoolRegistrationPaid(reg.id), () => markPaidButton.current?.focus())
+    if (ok) run(() => markSundaySchoolRegistrationPaid(reg.id), () => { refocusMarkPaid.current = true })
     // The dialog is opened from code, not a Radix trigger, so hand focus back to the button that opened it.
     else markPaidButton.current?.focus()
   }

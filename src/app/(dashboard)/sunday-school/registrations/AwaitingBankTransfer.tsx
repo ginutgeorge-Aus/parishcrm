@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useEffect, useRef, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import { markSundaySchoolRegistrationPaid } from "@/lib/actions/sundaySchoolRegistration"
 import { Button } from "@/components/ui/button"
@@ -23,6 +23,15 @@ export function AwaitingBankTransfer({ rows }: Readonly<{ rows: AwaitingRow[] }>
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
   const { confirm, dialog } = useConfirm()
+  const refocus = useRef<HTMLElement | null>(null)
+  // The row button is disabled while the action runs and a disabled button cannot take focus, so restore it once pending ends.
+  useEffect(() => {
+    const el = refocus.current
+    if (!pending && el) {
+      refocus.current = null
+      if (el.isConnected) el.focus()
+    }
+  }, [pending])
   if (rows.length === 0) return null
 
   async function markPaid(row: AwaitingRow, opener: HTMLElement) {
@@ -38,7 +47,7 @@ export function AwaitingBankTransfer({ rows }: Readonly<{ rows: AwaitingRow[] }>
     }
     const id = row.id
     // The row stays on a failure; hand focus back to its button (skip if the refresh already removed it).
-    const restoreFocus = () => { if (opener.isConnected) opener.focus() }
+    const restoreFocus = () => { refocus.current = opener }
     setError(null)
     startTransition(async () => {
       try {
