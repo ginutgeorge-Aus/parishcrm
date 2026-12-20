@@ -116,7 +116,7 @@ describe("sendAnniversaryEmailsBulk is due-today only", () => {
       { id: 1, name: "Today", marriageDate: onDay(0), people: spouses(1) },
       { id: 2, name: "Soon", marriageDate: onDay(3), people: spouses(2) },
     ])
-    const res = await sendAnniversaryEmailsBulk(7)
+    const res = await sendAnniversaryEmailsBulk()
     expect(res).toEqual({ sent: 2, skipped: 0, failed: 0 })
     expect(sendEmail).toHaveBeenCalledTimes(2)
   })
@@ -125,7 +125,7 @@ describe("sendAnniversaryEmailsBulk is due-today only", () => {
     ;(prisma.family.findMany as jest.Mock).mockResolvedValue([
       { id: 3, name: "Widow", marriageDate: onDay(0), people: [spouses(3)[0]] },
     ])
-    const res = await sendAnniversaryEmailsBulk(7)
+    const res = await sendAnniversaryEmailsBulk()
     expect(res).toEqual({ sent: 0, skipped: 0, failed: 0 })
     expect(sendEmail).not.toHaveBeenCalled()
   })

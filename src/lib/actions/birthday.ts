@@ -10,7 +10,7 @@ import { getBirthdayTemplate } from "@/lib/actions/settings"
 import { renderBirthdayEmail } from "@/lib/birthdayTemplate"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { pronouns } from "@/lib/pronouns"
-import { upcomingBirthdays, BIRTHDAY_WINDOWS, type BirthdayPerson } from "@/lib/birthdays"
+import { upcomingBirthdays, type BirthdayPerson } from "@/lib/birthdays"
 import { sydneyToday, sydneyTodayYMD } from "@/lib/dates"
 import { claimCelebrationSend, occasionSendDate, daysUntilNextOccurrence, BIRTHDAY_ACTION } from "@/lib/celebrationClaim"
 import { deliverCelebration } from "@/lib/celebrationDeliver"
@@ -124,17 +124,12 @@ async function sendBulkBirthdayEmail(
   return (await deliverCelebration(p.email, subject, html, text, p.id, BIRTHDAY_ACTION, sendDate)) ? "sent" : "failed"
 }
 
-/** Send birthday emails in bulk. Editors only. */
-export async function sendBirthdayEmailsBulk(
-  windowDays: number,
-): Promise<{ sent: number; skipped: number; failed: number } | { error: string }> {
+/** Send birthday emails in bulk to members whose birthday is today (Sydney). Editors only. */
+export async function sendBirthdayEmailsBulk(): Promise<{ sent: number; skipped: number; failed: number } | { error: string }> {
   const gate = await requireRole(canEdit)
   if ("error" in gate) return gate
   const off = await featureGuard("celebrations")
   if (off) return off
-  if (!BIRTHDAY_WINDOWS.includes(windowDays as (typeof BIRTHDAY_WINDOWS)[number])) {
-    return { error: "Invalid window" }
-  }
 
   const rows = await prisma.person.findMany({
     where: { dateOfBirth: { not: null }, archivedAt: null },
@@ -151,7 +146,7 @@ export async function sendBirthdayEmailsBulk(
   }
 
   const today = sydneyToday()
-  const upcoming = upcomingBirthdays(people, 0, today) // PO-approved: bulk send is due-today only; the window just validates the page's range
+  const upcoming = upcomingBirthdays(people, 0, today) // PO-approved: bulk send is due-today only
   const template = await getBirthdayTemplate()
   const { name: churchName } = await getChurchSettings()
 
@@ -167,7 +162,7 @@ export async function sendBirthdayEmailsBulk(
   }
 
   const userId = gate.actor
-  // window: 0 = due-today only (bulk send ignores the page window; windowDays only validates the input)
+  // window: 0 = due-today only (bulk send is never windowed)
   await logAudit(userId, "BIRTHDAY_EMAIL_BATCH_SENT", "Person", undefined, { window: 0, sent, skipped, failed })
   return { sent, skipped, failed }
 }
