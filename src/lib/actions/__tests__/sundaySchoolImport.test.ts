@@ -153,6 +153,7 @@ describe("commitEnrolmentImport", () => {
     ;(prisma.person.count as jest.Mock).mockResolvedValue(1)
     expect(await commitEnrolmentImport(2026, file(CSV))).toEqual({ error: "A student was archived while importing — try again" })
     expect(txEnrol.createMany).not.toHaveBeenCalled()
+    expect(txEnrol.updateMany).not.toHaveBeenCalled()
   })
   it("is idempotent: re-import of enrolled students writes nothing new", async () => {
     ;(prisma.sundaySchoolEnrolment.findMany as jest.Mock).mockResolvedValue([{ personId: 10, classId: 5 }, { personId: 11, classId: 5 }])
@@ -164,17 +165,20 @@ describe("commitEnrolmentImport", () => {
     expect(await commitEnrolmentImport(2026, file(`${CSV}\nSmith,Zed,Smith,Kindy`)))
       .toEqual({ error: "Fix the rows with errors first, then upload the file again" })
     expect(txEnrol.createMany).not.toHaveBeenCalled()
+    expect(txEnrol.updateMany).not.toHaveBeenCalled()
     expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("refuses a locked year", async () => {
     yearLocked = true
     expect(await commitEnrolmentImport(2026, file(CSV))).toEqual({ error: LOCKED })
     expect(txEnrol.createMany).not.toHaveBeenCalled()
+    expect(txEnrol.updateMany).not.toHaveBeenCalled()
   })
   it("refuses when a person was archived mid-import", async () => {
     locks([{ id: 10 }])
     expect(await commitEnrolmentImport(2026, file(CSV))).toEqual({ error: "A student was archived while importing — try again" })
     expect(txEnrol.createMany).not.toHaveBeenCalled()
+    expect(txEnrol.updateMany).not.toHaveBeenCalled()
     expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("retries without writing when a rename changes the class a row resolves to after the locks", async () => {
@@ -183,6 +187,7 @@ describe("commitEnrolmentImport", () => {
       .mockResolvedValueOnce([{ id: 6, name: "Kindy", location: "Main" }])
     expect(await commitEnrolmentImport(2026, file(CSV))).toEqual({ error: "Someone else just changed these enrolments — try again" })
     expect(txEnrol.createMany).not.toHaveBeenCalled()
+    expect(txEnrol.updateMany).not.toHaveBeenCalled()
     expect(logAuditTx).not.toHaveBeenCalled()
   })
   it("maps a unique-violation or write-conflict from the transaction to the retry message", async () => {

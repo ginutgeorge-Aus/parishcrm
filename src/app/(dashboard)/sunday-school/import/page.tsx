@@ -4,6 +4,7 @@ import { auth } from "@/auth"
 import { canManageSundaySchool } from "@/lib/roleGuard"
 import { parseSchoolYear } from "@/lib/sundaySchool"
 import { lockedYears } from "@/lib/sundaySchoolYearLock"
+import { PageHeader } from "@/components/shared/PageHeader"
 import { EnrolImportClient } from "@/components/sunday-school/EnrolImportClient"
 
 /** Enrolment CSV import for `?year=` (default: current school year). canManageSundaySchool only. */
@@ -16,13 +17,15 @@ export default async function ImportEnrolmentsPage(props: Readonly<{ searchParam
 
   return (
     <div className="space-y-4">
-      <div>
-        <p className="text-sm text-muted-foreground mb-1">
-          <Link href={`/sunday-school?year=${year}`} className="hover:underline">Sunday School</Link>
-          {" / Import enrolments"}
-        </p>
-        <h2 className="text-2xl font-semibold text-foreground">Import enrolments for {year}</h2>
-      </div>
+      <PageHeader
+        eyebrow={
+          <p className="text-sm text-muted-foreground mb-1">
+            <Link href={`/sunday-school?year=${year}`} className="hover:underline">Sunday School</Link>
+            {" / Import enrolments"}
+          </p>
+        }
+        title={`Import enrolments for ${year}`}
+      />
       <EnrolImportClient year={year} />
     </div>
   )
