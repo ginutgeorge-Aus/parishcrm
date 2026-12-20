@@ -171,6 +171,21 @@ same monthly purge as membership applications (with `IN_APP_CRON=false`, run `sc
 available", while the feature is off. The queue shows the 50 oldest pending requests and says so
 when more are waiting.
 
+### Reports and export
+
+The class page has a "Reports and export" card. Pick a report, a date range (it starts as the class's
+school year; the most you can export at once is 2 years) and CSV or PDF:
+
+- **Class attendance summary**: one row per child with present, late, absent, unmarked and attendance rate.
+- **Student attendance history**: one row per child per roll date.
+- **Exam results**: children by exams, score / total in each cell, plus each child's average. Archived exams are left out.
+
+Reports list enrolled children only (adults are never included) and carry at most 5,000 rows; a longer report is cut and the file ends with a note saying so (CSV downloads also send `X-Export-Truncated`). For the history report, narrow the date range to see the rest.
+
+The numbers use the same rules as the progress pages (rolls before a child joined are left out, unmarked
+is not absent). Everyone who can open progress pages can export; each export is written to the audit log.
+CSV cells that start with `=`, `+`, `-` or `@` are prefixed with `'` so spreadsheets never run them as formulas.
+
 ### Badges and QR check-in
 
 On a class page, **Print badges** opens an A4 sheet of cut-out cards (eight per page), one for each
