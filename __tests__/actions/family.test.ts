@@ -605,12 +605,12 @@ describe("archiveFamily", () => {
   it("archives family and members atomically", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
     mockFindUnique.mockResolvedValue({ id: 5 })
-    mockUpdate.mockResolvedValue({})
+    mockUpdateMany.mockResolvedValue({ count: 1 })
     mockPersonUpdateMany.mockResolvedValue({})
     await archiveFamily(5)
     expect(mockBatch).toHaveBeenCalledTimes(1)
-    expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 5 } }))
-    expect(mockPersonUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { familyId: 5 } }))
+    expect(mockUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 5, archivedAt: null } }))
+    expect(mockPersonUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { familyId: 5, archivedAt: null } }))
   })
 
   it("audit-logs FAMILY_ARCHIVED", async () => {
@@ -644,13 +644,14 @@ describe("archiveFamily", () => {
 describe("unarchiveFamily", () => {
   it("unarchives family and members atomically", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
-    mockFindUnique.mockResolvedValue({ id: 5 })
+    const archivedAt = new Date("2026-01-01T00:00:00Z")
+    lockedArchivedAt = archivedAt // unarchiveFamily reads archivedAt under the family row lock
     mockUpdate.mockResolvedValue({})
     mockPersonUpdateMany.mockResolvedValue({})
     await unarchiveFamily(5)
     expect(mockBatch).toHaveBeenCalledTimes(1)
     expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: { archivedAt: null } }))
-    expect(mockPersonUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { archivedAt: null } }))
+    expect(mockPersonUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { familyId: 5, archivedAt }, data: { archivedAt: null } }))
   })
 
   it("audit-logs FAMILY_UNARCHIVED", async () => {

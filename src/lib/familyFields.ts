@@ -1,6 +1,6 @@
 import { encrypt, hmacSuburb } from "@/lib/crypto"
 
-/** Encrypted Family fields the edit form pre-fills via safeDecrypt. */
+/** Encrypted Family fields. The edit form pre-fills all but `intakeNotes` (staff-only, never form-edited). */
 export const FAMILY_ENCRYPTED_KEYS = ["address", "suburb", "state", "postcode", "homePhone", "notes", "intakeNotes"] as const
 
 /**
