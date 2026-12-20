@@ -122,7 +122,12 @@ export function examResultsTable(input: ReportInput): ReportTable {
  * @param cap most rows to keep (default MAX_REPORT_ROWS); beyond it the table is cut and `note` says so
  */
 export function buildReport(kind: ReportKind, input: ReportInput, cap = MAX_REPORT_ROWS): ReportTable {
-  const t = kind === "history" ? attendanceHistoryTable(input) : kind === "exams" ? examResultsTable(input) : attendanceSummaryTable(input)
+  const builders: Record<ReportKind, (i: ReportInput) => ReportTable> = {
+    history: attendanceHistoryTable,
+    exams: examResultsTable,
+    summary: attendanceSummaryTable,
+  }
+  const t = builders[kind](input)
   if (t.rows.length <= cap) return t
   return { ...t, rows: t.rows.slice(0, cap), note: `Truncated: only the first ${cap} of ${t.rows.length} rows are shown.${kind === "history" ? " Narrow the date range to see the rest." : ""}` }
 }
