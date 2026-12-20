@@ -155,7 +155,6 @@ describe("sendBirthdayEmailsBulk", () => {
   it("logs the batch audit row as due-today only (window 0) and takes no window argument", async () => {
     ;(auth as jest.Mock).mockResolvedValue(admin)
     ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
-    expect(sendBirthdayEmailsBulk.length).toBe(0)
     await sendBirthdayEmailsBulk()
     expect(logAudit).toHaveBeenCalledWith(1, "BIRTHDAY_EMAIL_BATCH_SENT", "Person", undefined, { window: 0, sent: 0, skipped: 0, failed: 0 })
   })

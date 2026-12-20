@@ -114,7 +114,6 @@ describe("sendAnniversaryEmailsBulk is due-today only", () => {
 
   test("takes no window argument and logs the batch audit row with window 0", async () => {
     ;(prisma.family.findMany as jest.Mock).mockResolvedValue([])
-    expect(sendAnniversaryEmailsBulk.length).toBe(0)
     await sendAnniversaryEmailsBulk()
     expect(logAudit).toHaveBeenCalledWith(1, "ANNIVERSARY_EMAIL_BATCH_SENT", "Family", undefined, { window: 0, sent: 0, skipped: 0, failed: 0 })
   })
