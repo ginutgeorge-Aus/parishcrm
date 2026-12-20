@@ -78,7 +78,7 @@ export function AnniversariesClient({
     const targetIds = rows.filter(bulkEligible).map((r) => r.familyId)
     startTransition(async () => {
       try {
-        const res = await sendAnniversaryEmailsBulk(windowDays)
+        const res = await sendAnniversaryEmailsBulk()
         if ("error" in res) {
           setMessage(`❌ ${res.error}`)
         } else {
