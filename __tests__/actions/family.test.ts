@@ -645,7 +645,7 @@ describe("unarchiveFamily", () => {
   it("unarchives family and members atomically", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
     const archivedAt = new Date("2026-01-01T00:00:00Z")
-    mockFindUnique.mockResolvedValue({ id: 5, archivedAt })
+    lockedArchivedAt = archivedAt // unarchiveFamily reads archivedAt under the family row lock
     mockUpdate.mockResolvedValue({})
     mockPersonUpdateMany.mockResolvedValue({})
     await unarchiveFamily(5)
