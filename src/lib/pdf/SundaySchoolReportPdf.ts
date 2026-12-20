@@ -62,7 +62,8 @@ function draw(doc: PDFKit.PDFDocument, t: ReportTable, church: string, subtitle:
     const row = (cells: string[], bold: boolean, repeatHeader = true) => {
       doc.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(8.5)
       const maxH = bottom() - MARGIN
-      let h = Math.min(maxH, Math.max(...cells.map((c, i) => doc.heightOfString(c, { width: widths[i] - 6 }))) + 6)
+      // A header may take at most a third of the page so a repeated header always leaves room for a data row.
+      let h = Math.min(bold ? maxH / 3 : maxH, Math.max(...cells.map((c, i) => doc.heightOfString(c, { width: widths[i] - 6 }))) + 6)
       if (doc.y + h > bottom()) {
         doc.addPage()
         doc.y = MARGIN

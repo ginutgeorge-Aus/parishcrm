@@ -51,12 +51,20 @@ describe("renderSundaySchoolReportPdf", () => {
     expect(pages.length).toBeGreaterThan(1)
     for (const p of pages) expect(p).toContain("HdrP")
   })
+  it("caps a huge header so repeated headers still leave room for data rows", async () => {
+    const headers = ["Student", "A" + "\n".repeat(78) + "B"]
+    const rows = Array.from({ length: 60 }, (_, i) => [`Stu${i}`, "1"])
+    const pdf = await renderSundaySchoolReportPdf({ title: "T", headers, rows }, "Example Church", "x")
+    const text = pageTexts(pdf).join(" ").replace(/\s+/g, "")
+    expect(text).toContain("Stu59")
+    expect(text).toContain("Stu0")
+  })
   it("prints the truncation note", async () => {
     const pdf = await renderSundaySchoolReportPdf({ title: "T", headers: ["Student", "P"], rows: [["Ann", "1"]], note: "Truncated: NOTEMARK" }, "Example Church", "x")
     // PDF text extraction can split glyph runs ("NO TEMARK"), so compare without whitespace.
     expect(pageTexts(pdf).join(" ").replace(/\s+/g, "")).toContain("NOTEMARK")
   })
-  it("renders 90 columns, repeated headers over many pages and an over-tall cell", async () => {
+  it("renders 90 columns split into groups with the header repeated over many pages", async () => {
     const headers = ["Student", ...Array.from({ length: 89 }, (_, i) => `Term 1 Bible (12/01/2026) #${i} /100`)]
     const rows = Array.from({ length: 80 }, (_, r) => [`Student ${r}`, ...Array.from({ length: 89 }, () => "90 / 100")])
     rows.push(["word ".repeat(3000), ...Array.from({ length: 89 }, () => "1")])
