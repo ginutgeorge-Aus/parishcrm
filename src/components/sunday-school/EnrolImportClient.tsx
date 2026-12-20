@@ -10,6 +10,81 @@ import { ENROL_SAMPLE_CSV } from "@/lib/sundaySchoolCsv"
 
 const LABEL = { enrol: "Enrol", move: "Move", unchanged: "Already in class", error: "Error" } as const
 
+/** Download the sample CSV. */
+function sample() {
+  const url = URL.createObjectURL(new Blob([ENROL_SAMPLE_CSV], { type: "text/csv" }))
+  const a = document.createElement("a")
+  a.href = url
+  a.download = "enrolment-sample.csv"
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
+
+/**
+ * Label for the commit button.
+ * @param busy whether a request is in flight
+ * @param actionable number of rows that would change
+ */
+function importLabel(busy: boolean, actionable: number): string {
+  if (busy) return "Importing…"
+  if (actionable === 0) return "Nothing to change"
+  return `Import ${actionable} enrolment${actionable === 1 ? "" : "s"}`
+}
+
+/**
+ * Per-row preview: stacked cards below `xl`, a table above.
+ * @param rows the previewed rows
+ */
+function PreviewRows({ rows }: Readonly<{ rows: EnrolImportPreview["rows"] }>) {
+  return (
+    <>
+      <ul className="divide-y divide-border rounded-md border border-border xl:hidden">
+        {rows.map((r) => (
+          <li key={r.row} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2 text-sm">
+            <span className="font-medium text-foreground">{r.student} <span className="font-normal text-muted-foreground">({r.familyName})</span></span>
+            <span className="text-muted-foreground">{r.className}</span>
+            <span className="flex items-center gap-2">
+              <Badge variant={r.status === "error" ? "destructive" : "secondary"}>{LABEL[r.status]}</Badge>
+              <span className="text-xs text-muted-foreground">Row {r.row}{r.message ? `: ${r.message}` : ""}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <div className="hidden xl:block rounded-md border border-border">
+        <table className="w-full text-sm">
+          <thead className="text-left text-muted-foreground">
+            <tr className="border-b border-border">
+              <th scope="col" className="px-3 py-2 font-medium">Row</th>
+              <th scope="col" className="px-3 py-2 font-medium">Student</th>
+              <th scope="col" className="px-3 py-2 font-medium">Family</th>
+              <th scope="col" className="px-3 py-2 font-medium">Class</th>
+              <th scope="col" className="px-3 py-2 font-medium">Result</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {rows.map((r) => (
+              <tr key={r.row}>
+                <td className="px-3 py-2 text-muted-foreground">{r.row}</td>
+                <td className="px-3 py-2 font-medium text-foreground">{r.student}</td>
+                <td className="px-3 py-2 text-muted-foreground">{r.familyName}</td>
+                <td className="px-3 py-2 text-muted-foreground">{r.className}</td>
+                <td className="px-3 py-2">
+                  <span className="flex items-center gap-2">
+                    <Badge variant={r.status === "error" ? "destructive" : "secondary"}>{LABEL[r.status]}</Badge>
+                    {r.message && <span className="text-xs text-muted-foreground">{r.message}</span>}
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  )
+}
+
 /**
  * Upload, preview and commit an enrolment CSV for one school year. The previewed
  * File is the one committed; any error row blocks the import. Rows render as
@@ -62,18 +137,6 @@ export function EnrolImportClient({ year }: Readonly<{ year: number }>) {
     }
   }
 
-  /** Download the sample CSV. */
-  function sample() {
-    const url = URL.createObjectURL(new Blob([ENROL_SAMPLE_CSV], { type: "text/csv" }))
-    const a = document.createElement("a")
-    a.href = url
-    a.download = "enrolment-sample.csv"
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 60_000)
-  }
-
   const actionable = preview ? preview.rows.filter((r) => r.status === "enrol" || r.status === "move").length : 0
 
   return (
@@ -118,54 +181,14 @@ export function EnrolImportClient({ year }: Readonly<{ year: number }>) {
               {p.row > 0 ? `Row ${p.row}: ` : ""}{p.message}
             </p>
           ))}
-          <ul className="divide-y divide-border rounded-md border border-border xl:hidden">
-            {preview.rows.map((r) => (
-              <li key={r.row} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2 text-sm">
-                <span className="font-medium text-foreground">{r.student} <span className="font-normal text-muted-foreground">({r.familyName})</span></span>
-                <span className="text-muted-foreground">{r.className}</span>
-                <span className="flex items-center gap-2">
-                  <Badge variant={r.status === "error" ? "destructive" : "secondary"}>{LABEL[r.status]}</Badge>
-                  <span className="text-xs text-muted-foreground">Row {r.row}{r.message ? `: ${r.message}` : ""}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-          <div className="hidden xl:block rounded-md border border-border">
-            <table className="w-full text-sm">
-              <thead className="text-left text-muted-foreground">
-                <tr className="border-b border-border">
-                  <th scope="col" className="px-3 py-2 font-medium">Row</th>
-                  <th scope="col" className="px-3 py-2 font-medium">Student</th>
-                  <th scope="col" className="px-3 py-2 font-medium">Family</th>
-                  <th scope="col" className="px-3 py-2 font-medium">Class</th>
-                  <th scope="col" className="px-3 py-2 font-medium">Result</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {preview.rows.map((r) => (
-                  <tr key={r.row}>
-                    <td className="px-3 py-2 text-muted-foreground">{r.row}</td>
-                    <td className="px-3 py-2 font-medium text-foreground">{r.student}</td>
-                    <td className="px-3 py-2 text-muted-foreground">{r.familyName}</td>
-                    <td className="px-3 py-2 text-muted-foreground">{r.className}</td>
-                    <td className="px-3 py-2">
-                      <span className="flex items-center gap-2">
-                        <Badge variant={r.status === "error" ? "destructive" : "secondary"}>{LABEL[r.status]}</Badge>
-                        {r.message && <span className="text-xs text-muted-foreground">{r.message}</span>}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <PreviewRows rows={preview.rows} />
           {preview.errorCount > 0 ? (
             <p role="alert" className="text-sm text-destructive">
               {preview.errorCount} error{preview.errorCount === 1 ? "" : "s"}. Fix the file and check again — nothing is imported until every row is valid.
             </p>
           ) : (
             <Button className="min-h-11 sm:min-h-0" onClick={commit} disabled={busy || actionable === 0}>
-              {busy ? "Importing…" : actionable === 0 ? "Nothing to change" : `Import ${actionable} enrolment${actionable === 1 ? "" : "s"}`}
+              {importLabel(busy, actionable)}
             </Button>
           )}
         </div>

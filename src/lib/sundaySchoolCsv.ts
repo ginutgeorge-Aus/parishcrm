@@ -122,6 +122,6 @@ export function buildRosterCsv(
  * @param cls the class (name, year)
  */
 export function rosterFilename(cls: { name: string; year: number }, truncated = false): string {
-  const slug = cls.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "class"
+  const slug = cls.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40).replace(/^-/, "").replace(/-$/, "") || "class"
   return `sunday-school-${slug}-${cls.year}${truncated ? "-partial" : ""}.csv`
 }
