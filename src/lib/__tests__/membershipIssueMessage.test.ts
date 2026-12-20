@@ -1,3 +1,4 @@
+/** @jest-environment node */
 jest.mock("@/lib/crypto", () => ({ encrypt: jest.fn((v: string) => v), decrypt: jest.fn((v: string) => v) }))
 
 import { firstIssueMessage, labelForPath } from "@/lib/membership"

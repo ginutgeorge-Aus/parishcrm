@@ -543,7 +543,8 @@ function emergencyContactFill(e: ExistingPerson, contact: SundaySchoolRegistrati
 
 /**
  * Update data for a child already in the family: the registration's grade/photo line and health notes are
- * appended (never replace), date of birth and gender fill only an empty field, and the emergency contact follows
+ * appended (never replace), date of birth and gender fill only an empty field (a submitted gender that differs from
+ * the stored one is intentionally left unapplied, with no error: staff data wins), and the emergency contact follows
  * {@link emergencyContactFill}. A stored date of birth on a different day means a different child with the
  * same name, so approval stops instead of merging them.
  * @param e the matched existing child
