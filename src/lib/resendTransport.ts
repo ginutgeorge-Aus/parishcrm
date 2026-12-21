@@ -34,7 +34,7 @@ type ResendOptions = { sleep?: (ms: number) => Promise<void>; now?: () => number
 
 // Carries only the HTTP status + Resend's error `name` — never its `message`,
 // which can echo the recipient address into logs.
-class ResendError extends Error {
+export class ResendError extends Error {
   constructor(
     message: string,
     readonly status?: number,

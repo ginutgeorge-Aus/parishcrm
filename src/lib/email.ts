@@ -148,6 +148,25 @@ export function isAmbiguousDeliveryError(err: unknown): boolean {
   return typeof e?.code === "string" && ["ETIMEDOUT", "ECONNRESET", "ESOCKET", "EPIPE"].includes(e.code)
 }
 
+/**
+ * Reduce a send error to a PII-safe category for owner alerts. Nodemailer appends the
+ * SMTP response to `message`, which can echo a recipient address, so only the error
+ * `code` and numeric SMTP `responseCode` are kept — never the message text.
+ * @param cause the send error
+ * @returns e.g. "EENVELOPE, SMTP 550", "network error or timeout" for an ambiguous Resend failure, or "unknown error" when nothing safe is present
+ */
+export function describeSendError(cause: unknown): string {
+  const e = cause as { code?: unknown; responseCode?: unknown; status?: unknown } | null | undefined
+  const parts: string[] = []
+  if (typeof e?.code === "string" && /^[A-Za-z0-9_]{1,40}$/.test(e.code)) parts.push(e.code)
+  if (typeof e?.responseCode === "number") parts.push(`SMTP ${e.responseCode}`)
+  if (typeof e?.status === "number") parts.push(`HTTP ${e.status}`) // Resend transport
+  if (parts.length) return parts.join(", ")
+  // Resend network error/timeout carries no code or status; keep that category
+  // (a fixed string, never the raw error text).
+  return isResendAmbiguous(cause) ? "network error or timeout" : "unknown error"
+}
+
 // Best-effort owner alert when a transactional send exhausts its retries.
 // Uses a single raw send — no withRetry, no recursion into sendEmail — and swallows
 // its own errors: the caller already handles the original failure, and alerting
@@ -168,7 +187,7 @@ export async function alertOwnerEmailFailure(failedSubject: string, cause: unkno
     if (!setting?.value) return
     const { transporter, user } = makeTransporter()
     const churchName = await getChurchName()
-    const reason = cause instanceof Error ? cause.message : String(cause)
+    const reason = describeSendError(cause)
     const at = new Date()
     const now = `${at.toLocaleString(APP_LOCALE, { timeZone: APP_TIMEZONE })} (${zoneLabel(at)})`
     // Ambiguous: the mail may already have been delivered, so the alert must
