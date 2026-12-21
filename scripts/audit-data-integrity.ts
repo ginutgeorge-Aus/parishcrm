@@ -172,6 +172,16 @@ async function main() {
   const activeUnderArchived = await prisma.person.count({ where: { archivedAt: null, family: { archivedAt: { not: null } } } })
   activeUnderArchived === 0 ? ok("No active Person under archived Family") : bad("Active Person under archived Family", activeUnderArchived, "unarchive/re-archive the family")
 
+  // archivedWithFamilyAt is set only by archiveFamily (on members it archives) and
+  // cleared on restore, so it must only appear on an archived person whose family
+  // is itself archived.
+  const markerNotArchived = await prisma.person.count({ where: { archivedWithFamilyAt: { not: null }, archivedAt: null } })
+  markerNotArchived === 0 ? ok("Person.archivedWithFamilyAt ⇒ archivedAt") : bad("archivedWithFamilyAt set on non-archived Person", markerNotArchived, "clear the stale marker")
+  const markerFamilyActive = await prisma.person.count({
+    where: { archivedWithFamilyAt: { not: null }, archivedAt: { not: null }, family: { archivedAt: null } },
+  })
+  markerFamilyActive === 0 ? ok("Person.archivedWithFamilyAt ⇒ archived Family") : bad("archivedWithFamilyAt set but Family not archived", markerFamilyActive, "clear the marker or re-archive the family")
+
   // ── 4. Nullable-but-assumed columns ───────────────────────────────────────
   console.log("\n4. Nullable-but-assumed (kind ⇒ required date/recurrence)")
   const oneOffNoDate = await prisma.event.count({ where: { kind: "one_off", date: null } })
