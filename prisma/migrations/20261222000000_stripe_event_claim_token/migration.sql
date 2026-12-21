@@ -2,6 +2,8 @@
 -- millisecond no longer share a Date token. Nullable, no default: a metadata-only change, no table rewrite.
 -- Existing rows stay NULL; they are completed or past their lease, so nothing needs to own them.
 -- Rolling deploy: an older build keeps keying complete/release on "processedAt", which is still set, so it works on both row shapes.
+-- Caveat: an older build taking over an expired claim leaves the old "claimToken" in place; a stalled new-build owner could then
+-- complete/release that takeover. Transitional only (needs a >5 min stall during the deploy window).
 -- Rollback (in this order):
 --   1. Revert the app change and drain/redeploy so no running build still reads or writes "claimToken".
 --   2. ALTER TABLE "StripeEvent" DROP COLUMN "claimToken";
