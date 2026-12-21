@@ -108,6 +108,13 @@ export function activeFilterChips(
     const p = lookups.paymentAccounts.find((x) => String(x.id) === pa)
     chips.push({ keys: ["paymentAccount"], label: p ? p.name : `Payment account ${pa}` })
   }
+  const fund = params.get("fund")
+  if (fund) {
+    let label = `Fund ${fund}`
+    if (fund === "none") label = "No fund"
+    else if (fund.startsWith("general:")) label = "General fund"
+    chips.push({ keys: ["fund"], label })
+  }
   const reconciled = params.get("reconciled")
   if (reconciled) chips.push({ keys: ["reconciled"], label: reconciled === "true" ? "Reconciled" : "Pending" })
   return chips

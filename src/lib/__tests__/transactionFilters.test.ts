@@ -32,6 +32,12 @@ describe("activeFilterChips", () => {
     ])
   })
 
+  it("shows a chip for the fund filter", () => {
+    expect(chipsFor("fund=none")).toEqual([{ keys: ["fund"], label: "No fund" }])
+    expect(chipsFor("fund=general:3")).toEqual([{ keys: ["fund"], label: "General fund" }])
+    expect(chipsFor("fund=5")).toEqual([{ keys: ["fund"], label: "Fund 5" }])
+  })
+
   it("handles open-ended ranges and unknown ids", () => {
     expect(chipsFor("from=2026-01-01&account=99&reconciled=true")).toEqual([
       { keys: ["from", "to"], label: "2026-01-01 → …" },
