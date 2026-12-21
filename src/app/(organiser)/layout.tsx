@@ -12,7 +12,7 @@ import { prisma } from "@/lib/prisma"
 async function countAssignments(userId: number) {
   const [events, classes, groups] = await Promise.all([
     prisma.eventManager.count({ where: { userId } }),
-    prisma.sundaySchoolRollMarker.count({ where: { userId } }),
+    prisma.sundaySchoolRollMarker.count({ where: { userId, class: { archivedAt: null } } }),
     prisma.groupLeaderAccess.count({ where: { userId, group: { archivedAt: null } } }),
   ])
   return { events, classes, groups }

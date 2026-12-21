@@ -21,7 +21,7 @@ describe("print layout", () => {
   it("injects the stylesheet with the request nonce and renders children", async () => {
     ;(headers as jest.Mock).mockResolvedValue(new Headers({ "x-nonce": "abc" }))
     const html = renderToStaticMarkup(await PrintLayout({ children: <p>body</p> }))
-    expect(html).toMatch(/<style[^>]*>[\s\S]*size: A4[\s\S]*<\/style>/)
+    expect(html).toMatch(/<style[^>]*nonce="abc"[^>]*>[\s\S]*size: A4[\s\S]*<\/style>/)
     expect(html).toContain("<p>body</p>")
     expect(html).toMatch(/--print-generated: (&quot;|")\d{1,2} [A-Za-z]{3} \d{4}/)
   })

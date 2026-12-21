@@ -49,6 +49,14 @@ describe("organiser layout nav", () => {
     expect(p.home).toMatchObject({ label: "My Events" })
   })
 
+  it("counts only active classes, matching /my-classes", async () => {
+    counts(0, 0, 2)
+    await headerProps("EVENT_ORGANISER")
+    expect(prisma.sundaySchoolRollMarker.count).toHaveBeenCalledWith({
+      where: { userId: 7, class: { archivedAt: null } },
+    })
+  })
+
   it("never applies the groups-only rule to an editor", async () => {
     counts(0, 0, 2)
     const p = await headerProps("ADMIN")
