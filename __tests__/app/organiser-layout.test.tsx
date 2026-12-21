@@ -11,11 +11,20 @@ jest.mock("@/components/organiser/OrganiserHeader", () => ({
   OrganiserHeader: (p: { showEvents: boolean; showClasses: boolean; showGroups: boolean; home: { href: string } }) =>
     <header data-testid="hdr" data-events={String(p.showEvents)} data-classes={String(p.showClasses)} data-groups={String(p.showGroups)} data-home={p.home.href} />,
 }))
+// The layout counts this login's events, classes and groups (groups-only nav, AUD-9-12); one event = a normal organiser.
+jest.mock("@/lib/prisma", () => ({
+  prisma: {
+    eventManager: { count: jest.fn() },
+    sundaySchoolRollMarker: { count: jest.fn() },
+    groupLeaderAccess: { count: jest.fn() },
+  },
+}))
 jest.mock("@/components/SiteFooter", () => ({ SiteFooter: (p: { churchName: string }) => <footer>{p.churchName}</footer> }))
 
 import { auth } from "@/auth"
 import { getEnabledFeatures } from "@/lib/featureFlags"
 import { resolveFeatures } from "@/lib/features"
+import { prisma } from "@/lib/prisma"
 import OrganiserLayout from "@/app/(organiser)/layout"
 
 const as = (role: string | null) =>
@@ -25,6 +34,9 @@ const render = async () => renderToStaticMarkup(await OrganiserLayout({ children
 beforeEach(() => {
   jest.clearAllMocks()
   ;(getEnabledFeatures as jest.Mock).mockResolvedValue(resolveFeatures({ events: true, sundaySchool: true }))
+  ;(prisma.eventManager.count as jest.Mock).mockResolvedValue(1)
+  ;(prisma.sundaySchoolRollMarker.count as jest.Mock).mockResolvedValue(0)
+  ;(prisma.groupLeaderAccess.count as jest.Mock).mockResolvedValue(1)
 })
 
 describe("(organiser) layout", () => {
