@@ -142,7 +142,17 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
   const enrolCandidates = [...childCandidates, ...otherCandidates]
     .sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName))
 
+  // Shared list stays tagged-only (linkLoginToPerson rejects untagged people). A marker's current person is
+  // added when untagged or archived so its Select is not blank.
   const linkableOptions = linkablePeople.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}` }))
+  if (editor) {
+    for (const { user } of rollMarkers) {
+      const lp = user.person
+      if (lp && !linkableOptions.some((o) => o.id === lp.id)) {
+        linkableOptions.push({ id: lp.id, name: `${lp.firstName} ${lp.lastName}${lp.archivedAt ? " (archived)" : ""}` })
+      }
+    }
+  }
 
   const today = sydneyToday()
   const teachers = cls.teachers.map(({ person: p }) => ({
