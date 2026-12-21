@@ -50,5 +50,7 @@ describe("buildRosterCsv", () => {
   })
   it("builds a safe filename", () => {
     expect(rosterFilename({ name: "Years 1/2 ../x", year: 2026 })).toBe("sunday-school-years-1-2-x-2026.csv")
+    // Leading punctuation must not cost a real character from the 40-char budget.
+    expect(rosterFilename({ name: `--${"a".repeat(45)}`, year: 2026 })).toBe(`sunday-school-${"a".repeat(40)}-2026.csv`)
   })
 })
