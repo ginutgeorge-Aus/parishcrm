@@ -38,6 +38,10 @@ export default async function OrganiserLayout({ children }: Readonly<{ children:
   const userId = Number(session.user.id)
   const groupsOnly = isEventOrganiser(role) && isGroupsOnlyLogin(await countAssignments(userId))
 
+  let home = organiserHome(features)
+  if (teacher) home = CLASSES_HOME
+  else if (groupsOnly) home = GROUPS_HOME
+
   return (
     <div className="flex min-h-[100dvh] flex-col">
       <OrganiserHeader
@@ -45,7 +49,7 @@ export default async function OrganiserLayout({ children }: Readonly<{ children:
         showClasses={!groupsOnly && features.has("sundaySchool")}
         showGroups={!teacher}
         showRoster={isEventOrganiser(role)}
-        home={teacher ? CLASSES_HOME : groupsOnly ? GROUPS_HOME : organiserHome(features)}
+        home={home}
       />
       <main className="min-w-0 flex-1 bg-muted p-4 md:p-8">{children}</main>
       <SiteFooter churchName={churchName} className="border-t bg-card px-8 py-3" />
