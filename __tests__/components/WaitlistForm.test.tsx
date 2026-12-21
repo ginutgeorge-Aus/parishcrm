@@ -38,5 +38,6 @@ it("shows the already-submitted message without a re-verify hint", async () => {
   fireEvent.click(screen.getByRole("button", { name: /join waitlist/i }))
   const alert = await screen.findByRole("alert")
   expect(alert).toHaveTextContent(FORM_ALREADY_SUBMITTED_MESSAGE)
-  expect(alert.textContent).not.toMatch(/verification again|Please try again\.$/)
+  expect(alert.textContent).not.toContain("verification again")
+  expect(alert.textContent).not.toContain("Please try again.")
 })
