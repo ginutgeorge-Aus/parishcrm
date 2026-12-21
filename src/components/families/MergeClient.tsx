@@ -5,13 +5,7 @@ import { useRouter } from "next/navigation"
 import { previewMerge, mergeFamilies, MergePreview } from "@/lib/actions/family"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { FamilyPicker } from "@/components/families/FamilyPicker"
 
 type Family = { id: number; name: string; memberNo: string | null }
 
@@ -131,29 +125,21 @@ export function MergeClient({ families }: Readonly<{ families: Family[] }>) {
       <div className="space-y-4">
         <div className="space-y-1">
           <Label htmlFor="source">Family to remove (the duplicate)</Label>
-          <Select value={sourceId} onValueChange={setSourceId}>
-            <SelectTrigger id="source" className="w-full">
-              <SelectValue placeholder="Select family…" />
-            </SelectTrigger>
-            <SelectContent>
-              {families.map((f) => (
-                <SelectItem key={f.id} value={String(f.id)}>{f.name}{f.memberNo ? ` (${f.memberNo})` : ""}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <FamilyPicker
+            id="source"
+            families={families}
+            value={sourceId ? Number(sourceId) : null}
+            onChange={(id) => setSourceId(String(id))}
+          />
         </div>
         <div className="space-y-1">
           <Label htmlFor="target">Family to keep</Label>
-          <Select value={targetId} onValueChange={setTargetId}>
-            <SelectTrigger id="target" className="w-full">
-              <SelectValue placeholder="Select family…" />
-            </SelectTrigger>
-            <SelectContent>
-              {families.map((f) => (
-                <SelectItem key={f.id} value={String(f.id)}>{f.name}{f.memberNo ? ` (${f.memberNo})` : ""}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <FamilyPicker
+            id="target"
+            families={families}
+            value={targetId ? Number(targetId) : null}
+            onChange={(id) => setTargetId(String(id))}
+          />
         </div>
       </div>
       {sourceId && targetId && sourceId === targetId && (
