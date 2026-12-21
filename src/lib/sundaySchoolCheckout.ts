@@ -1,13 +1,17 @@
 import type Stripe from "stripe"
 import { prisma } from "@/lib/prisma"
 import { getStripe } from "@/lib/stripe"
-import { sessionChargeMatches, toStripeAmount, STRIPE_CURRENCY } from "@/lib/stripeAmount"
+import { sessionChargeMatches, toStripeAmount, roundCentsForCurrency, STRIPE_CURRENCY } from "@/lib/stripeAmount"
+import { grossUpTotal } from "@/lib/cardFee"
+import { getCardFeeConfig } from "@/lib/cardFeeSettings"
 import { notifyStripeAlert } from "@/lib/notifications"
 import { logAuditTx } from "@/lib/audit"
 import { issuePayToken } from "@/lib/sundaySchoolPayToken"
 
 /** Stripe session/PaymentIntent metadata key that marks a Sunday School registration fee payment. */
 export const SS_METADATA_KEY = "sundaySchoolRegistrationId"
+/** Session metadata key holding the card-fee surcharge (cents) added on top of the stored fee; absent means none. */
+export const SS_SURCHARGE_KEY = "sundaySchoolSurchargeCents"
 
 /**
  * Stripe idempotency key for a registration's checkout. The first session and any retry of it share one key, so
@@ -52,7 +56,12 @@ export async function createSundaySchoolCheckoutSession(
   origin: string,
   idempotencyKey: string,
 ): Promise<{ id: string; url: string }> {
-  const meta = { [SS_METADATA_KEY]: String(reg.id) }
+  // Card fee passed to the parent: exact gross-up so the church nets the registration fee (same rule as events).
+  const netCents = reg.perChildCents * reg.childCount
+  const cfg = await getCardFeeConfig()
+  const surchargeCents = netCents > 0 ? roundCentsForCurrency(grossUpTotal(netCents, cfg.pct, cfg.fixedCents).feeCents) : 0
+  // The surcharge rides in the metadata so the webhook checks the exact amount charged, immune to a later rate change.
+  const meta: Record<string, string> = { [SS_METADATA_KEY]: String(reg.id), ...(surchargeCents > 0 ? { [SS_SURCHARGE_KEY]: String(surchargeCents) } : {}) }
   const session = await getStripe().checkout.sessions.create({
     mode: "payment",
     // Card only: a delayed method (bank debit) can leave a "complete" session whose payment later fails, with no path to retry.
@@ -64,7 +73,10 @@ export async function createSundaySchoolCheckoutSession(
         unit_amount: toStripeAmount(reg.perChildCents),
         product_data: { name: "Sunday School registration fee (per child)" },
       },
-    }],
+    }, ...(surchargeCents > 0 ? [{
+      quantity: 1,
+      price_data: { currency: STRIPE_CURRENCY, unit_amount: toStripeAmount(surchargeCents), product_data: { name: "Card processing fee" } },
+    }] : [])],
     success_url: `${origin}/sundayschoolform/success?paid=1`,
     // Only a signed token: the return page reads the fee and reference from the stored row, never from the URL.
     cancel_url: `${origin}/sundayschoolform/success?paid=0&t=${encodeURIComponent(issuePayToken(reg.id, reg.createdAt?.getTime()))}`,
@@ -107,11 +119,13 @@ export async function completeSundaySchoolPayment(session: Stripe.Checkout.Sessi
     )
     return { status: 200 }
   }
-  if (!sessionChargeMatches(session, reg.feeCents)) {
+  const rawSurcharge = Number(session.metadata?.[SS_SURCHARGE_KEY] ?? 0)
+  const surchargeCents = Number.isSafeInteger(rawSurcharge) && rawSurcharge >= 0 ? rawSurcharge : 0
+  if (!sessionChargeMatches(session, reg.feeCents + surchargeCents)) {
     console.error(`Stripe webhook: Sunday School session ${session.id} amount/currency does not match registration ${reg.id}; not marked paid`)
     await notifyStripeAlert(
       "Sunday School payment: amount mismatch",
-      `Session ${session.id}: charged ${session.amount_total} ${session.currency} but registration ${reg.id} expects ${reg.feeCents} cents. Not marked paid; resolve manually.`,
+      `Session ${session.id}: charged ${session.amount_total} ${session.currency} but registration ${reg.id} expects ${reg.feeCents + surchargeCents} cents. Not marked paid; resolve manually.`,
     )
     return { status: 200 }
   }
@@ -123,7 +137,7 @@ export async function completeSundaySchoolPayment(session: Stripe.Checkout.Sessi
       where: { id: reg.id, paymentStatus: "UNPAID", status: { not: "REJECTED" } },
       data: { paymentStatus: "PAID", paymentMethod: "CARD", paymentRef: pi },
     })
-    if (res.count > 0) await logAuditTx(tx, null, "SS_REGISTRATION_PAID_CARD", "SundaySchoolRegistration", reg.id, { feeCents: reg.feeCents })
+    if (res.count > 0) await logAuditTx(tx, null, "SS_REGISTRATION_PAID_CARD", "SundaySchoolRegistration", reg.id, { feeCents: reg.feeCents, surchargeCents })
     return res.count
   })
   if (flipped === 0) {
