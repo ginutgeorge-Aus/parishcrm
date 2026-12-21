@@ -13,6 +13,7 @@ import { getChurchSettings } from "@/lib/churchSettings"
 import { computeFamilyWaiver } from "@/lib/eventWaiver"
 import { PayNowButton } from "./PayNowButton"
 import { stripeConfigured } from "@/lib/stripe"
+import { fundraiserSurchargeCents } from "@/lib/fundraiserCheckout"
 import { registrationLinkWhere } from "@/lib/registrationLink"
 import { isPublicToken } from "@/lib/publicToken"
 import type { Organizer } from "@/lib/eventOrganizers"
@@ -276,12 +277,14 @@ type PaymentStatusBlockProps = Readonly<{
   event: { bankBsb: string | null; bankAccount: string | null; onlinePaymentEnabled: boolean; passCardFee: boolean }
   resolvedRef: string
   isFree: boolean
+  /** Exact card fee in cents shown on the pay-now button, or 0 when none/unknown. */
+  feeCents: number
   churchName: string
   churchEmail: string
   slug: string
 }>
 
-function PaymentStatusBlock({ registration, event, resolvedRef, isFree, churchName, churchEmail, slug }: PaymentStatusBlockProps) {
+function PaymentStatusBlock({ registration, event, resolvedRef, isFree, feeCents, churchName, churchEmail, slug }: PaymentStatusBlockProps) {
   if (registration.paymentStatus === "PAID") {
     // Already paid by card (#Stripe event payments) — the church bank
     // BSB/account is pay-later instructions and must not be shown
@@ -335,7 +338,7 @@ function PaymentStatusBlock({ registration, event, resolvedRef, isFree, churchNa
           Amount owed: <span className="font-bold text-foreground">{fmtAUD(centsToNumber(toCents(registration.totalAmount)))}</span>
         </p>
         {cardAvailable && (
-          <PayNowButton slug={slug} publicToken={registration.publicToken} passCardFee={event.passCardFee} churchEmail={churchEmail} />
+          <PayNowButton slug={slug} publicToken={registration.publicToken} passCardFee={event.passCardFee} feeLabel={feeCents > 0 ? fmtAUD(centsToNumber(feeCents)) : null} churchEmail={churchEmail} />
         )}
       </div>
     )
@@ -373,7 +376,7 @@ function PaymentStatusBlock({ registration, event, resolvedRef, isFree, churchNa
         </div>
       </div>
       {event.onlinePaymentEnabled && stripeConfigured() && (
-        <PayNowButton slug={slug} publicToken={registration.publicToken} passCardFee={event.passCardFee} churchEmail={churchEmail} />
+        <PayNowButton slug={slug} publicToken={registration.publicToken} passCardFee={event.passCardFee} feeLabel={feeCents > 0 ? fmtAUD(centsToNumber(feeCents)) : null} churchEmail={churchEmail} />
       )}
     </div>
   )
@@ -506,6 +509,9 @@ export default async function SuccessPage(props: Readonly<Props>) {
   // footer.
   const totalCents = toCents(registration.totalAmount)
   const isFree = totalCents === 0
+  // Same exact fee checkout will add (shared helper with the fundraiser page); only worth computing when the pay-now button can show.
+  const canPayByCard = registration.paymentStatus !== "PAID" && !isFree && event.onlinePaymentEnabled && stripeConfigured()
+  const feeCents = canPayByCard ? await fundraiserSurchargeCents(totalCents, event.passCardFee) : 0
 
   const organizers = (Array.isArray(event.organizers) ? event.organizers : []) as unknown as Organizer[]
 
@@ -548,6 +554,7 @@ export default async function SuccessPage(props: Readonly<Props>) {
           event={event}
           resolvedRef={resolvedRef}
           isFree={isFree}
+          feeCents={feeCents}
           churchName={churchName}
           churchEmail={churchEmail}
           slug={params.slug}
