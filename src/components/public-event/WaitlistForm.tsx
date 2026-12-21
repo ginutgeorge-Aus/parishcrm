@@ -10,6 +10,7 @@ import { TurnstileWidget } from "@/components/public/TurnstileWidget"
 // configured at build time; otherwise the form behaves exactly as before
 // (honeypot + timing token). Server verification is the real gate — this is UX.
 import { TURNSTILE_SITE_KEY } from "@/lib/appConfig"
+import { FORM_ALREADY_SUBMITTED_MESSAGE } from "@/lib/formNonceMessages"
 
 type SoldOutType = { id: number; name: string }
 
@@ -20,6 +21,12 @@ type Props = {
   // When false, only some types are sold out — clarify the copy ( I1).
   allSoldOut: boolean
   formToken: string
+}
+
+function stripTrailingPunctuation(text: string): string {
+  let end = text.length
+  while (end > 0 && ".!?".includes(text[end - 1])) end--
+  return text.slice(0, end)
 }
 
 export function WaitlistForm({ slug, soldOutTypes, allSoldOut, formToken }: Readonly<Props>) {
@@ -36,6 +43,10 @@ export function WaitlistForm({ slug, soldOutTypes, allSoldOut, formToken }: Read
   // when enabled (no site key configured = always solved, no gating).
   const [turnstileToken, setTurnstileToken] = useState("")
   const turnstileSolved = !TURNSTILE_SITE_KEY || turnstileToken.length > 0
+  // A Turnstile token is single use, so a failed write consumes it. Bumping the key remounts the
+  // widget for a fresh challenge (the widget exposes no reset handle).
+  const [widgetKey, setWidgetKey] = useState(0)
+  const retryHint = TURNSTILE_SITE_KEY ? " Complete the verification again, then retry." : " Please try again."
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -49,11 +60,20 @@ export function WaitlistForm({ slug, soldOutTypes, allSoldOut, formToken }: Read
         body: JSON.stringify({ ticketTypeId, name, email, website, formToken, turnstileToken }),
       })
       const data = await res.json()
-      if (!res.ok) { setError(data.error ?? "Failed to join waitlist"); return }
+      if (!res.ok) {
+        // A spent nonce can't be cleared by re-verifying; its own message already says to refresh.
+        if (data.error === FORM_ALREADY_SUBMITTED_MESSAGE) { setError(FORM_ALREADY_SUBMITTED_MESSAGE); return }
+        setError(`${stripTrailingPunctuation(data.error ?? "Failed to join waitlist")}.${retryHint}`)
+        return
+      }
       setSuccess(true)
     } catch {
-      setError("Network error. Please try again.")
+      setError(`Network error.${retryHint}`)
     } finally {
+      if (TURNSTILE_SITE_KEY) {
+        setTurnstileToken("")
+        setWidgetKey(k => k + 1)
+      }
       setSubmitting(false)
     }
   }
@@ -137,7 +157,7 @@ export function WaitlistForm({ slug, soldOutTypes, allSoldOut, formToken }: Read
         />
       </div>
 
-      <TurnstileWidget onToken={setTurnstileToken} />
+      <TurnstileWidget key={widgetKey} onToken={setTurnstileToken} />
 
       <FormFeedback state={{ error }} />
 

@@ -37,6 +37,9 @@ jest.mock("@/lib/turnstile", () => ({
   verifyTurnstile: jest.fn(() => Promise.resolve(true)),
 }))
 
+// Distinct transaction client: proves the nonce spend and the insert both run on `tx`, not the global client.
+const tx = { waitlist: { createMany: jest.fn() } }
+
 const req = (body: object) =>
   new NextRequest("http://localhost/api/events/camp/waitlist", {
     method: "POST",
@@ -52,8 +55,7 @@ const ctx = (slug: string) => ({ params: Promise.resolve({ slug }) })
 describe("POST /api/events/[slug]/waitlist", () => {
   beforeEach(() => {
     jest.clearAllMocks()
-    // Run the callback with the same mock client as the transaction client.
-    ;(prisma.$transaction as jest.Mock).mockImplementation((fn: (tx: unknown) => unknown) => fn(prisma))
+    ;(prisma.$transaction as jest.Mock).mockImplementation((fn: (t: unknown) => unknown) => fn(tx))
   })
 
   // Sold-out ticket type: capacity 5, 5 already sold → waitlist allowed.
@@ -67,18 +69,20 @@ describe("POST /api/events/[slug]/waitlist", () => {
 
   it("creates an encrypted waitlist row for a valid join", async () => {
     soldOut()
-    ;(prisma.waitlist.createMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(tx.waitlist.createMany as jest.Mock).mockResolvedValue({ count: 1 })
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(200)
-    expect(prisma.waitlist.createMany).toHaveBeenCalledWith({
+    expect(tx.waitlist.createMany).toHaveBeenCalledWith({
       data: [{ eventId: 1, ticketTypeId: 7, name: "Ann", email: "enc:a@b.com", emailHash: "hash:a@b.com" }],
       skipDuplicates: true,
     })
+    expect(spendFormNonce).toHaveBeenCalledWith(tx, "nonce-1")
+    expect(prisma.waitlist.createMany).not.toHaveBeenCalled() // never the global client
   })
 
   it("treats a duplicate join (skipped insert) as success without erroring", async () => {
     soldOut()
-    ;(prisma.waitlist.createMany as jest.Mock).mockResolvedValue({ count: 0 })
+    ;(tx.waitlist.createMany as jest.Mock).mockResolvedValue({ count: 0 })
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(200)
   })
@@ -95,7 +99,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     it("spends the nonce when joining", async () => {
       soldOut()
       expect((await join()).status).toBe(200)
-      expect(spendFormNonce).toHaveBeenCalledWith(prisma, "nonce-1")
+      expect(spendFormNonce).toHaveBeenCalledWith(tx, "nonce-1")
     })
 
     it("purges expired nonces after a successful spend, not after a refused one", async () => {
@@ -114,6 +118,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
       const res = await join()
       expect(res.status).toBe(400)
       expect((await res.json()).error).toMatch(/already submitted/i)
+      expect(tx.waitlist.createMany).not.toHaveBeenCalled()
       expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
     })
 
@@ -130,19 +135,19 @@ describe("POST /api/events/[slug]/waitlist", () => {
       soldOut()
       await join()
       expect(prisma.$transaction).toHaveBeenCalledTimes(1)
-      expect(spendFormNonce).toHaveBeenCalledWith(prisma, "nonce-1")
+      expect(spendFormNonce).toHaveBeenCalledWith(tx, "nonce-1")
     })
 
     it("keeps the nonce spent (commits) on a repeat join", async () => {
       soldOut()
-      ;(prisma.waitlist.createMany as jest.Mock).mockResolvedValueOnce({ count: 0 })
+      ;(tx.waitlist.createMany as jest.Mock).mockResolvedValueOnce({ count: 0 })
       expect((await join()).status).toBe(200)
       expect(prisma.$transaction).toHaveBeenCalledTimes(1)
     })
 
     it("propagates a write failure out of the transaction so the spend rolls back", async () => {
       soldOut()
-      ;(prisma.waitlist.createMany as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+      ;(tx.waitlist.createMany as jest.Mock).mockRejectedValueOnce(new Error("db down"))
       await expect(join()).rejects.toThrow("db down")
     })
   })
@@ -151,6 +156,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 1, isPublished: true, date: null, endDate: null, ticketTypes: [{ id: 7 }] })
     const res = await POST(req({ ticketTypeId: 999, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(400)
+    expect(tx.waitlist.createMany).not.toHaveBeenCalled()
     expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
@@ -161,6 +167,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     ;(prisma.registrationItem.aggregate as jest.Mock).mockResolvedValue({ _sum: { quantity: 3 } })
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(400)
+    expect(tx.waitlist.createMany).not.toHaveBeenCalled()
     expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
@@ -171,6 +178,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     ;(prisma.registrationItem.aggregate as jest.Mock).mockResolvedValue({ _sum: { quantity: 100 } })
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(400)
+    expect(tx.waitlist.createMany).not.toHaveBeenCalled()
     expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
@@ -197,6 +205,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     ;(verifyTurnstile as jest.Mock).mockResolvedValueOnce(false)
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t", turnstileToken: "bad" }), ctx("camp"))
     expect(res.status).toBe(400)
+    expect(tx.waitlist.createMany).not.toHaveBeenCalled()
     expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
@@ -204,6 +213,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({ id: 1, isPublished: true, date: null, endDate: null, ticketTypes: [{ id: 7 }] })
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", website: "bot", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(400)
+    expect(tx.waitlist.createMany).not.toHaveBeenCalled()
     expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
@@ -225,6 +235,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     )
     expect(res.status).toBe(400)
     expect((await res.json()).error).toBe("Invalid request")
+    expect(tx.waitlist.createMany).not.toHaveBeenCalled()
     expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
@@ -243,6 +254,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(400)
     expect((await res.json()).error).toBe("Registration for this event is closed.")
+    expect(tx.waitlist.createMany).not.toHaveBeenCalled()
     expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
@@ -255,6 +267,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(400)
     expect((await res.json()).error).toBe("Registration for this event is closed.")
+    expect(tx.waitlist.createMany).not.toHaveBeenCalled()
     expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 

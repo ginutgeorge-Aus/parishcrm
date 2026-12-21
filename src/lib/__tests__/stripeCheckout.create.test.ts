@@ -144,6 +144,8 @@ describe("staging insert failure", () => {
     prisma.checkoutSession.create.mockRejectedValueOnce(new Error("db down"))
     expire.mockResolvedValue({})
     const err = await createEventCheckoutSession(event(), priced, "https://app.test").catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect((err as Error).message).toBe("db down")
     expect(leftNoPayableSession(err)).toBe(true)
   })
 
@@ -155,6 +157,8 @@ describe("staging insert failure", () => {
     const errSpy = jest.spyOn(console, "error").mockImplementation(() => {})
     const err = await createEventCheckoutSession(event(), priced, "https://app.test").catch((e: unknown) => e)
     errSpy.mockRestore()
+    expect(err).toBeInstanceOf(Error)
+    expect((err as Error).message).toBe("db down")
     expect(leftNoPayableSession(err)).toBe(false)
   })
 
