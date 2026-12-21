@@ -37,6 +37,14 @@ describe("BadgeScanner", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not start the camera")
   })
 
+  it("releases and clears the failed scanner when start() rejects", async () => {
+    start.mockRejectedValue(new Error("denied"))
+    render(<BadgeScanner classId={7} date="2026-12-13" />)
+    fireEvent.click(screen.getByRole("button", { name: "Scan badges" }))
+    await screen.findByRole("alert")
+    expect(clear).toHaveBeenCalled()
+  })
+
   it("marks a child present, shows the name and refreshes the roll", async () => {
     scanBadge.mockResolvedValue({ name: "Ada Lovelace", outcome: "marked", status: "PRESENT" })
     await openScanner()

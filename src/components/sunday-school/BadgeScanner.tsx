@@ -35,13 +35,15 @@ export function BadgeScanner({ classId, date }: Readonly<{ classId: number; date
     let scanner: { stop: () => Promise<void>; clear: () => void } | null = null
 
     void (async () => {
+      let mine: { stop: () => Promise<void>; clear: () => void } | null = null
       try {
         const { Html5Qrcode } = await import("html5-qrcode")
         if (cancelled) return
-        const mine = new Html5Qrcode(CONTAINER_ID)
-        scanner = mine
-        active.current = mine
-        await mine.start(
+        const created = new Html5Qrcode(CONTAINER_ID)
+        mine = created
+        scanner = created
+        active.current = created
+        await created.start(
           { facingMode: "environment" },
           { fps: 10, qrbox: { width: 220, height: 220 } },
           async (decoded: string) => {
@@ -66,10 +68,16 @@ export function BadgeScanner({ classId, date }: Readonly<{ classId: number; date
         if (cancelled) {
           // Closed while the camera was starting: stop() throws mid-startup, so stop now.
           scanner = null
-          if (active.current === mine) active.current = null
-          mine.stop().then(() => { if (active.current === null) mine.clear() }).catch(() => {})
+          if (active.current === created) active.current = null
+          created.stop().then(() => { if (active.current === null) created.clear() }).catch(() => {})
         }
       } catch {
+        // start() rejected: release the ref we claimed (only if still ours) and clear the failed scanner.
+        if (mine && active.current === mine) {
+          active.current = null
+          scanner = null
+          try { mine.clear() } catch { /* nothing to clear */ }
+        }
         if (!cancelled) setCameraError("Could not start the camera. Check camera permission and try again.")
       }
     })()
