@@ -136,9 +136,14 @@ describe("computePricing", () => {
     expect(computePricing({ ...base, passCardFee: false, method: "card" }).showFee).toBe(false)
   })
 
-  it("suppresses the fee preview when the family waiver applies", () => {
-    const p = computePricing({ ...base, passCardFee: true, method: "card", familyWaiverEnabled: true })
-    expect(p.showFee).toBe(false)
-    expect(p.feeCents).toBe(0)
+  it("previews the card fee on the waiver-net total when the family waiver applies", () => {
+    // 5 adults, threshold 4: the 5th is free, so total and fee match a plain 4-adult order.
+    const card = { ...base, passCardFee: true, method: "card" as const }
+    const waived = computePricing({ ...card, quantities: { 1: 5 }, familyWaiverEnabled: true, familyWaiverThreshold: 4 })
+    const fourPaid = computePricing({ ...card, quantities: { 1: 4 } })
+    expect(waived.totalAmount).toBe(80)
+    expect(waived.showFee).toBe(true)
+    expect(waived.feeCents).toBeGreaterThan(0)
+    expect(waived.feeCents).toBe(fourPaid.feeCents)
   })
 })
