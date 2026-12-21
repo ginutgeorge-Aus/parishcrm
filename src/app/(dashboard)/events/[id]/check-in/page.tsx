@@ -29,6 +29,7 @@ export default async function CheckInPage(props: Readonly<Props>) {
         where: { paymentStatus: { not: "CANCELLED" } },
         select: {
           publicToken: true,
+          paymentStatus: true,
           firstName: true,
           lastName: true,
           items: {
@@ -52,6 +53,7 @@ export default async function CheckInPage(props: Readonly<Props>) {
         registrantName: `${r.firstName} ${r.lastName}`,
         ref: r.publicToken,
         checkedIn: a.checkedInAt !== null,
+        unpaid: r.paymentStatus === "PENDING",
       })),
     ),
   )
