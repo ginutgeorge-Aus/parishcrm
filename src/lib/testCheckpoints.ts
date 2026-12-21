@@ -21,6 +21,38 @@ export type TestCheckpoint = {
 
 export const TEST_CHECKPOINTS: TestCheckpoint[] = [
   {
+    id: "v1.23.0-ss-qr-checkin",
+    version: "v1.23.0",
+    area: "Sunday school",
+    title: "QR badge scan check-in",
+    steps:
+      "Open a Sunday school class → print or view a child's QR badge → scan it on the check-in screen → confirm the child is marked present once and a repeat scan does not double-count.",
+  },
+  {
+    id: "v1.23.0-ss-class-reports",
+    version: "v1.23.0",
+    area: "Sunday school",
+    title: "Class reports export to CSV and PDF",
+    steps:
+      "Open Sunday school → Reports → pick a class → export CSV and PDF → confirm both download and the PDF header repeats on every page.",
+  },
+  {
+    id: "v1.23.0-ss-registration-gender-fee",
+    version: "v1.23.0",
+    area: "Sunday school",
+    title: "Registration requires gender and fee payment",
+    steps:
+      "Open the public Sunday school registration form → submit without a child's gender and confirm a clear error → complete it with father, mother, gender and card or bank-transfer payment → confirm it appears for staff review.",
+  },
+  {
+    id: "v1.23.0-events-price-preview",
+    version: "v1.23.0",
+    area: "Events",
+    title: "Waiver-aware price preview and reference search",
+    steps:
+      "Open a public event registration with a waiver-eligible option → confirm the price preview and card fee match the final charge → in the admin registrations list, search by registration reference and confirm the match appears.",
+  },
+  {
     id: "v1.22.0-teal-accent",
     version: "v1.22.0",
     area: "UI",
