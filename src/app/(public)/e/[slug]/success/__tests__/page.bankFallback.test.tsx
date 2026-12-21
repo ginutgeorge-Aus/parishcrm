@@ -12,11 +12,13 @@ jest.mock("@/lib/churchSettings", () => ({
   getChurchSettings: jest.fn().mockResolvedValue({ name: "Test Church", email: "office@example.com" }),
 }))
 jest.mock("@/components/QrCode", () => ({ QrCode: () => null }))
-jest.mock("../PayNowButton", () => ({ PayNowButton: () => <div>PAY_NOW_MARKER</div> }))
+jest.mock("../PayNowButton", () => ({ PayNowButton: ({ feeLabel }: { feeLabel?: string | null }) => <div>PAY_NOW_MARKER fee={feeLabel ?? "none"}</div> }))
+jest.mock("@/lib/fundraiserCheckout", () => ({ fundraiserSurchargeCents: jest.fn().mockResolvedValue(0) }))
 
 import { prisma } from "@/lib/prisma"
 import { rateLimit } from "@/lib/rateLimit"
 import { stripeConfigured } from "@/lib/stripe"
+import { fundraiserSurchargeCents } from "@/lib/fundraiserCheckout"
 import SuccessPage from "../page"
 
 const event = (bank: { bankBsb: string | null; bankAccount: string | null }) => ({
@@ -104,4 +106,15 @@ it("malformed ref: not-found notice before the throttle or any registration look
   }
   expect(rateLimit).not.toHaveBeenCalled()
   expect(prisma.registration.findFirst).not.toHaveBeenCalled()
+})
+
+it("passes the exact card fee on the registration total to the pay-now button", async () => {
+  ;(stripeConfigured as jest.Mock).mockReturnValue(true)
+  ;(fundraiserSurchargeCents as jest.Mock).mockResolvedValue(123)
+  ;(prisma.event.findUnique as jest.Mock).mockResolvedValue({
+    ...event({ bankBsb: "012-345", bankAccount: "99887766" }), onlinePaymentEnabled: true, passCardFee: true,
+  })
+  const text = await renderPage()
+  expect(fundraiserSurchargeCents).toHaveBeenCalledWith(2500, true)
+  expect(text).toContain("fee=$1.23")
 })

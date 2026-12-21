@@ -33,7 +33,7 @@ declare global {
   }
 }
 
-type TicketType = { id: number; name: string; price: number; capacity: number | null }
+type TicketType = { id: number; name: string; price: number; capacity: number | null; countsTowardWaiver?: boolean }
 type CustomQuestion = { id: string; label: string; type: CustomQuestionType; required: boolean; options?: string[]; body?: string; ticketTypeNames?: string[]; scope?: "order" | "attendee"; statements?: string[] }
 type SoldMap = Record<number, number>
 
@@ -54,6 +54,7 @@ export type RegistrationFormProps = {
   tieredPricingEnabled?: boolean
   familyPricingTiers?: number[]
   familyWaiverEnabled?: boolean
+  familyWaiverThreshold?: number
   churchEmail?: string
 }
 
@@ -70,6 +71,7 @@ export function useRegistrationForm({
   tieredPricingEnabled = false,
   familyPricingTiers = [],
   familyWaiverEnabled = false,
+  familyWaiverThreshold,
 }: RegistrationFormProps) {
   const router = useRouter()
   const [quantities, setQuantities] = useState<Record<number, number>>({})
@@ -155,7 +157,7 @@ export function useRegistrationForm({
 
   const { totalAmount, tiered, overMax, showFee, feeCents } = computePricing({
     ticketTypes, quantities, tieredPricingEnabled, familyPricingTiers,
-    familyWaiverEnabled, passCardFee, method, cardFeePct, cardFeeFixedCents,
+    familyWaiverEnabled, familyWaiverThreshold, passCardFee, method, cardFeePct, cardFeeFixedCents,
   })
 
   // Only offer the online-payment choice when the event opts in, Stripe is

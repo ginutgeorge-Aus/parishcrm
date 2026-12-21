@@ -5,6 +5,7 @@ import { paymentMethodOf } from "@/lib/paymentMethod"
 import { markPaid, cancelRegistration, reactivateRegistration } from "@/lib/actions/registration"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { DeleteConfirmButton } from "@/components/shared/DeleteConfirmButton"
 import { RegistrationDetailDialog } from "@/components/events/RegistrationDetailDialog"
 import {
@@ -29,6 +30,8 @@ type Reg = {
   totalAmount: number | string
   paymentStatus: string
   paymentRef: string | null
+  /** Registrant-facing REG-… reference (what a bank transfer quotes). */
+  publicToken: string
   createdAt: Date
   items: Item[]
 }
@@ -97,11 +100,17 @@ export function RegistrationsTable({ registrations, eventId, canEdit, total }: R
   const [view, setView] = useState<"REGISTRATIONS" | "ATTENDEES">("REGISTRATIONS")
   const [filter, setFilter] = useState<"ALL" | "PAID" | "PENDING" | "CANCELLED">("ALL")
   const [detailId, setDetailId] = useState<number | null>(null)
+  const [query, setQuery] = useState("")
 
   // "All" excludes cancelled — cancelled registrations only show under the Cancelled tab.
-  const visible = filter === "ALL"
+  const byStatus = filter === "ALL"
     ? registrations.filter(r => r.paymentStatus !== "CANCELLED")
     : registrations.filter(r => filter === "PENDING" ? owesPayment(r) : r.paymentStatus === filter)
+  // Search by reference (match a bank transfer without the CSV) or booker name; case-insensitive substring.
+  const q = query.trim().toLowerCase()
+  const visible = q === ""
+    ? byStatus
+    : byStatus.filter(r => r.publicToken.toLowerCase().includes(q) || `${r.firstName} ${r.lastName}`.toLowerCase().includes(q))
 
   const attendees = visible.flatMap(reg =>
     reg.items.flatMap((item, itemIdx) => {
@@ -140,6 +149,15 @@ export function RegistrationsTable({ registrations, eventId, canEdit, total }: R
           </Button>
         ))}
       </div>
+
+      <Input
+        type="search"
+        value={query}
+        onChange={e => setQuery(e.target.value)}
+        placeholder="Search reference or name…"
+        aria-label="Search by reference or name"
+        className="mb-4 max-w-sm"
+      />
 
       <div className="flex gap-2 mb-4">
         {(["ALL", "PAID", "PENDING", "CANCELLED"] as const).map(f => (
@@ -220,7 +238,7 @@ export function RegistrationsTable({ registrations, eventId, canEdit, total }: R
         <Table className="min-w-table-wide">
           <TableHeader className="bg-muted">
             <TableRow>
-              {["Name", "Email", "Phone", "Tickets", "Amount", "Method", "Status", "Registered", "Actions"].map(h => (
+              {["Name", "Reference", "Email", "Phone", "Tickets", "Amount", "Method", "Status", "Registered", "Actions"].map(h => (
                 <TableHead key={h} className="text-xs font-semibold text-muted-foreground">
                   {h}
                 </TableHead>
@@ -230,7 +248,7 @@ export function RegistrationsTable({ registrations, eventId, canEdit, total }: R
           <TableBody>
             {visible.length === 0 && (
               <TableRow>
-                <TableCell colSpan={9} className="py-8 text-center text-muted-foreground">No registrations.</TableCell>
+                <TableCell colSpan={10} className="py-8 text-center text-muted-foreground">No registrations.</TableCell>
               </TableRow>
             )}
             {visible.map(reg => (
@@ -244,6 +262,7 @@ export function RegistrationsTable({ registrations, eventId, canEdit, total }: R
                     {reg.firstName} {reg.lastName}
                   </button>
                 </TableCell>
+                <TableCell className="font-mono text-xs text-muted-foreground">{reg.publicToken}</TableCell>
                 <TableCell className="text-muted-foreground">{reg.email}</TableCell>
                 <TableCell className="text-muted-foreground">{reg.phone ?? "—"}</TableCell>
                 <TableCell className="text-muted-foreground">
@@ -299,7 +318,8 @@ export function RegistrationsTable({ registrations, eventId, canEdit, total }: R
                 >
                   {reg.firstName} {reg.lastName}
                 </button>
-                <p className="mt-0.5 text-xs text-muted-foreground truncate">{reg.email}</p>
+                <p className="mt-0.5 font-mono text-xs text-muted-foreground truncate">{reg.publicToken}</p>
+                <p className="text-xs text-muted-foreground truncate">{reg.email}</p>
                 <p className="text-xs text-muted-foreground">{reg.phone ?? "—"}</p>
               </div>
               <span className="shrink-0 tabular font-semibold whitespace-nowrap text-foreground">

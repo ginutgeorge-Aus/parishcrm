@@ -48,6 +48,7 @@ export default async function PublicEventPage(props: Readonly<Props>) {
     name: tt.name,
     capacity: tt.capacity,
     price: Number.parseFloat(tt.price.toString()),
+    countsTowardWaiver: tt.countsTowardWaiver,
   }))
 
   const soldCounts: Record<number, number> = {}
@@ -138,6 +139,7 @@ export default async function PublicEventPage(props: Readonly<Props>) {
                 : []
             }
             familyWaiverEnabled={event.familyWaiverEnabled}
+            familyWaiverThreshold={event.familyWaiverThreshold}
             churchEmail={churchEmail}
           />
         )}
