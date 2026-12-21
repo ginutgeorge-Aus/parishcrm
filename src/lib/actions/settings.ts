@@ -25,9 +25,21 @@ import { parseMoneyInput } from "@/lib/moneyInput"
 import { BANK_BSB_PATTERN, BANK_FIELD_PATTERN, MAX_FEE_PER_CHILD, MIN_CARD_TOTAL_CENTS, SUNDAY_SCHOOL_PAYMENT_KEYS } from "@/lib/sundaySchoolPayment"
 import { AUTO_EMAIL_KEYS, readAutoEmailFlags, type AutoEmailFlags } from "@/lib/celebrationSettings"
 import { EMAIL_FOOTER_KEY, EMAIL_FOOTER_MAX } from "@/lib/emailTemplates"
+import { isHttpUrl } from "@/lib/httpUrl"
+import { rateLimit } from "@/lib/rateLimit"
 import { assertNotDemo } from "@/lib/demoMode"
 import { featureGuard } from "@/lib/featureFlags"
 import type { FeatureKey } from "@/lib/features"
+
+const TEST_SEND_LIMITED = { error: "Too many test emails. Wait a minute and try again." }
+
+/**
+ * Per-admin throttle for test emails (AUD-5-47): 5 per minute.
+ * @param actor acting user id
+ */
+function testSendAllowed(actor: number | null): boolean {
+  return rateLimit(`test-email:${actor ?? "none"}`, 5, 60_000)
+}
 
 /**
  * Upsert AppSetting rows and write the SETTING_UPDATED audit row in ONE transaction, so a failed
@@ -115,7 +127,9 @@ const MAX_RECIPIENTS = 10
 
 // Per-field bounds for the church-info keys (updateChurchInfo's ChurchInfoSchema).
 const CHURCH_INFO_FIELD_SCHEMAS = {
-  churchName: z.string().trim().min(1, "Church name is required").max(200),
+  // No quotes or control characters: the name is the display name of every outgoing email's From line (AUD-5-44).
+  churchName: z.string().trim().min(1, "Church name is required").max(200)
+    .refine((v) => !/["\u0000-\u001f\u007f]/.test(v), "Church name cannot contain quotes or control characters"),
   churchAddress: z.string().max(500),
   churchABN: z.string().max(20),
 } as const
@@ -290,7 +304,7 @@ const ChurchInfoSchema = z.object({
   // Optional: blank clears it (getChurchSettings falls back to env / hides the
   // link), otherwise must be a valid URL. Drives the membership + family-update
   // "visit our website" / opt-out links.
-  churchWebsite: z.union([z.literal(""), z.string().url("Enter a valid website URL (including https://)").max(500)]).optional(),
+  churchWebsite: z.union([z.literal(""), z.string().url("Enter a valid website URL (including https://)").max(500).refine(isHttpUrl, "Website must start with http:// or https://")]).optional(),
 })
 
 export async function updateChurchInfo(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
@@ -403,9 +417,10 @@ export async function sendTestBirthdayEmail(draft: BirthdayTemplate): Promise<Ac
   )
   const recipient = await testSendRecipient(session)
   if ("error" in recipient) return recipient
+  if (!testSendAllowed(gate.actor)) return TEST_SEND_LIMITED
   const { to } = recipient
   try {
-    await sendEmail(to, `[TEST] ${subject}`, html, text)
+    await sendEmail(to, `[TEST] ${subject}`, html, text, undefined, { alertOwner: false })
   } catch {
     return { error: "Failed to send test email — check email configuration" }
   }
@@ -489,9 +504,10 @@ export async function sendTestAnniversaryEmail(draft: AnniversaryTemplate): Prom
   )
   const recipient = await testSendRecipient(session)
   if ("error" in recipient) return recipient
+  if (!testSendAllowed(gate.actor)) return TEST_SEND_LIMITED
   const { to } = recipient
   try {
-    await sendEmail(to, `[TEST] ${subject}`, html, text)
+    await sendEmail(to, `[TEST] ${subject}`, html, text, undefined, { alertOwner: false })
   } catch {
     return { error: "Failed to send test email — check email configuration" }
   }

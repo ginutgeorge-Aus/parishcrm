@@ -193,3 +193,14 @@ describe("createResendTransport", () => {
     expect(Math.max(...waits)).toBe(3000)
   })
 })
+
+describe("structured from (AUD-5-44)", () => {
+  it("quotes the display name and escapes quotes and backslashes", async () => {
+    fetchMock.mockResolvedValue(json(200, { id: "msg_1" }))
+    await createResendTransport("k", { sleep: noSleep }).sendMail({
+      ...baseOpts,
+      from: { name: 'St "Mark" \\ Church', address: "noreply@church.test" },
+    })
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).from).toBe('"St \\"Mark\\" \\\\ Church" <noreply@church.test>')
+  })
+})

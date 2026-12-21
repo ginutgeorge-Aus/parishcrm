@@ -1,10 +1,15 @@
 /** @jest-environment node */
 jest.mock("@/lib/featureFlags")
-import { upsertSetting, updateMembershipSettings, updateLetterSettings, updateChurchInfo } from "@/lib/actions/settings"
+jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn(() => true) }))
+jest.mock("@/lib/actorEmail", () => ({ ...jest.requireActual("@/lib/actorEmail"), testSendRecipient: jest.fn().mockResolvedValue({ to: "admin@example.org" }) }))
+jest.mock("@/lib/email", () => ({ sendEmail: jest.fn() }))
+import { upsertSetting, updateMembershipSettings, updateLetterSettings, updateChurchInfo, sendTestBirthdayEmail, sendTestAnniversaryEmail } from "@/lib/actions/settings"
 import { updateTag } from "next/cache"
 import { prisma } from "@/lib/prisma"
 import { auth } from "@/auth"
 import { featureGuard } from "@/lib/featureFlags"
+import { rateLimit } from "@/lib/rateLimit"
+import { sendEmail } from "@/lib/email"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn(async () => {}) }))
@@ -110,6 +115,31 @@ describe("upsertSetting — feature-owned keys honour their feature", () => {
   })
 })
 
+// AUD-5-41: keys with a dedicated action (own guards, bounds, cache refresh) are refused outright on the generic path.
+describe("upsertSetting — refuses keys that have a dedicated action (AUD-5-41)", () => {
+  it.each([
+    ["autoBirthdayEmail", "true"],
+    ["autoAnniversaryEmail", "true"],
+    ["birthdayEmailSubject", "Happy birthday"],
+    ["birthdayEmailBody", ""],
+    ["anniversaryEmailSubject", "Congrats"],
+    ["anniversaryEmailBody", "Congrats"],
+    ["pettyCashDefaultCustodianId", "99999"],
+    ["churchWebsite", "https://church.example"],
+    ["letterIntro", "x"],
+  ])("refuses %s", async (key, value) => {
+    expect(await upsertSetting(undefined, fd(key, value))).toEqual({ error: "Invalid setting key" })
+    expect(mockUpsert).not.toHaveBeenCalled()
+  })
+})
+
+describe("upsertSetting — church-settings tag (AUD-5-42)", () => {
+  it("does not touch that tag for an unrelated key", async () => {
+    await upsertSetting(undefined, fd("ownerNotificationEmail", "a@example.org"))
+    expect(updateTag).not.toHaveBeenCalledWith("church-settings")
+  })
+})
+
 describe("upsertSetting — card fee above Stripe cost needs confirmation (AUD-4-18)", () => {
   it.each([
     ["cardFeePercent", "1.7"],
@@ -173,6 +203,45 @@ describe("updateChurchInfo — field bounds (dedicated action)", () => {
   it("saves valid church info", async () => {
     expect(await updateChurchInfo(undefined, cfd(base))).toEqual({ success: "Church information saved" })
     expect(mockUpsert).toHaveBeenCalled()
+    // church details are cached under this tag; the dedicated action is the only writer (AUD-5-42)
+    expect(updateTag).toHaveBeenCalledWith("church-settings")
+  })
+})
+
+describe("updateChurchInfo — website must be http(s) (AUD-5-43) and name safe for the From line (AUD-5-44)", () => {
+  const cfd = (o: Record<string, string>) => {
+    const f = new FormData()
+    for (const [k, v] of Object.entries({ churchName: "Example Church", churchAddress: "", churchABN: "", ...o })) f.set(k, v)
+    return f
+  }
+  it.each(["javascript:alert(1)", "data:text/html,x", "mailto:a@b.test", "ftp://a.example"])("rejects website %s", async (url) => {
+    expect(await updateChurchInfo(undefined, cfd({ churchWebsite: url }))).toEqual({ error: expect.any(String) })
+    expect(mockUpsert).not.toHaveBeenCalled()
+  })
+  it("accepts an https website and a blank one", async () => {
+    expect(await updateChurchInfo(undefined, cfd({ churchWebsite: "https://church.example" }))).toEqual({ success: "Church information saved" })
+    expect(await updateChurchInfo(undefined, cfd({ churchWebsite: "" }))).toEqual({ success: "Church information saved" })
+  })
+  it("rejects a church name with a double quote", async () => {
+    expect(await updateChurchInfo(undefined, cfd({ churchName: 'St "Mark"' }))).toEqual({ error: expect.stringContaining("quotes") })
+  })
+})
+
+describe("test emails are throttled (AUD-5-47)", () => {
+  it.each([
+    ["birthday", () => sendTestBirthdayEmail({ subject: "s", body: "b" })],
+    ["anniversary", () => sendTestAnniversaryEmail({ subject: "s", body: "b" })],
+  ])("%s test send is refused once the limit is hit, and sends nothing", async (_n, act) => {
+    ;(rateLimit as jest.Mock).mockReturnValueOnce(false)
+    expect(await act()).toEqual({ error: expect.stringContaining("Too many test emails") })
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+  it.each([
+    ["birthday", () => sendTestBirthdayEmail({ subject: "", body: "b" })],
+    ["anniversary", () => sendTestAnniversaryEmail({ subject: "", body: "b" })],
+  ])("%s test send with an invalid draft does not use a throttle slot", async (_n, act) => {
+    expect(await act()).toEqual({ error: expect.any(String) })
+    expect(rateLimit).not.toHaveBeenCalled()
   })
 })
 

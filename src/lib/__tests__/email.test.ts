@@ -2,7 +2,7 @@
 import { ResendError } from "@/lib/resendTransport"
 import * as React from "react"
 import { render } from "@react-email/render"
-import { sendWelcomeEmail, sendPasswordResetEmail, sendRegistrationConfirmationEmail, sendMembershipNotificationEmail, isTransientSmtpError, isAmbiguousDeliveryError, EMAIL_NOT_CONFIGURED, describeSendError, sendEmail, appendEmailFooter } from "@/lib/email"
+import { sendWelcomeEmail, sendPasswordResetEmail, sendRegistrationConfirmationEmail, sendMembershipNotificationEmail, isTransientSmtpError, isAmbiguousDeliveryError, EMAIL_NOT_CONFIGURED, sendEmail, appendEmailFooter, describeSendError, mailFrom, scrubAddresses } from "@/lib/email"
 import { WelcomeEmail } from "@/lib/emails/WelcomeEmail"
 import { ReceiptEmail, type ReceiptData } from "@/lib/emails/ReceiptEmail"
 
@@ -407,5 +407,39 @@ describe("email footer", () => {
     const call = sendMailMock.mock.calls[0][0]
     expect(call.html).toBe("<body>x</body>")
     expect(call.text).toBe("x")
+  })
+})
+
+describe("mailFrom (AUD-5-44)", () => {
+  it("returns a structured name/address pair, so a quote in the name cannot end the header early", () => {
+    expect(mailFrom('Evil" <x@evil.test>, "Church', "noreply@church.test")).toEqual({
+      name: 'Evil" <x@evil.test>, "Church',
+      address: "noreply@church.test",
+    })
+  })
+  it("drops control characters (header injection) from the display name", () => {
+    expect(mailFrom("Church\r\nBcc: x@evil.test", "a@b.test").name).toBe("Church  Bcc: x@evil.test")
+  })
+})
+
+describe("scrubAddresses (AUD-5-47)", () => {
+  it("removes email addresses from a mail error message", () => {
+    expect(scrubAddresses("550 5.1.1 <jane.doe@example.org>: Recipient rejected; also bob@x.co")).toBe(
+      "550 5.1.1 <[address removed]>: Recipient rejected; also [address removed]",
+    )
+  })
+  it("removes addresses whose local part contains or ends with an apostrophe", () => {
+    expect(scrubAddresses("rejected o'connor@example.com and jane'@example.org")).toBe(
+      "rejected [address removed] and [address removed]",
+    )
+  })
+  it("removes addresses with a quoted local part", () => {
+    expect(scrubAddresses('Contact "jane.doe"@example.com failed')).toBe("Contact [address removed] failed")
+  })
+  it("removes quoted local parts containing escaped quotes", () => {
+    expect(scrubAddresses('bad "jane\\""@example.com and "a\\"b"@example.com end')).toBe("bad [address removed] and [address removed] end")
+  })
+  it("leaves a message without addresses alone", () => {
+    expect(scrubAddresses("Connection timeout")).toBe("Connection timeout")
   })
 })

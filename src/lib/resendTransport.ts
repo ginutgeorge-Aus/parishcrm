@@ -18,7 +18,7 @@ const MAX_RETRY_AFTER_MS = 10_000
 type Attachment = { filename: string; content: Buffer | string; contentType: string }
 
 export type ResendMailOptions = {
-  from: string
+  from: string | { name: string; address: string }
   to: string
   /** Comma-separated CC list (optional). */
   cc?: string
@@ -55,9 +55,15 @@ export function isResendAmbiguous(err: unknown): boolean {
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
+// Resend takes a header string: quote the display name (escaping \ and ") so it cannot end early.
+function formatFrom(from: ResendMailOptions["from"]): string {
+  if (typeof from === "string") return from
+  return `"${from.name.replace(/[\\"]/g, "\\$&")}" <${from.address}>`
+}
+
 function toBody(opts: ResendMailOptions) {
   return {
-    from: opts.from,
+    from: formatFrom(opts.from),
     // Settings store multi-recipient values as "a@x.com, b@y.com".
     to: opts.to.split(",").map((s) => s.trim()).filter(Boolean),
     ...(opts.cc ? { cc: opts.cc.split(",").map((x) => x.trim()).filter(Boolean) } : {}),

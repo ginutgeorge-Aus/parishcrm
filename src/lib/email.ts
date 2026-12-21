@@ -172,6 +172,14 @@ export function describeSendError(cause: unknown): string {
 // its own errors: the caller already handles the original failure, and alerting
 // must never throw or loop (if SMTP is globally down this send fails too, harmlessly).
 /**
+ * Replace email addresses in an error message (AUD-5-47): mail errors can echo a member's address.
+ * @param message raw error message
+ */
+export function scrubAddresses(message: string): string {
+  return message.replace(/"(?:[^"\\\r\n]|\\.)+"@[^\s<>"',;()]+|[^\s<>",;()]+@[^\s<>"',;()]+/g, "[address removed]")
+}
+
+/**
  * Best-effort owner alert for a failed send (see above). Exported for bulk senders
  * that skip the per-send alert and raise one summary alert per pass instead.
  * @param failedSubject subject (or summary) of what failed
@@ -188,6 +196,7 @@ export async function alertOwnerEmailFailure(failedSubject: string, cause: unkno
     if (!setting?.value) return false
     const { transporter, user } = makeTransporter()
     const churchName = await getChurchName()
+    const subjectText = scrubAddresses(failedSubject)
     const reason = describeSendError(cause)
     const at = new Date()
     const now = `${at.toLocaleString(APP_LOCALE, { timeZone: APP_TIMEZONE })} (${zoneLabel(at)})`
@@ -197,10 +206,10 @@ export async function alertOwnerEmailFailure(failedSubject: string, cause: unkno
       ? `Email delivery UNKNOWN — ${churchName}`
       : `Email delivery failure — ${churchName}`
     const text = ambiguous
-      ? `A transactional email had an ambiguous delivery result (a socket error after the message was submitted). It MAY already have been delivered and was NOT automatically resent, to avoid a duplicate. Check with the recipient before resending.\nSubject: ${failedSubject}\nReason: ${reason}\nTime: ${now}`
-      : `A transactional email failed to send after retries.\nSubject: ${failedSubject}\nReason: ${reason}\nTime: ${now}`
+      ? `A transactional email had an ambiguous delivery result (a socket error after the message was submitted). It MAY already have been delivered and was NOT automatically resent, to avoid a duplicate. Check with the recipient before resending.\nSubject: ${subjectText}\nReason: ${reason}\nTime: ${now}`
+      : `A transactional email failed to send after retries.\nSubject: ${subjectText}\nReason: ${reason}\nTime: ${now}`
     await transporter.sendMail({
-      from: `"${churchName}" <${user}>`,
+      from: mailFrom(churchName, user),
       to: setting.value,
       subject,
       text,
@@ -214,8 +223,20 @@ export async function alertOwnerEmailFailure(failedSubject: string, cause: unkno
 
 type EmailAttachment = { filename: string; content: Buffer | string; contentType: string }
 
+type MailFrom = { name: string; address: string }
+
+/**
+ * Structured From header (AUD-5-44): the mail library quotes the display name itself, so a quote or
+ * control character in the church name cannot break out of the header.
+ * @param name display name (church name); control characters are dropped
+ * @param address sender address
+ */
+export function mailFrom(name: string, address: string): MailFrom {
+  return { name: name.replace(/[\u0000-\u001f\u007f]/g, " ").trim(), address }
+}
+
 type MailOptions = {
-  from: string
+  from: MailFrom
   to: string
   cc?: string
   replyTo?: string
@@ -294,7 +315,7 @@ export async function sendEmail(
   const { transporter, user } = makeTransporter()
   const churchName = await getChurchName()
   await sendMailWithRetry(transporter, {
-    from: `"${churchName}" <${user}>`,
+    from: mailFrom(churchName, user),
     to,
     subject,
     html,
@@ -320,7 +341,7 @@ export async function sendVenueUsageRequestEmail(opts: {
   const { transporter, user } = makeTransporter()
   const churchName = await getChurchName()
   await sendMailWithRetry(transporter, {
-    from: `"${churchName}" <${user}>`,
+    from: mailFrom(churchName, user),
     to: opts.to,
     ...(opts.cc ? { cc: opts.cc } : {}),
     ...(opts.replyTo ? { replyTo: opts.replyTo } : {}),
@@ -433,7 +454,7 @@ export async function sendRegistrationConfirmationEmail(
   const { transporter, user } = makeTransporter()
   const el = React.createElement(RegistrationConfirmationEmail, data)
   await sendMailWithRetry(transporter, {
-    from: `"${data.churchName}" <${user}>`,
+    from: mailFrom(data.churchName, user),
     to,
     // Event title is organiser-authored (created via the authenticated CRM),
     // not attacker input — safe in the subject. No PII in the subject.
@@ -457,7 +478,7 @@ export async function sendEventReminderEmail(
   const { transporter, user } = makeTransporter()
   const el = React.createElement(EventReminderEmail, data)
   await sendMailWithRetry(transporter, {
-    from: `"${data.churchName}" <${user}>`,
+    from: mailFrom(data.churchName, user),
     to,
     // Event title is organiser-authored via the authenticated CRM, not attacker
     // input — safe in the subject. No PII in the subject.
@@ -479,7 +500,7 @@ export async function sendRosterAssignmentEmail(
   const { transporter, user } = makeTransporter()
   const el = React.createElement(RosterAssignmentEmail, data)
   await sendMailWithRetry(transporter, {
-    from: `"${data.churchName}" <${user}>`,
+    from: mailFrom(data.churchName, user),
     to,
     subject: rosterEmailSubject(data),
     html: await render(el),
@@ -494,7 +515,7 @@ export async function sendPaymentReminderEmail(
   const { transporter, user } = makeTransporter()
   const el = React.createElement(PaymentReminderEmail, data)
   await sendMailWithRetry(transporter, {
-    from: `"${data.churchName}" <${user}>`,
+    from: mailFrom(data.churchName, user),
     to,
     // Event title is organiser-authored via the authenticated CRM, not attacker
     // input — safe in the subject. No PII, no amount in the subject.
@@ -517,7 +538,7 @@ export async function sendFundraiserReminderEmail(
   const { transporter, user } = makeTransporter()
   const el = React.createElement(FundraiserReminderEmail, data)
   await sendMailWithRetry(transporter, {
-    from: `"${data.churchName}" <${user}>`,
+    from: mailFrom(data.churchName, user),
     to,
     subject: `Payment reminder — ${data.eventTitle}`,
     html: await render(el),
@@ -538,7 +559,7 @@ export async function sendReceiptEmail(to: string, data: ReceiptData): Promise<v
     signoff: applyVars(tpl.signoff, vars),
   })
   await sendMailWithRetry(transporter, {
-    from: `"${data.churchName}" <${user}>`,
+    from: mailFrom(data.churchName, user),
     to,
     subject: applyVars(tpl.subject, vars),
     html: await render(el),
@@ -589,7 +610,7 @@ export async function sendDgrReceiptEmail(
     signoff: applyVars(tpl.signoff, vars),
   })
   await sendMailWithRetry(transporter, {
-    from: `"${meta.churchName}" <${user}>`,
+    from: mailFrom(meta.churchName, user),
     to,
     subject: applyVars(tpl.subject, vars),
     html: await render(el),
@@ -618,7 +639,7 @@ export async function sendGivingStatementEmail(
   const text = await render(el, { plainText: true })
   if (isExpired?.()) return "expired"
   await sendMailWithRetry(transporter, {
-    from: `"${data.churchName}" <${user}>`,
+    from: mailFrom(data.churchName, user),
     to,
     subject: `Your giving statement — FY ${data.fyLabel}`,
     html,
