@@ -115,7 +115,7 @@ export async function renderParentMessagePage(
         title={`Email parents · ${cls.name}`}
         description={absent ? `Children marked absent on ${absent} are selected.` : undefined}
       />
-      {typeof sp.sent === "string" && <p role="status" className="rounded-lg border bg-card p-3 text-sm">Email queued. Delivery status shows below.</p>}
+      {typeof sp.sent === "string" && <output className="block rounded-lg border bg-card p-3 text-sm">Email queued. Delivery status shows below.</output>}
       {archived ? (
         <p className="text-sm text-muted-foreground">This class is archived, so parents can no longer be emailed from it. Past emails are below.</p>
       ) : locked ? (

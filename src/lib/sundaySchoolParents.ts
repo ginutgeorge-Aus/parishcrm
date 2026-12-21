@@ -25,7 +25,18 @@ export type ParentRecipient = { personId: number; name: string }
 /** A child whose parents cannot be emailed, with the reason. */
 export type SkippedChild = { personId: number; name: string; reason: ChildSkipReason }
 
-const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+/**
+ * True when a trimmed value is address-shaped: one `@` with text on both sides
+ * and a dot inside the domain part, no whitespace. Linear-time (no backtracking regex).
+ * @param value the decrypted, trimmed address
+ */
+function isAddressShaped(value: string): boolean {
+  if (/\s/.test(value)) return false
+  const parts = value.split("@")
+  if (parts.length !== 2 || !parts[0]) return false
+  // A dot with at least one character on each side, inside the domain.
+  return parts[1].slice(1, -1).includes(".")
+}
 
 /**
  * True when the stored value decrypts to something address-shaped.
@@ -34,10 +45,20 @@ const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 function isUsableParentEmail(stored: string | null): boolean {
   if (!stored) return false
   try {
-    return EMAIL_SHAPE.test(decrypt(stored).trim())
+    return isAddressShaped(decrypt(stored).trim())
   } catch {
     return false
   }
+}
+
+/**
+ * Why a child's parents cannot be emailed, or null when at least one can.
+ * @param parentCount live HEAD/SPOUSE members other than the child
+ * @param reachableCount how many of them have consent and a usable email
+ */
+function skipReason(parentCount: number, reachableCount: number): ChildSkipReason | null {
+  if (parentCount === 0) return "NO_PARENT"
+  return reachableCount === 0 ? "NO_REACHABLE_PARENT" : null
 }
 
 /**
@@ -74,8 +95,7 @@ export async function loadStudentParents(classId: number, studentIds?: number[],
   return rows.map(({ person: c }) => {
     const parents = c.family.people.filter((p) => p.id !== c.id)
     const parentIds = parents.filter((p) => p.emailConsent && isUsableParentEmail(p.email)).map((p) => p.id)
-    const reason: ChildSkipReason | null = parents.length === 0 ? "NO_PARENT" : parentIds.length === 0 ? "NO_REACHABLE_PARENT" : null
-    return { personId: c.id, name: `${c.firstName} ${c.lastName}`, parentIds, reason }
+    return { personId: c.id, name: `${c.firstName} ${c.lastName}`, parentIds, reason: skipReason(parents.length, parentIds.length) }
   })
 }
 
