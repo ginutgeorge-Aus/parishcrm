@@ -142,16 +142,7 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
   const enrolCandidates = [...childCandidates, ...otherCandidates]
     .sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName))
 
-  // Keep an archived linked person in the dropdown so the Select is not blank.
   const linkableOptions = linkablePeople.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}` }))
-  if (editor) {
-    for (const { user } of rollMarkers) {
-      const lp = user.person
-      if (lp?.archivedAt && !linkableOptions.some((o) => o.id === lp.id)) {
-        linkableOptions.push({ id: lp.id, name: `${lp.firstName} ${lp.lastName} (archived)` })
-      }
-    }
-  }
 
   const today = sydneyToday()
   const teachers = cls.teachers.map(({ person: p }) => ({
@@ -278,6 +269,8 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
               ...u,
               active: role === UserRole.TEACHER || role === UserRole.EVENT_ORGANISER,
               personId,
+              // The marker's own current person (untagged or archived) joins only its own Select, so the Select is not blank and no other marker can pick an archived person.
+              linkedPerson: editor && person ? { id: person.id, name: `${person.firstName} ${person.lastName}${person.archivedAt ? " (archived)" : ""}` } : null,
               // Clearance detail only for roles that may see clearance status; the unlinked notice leaks none.
               // No warning at all while the Clearances feature is off: there is no WWCC to check.
               warning: clearancesOn && (!linked || showWwcc) ? teacherClearanceWarning(linked, person?.clearances[0] ?? null, today) : null,

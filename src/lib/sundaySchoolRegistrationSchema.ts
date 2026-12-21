@@ -1,6 +1,6 @@
 // Client-safe: no server-only imports, so the public form can use MAX_REGISTRATION_CHILDREN.
 import { z } from "zod"
-import { isRealCalendarDate, isValidEmail, EMAIL_MSG, GENDER_MSG } from "@/lib/validation"
+import { isRealCalendarDate, isValidEmail, EMAIL_MSG, GENDER_MSG, DATE_MSG } from "@/lib/validation"
 import { sydneyTodayYMD } from "@/lib/dates"
 
 /** Most children one submission may carry (bounds the encrypt + review-screen work). */
@@ -9,7 +9,6 @@ export const MAX_REGISTRATION_CHILDREN = 6
 /** Same limit as the Person edit form (person.ts), so an approved contact name stays editable. */
 export const EMERGENCY_NAME_MAX = 100
 
-const DATE_MSG = "Enter a valid date"
 const emailRule = z.string().trim().max(255, EMAIL_MSG).refine(isValidEmail, EMAIL_MSG)
 const text = (max: number) => z.string().trim().min(1, "This field is required").max(max, "Too long")
 const optionalText = (max: number) =>

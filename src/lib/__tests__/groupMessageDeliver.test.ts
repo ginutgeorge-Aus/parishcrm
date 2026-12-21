@@ -42,6 +42,7 @@ beforeEach(() => {
   p.groupMessageRecipient.update.mockResolvedValue({})
   setPerson({})
   send.mockResolvedValue(undefined)
+  ;(alertOwnerEmailFailure as jest.Mock).mockResolvedValue(true)
   ;(isAmbiguousDeliveryError as jest.Mock).mockReturnValue(false)
 })
 
@@ -241,6 +242,53 @@ describe("deliverGroupMessage", () => {
     await deliverGroupMessage(1)
     expect(alertOwnerEmailFailure).toHaveBeenCalledTimes(3)
     jest.restoreAllMocks()
+  })
+
+  it("does not start the throttle window when the alert could not be sent", async () => {
+    send.mockRejectedValue(new Error("connect refused"))
+    ;(alertOwnerEmailFailure as jest.Mock).mockResolvedValueOnce(false)
+    await deliverGroupMessage(1)
+    await deliverGroupMessage(1) // the first alert never went out, so this pass retries it
+    expect(alertOwnerEmailFailure).toHaveBeenCalledTimes(2)
+  })
+
+  it("an UNKNOWN outcome alerts even inside the throttle window", async () => {
+    send.mockRejectedValue(new Error("x"))
+    await deliverGroupMessage(1) // clean failure: alert, window starts
+    ;(isAmbiguousDeliveryError as jest.Mock).mockReturnValue(true)
+    await deliverGroupMessage(1) // ambiguous: must not be swallowed by the 6h window
+    expect(alertOwnerEmailFailure).toHaveBeenCalledTimes(2)
+    expect((alertOwnerEmailFailure as jest.Mock).mock.calls[1][2]).toBe(true)
+  })
+
+  it("concurrent passes for one message raise a single owner alert", async () => {
+    send.mockRejectedValue(new Error("connect refused"))
+    let finish: (v: boolean) => void = () => {}
+    ;(alertOwnerEmailFailure as jest.Mock).mockReturnValue(new Promise<boolean>((r) => { finish = r }))
+    const a = deliverGroupMessage(1)
+    const b = deliverGroupMessage(1)
+    await new Promise((r) => setTimeout(r, 20)) // both passes reach the alert step while the first alert is in flight
+    finish(true)
+    await Promise.all([a, b])
+    expect(alertOwnerEmailFailure).toHaveBeenCalledTimes(1)
+  })
+
+  it("releases the reserved window when the alert send throws", async () => {
+    send.mockRejectedValue(new Error("connect refused"))
+    ;(alertOwnerEmailFailure as jest.Mock).mockRejectedValueOnce(new Error("smtp down"))
+    await expect(deliverGroupMessage(1)).rejects.toThrow("smtp down")
+    await deliverGroupMessage(1)
+    expect(alertOwnerEmailFailure).toHaveBeenCalledTimes(2)
+  })
+
+  it("alerts for an UNKNOWN-only pass (SENT write failed after a successful send)", async () => {
+    p.groupMessageRecipient.update.mockRejectedValueOnce(new Error("db down")).mockResolvedValue({})
+    await deliverGroupMessage(1)
+    expect(alertOwnerEmailFailure).toHaveBeenCalledTimes(1)
+    const [summary, cause, ambiguous] = (alertOwnerEmailFailure as jest.Mock).mock.calls[0]
+    expect(summary).toContain("1 unknown")
+    expect((cause as Error).message).toContain("could not be recorded")
+    expect(ambiguous).toBe(true)
   })
 
   it("a success resets the failure streak", async () => {

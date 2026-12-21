@@ -95,12 +95,25 @@ export async function resolveGroupRecipient(id: number, status: Status): Promise
 const OWNER_ALERT_INTERVAL_MS = 6 * 60 * 60 * 1000
 const lastOwnerAlert = new Map<number, number>()
 
-function shouldAlertOwner(messageId: number, now: number = Date.now()): boolean {
-  const last = lastOwnerAlert.get(messageId)
-  if (last !== undefined && now - last < OWNER_ALERT_INTERVAL_MS) return false
+/**
+ * Atomically reserve the alert window for a message (check and set in one synchronous step, so concurrent passes
+ * cannot both win). `force` (an UNKNOWN outcome: a human must check before resending) always wins but still
+ * records the window. Returns the reservation, or null when the message was already alerted within the window.
+ * Release it with `releaseOwnerAlert` if the alert was not actually sent.
+ */
+function reserveOwnerAlert(messageId: number, force: boolean, now: number = Date.now()): { at: number; prev: number | undefined } | null {
+  const prev = lastOwnerAlert.get(messageId)
+  if (!force && prev !== undefined && now - prev < OWNER_ALERT_INTERVAL_MS) return null
   for (const [id, at] of lastOwnerAlert) if (now - at >= OWNER_ALERT_INTERVAL_MS) lastOwnerAlert.delete(id)
   lastOwnerAlert.set(messageId, now)
-  return true
+  return { at: now, prev }
+}
+
+/** Undo a reservation after a failed alert send, unless a later reservation has replaced it. */
+function releaseOwnerAlert(messageId: number, r: { at: number; prev: number | undefined }): void {
+  if (lastOwnerAlert.get(messageId) !== r.at) return
+  if (r.prev === undefined) lastOwnerAlert.delete(messageId)
+  else lastOwnerAlert.set(messageId, r.prev)
 }
 
 /** Test-only: forget which messages the owner was already alerted about. */
@@ -329,10 +342,23 @@ export async function deliverGroupMessage(messageId: number): Promise<DeliverCou
       data: { attempts: { decrement: 1 } },
     }).catch((err) => logger.error("[groupMessage] outage attempt refund failed — attempts stay consumed", { error: err instanceof Error ? err.message : String(err) }))
   }
-  if (firstSendError !== undefined) {
+  // An UNKNOWN-only pass (SENT write failed after a successful send) has no send error but still needs the alert.
+  if (firstSendError !== undefined || sawAmbiguous) {
     // One alert per pass, never per recipient. Counts only, never an address.
     const summary = `Group email "${ctx.subject}" (${ctx.groupName}): ${counts.failed} failed, ${counts.unknown} unknown${counts.aborted ? ", pass stopped early" : ""}`
-    if (shouldAlertOwner(messageId)) await alertOwnerEmailFailure(summary, firstSendError, sawAmbiguous)
+    const cause = firstSendError ?? new Error("a recipient was sent the email but its delivery status could not be recorded")
+    // An UNKNOWN outcome (mail may have gone out) always alerts: a human must check before resending, so the
+    // throttle must not hide it. The window is reserved before the await (concurrent passes cannot double-alert)
+    // and released if the alert did not go out.
+    const reservation = reserveOwnerAlert(messageId, sawAmbiguous)
+    if (reservation) {
+      let delivered = false
+      try {
+        delivered = await alertOwnerEmailFailure(summary, cause, sawAmbiguous)
+      } finally {
+        if (!delivered) releaseOwnerAlert(messageId, reservation)
+      }
+    }
   }
   if (thrown) throw thrown.reason
   return counts
