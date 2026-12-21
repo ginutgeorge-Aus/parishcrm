@@ -6,6 +6,7 @@ import { canEdit } from "@/lib/roleGuard"
 import Link from "next/link"
 import { CheckInList } from "@/components/events/CheckInList"
 import { parseRouteId } from "@/lib/validation"
+import { owesPayment } from "@/lib/registrationPayment"
 
 type Props = { params: Promise<{ id: string }> }
 
@@ -30,6 +31,7 @@ export default async function CheckInPage(props: Readonly<Props>) {
         select: {
           publicToken: true,
           paymentStatus: true,
+          totalAmount: true,
           firstName: true,
           lastName: true,
           items: {
@@ -53,7 +55,7 @@ export default async function CheckInPage(props: Readonly<Props>) {
         registrantName: `${r.firstName} ${r.lastName}`,
         ref: r.publicToken,
         checkedIn: a.checkedInAt !== null,
-        unpaid: r.paymentStatus === "PENDING",
+        unpaid: owesPayment(r),
       })),
     ),
   )

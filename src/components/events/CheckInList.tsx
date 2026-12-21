@@ -61,9 +61,10 @@ export function CheckInList({ eventId, attendees }: Readonly<{ eventId: number; 
 
   // When the search narrows the list to a single registration, offer a
   // one-tap "check in all" for that party's attendees not yet present.
-  const singleRef = visible.length > 0 && visible.every(a => a.ref === visible[0].ref) ? visible[0].ref : null
+  // Only while searching, and over the whole registration (not just matched rows).
+  const singleRef = q && visible.length > 0 && visible.every(a => a.ref === visible[0].ref) ? visible[0].ref : null
   const pendingInRegistration = singleRef
-    ? visible.filter(a => !state[a.attendeeId] && !pendingIds.has(a.attendeeId))
+    ? attendees.filter(a => a.ref === singleRef && !state[a.attendeeId] && !pendingIds.has(a.attendeeId))
     : []
 
   /**

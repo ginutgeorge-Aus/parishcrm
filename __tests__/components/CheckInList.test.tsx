@@ -67,6 +67,18 @@ it("checks in all remaining attendees of a single registration", () => {
   expect(toggleAttendeeCheckIn).toHaveBeenCalledTimes(2)
 })
 
+it("check in all covers the whole registration even when the search matches one attendee", () => {
+  const party = [
+    { attendeeId: 1, name: "Ann Lee", ticketName: "Adult", registrantName: "Pat", ref: "REG-AAA", checkedIn: false },
+    { attendeeId: 2, name: "Bob Lee", ticketName: "Adult", registrantName: "Pat", ref: "REG-AAA", checkedIn: false },
+  ]
+  render(<CheckInList eventId={1} attendees={party} />)
+  expect(screen.queryByRole("button", { name: /check in all/i })).not.toBeInTheDocument()
+  fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: "ann" } })
+  fireEvent.click(screen.getByRole("button", { name: /check in all \(2\)/i }))
+  expect(toggleAttendeeCheckIn).toHaveBeenCalledTimes(2)
+})
+
 it("toggles check-in and calls the action", () => {
   render(<CheckInList eventId={1} attendees={attendees} />)
   fireEvent.click(screen.getByRole("button", { name: /check in ann lee/i }))
