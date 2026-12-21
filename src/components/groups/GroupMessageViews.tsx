@@ -8,6 +8,21 @@ import { formatSydneyDate, formatSydneyTime } from "@/lib/dates"
 import { GroupMessageForm } from "@/components/groups/GroupMessageForm"
 
 /**
+ * One-line delivery tally for a history row. When every recipient is delivered it
+ * states the reach plainly ("Delivered to 12 members"); otherwise it lists each status count.
+ * @param counts recipient count per delivery status
+ */
+function deliverySummary(counts: Readonly<Record<string, number>>): string {
+  const entries = Object.entries(counts)
+  if (entries.length === 0) return "no recipients"
+  if (entries.length === 1 && entries[0][0] === "SENT") {
+    const n = entries[0][1]
+    return `Delivered to ${n} ${n === 1 ? "member" : "members"}`
+  }
+  return entries.map(([k, n]) => `${n} ${(STATUS_LABELS[k] ?? k).toLowerCase()}`).join(", ")
+}
+
+/**
  * Compose view shared by the dashboard and organiser pages. The caller has
  * already checked access. Shows how many members will get the email and who is
  * skipped (opted out, no address) before anything is sent.
@@ -68,7 +83,7 @@ export async function GroupHistoryView({
             <span className="font-medium text-foreground">{m.subject}</span>
             <span className="block text-xs text-muted-foreground">
               {formatSydneyDate(m.createdAt)}, {formatSydneyTime(m.createdAt)} · {m.sentBy} ·{" "}
-              {Object.entries(m.counts).map(([k, n]) => `${n} ${(STATUS_LABELS[k] ?? k).toLowerCase()}`).join(", ") || "no recipients"}
+              {deliverySummary(m.counts)}
             </span>
           </summary>
           <p className="mt-3 whitespace-pre-wrap text-sm">{m.body}</p>

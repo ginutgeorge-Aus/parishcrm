@@ -97,4 +97,14 @@ describe("GroupHistoryView", () => {
     expect(screen.getByText("Ann Lee")).toBeInTheDocument()
     expect(screen.getByText("WEIRD")).toBeInTheDocument()
   })
+
+  it("states the recipient count when every recipient is delivered", async () => {
+    ;(loadGroupMessageHistory as jest.Mock).mockResolvedValue({ nextBefore: null, messages: [
+      { id: 1, subject: "All", body: "x", createdAt: new Date("2026-11-13T00:00:00Z"), sentBy: "Pat", counts: { SENT: 12 }, recipients: [] },
+      { id: 2, subject: "One", body: "x", createdAt: new Date("2026-11-12T00:00:00Z"), sentBy: "Pat", counts: { SENT: 1 }, recipients: [] },
+    ] })
+    render(await GroupHistoryView({ groupId: 4, composeHref: "/c" }))
+    expect(screen.getByText(/Delivered to 12 members/)).toBeInTheDocument()
+    expect(screen.getByText(/Delivered to 1 member\b(?!s)/)).toBeInTheDocument()
+  })
 })

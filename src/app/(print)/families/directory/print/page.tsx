@@ -112,7 +112,6 @@ export default async function FamilyDirectoryPrintPage() {
         th:nth-child(3) { width: 25%; }
         th { font-size: 9px; text-transform: uppercase; color: var(--c-th); font-weight: 600; border-bottom: 1px solid var(--c-rule-light); padding: 2px 4px; text-align: left; }
         td { padding: 2px 4px; font-size: 10px; overflow-wrap: anywhere; }
-        @page { size: A4; }
         @media print { body { margin: 0; } }
       `}</style>
 

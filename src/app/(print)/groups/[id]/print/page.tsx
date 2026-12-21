@@ -52,7 +52,6 @@ export default async function GroupPrintPage(props: Readonly<{ params: Promise<{
         th:nth-child(5) { width: 24%; }
         th:nth-child(6) { width: 16%; }
         td { overflow-wrap: anywhere; }
-        @page { size: A4; }
         th { font-size: 9px; text-transform: uppercase; color: var(--c-th); font-weight: 600; border-bottom: 1px solid var(--c-rule); padding: 3px 4px; text-align: left; }
         td { padding: 3px 4px; font-size: 10px; border-bottom: 1px solid var(--c-rule); }
         tr { page-break-inside: avoid; }
