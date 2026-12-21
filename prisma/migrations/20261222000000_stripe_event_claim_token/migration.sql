@@ -1,6 +1,7 @@
 -- Unique ownership nonce for a StripeEvent claim (issue #1233): two deliveries claiming in the same
 -- millisecond no longer share a Date token. Nullable, no default: a metadata-only change, no table rewrite.
--- Existing rows stay NULL; they are completed or past their lease, so nothing needs to own them.
+-- Existing rows stay NULL. A NULL-token row may still be live (an older replica can hold an in-flight claim during a rolling deploy):
+-- older builds own it through "processedAt", not the token.
 -- Rolling deploy: an older build keeps keying complete/release on "processedAt", which is still set, so it works on both row shapes.
 -- Caveat: an older build taking over an expired claim leaves the old "claimToken" in place; a stalled new-build owner could then
 -- complete/release that takeover. Transitional only (needs a >5 min stall during the deploy window).

@@ -60,6 +60,16 @@ describe("claimStripeEvent", () => {
     const firstAttempt = (prisma.stripeEvent.create.mock.calls[0][0] as { data: { claimToken: string } }).data.claimToken
     expect((r as { token: string }).token).not.toBe(firstAttempt)
   })
+  it("lets a duplicate delivery take over a stale claim, with a token different from the first owner's", async () => {
+    prisma.stripeEvent.create.mockResolvedValueOnce({}).mockRejectedValueOnce({ code: "P2002" })
+    prisma.stripeEvent.updateMany.mockResolvedValue({ count: 1 })
+    const first = await claimStripeEvent("evt_1", 0.5)
+    const second = await claimStripeEvent("evt_1", 0.5)
+    expect(first).toEqual({ kind: "claimed", token: expect.any(String) })
+    expect(second).toEqual({ kind: "claimed", token: expect.any(String) })
+    expect((second as { token: string }).token).not.toBe((first as { token: string }).token)
+    expect(prisma.stripeEvent.updateMany).toHaveBeenCalledTimes(1)
+  })
   it("is busy (never a duplicate ack), warned, when the takeover query errors", async () => {
     prisma.stripeEvent.create.mockRejectedValue({ code: "P2002" })
     prisma.stripeEvent.updateMany.mockRejectedValue(new Error("down"))
