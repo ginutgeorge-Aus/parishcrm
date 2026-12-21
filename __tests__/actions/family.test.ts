@@ -651,7 +651,7 @@ describe("unarchiveFamily", () => {
     await unarchiveFamily(5)
     expect(mockBatch).toHaveBeenCalledTimes(1)
     expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: { archivedAt: null } }))
-    expect(mockPersonUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { familyId: 5, archivedAt }, data: { archivedAt: null } }))
+    expect(mockPersonUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { familyId: 5, archivedWithFamilyAt: { not: null } }, data: { archivedAt: null, archivedWithFamilyAt: null } }))
   })
 
   it("audit-logs FAMILY_UNARCHIVED", async () => {

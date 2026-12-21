@@ -274,7 +274,7 @@ export async function restorePerson(id: number, familyId: number): Promise<Actio
       const restored = await prisma.$transaction(async (tx) => {
         const r = await tx.person.updateMany({
           where: { id, familyId, archivedAt: { not: null }, family: { archivedAt: null } },
-          data: { archivedAt: null },
+          data: { archivedAt: null, archivedWithFamilyAt: null },
         })
         if (r.count === 0) return false
         await logAuditTx(tx, actorId(session), "PERSON_RESTORED", "Person", id, { familyId })
