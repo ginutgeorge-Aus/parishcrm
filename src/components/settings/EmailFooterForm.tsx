@@ -47,7 +47,7 @@ export function EmailFooterForm({ footer }: Readonly<{ footer: string }>) {
               <div className="mt-2 flex justify-end">
                 <Button type="submit" disabled={isPending}>{isPending ? "Saving…" : "Save"}</Button>
               </div>
-              <FormFeedback id={errorId} state={state} />
+              <FormFeedback id={errorId} state={state} hideSuccess />
             </>
           )}
         </SettingsRow>

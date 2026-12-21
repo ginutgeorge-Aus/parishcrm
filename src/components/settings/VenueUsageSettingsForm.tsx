@@ -75,7 +75,7 @@ export function VenueUsageSettingsForm({ settings }: Readonly<{ settings: VenueU
             <Input id="venue-reply-to" aria-describedby={descId} name="replyToEmail" type="email" defaultValue={keep("replyToEmail", settings.replyToEmail)} placeholder="office@example.com" className="md:w-80" maxLength={254} />
           )}
         </SettingsRow>
-        <FormFeedback state={state} />
+        <FormFeedback state={state} hideSuccess />
       </SettingsCard>
     </form>
   )

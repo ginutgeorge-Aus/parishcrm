@@ -68,7 +68,7 @@ export function LetterSettingsForm({ settings }: Readonly<{ settings: LetterSett
           Separate paragraphs with a blank line. Placeholders: {"{churchName}"}, {"{memberNo}"}. The enrolment sentence is added
           automatically after the first intro paragraph.
         </p>
-        <FormFeedback state={state} />
+        <FormFeedback state={state} hideSuccess />
       </SettingsCard>
     </form>
   )

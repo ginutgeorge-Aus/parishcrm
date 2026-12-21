@@ -89,7 +89,7 @@ function SettingRow({
                 Allow above Stripe&apos;s cost ({confirmCost})
               </label>
             )}
-            <FormFeedback id={errorId} state={state} />
+            <FormFeedback id={errorId} state={state} hideSuccess />
           </>
         )}
       </SettingsRow>

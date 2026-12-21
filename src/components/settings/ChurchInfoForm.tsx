@@ -101,7 +101,7 @@ export function ChurchInfoForm({ churchName, churchAddress, churchABN, churchEma
           />
           )}
         </SettingsRow>
-        <FormFeedback state={state} />
+        <FormFeedback state={state} hideSuccess />
       </SettingsCard>
     </form>
   )

@@ -1,14 +1,24 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen, fireEvent } from "@testing-library/react"
+import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import { toast } from "sonner"
 import { EmailFooterForm } from "../EmailFooterForm"
 import { upsertSetting } from "@/lib/actions/settings"
 
 jest.mock("@/lib/actions/settings", () => ({ upsertSetting: jest.fn() }))
+jest.mock("sonner", () => ({ toast: { success: jest.fn(), error: jest.fn() } }))
 
 describe("EmailFooterForm", () => {
   beforeEach(() => jest.clearAllMocks())
+
+  it("confirms a successful save with a toast instead of an inline line", async () => {
+    ;(upsertSetting as jest.Mock).mockResolvedValueOnce({ success: "Footer saved" })
+    render(<EmailFooterForm footer="x" />)
+    fireEvent.submit(screen.getByLabelText("Footer text").closest("form")!)
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Footer saved"))
+    expect(screen.queryByRole("status")).toBeNull()
+  })
 
   it("pre-fills the stored footer and posts the emailFooter key", async () => {
     ;(upsertSetting as jest.Mock).mockResolvedValueOnce({ success: true })

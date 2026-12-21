@@ -1,9 +1,11 @@
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
+import { toast } from "sonner"
 import { MembershipSettingsForm } from "../MembershipSettingsForm"
 import { ChurchInfoForm } from "../ChurchInfoForm"
 import { AppSettingsForm } from "../AppSettingsForm"
 import { updateMembershipSettings, updateChurchInfo, upsertSetting } from "@/lib/actions/settings"
 
+jest.mock("sonner", () => ({ toast: { success: jest.fn(), error: jest.fn() } }))
 jest.mock("@/lib/actions/settings", () => ({
   updateMembershipSettings: jest.fn(),
   updateChurchInfo: jest.fn(),
@@ -86,7 +88,7 @@ describe("settings forms keep typed values when the action returns an error", ()
     ;(updateMembershipSettings as jest.Mock).mockResolvedValueOnce({ success: "Saved" })
     fireEvent.change(dues(), { target: { value: "99" } })
     fireEvent.click(screen.getByRole("button", { name: /save membership/i }))
-    expect(await screen.findByText("Saved")).toBeInTheDocument()
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Saved"))
     await waitFor(() => expect(dues()).toHaveValue("80"))
   })
 })

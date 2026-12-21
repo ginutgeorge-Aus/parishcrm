@@ -76,7 +76,7 @@ export function MembershipSettingsForm({ settings }: Readonly<{ settings: Member
             className="md:w-80"
           />
         </SettingsRow>
-        <FormFeedback state={state} />
+        <FormFeedback state={state} hideSuccess />
       </SettingsCard>
     </form>
   )
