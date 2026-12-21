@@ -14,7 +14,7 @@ export default async function NewPersonPage() {
   const families = await prisma.family.findMany({
     where: { archivedAt: null },
     orderBy: { name: "asc" },
-    select: { id: true, name: true },
+    select: { id: true, name: true, memberNo: true },
   })
 
   async function goToFamily(formData: FormData): Promise<void> {

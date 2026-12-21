@@ -91,7 +91,7 @@ export function WelcomeLetterClient({ families }: Readonly<{ families: FamilyOpt
       {/* Searchable family picker shared with merge and new-person. */}
       <div className="grid gap-1.5">
         <Label htmlFor="family">Family</Label>
-        <FamilyPicker id="family" families={families} value={familyId} onChange={load} />
+        <FamilyPicker id="family" families={families} value={familyId} onChange={(id) => { if (id !== familyId) load(id) }} />
       </div>
 
       {loading && <p className="text-sm text-muted-foreground">Loading draft…</p>}

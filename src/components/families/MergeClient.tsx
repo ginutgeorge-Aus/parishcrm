@@ -130,6 +130,7 @@ export function MergeClient({ families }: Readonly<{ families: Family[] }>) {
             families={families}
             value={sourceId ? Number(sourceId) : null}
             onChange={(id) => setSourceId(String(id))}
+            disabledIds={targetId ? [Number(targetId)] : []}
           />
         </div>
         <div className="space-y-1">
@@ -139,6 +140,7 @@ export function MergeClient({ families }: Readonly<{ families: Family[] }>) {
             families={families}
             value={targetId ? Number(targetId) : null}
             onChange={(id) => setTargetId(String(id))}
+            disabledIds={sourceId ? [Number(sourceId)] : []}
           />
         </div>
       </div>
