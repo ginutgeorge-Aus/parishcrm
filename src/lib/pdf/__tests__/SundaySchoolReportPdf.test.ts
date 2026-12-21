@@ -52,7 +52,7 @@ describe("renderSundaySchoolReportPdf", () => {
     for (const p of pages) expect(p).toContain("HdrP")
   })
   it("caps a huge header so repeated headers still leave room for data rows", async () => {
-    const headers = ["Student", "A" + "\n".repeat(78) + "B"]
+    const headers = ["Student", "HDRMARK" + "\n".repeat(78) + "B"]
     const rows = Array.from({ length: 60 }, (_, i) => [`Stu${i}`, "1"])
     const pdf = await renderSundaySchoolReportPdf({ title: "T", headers, rows }, "Example Church", "x")
     const pages = pageTexts(pdf)
@@ -61,7 +61,7 @@ describe("renderSundaySchoolReportPdf", () => {
     expect(text).toContain("Stu0")
     // The capped header is still repeated on every page, including the data-only continuation pages.
     expect(pages.length).toBeGreaterThan(1)
-    for (const p of pages) expect(p.replace(/\s+/g, "")).toContain("Student")
+    for (const p of pages) expect(p.replace(/\s+/g, "")).toContain("HDRMARK")
   })
   it("prints the truncation note", async () => {
     const pdf = await renderSundaySchoolReportPdf({ title: "T", headers: ["Student", "P"], rows: [["Ann", "1"]], note: "Truncated: NOTEMARK" }, "Example Church", "x")
