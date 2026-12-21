@@ -1,6 +1,6 @@
 /** @jest-environment node */
 jest.mock("@/lib/featureFlags")
-import { upsertSetting, updateMembershipSettings, updateLetterSettings } from "@/lib/actions/settings"
+import { upsertSetting, updateMembershipSettings, updateLetterSettings, updateChurchInfo } from "@/lib/actions/settings"
 import { updateTag } from "next/cache"
 import { prisma } from "@/lib/prisma"
 import { auth } from "@/auth"
@@ -93,11 +93,6 @@ describe("upsertSetting — feature-owned keys honour their feature", () => {
   const OFF = { error: "This feature is turned off in Settings → Features." }
 
   it.each([
-    ["autoBirthdayEmail", "true", "celebrations"],
-    ["autoAnniversaryEmail", "true", "celebrations"],
-    ["birthdayEmailSubject", "Happy birthday", "celebrations"],
-    ["anniversaryEmailBody", "Congrats", "celebrations"],
-    ["pettyCashDefaultCustodianId", "3", "pettyCash"],
     ["membershipSecretaryEmail", "secretary@example.org", "memberships"],
     ["cardFeePercent", "1.5", "events"],
     ["cardFeeFixed", "0.30", "events"],
@@ -109,7 +104,7 @@ describe("upsertSetting — feature-owned keys honour their feature", () => {
   })
 
   it("does not check a feature for a core key", async () => {
-    await upsertSetting(undefined, fd("churchName", "Example Church"))
+    await upsertSetting(undefined, fd("ownerNotificationEmail", "owner@example.com"))
     expect(featureGuard).not.toHaveBeenCalled()
     expect(mockUpsert).toHaveBeenCalled()
   })
@@ -158,35 +153,26 @@ describe("upsertSetting — card fee above Stripe cost needs confirmation (AUD-4
   })
 })
 
-describe("upsertSetting — church-info keys enforce the same bounds as ChurchInfoSchema", () => {
+describe("updateChurchInfo — field bounds (dedicated action)", () => {
+  const cfd = (o: Record<string, string>) => {
+    const f = new FormData()
+    for (const [k, v] of Object.entries(o)) f.set(k, v)
+    return f
+  }
+  const base = { churchName: "Example Church", churchAddress: "1 Example St", churchABN: "12345678901" }
   it("rejects a blank churchName", async () => {
-    const res = await upsertSetting(undefined, fd("churchName", ""))
-    expect(res).toEqual({ error: expect.stringContaining("required") })
+    expect(await updateChurchInfo(undefined, cfd({ ...base, churchName: "" }))).toEqual({ error: expect.stringContaining("required") })
     expect(mockUpsert).not.toHaveBeenCalled()
   })
-
-  it("rejects a churchName over 200 chars", async () => {
-    const res = await upsertSetting(undefined, fd("churchName", "x".repeat(201)))
-    expect(res).toEqual({ error: expect.any(String) })
+  it("rejects over-long churchName, churchAddress and churchABN", async () => {
+    for (const o of [{ churchName: "x".repeat(201) }, { churchAddress: "x".repeat(501) }, { churchABN: "1".repeat(21) }]) {
+      expect(await updateChurchInfo(undefined, cfd({ ...base, ...o }))).toEqual({ error: expect.any(String) })
+    }
     expect(mockUpsert).not.toHaveBeenCalled()
   })
-
-  it("accepts a valid churchName", async () => {
-    const res = await upsertSetting(undefined, fd("churchName", "Example Church's"))
-    expect(res).toEqual({ success: "Settings saved" })
+  it("saves valid church info", async () => {
+    expect(await updateChurchInfo(undefined, cfd(base))).toEqual({ success: "Church information saved" })
     expect(mockUpsert).toHaveBeenCalled()
-  })
-
-  it("rejects a churchAddress over 500 chars", async () => {
-    const res = await upsertSetting(undefined, fd("churchAddress", "x".repeat(501)))
-    expect(res).toEqual({ error: expect.any(String) })
-    expect(mockUpsert).not.toHaveBeenCalled()
-  })
-
-  it("rejects a churchABN over 20 chars", async () => {
-    const res = await upsertSetting(undefined, fd("churchABN", "1".repeat(21)))
-    expect(res).toEqual({ error: expect.any(String) })
-    expect(mockUpsert).not.toHaveBeenCalled()
   })
 })
 
@@ -264,89 +250,25 @@ describe("updateLetterSettings — templates + fund labels", () => {
   })
 })
 
-describe("upsertSetting — letter keys have a dedicated action", () => {
-  it.each(["letterIntro", "bankBuildingFundLabel", "bankGeneralBsb"])("rejects %s (must go through updateLetterSettings)", async (key) => {
-    const res = await upsertSetting(undefined, fd(key, "x".repeat(5000)))
+describe("upsertSetting — one write path per key (AUD-5-41, AUD-5-42)", () => {
+  it.each([
+    "churchName", "churchAddress", "churchABN", "churchEmail", "churchWebsite",
+    "birthdayEmailSubject", "birthdayEmailBody", "anniversaryEmailSubject", "anniversaryEmailBody",
+    "autoBirthdayEmail", "autoAnniversaryEmail",
+    "pettyCashDefaultCustodianId",
+    "letterIntro", "bankBuildingFundLabel", "bankGeneralBsb",
+    "venueUsage.enabled", "venueUsage.venueName", "venueUsage.contactName", "venueUsage.contactEmail",
+    "venueUsage.ccEmail", "venueUsage.replyToEmail", "venueUsage.bookingCcEmails",
+    "venueUsage.calendarToken",
+  ])("rejects %s (has a dedicated action)", async (key) => {
+    const res = await upsertSetting(undefined, fd(key, "x"))
     expect(res).toEqual({ error: "Invalid setting key" })
+    expect(featureGuard).not.toHaveBeenCalled()
     expect(mockUpsert).not.toHaveBeenCalled()
   })
-})
 
-describe("upsertSetting — venueUsage.enabled needs a contact email (AUD-4-34)", () => {
-  const mockFind = prisma.appSetting.findUnique as jest.Mock
-  it("refuses enabling when no contact email is stored", async () => {
-    mockFind.mockResolvedValue(null)
-    expect(await upsertSetting(undefined, fd("venueUsage.enabled", "true"))).toEqual({ error: "Enter the venue contact email to enable venue usage" })
-    expect(mockUpsert).not.toHaveBeenCalled()
-  })
-  it("allows enabling with a contact email, and disabling without one", async () => {
-    mockFind.mockResolvedValue({ value: "venue@example.com" })
-    expect(await upsertSetting(undefined, fd("venueUsage.enabled", "true"))).toEqual({ success: "Settings saved" })
-    mockFind.mockResolvedValue(null)
-    expect(await upsertSetting(undefined, fd("venueUsage.enabled", "false"))).toEqual({ success: "Settings saved" })
-  })
-})
-
-describe("upsertSetting — venueUsage.enabled off clears the calendar token (#78)", () => {
-  const mockDelete = prisma.appSetting.deleteMany as jest.Mock
-  const mockRaw = (prisma as unknown as { $queryRaw: jest.Mock }).$queryRaw
-  beforeEach(() => {
-    mockDelete.mockClear()
-    mockRaw.mockReset().mockResolvedValue([])
-    ;(prisma.appSetting.findUnique as jest.Mock).mockResolvedValue({ value: "venue@example.com" }) // contact email present
-  })
-  it("deletes the stored token when switched off", async () => {
-    expect(await upsertSetting(undefined, fd("venueUsage.enabled", "false"))).toEqual({ success: "Settings saved" })
-    expect(mockDelete).toHaveBeenCalledWith({ where: { key: "venueUsage.calendarToken" } })
-  })
-  it("keeps it when saved as on while already on", async () => {
-    mockRaw.mockResolvedValue([{ value: "true" }])
-    expect(await upsertSetting(undefined, fd("venueUsage.enabled", "true"))).toEqual({ success: "Settings saved" })
-    expect(mockDelete).not.toHaveBeenCalled()
-  })
-  it("clears a legacy token on the off-to-on flip", async () => {
-    mockRaw.mockResolvedValue([{ value: "false" }])
-    expect(await upsertSetting(undefined, fd("venueUsage.enabled", "true"))).toEqual({ success: "Settings saved" })
-    expect(mockDelete).toHaveBeenCalledWith({ where: { key: "venueUsage.calendarToken" } })
-  })
-  it("reads the prior enabled row FOR UPDATE before writing it (#1226)", async () => {
-    mockRaw.mockResolvedValue([{ value: "true" }])
-    await upsertSetting(undefined, fd("venueUsage.enabled", "true"))
-    const sql = (mockRaw.mock.calls[0][0] as TemplateStringsArray).join("?")
-    expect(sql).toContain("venueUsage.enabled")
-    expect(sql).toContain("FOR UPDATE")
-    expect(mockRaw.mock.invocationCallOrder[0]).toBeLessThan(mockUpsert.mock.invocationCallOrder[0])
-  })
-})
-
-describe("upsertSetting — blanking venueUsage.contactEmail while enabled", () => {
-  const mockFind = prisma.appSetting.findUnique as jest.Mock
-  it("refuses when venue usage is enabled, allows when it is off", async () => {
-    mockFind.mockResolvedValue({ value: "true" })
-    expect(await upsertSetting(undefined, fd("venueUsage.contactEmail", ""))).toEqual({ error: "Venue usage is enabled: keep a contact email or disable it first" })
-    expect(mockUpsert).not.toHaveBeenCalled()
-    mockFind.mockResolvedValue({ value: "false" })
-    expect(await upsertSetting(undefined, fd("venueUsage.contactEmail", ""))).toEqual({ success: "Settings saved" })
-  })
-})
-
-describe("upsertSetting — venueUsage keys", () => {
-  it("validates venueUsage.bookingCcEmails as a list and allows it past 254 chars", async () => {
-    const ok = Array.from({ length: 8 }, (_, i) => `person${i}.with.a.long.name@example.com`).join(", ")
-    expect(ok.length).toBeGreaterThan(254)
-    expect(await upsertSetting(undefined, fd("venueUsage.bookingCcEmails", ok))).toEqual({ success: "Settings saved" })
-    expect(await upsertSetting(undefined, fd("venueUsage.bookingCcEmails", "a@example.com, nope")))
-      .toEqual({ error: '"nope" is not a valid email address' })
-  })
-  it("validates venueUsage.ccEmail as a list and stores it normalised", async () => {
-    expect(await upsertSetting(undefined, fd("venueUsage.ccEmail", "a@example.com; b@example.com"))).toEqual({ success: "Settings saved" })
-    expect(mockUpsert).toHaveBeenLastCalledWith(expect.objectContaining({ update: { value: "a@example.com, b@example.com" } }))
-    expect(await upsertSetting(undefined, fd("venueUsage.ccEmail", "a@example.com, nope")))
-      .toEqual({ error: '"nope" is not a valid email address' })
-  })
-  it("does not allow the calendar token through the generic setting action", async () => {
-    const r = await upsertSetting(undefined, fd("venueUsage.calendarToken", "weak"))
-    expect(r).toEqual({ error: expect.any(String) })
-    expect(mockUpsert).not.toHaveBeenCalled()
+  it("still writes a generic-only key", async () => {
+    expect(await upsertSetting(undefined, fd("ownerNotificationEmail", "owner@example.com"))).toEqual({ success: "Settings saved" })
+    expect(mockUpsert).toHaveBeenCalled()
   })
 })

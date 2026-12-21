@@ -211,6 +211,9 @@ describe("last-admin guard", () => {
           update: jest.fn().mockResolvedValue({}),
           delete: jest.fn().mockResolvedValue({}),
         },
+        eventManager: { deleteMany: jest.fn() },
+        groupLeaderAccess: { deleteMany: jest.fn() },
+        sundaySchoolRollMarker: { deleteMany: jest.fn() },
       })
   }
 
@@ -371,6 +374,9 @@ describe("AUD-1-02 peer takeover, in-transaction audit, credential invalidation"
       },
       trustedDevice: { deleteMany: jest.fn() },
       passkey: { deleteMany: jest.fn() },
+      eventManager: { deleteMany: jest.fn() },
+      groupLeaderAccess: { deleteMany: jest.fn() },
+      sundaySchoolRollMarker: { deleteMany: jest.fn() },
     }
     ;(prisma.$transaction as jest.Mock).mockImplementation((cb: (t: unknown) => unknown) => cb(tx))
     return { tx, update }
@@ -511,6 +517,49 @@ describe("AUD-1-02 peer takeover, in-transaction audit, credential invalidation"
     ;({ update } = txReturning({ role: "VIEWER", email: "v@example.com", archivedAt: null }))
     await expect(updateUser(3, undefined, form({ name: "Renamed", email: "v@example.com", role: "VIEWER" }))).rejects.toThrow("NEXT_REDIRECT")
     expect(update.mock.calls[0][0].data).not.toHaveProperty("sessionsValidFrom")
+  })
+
+  describe("role change prunes stale access links (register #3320 row 10)", () => {
+    const change = async (from: string, to: string) => {
+      ;(auth as jest.Mock).mockResolvedValue(ADMIN)
+      ;(prisma.user.findUnique as jest.Mock).mockResolvedValue({ id: 3, role: from, email: "v@example.com", archivedAt: null })
+      const { tx } = txReturning({ role: from, email: "v@example.com", archivedAt: null })
+      await expect(updateUser(3, undefined, form({ name: "V", email: "v@example.com", role: to }))).rejects.toThrow("NEXT_REDIRECT")
+      return tx
+    }
+
+    it("EVENT_ORGANISER to VIEWER removes event-manager, group-leader and roll-marker links for that user only", async () => {
+      const tx = await change("EVENT_ORGANISER", "VIEWER")
+      for (const m of [tx.eventManager, tx.groupLeaderAccess, tx.sundaySchoolRollMarker]) {
+        expect(m.deleteMany).toHaveBeenCalledWith({ where: { userId: 3 } })
+      }
+    })
+
+    it("EVENT_ORGANISER to TEACHER keeps roll-marker links but drops event and group links", async () => {
+      const tx = await change("EVENT_ORGANISER", "TEACHER")
+      expect(tx.eventManager.deleteMany).toHaveBeenCalledWith({ where: { userId: 3 } })
+      expect(tx.groupLeaderAccess.deleteMany).toHaveBeenCalledWith({ where: { userId: 3 } })
+      expect(tx.sundaySchoolRollMarker.deleteMany).not.toHaveBeenCalled()
+    })
+
+    it("TEACHER to EVENT_ORGANISER keeps every link", async () => {
+      const tx = await change("TEACHER", "EVENT_ORGANISER")
+      for (const m of [tx.eventManager, tx.groupLeaderAccess, tx.sundaySchoolRollMarker]) expect(m.deleteMany).not.toHaveBeenCalled()
+    })
+
+    it("an unchanged role deletes nothing", async () => {
+      const tx = await change("EVENT_ORGANISER", "EVENT_ORGANISER")
+      for (const m of [tx.eventManager, tx.groupLeaderAccess, tx.sundaySchoolRollMarker]) expect(m.deleteMany).not.toHaveBeenCalled()
+    })
+
+    it("runs inside the role-write transaction (a failing prune rejects before the audit row)", async () => {
+      ;(auth as jest.Mock).mockResolvedValue(ADMIN)
+      ;(prisma.user.findUnique as jest.Mock).mockResolvedValue({ id: 3, role: "EVENT_ORGANISER", email: "v@example.com", archivedAt: null })
+      const { tx } = txReturning({ role: "EVENT_ORGANISER", email: "v@example.com", archivedAt: null })
+      tx.eventManager.deleteMany.mockRejectedValueOnce(new Error("boom"))
+      await expect(updateUser(3, undefined, form({ name: "V", email: "v@example.com", role: "VIEWER" }))).rejects.toThrow("boom")
+      expect(logAuditTx).not.toHaveBeenCalled()
+    })
   })
 
   it.each([
