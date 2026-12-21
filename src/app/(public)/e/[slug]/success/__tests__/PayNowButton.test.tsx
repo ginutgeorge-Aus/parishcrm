@@ -27,6 +27,16 @@ it("shows the card-fee note only when passCardFee is set", () => {
   expect(screen.getByText(/card processing fee/i)).toBeInTheDocument()
 })
 
+it("shows the exact card fee when a fee label is supplied", () => {
+  render(<PayNowButton slug="fete" publicToken="tok-42" passCardFee={true} feeLabel="$1.23" churchEmail="office@example.com" />)
+  expect(screen.getByText(/card processing fee of \$1\.23/i)).toBeInTheDocument()
+})
+
+it("never shows a fee amount when passCardFee is off, even with a label", () => {
+  render(<PayNowButton slug="fete" publicToken="tok-42" passCardFee={false} feeLabel="$1.23" churchEmail="office@example.com" />)
+  expect(screen.queryByText(/\$1\.23/)).not.toBeInTheDocument()
+})
+
 it("redirects to the Stripe URL on success", async () => {
   mStart.mockResolvedValue({ ok: true, url: "https://stripe.test/pay" })
   render(<PayNowButton slug="fete" publicToken="tok-42" passCardFee={false} churchEmail="office@example.com" />)

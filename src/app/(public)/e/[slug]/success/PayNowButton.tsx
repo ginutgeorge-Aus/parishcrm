@@ -9,9 +9,10 @@ import { navigateTo } from "@/lib/navigate"
  * @param slug event slug
  * @param publicToken the registration's opaque public token
  * @param passCardFee whether a card processing fee applies (shows a note)
+ * @param feeLabel formatted exact card fee to show, or null when it is unknown (falls back to the generic note)
  * @param churchEmail contact address shown as a mailto link under non-transient errors
  */
-export function PayNowButton({ slug, publicToken, passCardFee, churchEmail }: Readonly<{ slug: string; publicToken: string; passCardFee: boolean; churchEmail: string }>) {
+export function PayNowButton({ slug, publicToken, passCardFee, feeLabel = null, churchEmail }: Readonly<{ slug: string; publicToken: string; passCardFee: boolean; feeLabel?: string | null; churchEmail: string }>) {
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<{ message: string; showContact: boolean } | null>(null)
 
@@ -39,7 +40,9 @@ export function PayNowButton({ slug, publicToken, passCardFee, churchEmail }: Re
         {pending ? "Redirecting…" : "Pay now by card"}
       </button>
       {passCardFee && (
-        <p className="mt-2 text-center text-xs text-muted-foreground">A card processing fee applies.</p>
+        <p className="mt-2 text-center text-xs text-muted-foreground">
+          {feeLabel ? `A card processing fee of ${feeLabel} is added at checkout.` : "A card processing fee applies."}
+        </p>
       )}
       {error && (
         <p role="alert" className="mt-2 text-center text-sm text-destructive">

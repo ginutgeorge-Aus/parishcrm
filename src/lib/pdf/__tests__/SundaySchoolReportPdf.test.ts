@@ -20,6 +20,11 @@ function pageTexts(pdf: Buffer): string[] {
   return out
 }
 
+/** Real page count, so a blank page (no text operators, skipped by pageTexts) cannot hide a missing header. */
+function pageCount(pdf: Buffer): number {
+  return (pdf.toString("latin1").match(/\/Type \/Page\b/g) ?? []).length
+}
+
 describe("renderSundaySchoolReportPdf", () => {
   it("returns a PDF buffer, even for an empty wide table", async () => {
     const full = await renderSundaySchoolReportPdf(
@@ -49,15 +54,21 @@ describe("renderSundaySchoolReportPdf", () => {
     const pdf = await renderSundaySchoolReportPdf({ title: "T", headers: ["Student", "HdrP", "HdrL", "HdrA", "HdrU", "HdrR"], rows }, "Example Church", "x")
     const pages = pageTexts(pdf)
     expect(pages.length).toBeGreaterThan(1)
+    expect(pages.length).toBe(pageCount(pdf))
     for (const p of pages) expect(p).toContain("HdrP")
   })
   it("caps a huge header so repeated headers still leave room for data rows", async () => {
-    const headers = ["Student", "A" + "\n".repeat(78) + "B"]
+    const headers = ["Student", "HDRMARK" + "\n".repeat(78) + "B"]
     const rows = Array.from({ length: 60 }, (_, i) => [`Stu${i}`, "1"])
     const pdf = await renderSundaySchoolReportPdf({ title: "T", headers, rows }, "Example Church", "x")
-    const text = pageTexts(pdf).join(" ").replace(/\s+/g, "")
+    const pages = pageTexts(pdf)
+    const text = pages.join(" ").replace(/\s+/g, "")
     expect(text).toContain("Stu59")
     expect(text).toContain("Stu0")
+    // The capped header is still repeated on every page, including the data-only continuation pages.
+    expect(pages.length).toBeGreaterThan(1)
+    expect(pages.length).toBe(pageCount(pdf))
+    for (const p of pages) expect(p.replace(/\s+/g, "")).toContain("HDRMARK")
   })
   it("prints the truncation note", async () => {
     const pdf = await renderSundaySchoolReportPdf({ title: "T", headers: ["Student", "P"], rows: [["Ann", "1"]], note: "Truncated: NOTEMARK" }, "Example Church", "x")

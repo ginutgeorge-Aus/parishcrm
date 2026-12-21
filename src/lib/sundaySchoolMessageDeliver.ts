@@ -126,7 +126,7 @@ type MessageCtx = { subject: string; body: string; className: string; churchName
  * @param churchName church name from settings
  * @param contactEmail church contact address (the reply-to); when set, an opt-out line points to it
  */
-export function renderSsMessageText(firstName: string, body: string, className: string, churchName: string, contactEmail?: string): string {
+function renderSsMessageText(firstName: string, body: string, className: string, churchName: string, contactEmail?: string): string {
   const optOut = contactEmail
     ? `\n\nYou receive this because your child is in ${className}. To stop these emails, reply to this message or write to ${contactEmail}.`
     : ""
@@ -364,7 +364,7 @@ async function refundOutageAttempts(streakClaims: { id: number; claimedAt: Date 
  * @param now current instant
  * @returns number of recipients closed
  */
-export async function closeStaleSsRecipients(now: Date): Promise<number> {
+async function closeStaleSsRecipients(now: Date): Promise<number> {
   const oldMessage = { createdAt: { lt: new Date(now.getTime() - RETRY_WINDOW_MS) } }
   const neverSent = await prisma.sundaySchoolMessageRecipient.updateMany({
     where: { status: DeliveryStatus.PENDING, claimedAt: null, message: oldMessage },

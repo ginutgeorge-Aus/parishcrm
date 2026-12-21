@@ -304,9 +304,12 @@ export async function createExistingRegistrationCheckoutSession(
           OR: [{ status: "OPEN" }, { status: "COMPLETED", publicToken: null }],
         },
         orderBy: { createdAt: "desc" },
-        select: { stripeSessionId: true },
+        select: { stripeSessionId: true, surchargeCents: true },
       })
       const live = await Promise.all(priors.map((p) => stripe.checkout.sessions.retrieve(p.stripeSessionId)))
+      // A session staged under a different card-fee surcharge (fee flag or settings changed since) must not be
+      // reused: its amount would disagree with the fee the success page previews.
+      const staleFee = new Set(priors.filter((p) => p.surchargeCents !== surchargeCents).map((p) => p.stripeSessionId))
       // Paid, but checkout.session.completed not processed yet — a second
       // session would be a second charge. Expire every still-open one first so
       // no tab stays payable alongside it.
@@ -314,8 +317,8 @@ export async function createExistingRegistrationCheckoutSession(
       const open = live.filter((sess) => sess.status === "open")
       const reuse = paid
         ? undefined
-        : open.find((sess) => sess.url && sess.expires_at * 1000 - Date.now() > REUSE_MIN_REMAINING_MS)
-      // Near expiry, or an older duplicate — expire so it can't also be paid.
+        : open.find((sess) => sess.url && !staleFee.has(sess.id) && sess.expires_at * 1000 - Date.now() > REUSE_MIN_REMAINING_MS)
+      // Near expiry, a stale fee, or an older duplicate — expire so it can't also be paid.
       for (const sess of open) {
         if (sess !== reuse) await stripe.checkout.sessions.expire(sess.id)
       }
