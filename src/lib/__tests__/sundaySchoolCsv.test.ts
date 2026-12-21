@@ -52,5 +52,7 @@ describe("buildRosterCsv", () => {
     expect(rosterFilename({ name: "Years 1/2 ../x", year: 2026 })).toBe("sunday-school-years-1-2-x-2026.csv")
     // Leading punctuation must not cost a real character from the 40-char budget.
     expect(rosterFilename({ name: `--${"a".repeat(45)}`, year: 2026 })).toBe(`sunday-school-${"a".repeat(40)}-2026.csv`)
+    // The slice can end on a dash; it must not leave a double or trailing dash before the year.
+    expect(rosterFilename({ name: `${"a".repeat(39)} b`, year: 2026 })).toBe(`sunday-school-${"a".repeat(39)}-2026.csv`)
   })
 })
