@@ -5,7 +5,7 @@ import { EMAIL_FOOTER_EXAMPLE, EMAIL_FOOTER_KEY, EMAIL_FOOTER_MAX } from "@/lib/
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { FormFeedback } from "@/components/ui/FormFeedback"
-import { useKeepFormValues } from "./useKeepFormValues"
+import { useKeepFormValues } from "@/components/shared/useKeepFormValues"
 import { useFormDirty } from "./unsavedChanges"
 import { SettingsCard } from "./ui/SettingsCard"
 import { SettingsRow, joinDescribedBy } from "./ui/SettingsRow"
