@@ -22,6 +22,12 @@ type Props = {
   formToken: string
 }
 
+function stripTrailingPunctuation(text: string): string {
+  let end = text.length
+  while (end > 0 && ".!?".includes(text[end - 1])) end--
+  return text.slice(0, end)
+}
+
 export function WaitlistForm({ slug, soldOutTypes, allSoldOut, formToken }: Readonly<Props>) {
   const [ticketTypeId, setTicketTypeId] = useState<number>(soldOutTypes[0]?.id ?? 0)
   const [name, setName] = useState("")
@@ -53,7 +59,7 @@ export function WaitlistForm({ slug, soldOutTypes, allSoldOut, formToken }: Read
         body: JSON.stringify({ ticketTypeId, name, email, website, formToken, turnstileToken }),
       })
       const data = await res.json()
-      if (!res.ok) { setError(`${(data.error ?? "Failed to join waitlist").replace(/[.!?]+$/, "")}.${retryHint}`); return }
+      if (!res.ok) { setError(`${stripTrailingPunctuation(data.error ?? "Failed to join waitlist")}.${retryHint}`); return }
       setSuccess(true)
     } catch {
       setError(`Network error.${retryHint}`)
