@@ -12,6 +12,74 @@ short, plain-English, user-facing highlights, on the release PR's branch.
 Also add checkpoints for that version to `TEST_CHECKPOINTS` in
 `src/lib/testCheckpoints.ts` (the `/verify` page); a test fails until you do.
 
+## [1.23.0](https://github.com/ginutgeorge-Aus/parishcrm/compare/v1.22.0...v1.23.0) (2026-12-21)
+
+
+### Added
+
+* **auth:** cache keyring, prune stale role links, single setting write path ([#1304](https://github.com/ginutgeorge-Aus/parishcrm/issues/1304)) ([fa61dba](https://github.com/ginutgeorge-Aus/parishcrm/commit/fa61dba06860e3234fbdb419e6bc65657026390c))
+* **celebrations:** per-family no-greetings switch ([#1286](https://github.com/ginutgeorge-Aus/parishcrm/issues/1286)) ([fedd208](https://github.com/ginutgeorge-Aus/parishcrm/commit/fedd208d9b26d5d16ccf633bad9f44f677bd2e69))
+* **events:** waiver-aware price preview, exact card fee, registration ref search ([#1301](https://github.com/ginutgeorge-Aus/parishcrm/issues/1301)) ([7107a73](https://github.com/ginutgeorge-Aus/parishcrm/commit/7107a73700b9f764da016c3576210cdc9ac43ba9))
+* **sunday-school:** class reports with CSV and PDF export (OSS-13) ([#1269](https://github.com/ginutgeorge-Aus/parishcrm/issues/1269)) ([1e6f217](https://github.com/ginutgeorge-Aus/parishcrm/commit/1e6f2176f20ec23ce63438210fbf5adde16af9fb))
+* **sunday-school:** collect father and mother on registration form, show year ([#1246](https://github.com/ginutgeorge-Aus/parishcrm/issues/1246)) ([bd907ad](https://github.com/ginutgeorge-Aus/parishcrm/commit/bd907adc4893223ada532789d74728ab2d6a8a28))
+* **sunday-school:** CSV enrolment import and roster export (OSS-18) ([#1271](https://github.com/ginutgeorge-Aus/parishcrm/issues/1271)) ([e4cfad0](https://github.com/ginutgeorge-Aus/parishcrm/commit/e4cfad0fbbcccad17d91035277fd8534335a50cb))
+* **sunday-school:** email parents of a class (OSS-14) ([#1273](https://github.com/ginutgeorge-Aus/parishcrm/issues/1273)) ([0692561](https://github.com/ginutgeorge-Aus/parishcrm/commit/0692561618acb5d02ac8b950df0bbd634bba25a3))
+* **sunday-school:** QR badges and scan check-in (OSS-11) ([#1270](https://github.com/ginutgeorge-Aus/parishcrm/issues/1270)) ([d2d6ddb](https://github.com/ginutgeorge-Aus/parishcrm/commit/d2d6ddbbec1110b5a53efd5eefa8d5ed8b3b260e))
+* **sunday-school:** require card or bank-transfer fee payment on registration form ([#1247](https://github.com/ginutgeorge-Aus/parishcrm/issues/1247)) ([2dd19cb](https://github.com/ginutgeorge-Aus/parishcrm/commit/2dd19cb7ff5f70a9b1cacb140b9c06152830a347))
+* **sunday-school:** require child gender (male/female) on registration ([#1251](https://github.com/ginutgeorge-Aus/parishcrm/issues/1251)) ([ef6e1d3](https://github.com/ginutgeorge-Aus/parishcrm/commit/ef6e1d3a4a8c27f1a44ec726728efa59d4e54abb))
+* **ui:** register batch C - setup toggle, print footer, groups-only nav, delivery count ([#1302](https://github.com/ginutgeorge-Aus/parishcrm/issues/1302)) ([8d4520e](https://github.com/ginutgeorge-Aus/parishcrm/commit/8d4520e2299744fb86b08f2072e633c296deaeff))
+
+
+### Fixed
+
+* **audit:** add archivedWithFamilyAt marker checks to data-integrity audit ([#1300](https://github.com/ginutgeorge-Aus/parishcrm/issues/1300)) ([#1303](https://github.com/ginutgeorge-Aus/parishcrm/issues/1303)) ([6898dfb](https://github.com/ginutgeorge-Aus/parishcrm/commit/6898dfbf74edf2ba06bcd41985d2abb2f9cfe6d3))
+* batch 3 review follow-ups (group alert throttle, SS marker link select, membership labels) ([#1284](https://github.com/ginutgeorge-Aus/parishcrm/issues/1284)) ([19c46e9](https://github.com/ginutgeorge-Aus/parishcrm/commit/19c46e9ff3aafd678a7b0b174b3ebbd0dba58a1f))
+* **celebrations:** AUD-5-48, 5-50, 5-51 ([#1243](https://github.com/ginutgeorge-Aus/parishcrm/issues/1243)) ([7374c10](https://github.com/ginutgeorge-Aus/parishcrm/commit/7374c10918bc06533ebd7d41c3d7722677efdc9e))
+* **celebrations:** follow-ups from [#1243](https://github.com/ginutgeorge-Aus/parishcrm/issues/1243) review ([#1267](https://github.com/ginutgeorge-Aus/parishcrm/issues/1267)) ([d04f0eb](https://github.com/ginutgeorge-Aus/parishcrm/commit/d04f0eb7eaf11887fe99abaee5840ce3e67ef4fa))
+* **celebrations:** follow-ups from [#1243](https://github.com/ginutgeorge-Aus/parishcrm/issues/1243) review ([#1285](https://github.com/ginutgeorge-Aus/parishcrm/issues/1285)) ([917793e](https://github.com/ginutgeorge-Aus/parishcrm/commit/917793eb149d05ca4ecf525ca223799b95bc18f7))
+* **db:** validate PettyCashReceipt serviceType FK (AUD-6-05) ([#1258](https://github.com/ginutgeorge-Aus/parishcrm/issues/1258)) ([dac2bc3](https://github.com/ginutgeorge-Aus/parishcrm/commit/dac2bc330d23cd7c3f21a66f3d2ca8b6b30a3e83))
+* **deps:** override vulnerable transitive dev deps ([#1261](https://github.com/ginutgeorge-Aus/parishcrm/issues/1261)) ([e13d94d](https://github.com/ginutgeorge-Aus/parishcrm/commit/e13d94dbfdbbdcf8b4ed24c9dad676b56c984c48))
+* **email:** redact SMTP error text in owner failure alert ([#1293](https://github.com/ginutgeorge-Aus/parishcrm/issues/1293)) ([db714f5](https://github.com/ginutgeorge-Aus/parishcrm/commit/db714f5c3b0f91320603a323bae24264dadacab2))
+* **events,groups:** waitlist Turnstile reset and review follow-ups ([#1282](https://github.com/ginutgeorge-Aus/parishcrm/issues/1282)) ([d32e192](https://github.com/ginutgeorge-Aus/parishcrm/commit/d32e192d7f060a4a09603785560f3840aaff064a))
+* **events:** release form nonce when no payable session exists; single-use waitlist nonce ([#1266](https://github.com/ginutgeorge-Aus/parishcrm/issues/1266)) ([a1f39e1](https://github.com/ginutgeorge-Aus/parishcrm/commit/a1f39e1ea4c7444c979f9fcaa2b023e9849cb637))
+* **families:** track family-archive provenance explicitly ([#1287](https://github.com/ginutgeorge-Aus/parishcrm/issues/1287)) ([#1297](https://github.com/ginutgeorge-Aus/parishcrm/issues/1297)) ([dbc7aa5](https://github.com/ginutgeorge-Aus/parishcrm/commit/dbc7aa562c74b3fbc0c77c0fd96436684c4d27c0))
+* **feedback:** refuse to post issues to a public GITHUB_REPO ([#1262](https://github.com/ginutgeorge-Aus/parishcrm/issues/1262)) ([ae4408f](https://github.com/ginutgeorge-Aus/parishcrm/commit/ae4408fd0c1eae8f18888533b50d794fc6d874de)), closes [#1255](https://github.com/ginutgeorge-Aus/parishcrm/issues/1255)
+* **feedback:** send only user id to GitHub issues (AUD-5-54) ([#1249](https://github.com/ginutgeorge-Aus/parishcrm/issues/1249)) ([5b21983](https://github.com/ginutgeorge-Aus/parishcrm/commit/5b219833d8197effacc85f9583267d2390cb5b74))
+* **groups:** follow-ups from [#1242](https://github.com/ginutgeorge-Aus/parishcrm/issues/1242) review ([#1265](https://github.com/ginutgeorge-Aus/parishcrm/issues/1265)) ([5ed1dd5](https://github.com/ginutgeorge-Aus/parishcrm/commit/5ed1dd595629b7eaee17683f7cd8b1666b7a9351)), closes [#1252](https://github.com/ginutgeorge-Aus/parishcrm/issues/1252)
+* **groups:** group request follow-ups ([#1193](https://github.com/ginutgeorge-Aus/parishcrm/issues/1193)) ([#1240](https://github.com/ginutgeorge-Aus/parishcrm/issues/1240)) ([772090f](https://github.com/ginutgeorge-Aus/parishcrm/commit/772090f64b5bc96e875711619d2f70e0e62bb8a7))
+* **groups:** rate-limit member search, refund outage attempts, reply-to + opt-out (AUD-5-17/18/20) ([#1242](https://github.com/ginutgeorge-Aus/parishcrm/issues/1242)) ([315399a](https://github.com/ginutgeorge-Aus/parishcrm/commit/315399a8ba4037568d68a277c28e60280d424d25))
+* **invoices:** freeze recipient ABN on the invoice ([#1239](https://github.com/ginutgeorge-Aus/parishcrm/issues/1239)) ([1853573](https://github.com/ginutgeorge-Aus/parishcrm/commit/185357397a83271d16c62fe547b1a3a45c3fb00a))
+* **membership:** audit 5-03/5-08/5-11/5-12 ([#1244](https://github.com/ginutgeorge-Aus/parishcrm/issues/1244)) ([e7745b3](https://github.com/ginutgeorge-Aus/parishcrm/commit/e7745b3e0186460ecbe1e2364b8c4147a287e3a6))
+* **membership:** follow-ups from [#1244](https://github.com/ginutgeorge-Aus/parishcrm/issues/1244) review ([#1264](https://github.com/ginutgeorge-Aus/parishcrm/issues/1264)) ([2f71af1](https://github.com/ginutgeorge-Aus/parishcrm/commit/2f71af16dd0b481a340e84cebc0b74e4e2048c74))
+* **rate-limit:** window-bound refund and refund on mail-not-configured ([#1237](https://github.com/ginutgeorge-Aus/parishcrm/issues/1237)) ([a2bbf37](https://github.com/ginutgeorge-Aus/parishcrm/commit/a2bbf37c42f749ea8213819dd966d27920c318aa))
+* **reports:** General fund drill-down includes unassigned transactions ([#1238](https://github.com/ginutgeorge-Aus/parishcrm/issues/1238)) ([514bcaf](https://github.com/ginutgeorge-Aus/parishcrm/commit/514bcaf2baf3cd3951166b94dc28a359f7cfe86a))
+* **scripts:** audit rows for create-admin-user and unlock-admins (AUD-7-08, AUD-7-10) ([#1276](https://github.com/ginutgeorge-Aus/parishcrm/issues/1276)) ([1d48c35](https://github.com/ginutgeorge-Aus/parishcrm/commit/1d48c352f6fa31189fb57f4da4fe957d530ae15a))
+* **security:** strip newlines from checkout-expiry log message ([#1260](https://github.com/ginutgeorge-Aus/parishcrm/issues/1260)) ([3f64c43](https://github.com/ginutgeorge-Aus/parishcrm/commit/3f64c4363bfc86d9efc6c8b225ea993e53abc9b8))
+* **settings:** close settings write-path gaps (AUD-5-41..44, 46, 47) ([#1245](https://github.com/ginutgeorge-Aus/parishcrm/issues/1245)) ([88b9e5b](https://github.com/ginutgeorge-Aus/parishcrm/commit/88b9e5b37e1a364ff4fdfaaf22691f9d13400178))
+* **stripe:** keep CAS-loser and tokenless pay-now webhook paths retryable ([#1235](https://github.com/ginutgeorge-Aus/parishcrm/issues/1235)) ([a0a7f08](https://github.com/ginutgeorge-Aus/parishcrm/commit/a0a7f0860b01036c47a9205ff77fe250fed0f136))
+* **sunday-school:** archived linked person, unlink inactive marker, old service-types redirect ([#1263](https://github.com/ginutgeorge-Aus/parishcrm/issues/1263)) ([a735c50](https://github.com/ginutgeorge-Aus/parishcrm/commit/a735c50c61be2e1e6fa77cdfd09fb7aac7f15373)), closes [#1250](https://github.com/ginutgeorge-Aus/parishcrm/issues/1250)
+* **sunday-school:** audit batch e rows 5-26, 5-29 to 5-33 ([#1248](https://github.com/ginutgeorge-Aus/parishcrm/issues/1248)) ([7b2fbed](https://github.com/ginutgeorge-Aus/parishcrm/commit/7b2fbed84158bc5ade8253b7b960d06bd52e0667))
+* **sunday-school:** batch of deferred bot findings ([#1274](https://github.com/ginutgeorge-Aus/parishcrm/issues/1274)) ([#1310](https://github.com/ginutgeorge-Aus/parishcrm/issues/1310)) ([aed76ae](https://github.com/ginutgeorge-Aus/parishcrm/commit/aed76aecc1f0a67b6a1bba00bf2fd53ee49640e9))
+* **sunday-school:** follow-up to fee payment review ([#1247](https://github.com/ginutgeorge-Aus/parishcrm/issues/1247)) ([#1257](https://github.com/ginutgeorge-Aus/parishcrm/issues/1257)) ([f503e33](https://github.com/ginutgeorge-Aus/parishcrm/commit/f503e333681b1197552fbbca0bdaaf74fdd4a508))
+* **sunday-school:** review follow-ups batch 1 ([#1272](https://github.com/ginutgeorge-Aus/parishcrm/issues/1272) [#1278](https://github.com/ginutgeorge-Aus/parishcrm/issues/1278) [#1281](https://github.com/ginutgeorge-Aus/parishcrm/issues/1281)) ([#1283](https://github.com/ginutgeorge-Aus/parishcrm/issues/1283)) ([0e1ea18](https://github.com/ginutgeorge-Aus/parishcrm/commit/0e1ea18a5f6078ced406247aa2e9fa1f69f57811))
+* **sunday-school:** show schema messages and labels for consent and children errors ([#1275](https://github.com/ginutgeorge-Aus/parishcrm/issues/1275)) ([7303108](https://github.com/ginutgeorge-Aus/parishcrm/commit/7303108525f5740505fad20b73085897c1c42683))
+* **venue:** lock enabled row before deciding calendar token cleanup ([#1236](https://github.com/ginutgeorge-Aus/parishcrm/issues/1236)) ([15e60e7](https://github.com/ginutgeorge-Aus/parishcrm/commit/15e60e7fcace0226fca7e1db49f7757eaf5bb2d6))
+
+
+### Changed
+
+* **auth:** requireRole rollout batch 6, membership review + event check-in/reminders ([#3372](https://github.com/ginutgeorge-Aus/parishcrm/issues/3372)) ([#1277](https://github.com/ginutgeorge-Aus/parishcrm/issues/1277)) ([d4aada6](https://github.com/ginutgeorge-Aus/parishcrm/commit/d4aada6d2ea120db5d3ed65ad2be85a45b2fb36c))
+* **sunday-school:** clear Sonar issues on parent email ([#1289](https://github.com/ginutgeorge-Aus/parishcrm/issues/1289)) ([#1294](https://github.com/ginutgeorge-Aus/parishcrm/issues/1294)) ([1b5d8eb](https://github.com/ginutgeorge-Aus/parishcrm/commit/1b5d8ebf1fa9ec802f19b522ed9e4c793bafce84))
+* **sunday-school:** clear SonarCloud findings in enrolment import ([#1298](https://github.com/ginutgeorge-Aus/parishcrm/issues/1298)) ([17823a4](https://github.com/ginutgeorge-Aus/parishcrm/commit/17823a4ed8a3fa2e72f9e75431f2de3367803a0b))
+* **sunday-school:** replace nested ternary in buildReport with lookup ([#1295](https://github.com/ginutgeorge-Aus/parishcrm/issues/1295)) ([ab78f71](https://github.com/ginutgeorge-Aus/parishcrm/commit/ab78f719ce64cb69b8a7915636c81684157ac47b))
+* **sunday-school:** split export route GET to cut cognitive complexity ([#1296](https://github.com/ginutgeorge-Aus/parishcrm/issues/1296)) ([fe46dc2](https://github.com/ginutgeorge-Aus/parishcrm/commit/fe46dc2a507e160e97647d3ffb820d00c1d93886))
+
+
+### Dependencies
+
+* bump the minor-and-patch group across 1 directory with 19 updates ([#1309](https://github.com/ginutgeorge-Aus/parishcrm/issues/1309)) ([c1ec825](https://github.com/ginutgeorge-Aus/parishcrm/commit/c1ec825ffca1407828915c252b073b3a78a28663))
+* bump the website group in /website with 6 updates ([#1307](https://github.com/ginutgeorge-Aus/parishcrm/issues/1307)) ([748110c](https://github.com/ginutgeorge-Aus/parishcrm/commit/748110c77ed8d57a11ad0da99b32e58e306bab15))
+
 ## [1.22.0](https://github.com/ginutgeorge-Aus/parishcrm/compare/v1.21.1...v1.22.0) (2026-12-16)
 
 

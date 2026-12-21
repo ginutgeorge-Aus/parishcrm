@@ -20,6 +20,17 @@ export type WhatsNewEntry = {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: "v1.23.0",
+    date: "2026-12-22",
+    highlights: [
+      "Sunday school: QR badges with scan check-in, class reports (CSV and PDF), CSV enrolment import and roster export, and emailing the parents of a class.",
+      "Sunday school registration now collects father and mother details, requires the child's gender, and takes card or bank-transfer payment of the fee.",
+      "Events: the registration price preview accounts for waivers and shows the exact card fee, and you can search registrations by reference.",
+      "Celebrations: a per-family switch to stop birthday and anniversary greetings.",
+      "Reports and invoices: the General fund drill-down includes unassigned transactions, and invoices keep the recipient's ABN as issued.",
+    ],
+  },
+  {
     version: "v1.22.0",
     date: "2026-12-16",
     highlights: [
