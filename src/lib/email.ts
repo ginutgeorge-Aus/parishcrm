@@ -157,7 +157,7 @@ export function isAmbiguousDeliveryError(err: unknown): boolean {
  * @param message raw error message
  */
 export function scrubAddresses(message: string): string {
-  return message.replace(/[^\s<>",;()]+@[^\s<>"',;()]+/g, "[address removed]")
+  return message.replace(/"[^"\r\n]+"@[^\s<>"',;()]+|[^\s<>",;()]+@[^\s<>"',;()]+/g, "[address removed]")
 }
 
 /**

@@ -240,8 +240,7 @@ describe("buildRequestEmail", () => {
       churchName: "Example Church", venueName: "Example Hall", contactName: "", month: "2026-09", rows, senderName: null,
       template: { subject: "S", intro: "", body: "Body", signoff: "Bye" },
     })
-    expect(text.startsWith("Hello,")).toBe(false)
-    expect(text).toContain("Body")
+    expect(text).toBe("Body\n\nBye")
   })
 
   it("falls back for blank contact / venue / sender", () => {

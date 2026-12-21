@@ -400,6 +400,9 @@ describe("scrubAddresses (AUD-5-47)", () => {
       "rejected [address removed] and [address removed]",
     )
   })
+  it("removes addresses with a quoted local part", () => {
+    expect(scrubAddresses('Contact "jane.doe"@example.com failed')).toBe("Contact [address removed] failed")
+  })
   it("leaves a message without addresses alone", () => {
     expect(scrubAddresses("Connection timeout")).toBe("Connection timeout")
   })
