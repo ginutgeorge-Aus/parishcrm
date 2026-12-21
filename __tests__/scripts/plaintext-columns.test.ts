@@ -59,6 +59,7 @@ const PLAIN_ON_PURPOSE: Record<string, string[]> = {
   routeViewDaily: ["route"],
   sacramentRecord: ["place", "ministerName"],
   serviceHeadcount: ["notes"],
+  stripeEvent: ["claimToken"], // random per-delivery dedupe nonce, no PII; never read back for display
   sundaySchoolClass: ["name", "location"],
   sundaySchoolExam: ["name"],
   ticketType: ["name"],
