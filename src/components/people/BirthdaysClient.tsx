@@ -14,17 +14,16 @@ import {
 } from "@/components/ui/table"
 import { BIRTHDAY_WINDOWS } from "@/lib/birthdays"
 import { sendBirthdayEmail, sendBirthdayEmailsBulk } from "@/lib/actions/birthday"
+import { greetingEligible, greetingReason, type GreetingRow } from "@/lib/greetingStatus"
 import { FetchCapNotice } from "@/components/people/FetchCapNotice"
 
-type Row = {
+type Row = GreetingRow & {
   id: number
   name: string
   family: string
   dob: string
   ageTurning: number
   daysUntil: number
-  hasEmail: boolean
-  emailConsent: boolean
 }
 
 export function BirthdaysClient({
@@ -47,11 +46,10 @@ export function BirthdaysClient({
   const [sentIds, setSentIds] = useState<Set<number>>(new Set())
 
   const isSent = (r: Row) => sentIds.has(r.id)
-  const eligible = (r: Row) => r.hasEmail && r.emailConsent && !isSent(r)
+  const eligible = (r: Row) => greetingEligible(r, isSent(r))
   // Bulk send covers birthdays due today only (PO-approved).
   const bulkEligible = (r: Row) => eligible(r) && r.daysUntil === 0
-  const reason = (r: Row) =>
-    isSent(r) ? "Sent" : !r.hasEmail ? "No email" : !r.emailConsent ? "No consent" : "Ready"
+  const reason = (r: Row) => greetingReason(r, isSent(r))
 
   const sendOne = (r: Row) => {
     setMessage(null)
@@ -70,19 +68,15 @@ export function BirthdaysClient({
 
   const sendAll = () => {
     setMessage(null)
-    const targetIds = rows.filter(bulkEligible).map((r) => r.id)
     startTransition(async () => {
-      const res = await sendBirthdayEmailsBulk(windowDays)
+      const res = await sendBirthdayEmailsBulk()
       if ("error" in res) {
         setMessage(`❌ ${res.error}`)
       } else {
         setMessage(`✅ Sent ${res.sent}, skipped ${res.skipped}, failed ${res.failed}`)
-        // Bulk API returns only aggregate counts, not per-row ids. Mark the batch
-        // Sent only when every target went out cleanly — on any skip/failure leave
-        // rows eligible so the unsent ones can be retried ( review).
-        if (res.failed === 0 && res.skipped === 0) {
-          setSentIds((prev) => new Set([...prev, ...targetIds]))
-        }
+        // Mark only the people the server confirms it emailed: one whose family was flagged
+        // no-greetings after this page loaded is excluded server-side and must stay unsent.
+        setSentIds((prev) => new Set([...prev, ...res.sentIds]))
       }
     })
   }

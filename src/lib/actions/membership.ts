@@ -44,6 +44,15 @@ class AlreadyReviewedError extends Error {}
 // defense-in-depth guard for a directly-supplied familyId.
 class ArchivedFamilyError extends Error {}
 
+// Thrown inside a merge approval when a seed's exact name matches an ARCHIVED member of the
+// target family: Person is unique on (familyId, firstName, lastName) including archived rows,
+// so the insert would fail. Caught to return a clear message instead of a concurrency error.
+class ArchivedMemberNameError extends Error {
+  constructor(readonly names: string[], readonly roleConflicts: string[] = []) {
+    super("archived member name collision")
+  }
+}
+
 type FieldLabels = { homeAddress: string; arrivalDate: string }
 type SubmitMembershipInput = { payload: unknown; signature: string; turnstileToken?: string; website?: string; renderedLabels?: FieldLabels }
 // updatedLabels: the overseas-field labels changed since the form was
@@ -285,10 +294,18 @@ type MergeableFamily = {
   intakeNotes: string | null
 }
 
-// Build the Family.update patch for a merge approval: fill only blank contact
-// fields (never clobber existing data, encrypting the new values same as
-// person.ts), carry over marriageDate/monthlyDues if still unset, and append
-// the new notes to any existing (decrypted) note block.
+/**
+ * Build the Family.update patch for a merge approval: fill only blank contact
+ * fields (never clobber existing data, encrypting the new values same as
+ * person.ts), carry over marriageDate/monthlyDues if still unset, and append
+ * the new notes to the existing (decrypted) staff-only intakeNotes block.
+ * @param fam the target family row
+ * @param p the validated application payload
+ * @param marriageDate parsed spouse marriage date, if any
+ * @param dues the application's monthly dues, if any
+ * @param notes the new intake block (empty leaves intakeNotes untouched)
+ * @returns the data for `family.update`
+ */
 function buildFamilyPatch(
   fam: MergeableFamily,
   p: MembershipPayload,
@@ -321,17 +338,35 @@ function buildFamilyPatch(
 
 // Only ACTIVE members count as "already present" — an archived person with
 // the same name must not suppress creating the new active member, which
-// would leave the applicant with no active Person row.
+// would leave the applicant with no active Person row. But Person is unique on
+// (familyId, firstName, lastName) with a case-sensitive match that includes archived
+// rows, so an exact-name archived member blocks the insert: fail with a clear message.
 async function insertMissingMembers(
   tx: Pick<Prisma.TransactionClient, "person">,
   familyId: number,
   seeds: PersonSeed[],
 ): Promise<void> {
-  const existing = await tx.person.findMany({ where: { familyId, archivedAt: null }, select: { firstName: true, lastName: true, role: true } })
-  const key = (f: string, l: string) => `${f.toLowerCase()}|${l.toLowerCase()}`
+  const rows = await tx.person.findMany({ where: { familyId }, select: { firstName: true, lastName: true, role: true, archivedAt: true } })
+  const existing = rows.filter((e) => !e.archivedAt)
+  const archived = rows.filter((e) => e.archivedAt)
+  const key = (f: string, l: string) => JSON.stringify([f.toLowerCase(), l.toLowerCase()])
+  const exact = (f: string, l: string) => JSON.stringify([f, l]) // names may contain "|"
   const have = new Set(existing.map((e) => key(e.firstName, e.lastName)))
+  const archivedExact = new Set(archived.map((e) => exact(e.firstName, e.lastName)))
   const activeRoles = existing.map((e) => e.role)
   const missing = seeds.filter((s) => !have.has(key(s.firstName, s.lastName)))
+  const blocked = missing.filter((s) => archivedExact.has(exact(s.firstName, s.lastName)))
+  if (blocked.length) {
+    // Restoring an archived HEAD/SPOUSE while another active member holds that role would leave two.
+    // Also two blocked archived holders of the same role: restoring both would leave two.
+    const roleOf = (s: PersonSeed) => archived.find((a) => exact(a.firstName, a.lastName) === exact(s.firstName, s.lastName))?.role
+    const blockedRoleCount = (role: string) => blocked.filter((s) => roleOf(s) === role).length
+    const conflicts = blocked.filter((s) => {
+      const role = roleOf(s)
+      return (role === "HEAD" || role === "SPOUSE") && (activeRoles.includes(role) || blockedRoleCount(role) > 1)
+    })
+    throw new ArchivedMemberNameError(blocked.map((s) => `${s.firstName} ${s.lastName}`), conflicts.map((s) => `${s.firstName} ${s.lastName}`))
+  }
   if (missing.length)
     await tx.person.createMany({
       data: missing.map((s) => personCreateData(familyId, { ...s, role: resolveMergedRole(s.role, activeRoles) })) as never,
@@ -442,6 +477,13 @@ function approvalErrorResult(e: unknown, attempt: number): ActionResultWithSucce
   const audited = auditTxErrorResult(e, "approveMembershipApplication", "Another change was in progress. Please try again.")
   if (audited) return audited
   if (e instanceof ArchivedFamilyError) return { error: "That family is archived — restore it before merging, or create a new family." }
+  if (e instanceof ArchivedMemberNameError) {
+    const verb = e.names.length === 1 ? "is" : "are"
+    if (e.roleConflicts.length) {
+      return { error: `${e.names.join(", ")} ${verb} archived in that family, and restoring ${e.roleConflicts.join(", ")} would duplicate a Head or Spouse role. Change the active member's role first, or create a new family.` }
+    }
+    return { error: `${e.names.join(", ")} ${verb} archived in that family. Restore them first, or create a new family.` }
+  }
   if (isP2002(e) && attempt === 0) return null
   logger.error("approveMembershipApplication failed", { message: e instanceof Error ? e.message : "unknown" })
   return { error: "Another approval just used the same family — please try again." }
@@ -483,7 +525,7 @@ export async function approveMembershipApplication(
   // same name could never be inserted; say so instead of blaming another approval.
   const seen = new Set<string>()
   for (const s of seeds) {
-    const k = `${s.firstName.toLowerCase()}|${s.lastName.toLowerCase()}`
+    const k = JSON.stringify([s.firstName.toLowerCase(), s.lastName.toLowerCase()])
     if (seen.has(k)) return { error: `Duplicate member name "${s.firstName} ${s.lastName}" in this application. Two people in one family cannot share a name; reject it and ask the applicant to resubmit.` }
     seen.add(k)
   }

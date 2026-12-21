@@ -4,8 +4,24 @@ import { encrypt, safeDecrypt } from "@/lib/crypto"
 import { FAMILY_NOTES_MAX, planFamilyMergeFill } from "@/lib/familyMergeFill"
 
 describe("planFamilyMergeFill", () => {
+  it("reports a differing source status (the target keeps its own)", () => {
+    const { patch, dropped } = planFamilyMergeFill({ status: "INACTIVE" }, { status: "ACTIVE" })
+    expect(patch).toEqual({})
+    expect(dropped).toEqual(["Status"])
+  })
+
+  it("does not report status when both match", () => {
+    expect(planFamilyMergeFill({ status: "ACTIVE" }, { status: "ACTIVE" }).dropped).toEqual([])
+  })
+
   it("returns an empty plan when the source has nothing", () => {
     expect(planFamilyMergeFill({}, { address: encrypt("1 Main St") })).toEqual({ patch: {}, dropped: [] })
+  })
+
+  it("#1253: carries no-greetings from the source so merged members are not emailed again", () => {
+    expect(planFamilyMergeFill({ noGreetings: true }, { noGreetings: false }).patch).toEqual({ noGreetings: true })
+    expect(planFamilyMergeFill({ noGreetings: true }, { noGreetings: true }).patch).toEqual({})
+    expect(planFamilyMergeFill({ noGreetings: false }, { noGreetings: true }).patch).toEqual({})
   })
 
   it("fills blank encrypted fields with the source ciphertext and carries the suburb hash", () => {

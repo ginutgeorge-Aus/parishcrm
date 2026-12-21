@@ -19,6 +19,19 @@ VIEWER can look but not change anything. **Teacher** logins only see the classes
 - **Children** — *Add children* lists people not in this class; *Children only* (on by default)
   shows people whose family role is Child. A child can be in one class per year: enrolling a child
   who is already in another class moves them. The child's class also shows on their profile.
+- **Import enrolments (CSV)** — on the class list, *Import enrolments (CSV)* enrols many children at once
+  into the classes of the year you are viewing. Columns: `family_name`, `first_name`, `last_name`,
+  `class_name`, and an optional `location` (only needed when two classes that year share a name).
+  Each student must already be in People: they are matched by family name plus first and last name
+  (ignoring case), the same way the family CSV import identifies a person, and the class by name
+  within the year. *Check file* shows a row-by-row preview (Enrol, Move, Already in class, or Error
+  with the reason). Nothing is written until every row is valid; fix the file and check again.
+  Importing runs in one step and is safe to repeat: students already in their class are left
+  alone, and a student enrolled in another class that year is moved, as with *Add children*. Locked
+  years cannot be imported into. Up to 2000 rows and 1 MB per file. The import is in the audit log.
+- **Export roster (CSV)** — on a class, *Export roster (CSV)* downloads the class's children (student,
+  family, class, level, location, year), the same names the class page shows. Anyone who can open the
+  class page can export it.
 - **Archive** — removing a class archives it; enrolments and attendance history are kept.
 - **Roll over to next year** — on the class list, once per year: copies every active class and its
   still-tagged teachers into next year and moves each child up one level at the same location. Children in the
@@ -171,6 +184,46 @@ same monthly purge as membership applications (with `IN_APP_CRON=false`, run `sc
 available", while the feature is off. The queue shows the 50 oldest pending requests and says so
 when more are waiting.
 
+### Emailing parents
+
+Anyone who can take a class's roll can email that class's parents. Press **Email parents** on the
+class (`/sunday-school/[id]/message`, or **Email parents** next to the class on `/my-classes` for a
+Teacher login), tick the children, and write a subject (up to 200 characters) and a plain-text
+message (up to 10,000 characters). On a roll that has absentees, **Email parents of absent
+students** opens the same page with only the children marked absent that day ticked.
+
+Emails are only ever sent by hand. Nothing goes out automatically when a child is marked absent.
+
+- **Who gets it**: the HEAD and SPOUSE of each ticked child's family who have a readable email
+  address and have not opted out of email. A parent of two ticked siblings gets one email.
+- **Skipped children**: a child whose family has no HEAD/SPOUSE, or none that can be emailed, is
+  listed by name with the reason. Addresses are never shown.
+- **Privacy**: every parent gets their own separate email, so no parent sees another's address.
+  When the church has a contact address saved in Settings, replies go to it and each email says how
+  to stop receiving them. Replies are not processed automatically: the office turns email consent
+  off by hand. A parent who opts out, is archived, or whose address is removed is skipped even if
+  the email was already queued, and this is re-checked on every retry.
+- Each email greets the parent by first name and ends with the class and church name. One send
+  per class every 5 minutes. To stop misuse, one send reaches at most 200 parents, and one person can make 10 sends per hour and 30 per day. The subject and message text are stored encrypted. A class in a locked (rolled-over) year cannot be emailed. The children are chosen when you press send: a child who is archived or leaves the class after that is not re-checked on a retry, so their parents still receive the queued email.
+- Sent emails are listed on the class page and the email page with how many were sent, failed,
+  unconfirmed (the mail server gave an unclear answer, so it is never resent) or still queued. Failed sends retry automatically for a week. Each send is in the audit log
+  (counts only, no addresses).
+
+### Reports and export
+
+The class page has a "Reports and export" card. Pick a report, a date range (it starts as the class's
+school year; the most you can export at once is 2 years) and CSV or PDF:
+
+- **Class attendance summary**: one row per child with present, late, absent, unmarked and attendance rate.
+- **Student attendance history**: one row per child per roll date.
+- **Exam results**: children by exams, score / total in each cell, plus each child's average. Archived exams are left out.
+
+Reports list enrolled children only (adults are never included) and carry at most 5,000 rows; a longer report is cut and the file ends with a note saying so (CSV downloads also send `X-Export-Truncated`). For the history report, narrow the date range to see the rest.
+
+The numbers use the same rules as the progress pages (rolls before a child joined are left out, unmarked
+is not absent). Everyone who can open progress pages can export; each export is written to the audit log.
+CSV cells that start with `=`, `+`, `-` or `@` are prefixed with `'` so spreadsheets never run them as formulas.
+
 ### Badges and QR check-in
 
 On a class page, **Print badges** opens an A4 sheet of cut-out cards (eight per page), one for each
@@ -197,7 +250,7 @@ key, so it carries no name or contact detail and cannot be forged. It needs no n
 |---|---|
 | ADMIN, PASTOR, OFFICE_ADMIN | Everything: classes, teachers, enrolment, rolls, exams, rollover |
 | **Headmaster** | All classes: setup, enrolment (children only, not adults), rolls, exams, rollover. Nothing outside Sunday School: no People, accounting or pastoral notes. Can reach their own account page and help |
-| **Teacher** | Only classes they are assigned to (`/my-classes`): see the children, take the roll, enter exam marks. Cannot change class setup. Sees child names and class only, no family contact details |
+| **Teacher** | Only classes they are assigned to (`/my-classes`): see the children, take the roll, enter exam marks, email the class's parents. Cannot change class setup. Sees child names and class only, no family contact details |
 | VIEWER | Read-only |
 
 There can be several Headmasters. OFFICE_ADMIN and ADMIN can create Headmaster and Teacher logins

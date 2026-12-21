@@ -50,13 +50,18 @@ export function isTeacherAllowedPath(pathname: string): boolean {
 
 /**
  * The ONLY paths a HEADMASTER may reach: /sunday-school, their own /account
- * (password, 2FA, passkeys) and /help, plus confined infra. Everything else
- * (people, accounting, every other API) redirects to /sunday-school.
+ * (password, 2FA, passkeys) and /help, plus the class report download
+ * `/api/sunday-school/<id>/export` and roster CSV `/api/sunday-school/<id>/roster`
+ * (the handlers still enforce auth, role and the feature flag) and confined infra. Everything else (people, accounting, every
+ * other API) redirects to /sunday-school.
  * @param pathname request pathname
  */
 export function isHeadmasterAllowedPath(pathname: string): boolean {
+  if (/^\/api\/sunday-school\/\d+\/export$/.test(pathname)) return true
   for (const root of ["/sunday-school", "/account", "/help"]) {
     if (pathname === root || pathname.startsWith(`${root}/`)) return true
   }
+  // Roster CSV export for a class (the handler re-checks role and feature).
+  if (/^\/api\/sunday-school\/\d+\/roster$/.test(pathname)) return true
   return isConfinedInfraPath(pathname)
 }

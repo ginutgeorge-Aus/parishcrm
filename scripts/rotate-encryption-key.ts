@@ -79,6 +79,9 @@ export const FIELDS: Record<string, string[]> = {
   sundaySchoolRegistration: ["payload", "email", "mobile", "reviewNote"],
   // Group email history body (actions/groupMessage.ts); subject stays plaintext.
   groupMessage: ["body"],
+  // Sunday School parent email history subject + body (actions/sundaySchoolMessage.ts). Rows written before the
+  // subject was encrypted hold plaintext; rotateRow skips values with no key id, and reads pass them through.
+  sundaySchoolMessage: ["subject", "body"],
   // Orphans caught by the coverage guard: donorEmail is encrypted in
   // dgrReceipt.ts; filename in transactionAttachment.ts. Both plain strings that
   // rotate cleanly. TransactionAttachment.data is the encrypted blob — a BYTEA

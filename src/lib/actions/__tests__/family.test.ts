@@ -192,7 +192,7 @@ describe("createFamily", () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
     ;(prisma.family.create as jest.Mock).mockResolvedValue({ id: 7 })
     await expect(createFamily(undefined, form(VALID))).rejects.toThrow("NEXT_REDIRECT")
-    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "FAMILY_CREATED", "Family", 7, { monthlyDues: null })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "FAMILY_CREATED", "Family", 7, { monthlyDues: null, noGreetings: false })
   })
 
   it("keeps a blank submitted dues field as no obligation", async () => {
@@ -265,6 +265,33 @@ describe("updateFamily", () => {
         if (field === "suburb") expect(data).not.toHaveProperty("suburbHash")
       }
     )
+  })
+
+  describe("no-greetings switch", () => {
+    beforeEach(() => {
+      ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "OFFICE_ADMIN" } })
+      ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({ id: 3, archivedAt: null })
+      ;(prisma.family.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    })
+
+    it("saves a ticked box and audits it", async () => {
+      await expect(updateFamily(3, undefined, form({ ...VALID, noGreetings: "on" }))).rejects.toThrow("NEXT_REDIRECT")
+      expect((prisma.family.updateMany as jest.Mock).mock.calls[0][0].data.noGreetings).toBe(true)
+      expect(logAuditTx).toHaveBeenCalled()
+      expect(JSON.stringify((logAuditTx as jest.Mock).mock.calls[0])).toContain('"noGreetings":true')
+    })
+
+    it("an unticked (absent) box clears the flag", async () => {
+      await expect(updateFamily(3, undefined, form(VALID))).rejects.toThrow("NEXT_REDIRECT")
+      expect((prisma.family.updateMany as jest.Mock).mock.calls[0][0].data.noGreetings).toBe(false)
+    })
+
+    it("a VIEWER cannot set it", async () => {
+      ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "VIEWER" } })
+      const r = await updateFamily(3, undefined, form({ ...VALID, noGreetings: "on" }))
+      expect(r).toEqual({ error: "Unauthorized" })
+      expect(prisma.family.updateMany).not.toHaveBeenCalled()
+    })
   })
 
   describe("optimistic concurrency", () => {
@@ -502,11 +529,16 @@ describe("archiveFamily / unarchiveFamily", () => {
   it("archiveFamily archives the family and its members in one transaction", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
     ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({ id: 3 })
+    ;(prisma.family.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    directTx() // run the tx callback against the shared mock so the claim call is observable
     await expect(archiveFamily(3)).rejects.toThrow("NEXT_REDIRECT")
     expect(prisma.$transaction).toHaveBeenCalledTimes(1)
-    expect(prisma.family.update).toHaveBeenCalled()
+    expect(prisma.family.updateMany).toHaveBeenCalledWith({
+      where: { id: 3, archivedAt: null }, // atomic claim: a concurrent archive loses
+      data: { archivedAt: expect.any(Date) },
+    })
     expect(prisma.person.updateMany).toHaveBeenCalledWith({
-      where: { familyId: 3 },
+      where: { familyId: 3, archivedAt: null }, // individually archived members keep their own timestamp
       data: { archivedAt: expect.any(Date) },
     })
   })
@@ -531,15 +563,59 @@ describe("archiveFamily / unarchiveFamily", () => {
     expect(prisma.$transaction).not.toHaveBeenCalled()
   })
 
-  it("unarchiveFamily clears archivedAt on the family and its members", async () => {
+  it("unarchiveFamily restores only members archived together with the family", async () => {
+    const archivedAt = new Date("2026-11-01T00:00:00Z")
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
-    ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({ id: 3 })
+    ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({ id: 3, archivedAt })
     await unarchiveFamily(3)
     expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+    expect(prisma.family.update).toHaveBeenCalledWith({ where: { id: 3 }, data: { archivedAt: null } })
     expect(prisma.person.updateMany).toHaveBeenCalledWith({
-      where: { familyId: 3 },
+      where: { familyId: 3, archivedAt },
       data: { archivedAt: null },
     })
+  })
+
+  it("unarchiveFamily on a family that is not archived restores no members", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({ id: 3, archivedAt: null })
+    await unarchiveFamily(3)
+    expect(prisma.person.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("archiveFamily lost claim on a deleted family returns Not found, not already archived", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.family.findUnique as jest.Mock).mockResolvedValueOnce({ id: 3, archivedAt: null }).mockResolvedValueOnce(null)
+    ;(prisma.family.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
+    directTx()
+    expect(await archiveFamily(3)).toEqual({ error: "Not found" })
+    expect(prisma.person.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("archiveFamily lost claim on a still-present family returns already archived", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({ id: 3, archivedAt: null })
+    ;(prisma.family.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
+    directTx()
+    expect(await archiveFamily(3)).toEqual({ error: "Family is already archived" })
+  })
+
+  it("unarchiveFamily reads archivedAt under the family row lock", async () => {
+    const archivedAt = new Date("2026-11-01T00:00:00Z")
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({ id: 3, archivedAt })
+    const queryRaw = jest.fn().mockResolvedValue([{ archivedAt }])
+    ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: unknown) => unknown) => fn({ ...prisma, $queryRaw: queryRaw }))
+    await unarchiveFamily(3)
+    expect(queryRaw.mock.calls[0][0].join("?")).toMatch(/FROM "Family" WHERE id = \? FOR UPDATE/)
+    expect(prisma.person.updateMany).toHaveBeenCalledWith({ where: { familyId: 3, archivedAt }, data: { archivedAt: null } })
+  })
+
+  it("unarchiveFamily on a missing family returns Not found", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.family.findUnique as jest.Mock).mockResolvedValue(null)
+    expect(await unarchiveFamily(3)).toEqual({ error: "Not found" })
+    expect(prisma.family.update).not.toHaveBeenCalled()
   })
 
   // parity with updateFamily, which revalidates both the list and the
@@ -626,8 +702,26 @@ describe("previewMerge / mergeFamilies", () => {
       .toBeLessThan(familyDeleteTx.mock.invocationCallOrder[0])
     // Audited inside the transaction, with ids and counts only (no family name).
     expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "FAMILY_MERGED", "Family", 2, {
-      sourceId: 1, fundraiserEntries: { moved: 1, folded: 1, unlinked: 1 },
+      sourceId: 1, noGreetingsCarried: false, fundraiserEntries: { moved: 1, folded: 1, unlinked: 1 },
     })
+  })
+
+  it("mergeFamilies carries the source's no-greetings opt-out onto the survivor and audits it (#1253)", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    stubPreview()
+    familyNameTx.mockResolvedValueOnce({ name: "Old", noGreetings: true }).mockResolvedValueOnce({ name: "New", noGreetings: false })
+    expect(await mergeFamilies(1, 2)).toMatchObject({ success: true })
+    expect(prisma.family.update).toHaveBeenCalledWith({ where: { id: 2 }, data: expect.objectContaining({ noGreetings: true }) })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "FAMILY_MERGED", "Family", 2, expect.objectContaining({ noGreetingsCarried: true }))
+  })
+
+  it("mergeFamilies does not touch the flag when the survivor already opted out", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    stubPreview()
+    familyNameTx.mockResolvedValueOnce({ name: "Old", noGreetings: true }).mockResolvedValueOnce({ name: "New", noGreetings: true })
+    expect(await mergeFamilies(1, 2)).toMatchObject({ success: true })
+    for (const c of (prisma.family.update as jest.Mock).mock.calls) expect(c[0].data).not.toHaveProperty("noGreetings")
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "FAMILY_MERGED", "Family", 2, expect.objectContaining({ noGreetingsCarried: false }))
   })
 
   it("mergeFamilies audits each re-homed follow-up task in the transaction", async () => {

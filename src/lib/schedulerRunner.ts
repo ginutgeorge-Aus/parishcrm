@@ -47,6 +47,9 @@ export const DEFAULT_JOBS: Jobs = {
   // Monthly, on unless PII_PURGE=false: registration + membership-application PII retention purges (AUD-6-17),
   // once per Sydney month under a DB lease. Shares its rules with scripts/purge-*.ts via piiPurge.ts.
   piiPurge: async (now) => (await import("@/lib/piiPurgeJob")).runPiiPurgeOncePerMonth(now),
+  // Interval job: retries Sunday School parent emails left queued/failed (OSS-14). Not gated, like groupMessages:
+  // an already-queued message finishes even if Sunday School is turned off.
+  ssMessages: async (now) => (await import("@/lib/sundaySchoolMessageDeliver")).runSsMessageSweep(now),
 }
 
 /** True for a gated job's feature-off result — not a success, so the period stays open. */

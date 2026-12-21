@@ -53,6 +53,7 @@ const CRON_BYPASS_PATHS: ReadonlySet<string> = new Set([
   "/api/cron/send-reminders",
   "/api/cron/sweep-checkouts",
   "/api/cron/send-group-messages",
+  "/api/cron/send-ss-messages",
   "/api/cron/send-celebrations",
   "/api/cron/error-issues",
   "/api/cron/send-clearance-digest",

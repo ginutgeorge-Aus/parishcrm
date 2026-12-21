@@ -182,7 +182,10 @@ function FamilyInfoCard({ family }: Readonly<{ family: DisplayFamily }>) {
         </div>
         <div>
           <span className="text-muted-foreground">Status</span>
-          <div className="mt-1"><Badge>{FAMILY_STATUS_LABELS[family.status]}</Badge></div>
+          <div className="mt-1 flex flex-wrap gap-1">
+            <Badge>{FAMILY_STATUS_LABELS[family.status]}</Badge>
+            {family.noGreetings && <Badge variant="outline">No greetings</Badge>}
+          </div>
         </div>
         <div>
           <span className="text-muted-foreground">Joined</span>
