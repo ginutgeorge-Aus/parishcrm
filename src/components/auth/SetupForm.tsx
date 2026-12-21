@@ -1,7 +1,8 @@
 "use client"
 
-import { useActionState, useEffect } from "react"
+import { useActionState, useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
+import { Eye, EyeOff } from "lucide-react"
 import { createFirstAdmin, type SetupField } from "@/lib/actions/setup"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -14,7 +15,24 @@ import { PASSWORD_HINT, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "@/lib/p
 type Values = { token: string; name: string; email: string }
 type State = { error?: string; field?: SetupField; success?: true; values?: Values } | undefined
 
+/** Eye toggle beside a password input, same markup as the login page's. */
+function ShowPasswordToggle({ shown, onToggle }: Readonly<{ shown: boolean; onToggle: () => void }>) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-label={shown ? "Hide password" : "Show password"}
+      aria-pressed={shown}
+      className="absolute inset-y-0 right-0 flex items-center pr-3 text-muted-foreground hover:text-foreground"
+    >
+      {shown ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+    </button>
+  )
+}
+
 export function SetupForm() {
+  const [showPw, setShowPw] = useState(false)
+  const [showConfirm, setShowConfirm] = useState(false)
   const [state, action, pending] = useActionState(async (_prev: State, formData: FormData): Promise<State> => {
     const values: Values = {
       token: String(formData.get("token") ?? ""),
@@ -57,17 +75,23 @@ export function SetupForm() {
       </div>
       <div className="space-y-1">
         <Label htmlFor="password">Password</Label>
-        <Input id="password" name="password" type="password" required autoComplete="new-password"
-          minLength={PASSWORD_MIN_LENGTH} maxLength={PASSWORD_MAX_LENGTH} {...errProps("password")}
-          aria-describedby={state?.field === "password" ? "password-help setup-error" : "password-help"} />
+        <div className="relative">
+          <Input id="password" name="password" type={showPw ? "text" : "password"} required autoComplete="new-password"
+            minLength={PASSWORD_MIN_LENGTH} maxLength={PASSWORD_MAX_LENGTH} {...errProps("password")}
+            aria-describedby={state?.field === "password" ? "password-help setup-error" : "password-help"} className="pr-10" />
+          <ShowPasswordToggle shown={showPw} onToggle={() => setShowPw((v) => !v)} />
+        </div>
         <p id="password-help" className="text-xs text-muted-foreground">
           {PASSWORD_HINT}
         </p>
       </div>
       <div className="space-y-1">
         <Label htmlFor="confirm">Confirm password</Label>
-        <Input id="confirm" name="confirm" type="password" required autoComplete="new-password" maxLength={PASSWORD_MAX_LENGTH}
-          {...errProps("confirm")} />
+        <div className="relative">
+          <Input id="confirm" name="confirm" type={showConfirm ? "text" : "password"} required autoComplete="new-password" maxLength={PASSWORD_MAX_LENGTH}
+            {...errProps("confirm")} className="pr-10" />
+          <ShowPasswordToggle shown={showConfirm} onToggle={() => setShowConfirm((v) => !v)} />
+        </div>
       </div>
       <FormFeedback state={{ error: state?.error }} id="setup-error" />
       <Button type="submit" className="w-full" disabled={pending}>
