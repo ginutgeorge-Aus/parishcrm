@@ -523,9 +523,10 @@ export async function approveMembershipApplication(
   const seeds = personSeeds(p)
   // AUD-5-11: Person is unique on (family, first, last name), so two people with the
   // same name could never be inserted; say so instead of blaming another approval.
+  // Exact match, like the DB constraint: a lowercased key would reject names the DB accepts.
   const seen = new Set<string>()
   for (const s of seeds) {
-    const k = JSON.stringify([s.firstName.toLowerCase(), s.lastName.toLowerCase()])
+    const k = JSON.stringify([s.firstName, s.lastName])
     if (seen.has(k)) return { error: `Duplicate member name "${s.firstName} ${s.lastName}" in this application. Two people in one family cannot share a name; reject it and ask the applicant to resubmit.` }
     seen.add(k)
   }

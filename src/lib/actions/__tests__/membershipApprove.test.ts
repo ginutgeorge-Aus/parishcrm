@@ -178,11 +178,20 @@ describe("approveMembershipApplication — merge", () => {
   })
 
   it("returns a clear error when two people share a name (AUD-5-11)", async () => {
-    const dup = { ...payload, children: [{ name: "john miller", sex: "M", dateOfBirth: "2010-01-01", occupation: null, phoneEmail: null }] }
+    const dup = { ...payload, children: [{ name: "John Miller", sex: "M", dateOfBirth: "2010-01-01", occupation: null, phoneEmail: null }] }
     ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp({ payload: JSON.stringify(dup) }))
     const r = await approveMembershipApplication(1, { mode: "create" })
     expect(r).toEqual({ error: expect.stringContaining("Duplicate member name") })
     expect(prisma.$transaction).not.toHaveBeenCalled()
+  })
+
+  it("does not reject names that differ only by case: the DB unique is case-sensitive (AUD-5-11)", async () => {
+    const variant = { ...payload, children: [{ name: "john miller", sex: "M", dateOfBirth: "2010-01-01", occupation: null, phoneEmail: null }] }
+    ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp({ payload: JSON.stringify(variant) }))
+    ;(prisma.$transaction as jest.Mock).mockResolvedValue(9)
+    const r = await approveMembershipApplication(1, { mode: "create" })
+    expect(r).not.toEqual({ error: expect.stringContaining("Duplicate member name") })
+    expect(prisma.$transaction).toHaveBeenCalled()
   })
 
   function mergeTx(existing: Array<{ firstName: string; lastName: string; role: string }>) {
