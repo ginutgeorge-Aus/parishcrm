@@ -50,6 +50,14 @@ describe("createResendTransport", () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).to).toEqual(["a@x.com", "b@y.com"])
   })
 
+  it("accepts recipient arrays for to and cc", async () => {
+    fetchMock.mockResolvedValue(json(200, { id: "msg_1" }))
+    await createResendTransport("k", { sleep: noSleep }).sendMail({ ...baseOpts, to: ["a@x.com", " b@y.com"], cc: ["c@x.com"] })
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(body.to).toEqual(["a@x.com", "b@y.com"])
+    expect(body.cc).toEqual(["c@x.com"])
+  })
+
   it("passes cc and reply_to only when set", async () => {
     fetchMock.mockResolvedValue(json(200, { id: "msg_1" }))
     const t = createResendTransport("k", { sleep: noSleep })

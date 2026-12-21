@@ -19,9 +19,10 @@ type Attachment = { filename: string; content: Buffer | string; contentType: str
 
 export type ResendMailOptions = {
   from: string | { name: string; address: string }
-  to: string
-  /** Comma-separated CC list (optional). */
-  cc?: string
+  /** Recipient addresses: an array, or a comma-separated string. */
+  to: string | string[]
+  /** CC addresses: an array, or a comma-separated string (optional). */
+  cc?: string | string[]
   /** Reply-To address (optional). */
   replyTo?: string
   subject: string
@@ -61,12 +62,26 @@ function formatFrom(from: ResendMailOptions["from"]): string {
   return `"${from.name.replace(/[\\"]/g, "\\$&")}" <${from.address}>`
 }
 
+/**
+ * Normalise a recipient value to a clean address array. Settings store multi-recipient
+ * values as "a@x.com, b@y.com", so a string is split on commas.
+ * @param v array or comma-separated string
+ */
+function toList(v: string | string[]): string[] {
+  const parts = Array.isArray(v) ? v : v.split(",")
+  return parts.map((s) => s.trim()).filter(Boolean)
+}
+
+/**
+ * Build the Resend API JSON body: formatted From, array recipients, optional cc/reply_to/html/attachments.
+ * @param opts mail options
+ * @returns the request body object
+ */
 function toBody(opts: ResendMailOptions) {
   return {
     from: formatFrom(opts.from),
-    // Settings store multi-recipient values as "a@x.com, b@y.com".
-    to: opts.to.split(",").map((s) => s.trim()).filter(Boolean),
-    ...(opts.cc ? { cc: opts.cc.split(",").map((x) => x.trim()).filter(Boolean) } : {}),
+    to: toList(opts.to),
+    ...(opts.cc?.length ? { cc: toList(opts.cc) } : {}),
     ...(opts.replyTo ? { reply_to: opts.replyTo } : {}),
     subject: opts.subject,
     ...(opts.html === undefined ? {} : { html: opts.html }),

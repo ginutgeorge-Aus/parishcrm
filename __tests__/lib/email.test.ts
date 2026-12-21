@@ -48,7 +48,7 @@ describe("email", () => {
       await sendEmail("recipient@example.com", "Test Subject", "<p>Hello</p>", "Hello")
       expect(mockSendMail).toHaveBeenCalledWith(
         expect.objectContaining({
-          to: "recipient@example.com",
+          to: ["recipient@example.com"],
           subject: "Test Subject",
           html: "<p>Hello</p>", // no footer saved: off by default
           text: "Hello",
