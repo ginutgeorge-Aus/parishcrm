@@ -7,6 +7,7 @@ import { createIssue } from "@/lib/github"
 import { verifyTurnstile } from "@/lib/turnstile"
 import { dbRateLimit, dbRateLimitCharge, dbRateLimitRefund } from "@/lib/dbRateLimit"
 import { sendEmail } from "@/lib/email"
+import { logAudit } from "@/lib/audit"
 import { escapeLine, buildIssueTitle, buildIssueBody, type IssueClientContext } from "@/lib/feedbackIssue"
 import type { ActionResultWithSuccess } from "./types"
 import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
@@ -174,7 +175,11 @@ export async function submitPublicFeedback(input: PublicFeedbackInput): Promise<
     return { error: "Could not send your report. Please try again later." }
   }
 
-  const contact = data.reporterEmail && data.reporterEmail.length > 0 ? data.reporterEmail : undefined
+  // Local record (type, issue number, client IP; the time is the row's createdAt) so abuse is
+  // visible in the audit log without GitHub. Ids/flags only — never the report text or email.
+  await logAudit(null, "PUBLIC_FEEDBACK_SUBMITTED", "PublicFeedback", issue.number, { type: data.type, issueNumber: issue.number }, ip ?? undefined)
+
+  const contact = data.reporterEmail &&data.reporterEmail.length > 0 ? data.reporterEmail : undefined
   // Fire-and-forget — a mail failure must never affect the visitor's success.
   void notifyChurch({ typeLabel, summary, details, contact, issueNumber: issue.number, pageUrl: safePageUrl, timestamp }).catch(() => {})
 
