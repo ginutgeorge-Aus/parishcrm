@@ -604,6 +604,22 @@ async function updateExistingPerson(tx: Prisma.TransactionClient, e: ExistingPer
 }
 
 /**
+ * On a merge into an existing family, add the registration's address only when the family has none:
+ * staff-maintained data is never overwritten by a public submission.
+ * @param tx approval transaction
+ * @param familyId target family
+ * @param a the registration's address, absent on registrations stored before it was collected
+ */
+async function fillBlankFamilyAddress(tx: Prisma.TransactionClient, familyId: number, a: SundaySchoolRegistrationPayload["address"]): Promise<void> {
+  if (!a) return
+  const fam = await tx.family.findUnique({ where: { id: familyId }, select: { address: true, suburb: true, state: true, postcode: true } })
+  if (!fam || fam.address || fam.suburb || fam.state || fam.postcode) return
+  const data: Record<string, unknown> = { address: a.street, suburb: a.suburb, state: a.state, postcode: a.postcode }
+  encryptFamilyFields(data as never)
+  await tx.family.update({ where: { id: familyId }, data: data as never })
+}
+
+/**
  * Inside the approval transaction: claim PENDING→APPROVED, create or merge the family,
  * add the parent and children that don't already exist, enrol the placed children.
  * @returns the family id, and the names of existing children the registration updated
@@ -624,7 +640,11 @@ async function runApproval(
   let activeRoles: FamilyRole[] = []
   if (opts.mode === "create") {
     const name = await uniqueFamilyName(tx, p.parents[0].lastName.trim(), p.parents[0].firstName.trim())
-    const famData: Record<string, unknown> = { name, joinedDate: sydneyToday() }
+    const a = p.address
+    const famData: Record<string, unknown> = {
+      name, joinedDate: sydneyToday(),
+      ...(a ? { address: a.street, suburb: a.suburb, state: a.state, postcode: a.postcode } : {}),
+    }
     encryptFamilyFields(famData as never)
     familyId = (await tx.family.create({ data: famData as never, select: { id: true } })).id
   } else {
@@ -635,6 +655,7 @@ async function runApproval(
     const fam = await tx.family.findUnique({ where: { id: familyId }, select: { archivedAt: true } })
     if (!fam) throw new TargetFamilyMissingError()
     if (fam.archivedAt) throw new ArchivedFamilyError()
+    await fillBlankFamilyAddress(tx, familyId, p.address)
   }
 
   // Person is unique per family + name, archived rows included. Active people count as "already present";

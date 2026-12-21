@@ -4,13 +4,14 @@ import { useRef, useState, useTransition } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { submitSundaySchoolRegistration } from "@/lib/actions/sundaySchoolRegistration"
-import { EMERGENCY_NAME_MAX, MAX_REGISTRATION_CHILDREN } from "@/lib/sundaySchoolRegistrationSchema"
+import { AU_STATES, EMERGENCY_NAME_MAX, MAX_REGISTRATION_CHILDREN } from "@/lib/sundaySchoolRegistrationSchema"
 import { TURNSTILE_SITE_KEY } from "@/lib/appConfig"
 import { sydneyTodayYMD } from "@/lib/dates"
 import { randomUuid } from "@/lib/randomUuid"
 import { fmtAUD, centsToNumber } from "@/lib/formatting"
 import { registrationFeeCents, type SundaySchoolPaymentMethodValue } from "@/lib/sundaySchoolPayment"
 import { TurnstileWidget } from "@/components/public/TurnstileWidget"
+import { NATIVE_SELECT_CLASS } from "@/components/events/fundraiser/nativeSelect"
 import { Button } from "@/components/ui/button"
 import { FormFeedback } from "@/components/ui/FormFeedback"
 import { Input } from "@/components/ui/input"
@@ -47,6 +48,7 @@ export function SundaySchoolRegistrationForm({ churchName, year, payment = NO_PA
   const [father, setFather] = useState<ParentRow>({ ...emptyParent })
   const [mother, setMother] = useState<ParentRow>({ ...emptyParent })
   const [children, setChildren] = useState<ChildRow[]>([{ ...emptyChild }])
+  const [address, setAddress] = useState({ street: "", suburb: "", state: "", postcode: "" })
   const [emergency, setEmergency] = useState({ name: "", phone: "" })
   const [photoConsent, setPhotoConsent] = useState(false)
   const [privacyConsent, setPrivacyConsent] = useState(false)
@@ -78,6 +80,7 @@ export function SundaySchoolRegistrationForm({ churchName, year, payment = NO_PA
     const payload = {
       father,
       mother,
+      address,
       children: children.map((c) => ({ ...c, medicalNotes: c.medicalNotes.trim() || null })),
       emergencyContact: emergency,
       photoConsent,
@@ -165,6 +168,22 @@ export function SundaySchoolRegistrationForm({ churchName, year, payment = NO_PA
       {children.length < MAX_REGISTRATION_CHILDREN && (
         <Button type="button" variant="outline" onClick={() => setChildren((rows) => [...rows, { ...emptyChild }])}>Add another child</Button>
       )}
+
+      <fieldset className="space-y-4">
+        <legend className="text-lg font-semibold">Home address</legend>
+        <div className="space-y-1.5"><Label htmlFor="a-street">Street address</Label><Input id="a-street" required maxLength={500} autoComplete="street-address" value={address.street} onChange={(e) => setAddress({ ...address, street: e.target.value })} /></div>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div className="space-y-1.5"><Label htmlFor="a-suburb">Suburb</Label><Input id="a-suburb" required maxLength={200} autoComplete="address-level2" value={address.suburb} onChange={(e) => setAddress({ ...address, suburb: e.target.value })} /></div>
+          <div className="space-y-1.5">
+            <Label htmlFor="a-state">State</Label>
+            <select id="a-state" required autoComplete="address-level1" className={`w-full ${NATIVE_SELECT_CLASS}`} value={address.state} onChange={(e) => setAddress({ ...address, state: e.target.value })}>
+              <option value="">—</option>
+              {AU_STATES.map((st) => <option key={st} value={st}>{st}</option>)}
+            </select>
+          </div>
+          <div className="space-y-1.5"><Label htmlFor="a-postcode">Postcode</Label><Input id="a-postcode" required inputMode="numeric" pattern="[0-9]{4}" title="4-digit postcode" maxLength={4} autoComplete="postal-code" value={address.postcode} onChange={(e) => setAddress({ ...address, postcode: e.target.value })} /></div>
+        </div>
+      </fieldset>
 
       <fieldset className="space-y-4">
         <legend className="text-lg font-semibold">Emergency contact</legend>

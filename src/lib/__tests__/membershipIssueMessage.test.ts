@@ -8,6 +8,7 @@ const parent = { firstName: "A", lastName: "B", email: "a@example.com", mobile: 
 const base = {
   parents: [parent],
   children: [{ firstName: "C", lastName: "D", dateOfBirth: "2018-01-01", gender: "MALE", grade: "Prep", medicalNotes: "" }],
+  address: { street: "1 Example St", suburb: "Sampletown", state: "NSW", postcode: "2000" },
   emergencyContact: { name: "E", phone: "0400000001" },
   photoConsent: true,
   privacyConsent: true,

@@ -28,7 +28,7 @@ jest.mock("@/lib/crypto", () => ({
 
 const tx = {
   $queryRaw: jest.fn().mockResolvedValue([{ id: 5 }]),
-  family: { findFirst: jest.fn(), findUnique: jest.fn(), create: jest.fn() },
+  family: { findFirst: jest.fn(), findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
   person: { findMany: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
   sundaySchoolClass: { findMany: jest.fn() },
   sundaySchoolEnrolment: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
@@ -81,6 +81,7 @@ const payload = {
     { firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: "MALE", grade: "Year 2", medicalNotes: "Peanut allergy" },
     { firstName: "Kim", lastName: "Example", dateOfBirth: "2020-05-06", gender: "FEMALE", grade: "Prep", medicalNotes: null },
   ],
+  address: { street: "1 Example St", suburb: "Sampletown", state: "NSW", postcode: "2000" },
   emergencyContact: { name: "Alex Example", phone: "0400000001" },
   photoConsent: true,
   privacyConsent: true,
@@ -270,6 +271,8 @@ describe("approveSundaySchoolRegistration", () => {
     ])
     expect(res).toEqual({ success: "Registration approved", familyId: 50 })
     expect(tx.family.create).toHaveBeenCalledTimes(1)
+    // The registration's address lands on the new family (encryptFamilyFields is mocked: it encrypts in the real code).
+    expect(tx.family.create.mock.calls[0][0].data).toMatchObject({ address: "1 Example St", suburb: "Sampletown", state: "NSW", postcode: "2000" })
     // father + mother + 2 children
     expect(tx.person.create).toHaveBeenCalledTimes(4)
     const parent = tx.person.create.mock.calls[0][0].data
@@ -333,6 +336,20 @@ describe("approveSundaySchoolRegistration", () => {
     // The family already has a head, so Maya joins as the spouse.
     expect(tx.person.create.mock.calls[0][0].data.role).toBe("SPOUSE")
     expect(tx.sundaySchoolEnrolment.create).toHaveBeenCalledWith({ data: { classId: 3, personId: 101, year: YEAR } })
+  })
+
+  it("fills a merged family's address only when the family has none", async () => {
+    tx.person.findMany.mockResolvedValue([])
+    tx.family.findUnique.mockResolvedValueOnce({ archivedAt: null }).mockResolvedValueOnce({ address: null, suburb: null, state: null, postcode: null })
+    await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [{ childIndex: 0, classId: 3 }])
+    expect(tx.family.update).toHaveBeenCalledWith({ where: { id: 42 }, data: { address: "1 Example St", suburb: "Sampletown", state: "NSW", postcode: "2000" } })
+  })
+
+  it("never overwrites a merged family's existing address", async () => {
+    tx.person.findMany.mockResolvedValue([])
+    tx.family.findUnique.mockResolvedValueOnce({ archivedAt: null }).mockResolvedValueOnce({ address: "enc:9 Old Rd", suburb: "enc:Oldtown", state: "enc:VIC", postcode: "enc:3000" })
+    await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42 }, [{ childIndex: 0, classId: 3 }])
+    expect(tx.family.update).not.toHaveBeenCalled()
   })
 
   it("adds the submitted details to a matched child, keeping what is already on the record", async () => {

@@ -57,6 +57,17 @@ const parentSchema = z.object({
   mobile: text(50),
 })
 
+/** Australian states and territories offered on the form (same list as the membership form). */
+export const AU_STATES = ["NSW", "VIC", "QLD", "SA", "WA", "TAS", "ACT", "NT"] as const
+
+/** Family home address: all four parts required, Australian state and 4-digit postcode. */
+export const addressSchema = z.object({
+  street: text(500),
+  suburb: text(200),
+  state: z.enum(AU_STATES, { error: "Choose a state" }),
+  postcode: z.string().trim().regex(/^\d{4}$/, "Enter a 4-digit postcode"),
+})
+
 /** What the public form submits: both parents, so a submit with one missing is refused with a Father/Mother label. */
 export const submittedParentsSchema = z.object({ father: parentSchema, mother: parentSchema })
 
@@ -77,10 +88,12 @@ export const PRIVACY_MSG = "You must accept the privacy notice"
 export const NO_CHILD_MSG = "Add at least one child"
 export const NO_PARENT_MSG = "Add a parent"
 
-const buildSchema = <G extends z.ZodType>(gender: G) => z.preprocess(normaliseParents, z.object({
+const buildSchema = <G extends z.ZodType, A extends z.ZodType>(gender: G, address: A) => z.preprocess(normaliseParents, z.object({
   // First = primary contact (father on new submissions). Registrations stored before the form collected two
   // parents carry one entry, so a read accepts 1 or 2; the submit action requires both.
   parents: z.array(parentSchema).min(1, NO_PARENT_MSG).max(2),
+  // Home address. Required on submit; registrations stored before the form asked for it carry none.
+  address,
   children: z.array(buildChild(gender)).min(1, NO_CHILD_MSG).max(MAX_REGISTRATION_CHILDREN),
   emergencyContact: z.object({ name: text(EMERGENCY_NAME_MAX), phone: text(50) }),
   photoConsent: z.boolean(),
@@ -101,9 +114,9 @@ const buildSchema = <G extends z.ZodType>(gender: G) => z.preprocess(normalisePa
   })
 }))
 
-export const sundaySchoolRegistrationSchema = buildSchema(strictGender)
+export const sundaySchoolRegistrationSchema = buildSchema(strictGender, addressSchema)
 /** Schema for rows already stored: tolerates the pre-rule null/OTHER gender. Never use for new submissions. */
-export const storedSundaySchoolRegistrationSchema = buildSchema(legacyGender)
+export const storedSundaySchoolRegistrationSchema = buildSchema(legacyGender, addressSchema.optional())
 
 /** Payload of a new submission: gender is strictly MALE/FEMALE. Use for anything that writes. */
 export type SubmittedSundaySchoolRegistrationPayload = z.infer<typeof sundaySchoolRegistrationSchema>
