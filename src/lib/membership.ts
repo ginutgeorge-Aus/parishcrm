@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { encrypt, decrypt } from "@/lib/crypto"
 import { isRealCalendarDate, isValidEmail, EMAIL_MSG, GENDER_MSG } from "@/lib/validation"
+import { PRIVACY_MSG, NO_CHILD_MSG, NO_PARENT_MSG } from "@/lib/sundaySchoolRegistrationSchema"
 
 // Same isValidEmail the client form uses, so "mary@bad" is caught before submit.
 const emailRule = z.string().trim().max(255, EMAIL_MSG).refine(isValidEmail, EMAIL_MSG)
@@ -124,6 +125,8 @@ const FIELD_LABELS: Record<string, string> = {
   phone: "Phone", grade: "School grade", medicalNotes: "Medical notes",
   sex: "Sex", occupation: "Occupation", phoneEmail: "Phone / Email", relationship: "Relationship", place: "Place",
   monthlyAmount: "Monthly subscription", date: "Declaration date",
+  // Top-level Sunday School registration fields (no row index, no section prefix).
+  privacyConsent: "Privacy consent", photoConsent: "Photo consent", children: "Children", parents: "Parents",
 }
 
 const TOP_LEVEL_LABELS: Record<string, string> = { privacyConsent: "Privacy notice", photoConsent: "Photo consent", children: "Children" }
@@ -135,6 +138,8 @@ export function labelForPath(path: ReadonlyArray<PropertyKey>): string {
   if (rest.length === 0 && TOP_LEVEL_LABELS[section]) return TOP_LEVEL_LABELS[section]
   const field = rest.filter((k) => !/^\d+$/.test(k)).pop() ?? section
   const idx = rest.find((k) => /^\d+$/.test(k))
+  // A top-level field with its own label ("privacyConsent") reads on its own, not as "Entry privacy consent".
+  if (rest.length === 0 && FIELD_LABELS[section]) return FIELD_LABELS[section]
   // Sunday School child form labels the select "Gender" (membership form says "Sex"): match what the user sees.
   const fieldLabel = section === "declaration" && field === "place" ? "Place signed"
     : section === "children" && field === "gender" ? "Gender"
@@ -146,6 +151,8 @@ export function labelForPath(path: ReadonlyArray<PropertyKey>): string {
   return `${who}${n} ${fieldLabel.toLowerCase()}`.replace(/^(\w)/, (c) => c.toUpperCase())
 }
 
+const OWN_MESSAGES = new Set([EMAIL_MSG, DATE_MSG, GENDER_MSG, PRIVACY_MSG, NO_CHILD_MSG, NO_PARENT_MSG])
+
 /**
  * First Zod issue as a public-safe message plus its dotted path. Never echoes the submitted value.
  * @param error the failed parse
@@ -156,10 +163,9 @@ export function firstIssueMessage(error: z.ZodError, opts: { trustCustom?: boole
   const issue = error.issues[0]
   const field = issue.path.join(".")
   const label = labelForPath(issue.path)
-  // Our own messages (EMAIL_MSG, DATE_MSG) are plain; anything else is mapped from the issue code.
+  // Our own messages (EMAIL_MSG, DATE_MSG, the Sunday School schema's) are plain; anything else is mapped from the issue code.
   let reason: string
-  if (issue.message === EMAIL_MSG || issue.message === DATE_MSG || issue.message === GENDER_MSG || (opts.trustCustom && issue.code === "custom")) reason = issue.message
-  else if (issue.path.length === 1 && ((issue.path[0] === "privacyConsent" && issue.code === "invalid_value") || (issue.path[0] === "children" && issue.code === "too_small"))) reason = issue.message
+  if (OWN_MESSAGES.has(issue.message) || (opts.trustCustom && issue.code === "custom")) reason = issue.message
   else if (issue.code === "too_big") reason = "Too long"
   else if (issue.code === "too_small") reason = "This field is required"
   else if (issue.code === "invalid_type" && issue.input === undefined) reason = "This field is required"

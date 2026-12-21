@@ -6,6 +6,11 @@ type Wrapped<R> = { result: R; errorSeq: number }
 
 const GENERIC_ERROR = "Something went wrong. Please try again."
 
+/** True for the error Next throws or rejects with for `redirect()` (its digest starts with NEXT_REDIRECT). */
+function isRedirect(err: unknown): boolean {
+  return typeof err === "object" && err !== null && "digest" in err && typeof err.digest === "string" && err.digest.startsWith("NEXT_REDIRECT")
+}
+
 type Feedback = { error?: string | null; success?: string | null } | undefined
 
 /**
@@ -25,7 +30,7 @@ type Feedback = { error?: string | null; success?: string | null } | undefined
  * `<Button type="submit" name="confirmDuplicate" value="true">` keeps working.
  *
  * An action that throws is caught and shown as a generic error, so the form
- * and its input survive.
+ * and its input survive. A redirect is not an error: it is rethrown so Next navigates.
  *
  * A result without `error` (for example `{ success }`) still clears the form, as
  * React's own reset did before.
@@ -45,7 +50,10 @@ export function useRetainedForm<R extends Feedback>(
       let result: R
       try {
         result = await action(prev?.result as R, formData)
-      } catch {
+      } catch (err) {
+        // A Next redirect (the action's own `redirect()`) arrives as a rejection: rethrow it so the
+        // RedirectBoundary navigates instead of showing a false error after a successful save.
+        if (isRedirect(err)) throw err
         // A thrown action (network drop, unexpected server error) must not unmount the form
         // via the error boundary and lose the user's input: surface it as a normal error.
         result = { error: GENERIC_ERROR } as R

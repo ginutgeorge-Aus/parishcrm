@@ -60,6 +60,8 @@ const FamilySchema = z.object({
       "Monthly dues must be a positive amount"
     ),
   notes: z.string().max(2000).optional().transform((v) => v?.trim() || null),
+  // Checkbox: present ("on") when ticked, absent when not.
+  noGreetings: z.string().optional().transform((v) => v === "on"),
 })
 
 import type { ActionResult } from "./types"
@@ -95,7 +97,7 @@ export async function createFamily(
     // Audit row commits with the create (AuditWriteError rolls it back).
     newId = await prisma.$transaction(async (tx) => {
       const family = await tx.family.create({ data: createData })
-      await logAuditGuardedTx(tx, gate.actor, "FAMILY_CREATED", "Family", family.id, { monthlyDues: createData.monthlyDues })
+      await logAuditGuardedTx(tx, gate.actor, "FAMILY_CREATED", "Family", family.id, { monthlyDues: createData.monthlyDues, noGreetings: createData.noGreetings })
       return family.id
     })
   } catch (e: unknown) {
@@ -154,7 +156,7 @@ export async function updateFamily(
         where: seenAt ? { id, updatedAt: seenAt } : { id },
         data: updateData,
       })
-      if (res.count > 0) await logAuditGuardedTx(tx, gate.actor, "FAMILY_UPDATED", "Family", id, { monthlyDues: updateData.monthlyDues })
+      if (res.count > 0) await logAuditGuardedTx(tx, gate.actor, "FAMILY_UPDATED", "Family", id, { monthlyDues: updateData.monthlyDues, noGreetings: updateData.noGreetings })
       return res
     })
   } catch (e: unknown) {
@@ -333,8 +335,10 @@ export async function archiveFamily(id: number): Promise<ActionResult> {
   const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
 
-  const family = await prisma.family.findUnique({ where: { id }, select: { id: true } })
+  const family = await prisma.family.findUnique({ where: { id }, select: { id: true, archivedAt: true } })
   if (!family) return { error: "Not found" }
+  // Re-archiving would move the family timestamp off its members' and break unarchiveFamily's match.
+  if (family.archivedAt) return { error: "Family is already archived" }
 
   // Family + members archive together or not at all — a partial failure
   // must never leave an archived family with still-active members.
@@ -342,13 +346,26 @@ export async function archiveFamily(id: number): Promise<ActionResult> {
   // Members are locked in id order first: bulk WWCC verify takes Person
   // locks in the same order, so the two can't deadlock.
   // The audit row commits with the archive (logAuditTx), so a failed write rolls it back.
+  let alreadyArchived = false
+  let gone = false
   await prisma.$transaction(async (tx) => {
-    await tx.family.update({ where: { id }, data: { archivedAt: now } })
+    // Atomic claim: only one concurrent archive wins; the loser must not overwrite archivedAt.
+    const claimed = await tx.family.updateMany({ where: { id, archivedAt: null }, data: { archivedAt: now } })
+    if (claimed.count === 0) {
+      // Zero rows: already archived, or deleted since the read above — tell them apart.
+      gone = !(await tx.family.findUnique({ where: { id }, select: { id: true } }))
+      alreadyArchived = !gone
+      return
+    }
     // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
     await tx.$queryRaw`SELECT id FROM "Person" WHERE "familyId" = ${id} ORDER BY id FOR UPDATE`
-    await tx.person.updateMany({ where: { familyId: id }, data: { archivedAt: now } })
+    // Only active members: a member archived on their own keeps their own timestamp, so
+    // unarchiveFamily can tell them apart from members archived with the family.
+    await tx.person.updateMany({ where: { familyId: id, archivedAt: null }, data: { archivedAt: now } })
     await logAuditTx(tx, gate.actor, "FAMILY_ARCHIVED", "Family", id)
   })
+  if (gone) return { error: "Not found" }
+  if (alreadyArchived) return { error: "Family is already archived" }
   revalidatePath("/families")
   // parity with updateFamily, which revalidates both the list and the
   // detail page — a tab open on /families/[id] otherwise keeps showing
@@ -361,15 +378,29 @@ export async function unarchiveFamily(id: number): Promise<ActionResult> {
   const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
 
-  const family = await prisma.family.findUnique({ where: { id }, select: { id: true } })
-  if (!family) return { error: "Not found" }
-
   // Atomic with members — same rationale as archiveFamily.
+  let gone = false
   await prisma.$transaction(async (tx) => {
+    // Lock the family row and read archivedAt under the lock: a concurrent unarchive/archive
+    // cycle can't change the timestamp between this read and the member restore below.
+    // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
+    const locked = await tx.$queryRaw<{ archivedAt: Date | null }[]>`
+      SELECT "archivedAt" FROM "Family" WHERE id = ${id} FOR UPDATE`
+    if (locked.length === 0) {
+      gone = true
+      return
+    }
+    const archivedAt = locked[0].archivedAt
     await tx.family.update({ where: { id }, data: { archivedAt: null } })
-    await tx.person.updateMany({ where: { familyId: id }, data: { archivedAt: null } })
+    // Restore only members archived together with the family (same timestamp, set by
+    // archiveFamily). Individually archived members stay archived. A family that was not
+    // archived has nothing to restore.
+    if (archivedAt) {
+      await tx.person.updateMany({ where: { familyId: id, archivedAt }, data: { archivedAt: null } })
+    }
     await logAuditTx(tx, gate.actor, "FAMILY_UNARCHIVED", "Family", id)
   })
+  if (gone) return { error: "Not found" }
   revalidatePath("/families")
   revalidatePath("/families/archived")
   // same parity gap as archiveFamily above.
@@ -419,7 +450,7 @@ async function _previewMergeCore(
   const select = {
     id: true, name: true, memberNo: true, archivedAt: true,
     address: true, suburb: true, suburbHash: true, state: true, postcode: true, homePhone: true,
-    notes: true, intakeNotes: true, joinedDate: true, marriageDate: true, monthlyDues: true,
+    notes: true, intakeNotes: true, joinedDate: true, marriageDate: true, monthlyDues: true, status: true,
   } as const
   const [sourceRow, targetRow] = await Promise.all([
     prisma.family.findUnique({ where: { id: sourceId }, select }),
@@ -568,6 +599,8 @@ export async function mergeFamilies(
       // Audit commits with the merge (no family name: the audit log is never purged and holds no PII).
       await logAuditTx(tx, actor, "FAMILY_MERGED", "Family", targetId, {
         sourceId,
+        // #1253: whether the source's opt-out was carried onto the surviving family.
+        noGreetingsCarried: fillPatch.noGreetings === true,
         fundraiserEntries: { moved: fundraiser.moved, folded: fundraiser.folded, unlinked: fundraiser.unlinked },
       })
     })

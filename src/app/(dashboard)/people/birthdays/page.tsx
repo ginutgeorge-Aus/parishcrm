@@ -29,14 +29,14 @@ export default async function BirthdaysPage(props: Readonly<{
     take: PERSON_FETCH_CAP + 1,
     select: {
       id: true, firstName: true, lastName: true, dateOfBirth: true,
-      email: true, emailConsent: true, family: { select: { name: true } },
+      email: true, emailConsent: true, family: { select: { name: true, noGreetings: true } },
     },
   })
 
   const truncated = rows.length > PERSON_FETCH_CAP
   const people: BirthdayPerson[] = rows
     .slice(0, PERSON_FETCH_CAP)
-    .map((p) => {
+    .map((p): BirthdayPerson | null => {
       // safeDecrypt returns '[decryption error]' on a bad/rotated-away
       // ciphertext; new Date() of that is Invalid Date, which corrupts the
       // window calc and sort for the whole batch. Drop the record.
@@ -72,6 +72,7 @@ export default async function BirthdaysPage(props: Readonly<{
     daysUntil: p.daysUntil,
     hasEmail: !!p.email,
     emailConsent: p.emailConsent,
+    noGreetings: !!p.family.noGreetings,
   }))
 
   return (

@@ -10,7 +10,7 @@ import { getBirthdayTemplate } from "@/lib/actions/settings"
 import { renderBirthdayEmail } from "@/lib/birthdayTemplate"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { pronouns } from "@/lib/pronouns"
-import { upcomingBirthdays, BIRTHDAY_WINDOWS, type BirthdayPerson } from "@/lib/birthdays"
+import { upcomingBirthdays, type BirthdayPerson } from "@/lib/birthdays"
 import { sydneyToday, sydneyTodayYMD } from "@/lib/dates"
 import { claimCelebrationSend, occasionSendDate, daysUntilNextOccurrence, BIRTHDAY_ACTION } from "@/lib/celebrationClaim"
 import { deliverCelebration } from "@/lib/celebrationDeliver"
@@ -26,9 +26,10 @@ export async function sendBirthdayEmail(personId: number): Promise<ActionResultW
 
   const person = await prisma.person.findUnique({
     where: { id: personId },
-    select: { id: true, firstName: true, email: true, emailConsent: true, archivedAt: true, gender: true, dateOfBirth: true },
+    select: { id: true, firstName: true, email: true, emailConsent: true, archivedAt: true, gender: true, dateOfBirth: true, family: { select: { noGreetings: true } } },
   })
   if (!person || person.archivedAt) return { error: "Member not found" }
+  if (person.family?.noGreetings) return { error: "This family is set to receive no greetings" }
   if (!person.emailConsent) return { error: "Member has not consented to email" }
   // decrypt throws on a corrupt/rotated-key ciphertext — catch it so the action
   // returns a clean error instead of an unhandled 500. Mirrors the per-row
@@ -124,20 +125,18 @@ async function sendBulkBirthdayEmail(
   return (await deliverCelebration(p.email, subject, html, text, p.id, BIRTHDAY_ACTION, sendDate)) ? "sent" : "failed"
 }
 
-/** Send birthday emails in bulk. Editors only. */
-export async function sendBirthdayEmailsBulk(
-  windowDays: number,
-): Promise<{ sent: number; skipped: number; failed: number } | { error: string }> {
+/**
+ * Send birthday emails in bulk to members whose birthday is today (Sydney). Editors only.
+ * @returns tallies plus `sentIds`, the person ids actually emailed (so a client never marks a row the server excluded or skipped as sent)
+ */
+export async function sendBirthdayEmailsBulk(): Promise<{ sent: number; skipped: number; failed: number; sentIds: number[] } | { error: string }> {
   const gate = await requireRole(canEdit)
   if ("error" in gate) return gate
   const off = await featureGuard("celebrations")
   if (off) return off
-  if (!BIRTHDAY_WINDOWS.includes(windowDays as (typeof BIRTHDAY_WINDOWS)[number])) {
-    return { error: "Invalid window" }
-  }
 
   const rows = await prisma.person.findMany({
-    where: { dateOfBirth: { not: null }, archivedAt: null },
+    where: { dateOfBirth: { not: null }, archivedAt: null, family: { noGreetings: false } },
     select: {
       id: true, firstName: true, lastName: true, dateOfBirth: true,
       email: true, emailConsent: true, gender: true, family: { select: { name: true } },
@@ -151,23 +150,24 @@ export async function sendBirthdayEmailsBulk(
   }
 
   const today = sydneyToday()
-  const upcoming = upcomingBirthdays(people, 0, today) // PO-approved: bulk send is due-today only; the window just validates the page's range
+  const upcoming = upcomingBirthdays(people, 0, today) // PO-approved: bulk send is due-today only
   const template = await getBirthdayTemplate()
   const { name: churchName } = await getChurchSettings()
 
   let sent = 0
   let failed = 0
   let skipped = 0
+  const sentIds: number[] = []
   for (const p of upcoming) {
     // Claim the birthday's own day (AUD-5-48): pressing the button again, or the daily sweep on the day, finds it sent.
     const result = await sendBulkBirthdayEmail(p, template, churchName, occasionSendDate(p.daysUntil, today))
-    if (result === "sent") sent++
+    if (result === "sent") { sent++; sentIds.push(p.id) }
     else if (result === "skipped") skipped++
     else failed++
   }
 
   const userId = gate.actor
-  // window: 0 = due-today only (bulk send ignores the page window; windowDays only validates the input)
+  // window: 0 = due-today only (bulk send is never windowed)
   await logAudit(userId, "BIRTHDAY_EMAIL_BATCH_SENT", "Person", undefined, { window: 0, sent, skipped, failed })
-  return { sent, skipped, failed }
+  return { sent, skipped, failed, sentIds }
 }

@@ -16,8 +16,11 @@ import { TeachersPanel } from "@/components/sunday-school/TeachersPanel"
 import { EnrolPanel } from "@/components/sunday-school/EnrolPanel"
 import { RollMarkersPanel } from "@/components/sunday-school/RollMarkersPanel"
 import { enrolCandidateWhere } from "@/lib/sundaySchoolAccess"
+import { ExportPanel } from "@/components/sunday-school/ExportPanel"
 import { rollCounts } from "@/lib/sundaySchoolRollView"
 import { lockedYears } from "@/lib/sundaySchoolYearLock"
+import { ParentMessageHistory } from "@/components/sunday-school/parentMessageView"
+import { loadSsMessageHistory } from "@/lib/sundaySchoolMessageHistory"
 
 const CANDIDATE_CAP = 2000
 const byName = [{ lastName: "asc" as const }, { firstName: "asc" as const }]
@@ -95,7 +98,9 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
       adultsAllowed ? enrolQuery({ not: "CHILD" }) : Promise.resolve([]),
     ])
     : [[], [], []]
-  const [rollMarkers, assignableMarkers, sessions, linkablePeople] = await Promise.all([
+  // Parent-email history (OSS-14): staff who can send see it; VIEWER does not.
+  const showMessages = canManageSundaySchool(session.user.role)
+  const [rollMarkers, assignableMarkers, sessions, linkablePeople, parentHistory] = await Promise.all([
     markerViewer
       ? prisma.sundaySchoolRollMarker.findMany({
         where: { classId: id, user: { archivedAt: null } },
@@ -132,6 +137,7 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
         orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
       })
       : [],
+    showMessages ? loadSsMessageHistory(id) : Promise.resolve({ messages: [], nextBefore: null }),
   ])
   const enrolCandidates = [...childCandidates, ...otherCandidates]
     .sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName))
@@ -183,9 +189,17 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
             <Button variant="outline" asChild>
               <Link href={`/sunday-school/${cls.id}/progress`}>Progress</Link>
             </Button>
+            <Button variant="outline" asChild>
+              <a href={`/api/sunday-school/${cls.id}/roster`} download>Export roster (CSV)</a>
+            </Button>
             {markerViewer && !cls.archivedAt && (
               <Button variant="outline" asChild>
                 <a href={`/api/sunday-school/${cls.id}/badges`} target="_blank" rel="noreferrer">Print badges</a>
+              </Button>
+            )}
+            {editor && (
+              <Button variant="outline" asChild>
+                <Link href={`/sunday-school/${cls.id}/message`}>Email parents</Link>
               </Button>
             )}
             {editor && (
@@ -241,6 +255,17 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
           )}
         </CardContent>
       </Card>
+
+      {showMessages && (
+        <Card>
+          <CardHeader><CardTitle>Parent emails</CardTitle></CardHeader>
+          <CardContent>
+            <ParentMessageHistory messages={parentHistory.messages} nextBefore={parentHistory.nextBefore} olderHref={`/sunday-school/${id}/message`} />
+          </CardContent>
+        </Card>
+      )}
+
+      <ExportPanel classId={cls.id} year={cls.year} />
 
       {markerViewer && (
         <Card>

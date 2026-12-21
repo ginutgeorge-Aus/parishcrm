@@ -10,7 +10,7 @@ import { getAnniversaryTemplate } from "@/lib/actions/settings"
 import { renderAnniversaryEmail } from "@/lib/anniversaryTemplate"
 import { getChurchSettings } from "@/lib/churchSettings"
 import {
-  upcomingAnniversaries, anniversaryYears, hasBothSpouses, ANNIVERSARY_WINDOWS,
+  upcomingAnniversaries, anniversaryYears, hasBothSpouses,
   type AnniversaryFamily, type FamilyRoleLite,
 } from "@/lib/anniversaries"
 import { claimCelebrationSend, occasionSendDate, daysUntilNextOccurrence, ANNIVERSARY_ACTION } from "@/lib/celebrationClaim"
@@ -30,11 +30,12 @@ export async function sendAnniversaryEmail(familyId: number): Promise<ActionResu
   const family = await prisma.family.findUnique({
     where: { id: familyId },
     select: {
-      id: true, marriageDate: true, archivedAt: true,
+      id: true, marriageDate: true, archivedAt: true, noGreetings: true,
       people: { where: { archivedAt: null, role: COUPLE }, select: { id: true, firstName: true, role: true, email: true, emailConsent: true } },
     },
   })
   if (!family || family.archivedAt) return { error: "Family not found" }
+  if (family.noGreetings) return { error: "This family is set to receive no greetings" }
   if (!family.marriageDate) return { error: "Family has no marriage date" }
 
   const couple = [...family.people].sort((a, b) => (a.role === "HEAD" ? -1 : 1) - (b.role === "HEAD" ? -1 : 1))
@@ -89,18 +90,18 @@ function singleSendResult(sent: number, alreadySent: number, total: number, coup
   return { error: "Email delivery failed" }
 }
 
-/** Send anniversary emails in bulk. Editors only. */
-export async function sendAnniversaryEmailsBulk(
-  windowDays: number,
-): Promise<{ sent: number; skipped: number; failed: number } | { error: string }> {
+/**
+ * Send anniversary emails in bulk to families whose anniversary is today (Sydney). Editors only.
+ * @returns tallies plus `sentIds`, the family ids with at least one spouse emailed and none failed (so a client never marks a family the server excluded or skipped as sent)
+ */
+export async function sendAnniversaryEmailsBulk(): Promise<{ sent: number; skipped: number; failed: number; sentIds: number[] } | { error: string }> {
   const gate = await requireRole(canEdit)
   if ("error" in gate) return gate
   const off = await featureGuard("celebrations")
   if (off) return off
-  if (!ANNIVERSARY_WINDOWS.includes(windowDays as (typeof ANNIVERSARY_WINDOWS)[number])) return { error: "Invalid window" }
 
   const rows = await prisma.family.findMany({
-    where: { marriageDate: { not: null }, archivedAt: null },
+    where: { marriageDate: { not: null }, archivedAt: null, noGreetings: false },
     select: {
       id: true, name: true, marriageDate: true,
       people: { where: { archivedAt: null, role: COUPLE }, select: { id: true, firstName: true, role: true, email: true, emailConsent: true } },
@@ -117,13 +118,15 @@ export async function sendAnniversaryEmailsBulk(
   }))
 
   const today = sydneyToday()
-  // PO-approved: bulk send is for anniversaries due today only; the window just validates the page's range.
+  // PO-approved: bulk send is for anniversaries due today only.
   const due = upcomingAnniversaries(families, 0, today)
   const template = await getAnniversaryTemplate()
   const { name: churchName } = await getChurchSettings()
 
   let sent = 0, skipped = 0, failed = 0
+  const sentIds: number[] = []
   for (const d of due) {
+    let familySent = 0, familyFailed = 0
     // Claim the anniversary's own day (AUD-5-48) so a repeat press or the daily sweep doesn't email again.
     const sendDate = occasionSendDate(d.daysUntil, today)
     const { subject, html, text } = renderAnniversaryEmail(template, { names: d.coupleNames, years: String(d.yearsMarried), churchName })
@@ -136,10 +139,15 @@ export async function sendAnniversaryEmailsBulk(
       if (await deliverCelebration(r.email, subject, html, text, r.id, ANNIVERSARY_ACTION, sendDate)) {
         await logAudit(gate.actor, "ANNIVERSARY_EMAIL_SENT", "Person", r.id)
         sent++
-      } else failed++
+        familySent++
+      } else {
+        failed++
+        familyFailed++
+      }
     }
+    if (familySent > 0 && familyFailed === 0) sentIds.push(d.familyId)
   }
-  // window: 0 = due-today only (bulk send ignores the page window; windowDays only validates the input)
+  // window: 0 = due-today only (bulk send is never windowed)
   await logAudit(gate.actor, "ANNIVERSARY_EMAIL_BATCH_SENT", "Family", undefined, { window: 0, sent, skipped, failed })
-  return { sent, skipped, failed }
+  return { sent, skipped, failed, sentIds }
 }

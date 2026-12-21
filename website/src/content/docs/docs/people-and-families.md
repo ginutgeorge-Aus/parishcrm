@@ -12,7 +12,7 @@ ParishCRM organises every member around two linked records: a **Family** (a hous
 ### Families list (`/families`)
 - Search by family name, filter by status (Active / Inactive / Visitor) and suburb. The suburb filter matches the full suburb name, ignoring case and extra spaces (`north sydney` finds "North Sydney", but `Sydney` alone does not).
 - Each row shows name, member number, suburb, status, and active member count.
-- **New family** button opens the create form (name, member number, address, phone, status, joined date, marriage date, monthly dues, notes).
+- **New family** button opens the create form (name, member number, address, phone, status, joined date, marriage date, monthly dues, notes, and a **No greetings** switch that stops birthday and anniversary emails to the family).
 - **Import CSV** (ADMIN) links to the bulk family/member importer — see [Family CSV Import](/parishcrm/docs/family-csv-import/).
 - **Print Directory** (ADMIN) opens a print-friendly family directory in a new tab.
 - **View archived** and **Merge duplicates** links (ADMIN only) — see below.

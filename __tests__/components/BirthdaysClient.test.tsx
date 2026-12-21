@@ -188,7 +188,7 @@ describe("BirthdaysClient", () => {
 
   describe("bulk send disables per-row Send buttons", () => {
     it("disables row Send buttons while a bulk send is pending, preventing a double email", async () => {
-      let resolveBulk!: (v: { sent: number; skipped: number; failed: number }) => void
+      let resolveBulk!: (v: { sent: number; skipped: number; failed: number; sentIds: number[] }) => void
       mockSendAll.mockReturnValue(
         new Promise((res) => {
           resolveBulk = res
@@ -214,7 +214,7 @@ describe("BirthdaysClient", () => {
       fireEvent.click(sendButtons[0])
       expect(mockSendOne).not.toHaveBeenCalled()
 
-      resolveBulk({ sent: 2, skipped: 0, failed: 0 })
+      resolveBulk({ sent: 2, skipped: 0, failed: 0, sentIds: [1, 5] })
       await waitFor(() => expect(screen.getByText(/✅ Sent 2/)).toBeInTheDocument())
 
       // Rows that were sent stay disabled — re-enabling them would let an
@@ -253,7 +253,7 @@ describe("BirthdaysClient", () => {
     })
 
     it("marks previously-eligible rows Sent after sendAll succeeds", async () => {
-      mockSendAll.mockResolvedValue({ sent: 2, skipped: 0, failed: 0 })
+      mockSendAll.mockResolvedValue({ sent: 2, skipped: 0, failed: 0, sentIds: [1, 9] })
       const secondEligible = { ...eligibleRow, id: 9, name: "Erin Wu" }
 
       render(
@@ -271,7 +271,7 @@ describe("BirthdaysClient", () => {
     })
 
     it("leaves rows eligible when sendAll reports a failure so they can be retried", async () => {
-      mockSendAll.mockResolvedValue({ sent: 1, skipped: 0, failed: 1 })
+      mockSendAll.mockResolvedValue({ sent: 1, skipped: 0, failed: 1, sentIds: [1] })
       const secondEligible = { ...eligibleRow, id: 9, name: "Erin Wu" }
 
       render(
@@ -283,12 +283,23 @@ describe("BirthdaysClient", () => {
       await waitFor(() => {
         expect(screen.getByText(/✅ Sent 1, skipped 0, failed 1/)).toBeInTheDocument()
       })
-      // Aggregate response can't say which row failed → mark none Sent, keep all retryable.
-      expect(screen.queryByText("Sent")).not.toBeInTheDocument()
+      // Only the confirmed row (1) is Sent (mobile card + desktop table); the failed one stays retryable.
+      expect(screen.getAllByText("Sent")).toHaveLength(2)
       // Buttons re-enable when the transition settles, which can land after the summary text.
       await waitFor(() => {
-        screen.getAllByRole("button", { name: /^send$/i }).forEach((btn) => expect(btn).toBeEnabled())
+        const all = screen.getAllByRole("button", { name: /^send$/i })
+        // Row 1 (sent) stays disabled in both layouts; row 9 (failed) is enabled in both.
+        expect(all.filter((b) => (b as HTMLButtonElement).disabled)).toHaveLength(2)
+        expect(all.filter((b) => !(b as HTMLButtonElement).disabled)).toHaveLength(2)
       })
+    })
+
+    it("does not mark a row Sent when the server excluded it (family flagged after page load)", async () => {
+      mockSendAll.mockResolvedValue({ sent: 0, skipped: 0, failed: 0, sentIds: [] })
+      render(<BirthdaysClient rows={[eligibleRow]} windowDays={7} canEdit={true} />)
+      fireEvent.click(screen.getByRole("button", { name: /send all/i }))
+      await waitFor(() => expect(screen.getByText(/✅ Sent 0, skipped 0, failed 0/)).toBeInTheDocument())
+      expect(screen.queryByText("Sent")).not.toBeInTheDocument()
     })
   })
 
@@ -302,8 +313,8 @@ describe("BirthdaysClient", () => {
   })
 
   describe("sendAll", () => {
-    it("calls sendBirthdayEmailsBulk with windowDays and shows summary", async () => {
-      mockSendAll.mockResolvedValue({ sent: 3, skipped: 1, failed: 0 })
+    it("calls sendBirthdayEmailsBulk with no window argument and shows summary", async () => {
+      mockSendAll.mockResolvedValue({ sent: 3, skipped: 1, failed: 0, sentIds: [] })
 
       render(
         <BirthdaysClient
@@ -316,7 +327,7 @@ describe("BirthdaysClient", () => {
       fireEvent.click(screen.getByRole("button", { name: /send all/i }))
 
       await waitFor(() => {
-        expect(mockSendAll).toHaveBeenCalledWith(14)
+        expect(mockSendAll).toHaveBeenCalledWith()
         expect(screen.getByText(/✅ Sent 3, skipped 1, failed 0/)).toBeInTheDocument()
       })
     })
