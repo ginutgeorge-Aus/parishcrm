@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import { computePricing, type PricingInput } from "@/lib/registrationFormValidation"
 import { computeFamilyWaiver } from "@/lib/eventWaiver"
 

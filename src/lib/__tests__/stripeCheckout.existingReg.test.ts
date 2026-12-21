@@ -65,7 +65,7 @@ describe("concurrent pay-now", () => {
   })
 
   it("includes webhook-claimed (COMPLETED, no token) rows in the same query, and refuses when Stripe says paid", async () => {
-    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_claimed" }])
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_claimed", surchargeCents: 0 }])
     sessionsRetrieve.mockResolvedValue({ id: "cs_claimed", status: "complete", url: null, expires_at: future() })
     await expect(createExistingRegistrationCheckoutSession(event, registration, "https://app.test"))
       .rejects.toBeInstanceOf(RegistrationNotPayableError)
@@ -76,7 +76,7 @@ describe("concurrent pay-now", () => {
   })
 
   it("reuses a still-open Stripe session instead of creating a second", async () => {
-    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_old" }])
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_old", surchargeCents: 0 }])
     sessionsRetrieve.mockResolvedValue({ id: "cs_old", status: "open", url: "https://stripe.test/old", expires_at: future() })
     const res = await createExistingRegistrationCheckoutSession(event, registration, "https://app.test")
     expect(res).toEqual({ url: "https://stripe.test/old" })
@@ -84,8 +84,16 @@ describe("concurrent pay-now", () => {
     expect(prisma.checkoutSession.create).not.toHaveBeenCalled()
   })
 
+  it("does not reuse an open session staged under a different card-fee surcharge", async () => {
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_old", surchargeCents: 99 }])
+    sessionsRetrieve.mockResolvedValue({ id: "cs_old", status: "open", url: "https://stripe.test/old", expires_at: future() })
+    const res = await createExistingRegistrationCheckoutSession(event, registration, "https://app.test")
+    expect(res).toEqual({ url: "https://stripe.test/pay" })
+    expect(getStripe().checkout.sessions.expire).toHaveBeenCalledWith("cs_old")
+  })
+
   it("refuses a new session when the prior one is already paid but its webhook hasn't landed", async () => {
-    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_old" }])
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_old", surchargeCents: 0 }])
     sessionsRetrieve.mockResolvedValue({ id: "cs_old", status: "complete", url: null, expires_at: future() })
     await expect(createExistingRegistrationCheckoutSession(event, registration, "https://app.test"))
       .rejects.toBeInstanceOf(RegistrationNotPayableError)
@@ -93,7 +101,7 @@ describe("concurrent pay-now", () => {
   })
 
   it("expires every older live duplicate, reusing only the newest ( legacy rows)", async () => {
-    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_new1" }, { stripeSessionId: "cs_old1" }])
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_new1", surchargeCents: 0 }, { stripeSessionId: "cs_old1", surchargeCents: 0 }])
     sessionsRetrieve.mockImplementation(async (id: string) =>
       ({ id, status: "open", url: `https://stripe.test/${id}`, expires_at: future() }))
     const res = await createExistingRegistrationCheckoutSession(event, registration, "https://app.test")
@@ -104,7 +112,7 @@ describe("concurrent pay-now", () => {
   })
 
   it("refuses if ANY prior session is already paid, even an older one", async () => {
-    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_new1" }, { stripeSessionId: "cs_old1" }])
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_new1", surchargeCents: 0 }, { stripeSessionId: "cs_old1", surchargeCents: 0 }])
     sessionsRetrieve.mockImplementation(async (id: string) =>
       ({ id, status: id === "cs_old1" ? "complete" : "open", url: "https://stripe.test/x", expires_at: future() }))
     await expect(createExistingRegistrationCheckoutSession(event, registration, "https://app.test"))
@@ -121,7 +129,7 @@ describe("concurrent pay-now", () => {
   })
 
   it("creates a fresh session when the prior one expired or is about to", async () => {
-    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_old" }])
+    prisma.checkoutSession.findMany.mockResolvedValue([{ stripeSessionId: "cs_old", surchargeCents: 0 }])
     sessionsRetrieve.mockResolvedValue({ id: "cs_old", status: "open", url: "https://stripe.test/old", expires_at: Math.floor(Date.now() / 1000) + 60 })
     const res = await createExistingRegistrationCheckoutSession(event, registration, "https://app.test")
     expect(res).toEqual({ url: "https://stripe.test/pay" })

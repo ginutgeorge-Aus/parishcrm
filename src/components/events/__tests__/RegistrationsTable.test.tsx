@@ -68,6 +68,7 @@ describe("reference column and search", () => {
     render(<RegistrationsTable registrations={[regs[0], other]} eventId={3} canEdit />)
     const box = screen.getByRole("searchbox", { name: /reference or name/i })
     fireEvent.change(box, { target: { value: "jane" } })
+    expect(within(screen.getByRole("table")).getByText("Jane Doe")).toBeInTheDocument()
     expect(within(screen.getByRole("table")).queryByText("John Smith")).not.toBeInTheDocument()
     fireEvent.change(box, { target: { value: "zzz" } })
     expect(within(screen.getByRole("table")).getByText("No registrations.")).toBeInTheDocument()
