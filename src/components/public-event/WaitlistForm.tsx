@@ -53,7 +53,7 @@ export function WaitlistForm({ slug, soldOutTypes, allSoldOut, formToken }: Read
         body: JSON.stringify({ ticketTypeId, name, email, website, formToken, turnstileToken }),
       })
       const data = await res.json()
-      if (!res.ok) { setError(data.error ?? `Failed to join waitlist.${retryHint}`); return }
+      if (!res.ok) { setError(`${(data.error ?? "Failed to join waitlist").replace(/[.!?]+$/, "")}.${retryHint}`); return }
       setSuccess(true)
     } catch {
       setError(`Network error.${retryHint}`)

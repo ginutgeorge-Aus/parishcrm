@@ -119,6 +119,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
       expect(res.status).toBe(400)
       expect((await res.json()).error).toMatch(/already submitted/i)
       expect(tx.waitlist.createMany).not.toHaveBeenCalled()
+      expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
     })
 
     it("does not spend the nonce when an earlier gate rejects (bad token, seats still available)", async () => {
@@ -156,6 +157,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     const res = await POST(req({ ticketTypeId: 999, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(400)
     expect(tx.waitlist.createMany).not.toHaveBeenCalled()
+    expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
   it("rejects a join for a ticket type that still has seats", async () => {
@@ -166,6 +168,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(400)
     expect(tx.waitlist.createMany).not.toHaveBeenCalled()
+    expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
   it("rejects a join for an unlimited ticket type", async () => {
@@ -176,6 +179,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(400)
     expect(tx.waitlist.createMany).not.toHaveBeenCalled()
+    expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
   it("passes the validated client IP (not the rate-limit key) to Turnstile as remoteip", async () => {
@@ -202,6 +206,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", formToken: "t", turnstileToken: "bad" }), ctx("camp"))
     expect(res.status).toBe(400)
     expect(tx.waitlist.createMany).not.toHaveBeenCalled()
+    expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
   it("rejects a filled honeypot with 400 and no insert", async () => {
@@ -209,6 +214,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     const res = await POST(req({ ticketTypeId: 7, name: "Ann", email: "a@b.com", website: "bot", formToken: "t" }), ctx("camp"))
     expect(res.status).toBe(400)
     expect(tx.waitlist.createMany).not.toHaveBeenCalled()
+    expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
   it("returns 400 for a malformed JSON body instead of crashing", async () => {
@@ -230,6 +236,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     expect(res.status).toBe(400)
     expect((await res.json()).error).toBe("Invalid request")
     expect(tx.waitlist.createMany).not.toHaveBeenCalled()
+    expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
   it("404 for unpublished event", async () => {
@@ -248,6 +255,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     expect(res.status).toBe(400)
     expect((await res.json()).error).toBe("Registration for this event is closed.")
     expect(tx.waitlist.createMany).not.toHaveBeenCalled()
+    expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
   it("400 Registration for this event is closed when registrationDeadline has passed", async () => {
@@ -260,6 +268,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
     expect(res.status).toBe(400)
     expect((await res.json()).error).toBe("Registration for this event is closed.")
     expect(tx.waitlist.createMany).not.toHaveBeenCalled()
+    expect(prisma.waitlist.createMany).not.toHaveBeenCalled()
   })
 
   it("throttles before the feature check: a rate-limited request never reads the DB", async () => {

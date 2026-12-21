@@ -20,20 +20,20 @@ it("clears the consumed Turnstile token and remounts the widget after a failed j
     },
     remove: jest.fn(),
   }
-  global.fetch = jest.fn().mockResolvedValue({ ok: false, json: async () => ({}) })
+  global.fetch = jest.fn().mockResolvedValue({ ok: false, json: async () => ({ error: "Waitlist failed" }) })
 
   render(<WaitlistForm slug="camp" soldOutTypes={[{ id: 7, name: "Adult" }]} allSoldOut formToken="t" />)
   fireEvent.change(screen.getByLabelText(/name/i), { target: { value: "Ann" } })
   fireEvent.change(screen.getByLabelText(/email/i), { target: { value: "a@b.com" } })
-  act(() => renders[0]("used-token"))
+  await act(async () => renders[0]("used-token"))
   const btn = screen.getByRole("button", { name: /join waitlist/i })
   expect(btn).toBeEnabled()
   fireEvent.click(btn)
 
   await waitFor(() => expect(renders).toHaveLength(2)) // widget remounted for a fresh challenge
   await waitFor(() => expect(screen.getByRole("button", { name: /join waitlist/i })).toBeDisabled()) // stale token dropped
-  expect(screen.getByRole("alert")).toHaveTextContent(/verification/i)
+  expect(screen.getByRole("alert")).toHaveTextContent("Waitlist failed. Complete the verification again, then retry.")
 
-  act(() => renders[1]("fresh-token"))
+  await act(async () => renders[1]("fresh-token"))
   expect(screen.getByRole("button", { name: /join waitlist/i })).toBeEnabled()
 })
