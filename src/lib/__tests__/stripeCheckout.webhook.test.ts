@@ -1322,15 +1322,15 @@ describe("#68 replayed event ids", () => {
     prisma.event.findUnique.mockResolvedValue({ id: 7, ticketTypes: [] })
     persistRegistration.mockResolvedValue({ ok: true, ref: "REG-XYZ" })
     expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
-    expect(prisma.stripeEvent.create).toHaveBeenCalledWith({ data: { id: "evt_new", processedAt: expect.any(Date) } })
+    expect(prisma.stripeEvent.create).toHaveBeenCalledWith({ data: { id: "evt_new", processedAt: expect.any(Date), claimToken: expect.any(String) } })
   })
 
   it("releases the claim and rethrows when the handler throws, so Stripe's retry is processed", async () => {
     constructEvent.mockReturnValue({ ...completedEvent(), id: "evt_fail" })
     prisma.checkoutSession.findUnique.mockRejectedValue(new Error("db down"))
     await expect(handleStripeWebhook("{}", "sig")).rejects.toThrow("db down")
-    expect(prisma.stripeEvent.create).toHaveBeenCalledWith({ data: { id: "evt_fail", processedAt: expect.any(Date) } })
-    expect(prisma.stripeEvent.deleteMany).toHaveBeenCalledWith({ where: { id: "evt_fail", processedAt: expect.any(Date) } })
+    expect(prisma.stripeEvent.create).toHaveBeenCalledWith({ data: { id: "evt_fail", processedAt: expect.any(Date), claimToken: expect.any(String) } })
+    expect(prisma.stripeEvent.deleteMany).toHaveBeenCalledWith({ where: { id: "evt_fail", claimToken: expect.any(String) } })
   })
 
   it("releases the claim when the handler returns a non-2xx result", async () => {
@@ -1340,7 +1340,7 @@ describe("#68 replayed event ids", () => {
     persistRegistration.mockRejectedValue(new Error("db blip"))
     jest.spyOn(console, "error").mockImplementation(() => {})
     expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 500 })
-    expect(prisma.stripeEvent.deleteMany).toHaveBeenCalledWith({ where: { id: "evt_500", processedAt: expect.any(Date) } })
+    expect(prisma.stripeEvent.deleteMany).toHaveBeenCalledWith({ where: { id: "evt_500", claimToken: expect.any(String) } })
   })
 
   it("keeps the claim after a 2xx result", async () => {
@@ -1350,7 +1350,7 @@ describe("#68 replayed event ids", () => {
     persistRegistration.mockResolvedValue({ ok: true, ref: "REG-XYZ" })
     expect(await handleStripeWebhook("{}", "sig")).toEqual({ status: 200 })
     expect(prisma.stripeEvent.deleteMany).not.toHaveBeenCalled()
-    expect(prisma.stripeEvent.updateMany).toHaveBeenCalledWith({ where: { id: "evt_ok", processedAt: expect.any(Date) }, data: { completedAt: expect.any(Date) } })
+    expect(prisma.stripeEvent.updateMany).toHaveBeenCalledWith({ where: { id: "evt_ok", claimToken: expect.any(String) }, data: { completedAt: expect.any(Date) } })
   })
 })
 
