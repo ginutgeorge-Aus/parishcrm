@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useRef, useState, useTransition } from "react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -35,6 +35,8 @@ export function EnrolPanel({
   const [result, setResult] = useState<{ error?: string; success?: string } | null>(null)
   const [pending, startTransition] = useTransition()
   const [searching, startSearch] = useTransition()
+  // Counts searches so only the latest one may set the results.
+  const latestSearch = useRef(0)
 
   /**
    * Ask the server for people matching the query (names only).
@@ -42,13 +44,16 @@ export function EnrolPanel({
    */
   function search(onlyChildren: boolean) {
     setSearchError(null)
+    const mine = ++latestSearch.current
     startSearch(async () => {
       try {
         const res = await searchEnrolCandidates(classId, query, onlyChildren)
+        // A newer search has started: drop this (stale) answer.
+        if (mine !== latestSearch.current) return
         if ("error" in res) setSearchError(res.error)
         else setResults(res.people)
       } catch {
-        setSearchError("Search failed. Please try again.")
+        if (mine === latestSearch.current) setSearchError("Search failed. Please try again.")
       }
     })
   }
@@ -139,7 +144,7 @@ export function EnrolPanel({
                 checked={childrenOnly}
                 onChange={(e) => {
                   setChildrenOnly(e.target.checked)
-                  if (results !== null) search(e.target.checked)
+                  if (results !== null && query.trim().length >= 2) search(e.target.checked)
                 }}
                 className="size-4"
               />

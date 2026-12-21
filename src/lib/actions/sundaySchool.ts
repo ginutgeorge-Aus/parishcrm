@@ -349,7 +349,9 @@ export async function searchEnrolCandidates(
       if (!rateLimit(`ss-enrol-search:${actorId(session)}`, ENROL_SEARCH_RATE, ENROL_SEARCH_WINDOW_MS)) {
         return { error: "Too many searches. Wait a minute and try again." }
       }
-      const terms = q.split(/\s+/).slice(0, 3)
+      // Every word must be a real fragment: single letters would match almost everyone.
+      const terms = q.split(/\s+/).filter((t) => t.length >= MIN_ENROL_SEARCH).slice(0, 3)
+      if (terms.length === 0) return { people: [] }
       const people = await prisma.person.findMany({
         where: {
           archivedAt: null,

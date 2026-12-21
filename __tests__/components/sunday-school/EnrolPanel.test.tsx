@@ -102,6 +102,23 @@ describe("EnrolPanel", () => {
     expect(screen.getByRole("button", { name: "Enrol 1" })).toBeInTheDocument()
   })
 
+  it("ignores a slow earlier search that returns after a newer one", async () => {
+    let releaseSlow: (v: unknown) => void = () => {}
+    ;(searchEnrolCandidates as jest.Mock)
+      .mockImplementationOnce(() => new Promise((r) => { releaseSlow = r }))
+      .mockResolvedValueOnce({ people: [people[1]] })
+    render(<EnrolPanel classId={9} enrolled={enrolled} readOnly={false} />)
+    fireEvent.change(screen.getByLabelText("Search people"), { target: { value: "amy" } })
+    fireEvent.submit(screen.getByRole("search"))
+    await waitFor(() => expect(searchEnrolCandidates).toHaveBeenCalledTimes(1))
+    fireEvent.change(screen.getByLabelText("Search people"), { target: { value: "ben" } })
+    fireEvent.submit(screen.getByRole("search"))
+    expect(await screen.findByLabelText(/Ben Brown/)).toBeInTheDocument()
+    releaseSlow({ people: [people[0]] })
+    await waitFor(() => expect(screen.getByRole("button", { name: "Search" })).toBeInTheDocument())
+    expect(screen.queryByLabelText(/Amy Brown/)).not.toBeInTheDocument()
+  })
+
   it("removes a child after confirming", async () => {
     render(<EnrolPanel classId={9} enrolled={enrolled} readOnly={false} />)
     fireEvent.click(screen.getByRole("button", { name: "Remove Test Child" }))

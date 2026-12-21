@@ -862,6 +862,16 @@ describe("searchEnrolCandidates", () => {
     expect((prisma.person.findMany as jest.Mock).mock.calls[0][0].where.AND).toHaveLength(3)
   })
 
+  it("ignores one-letter words and returns nothing when none are left", async () => {
+    as(UserRole.ADMIN)
+    liveClass()
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
+    expect(await searchEnrolCandidates(1, "a e", true)).toEqual({ people: [] })
+    expect(prisma.person.findMany).not.toHaveBeenCalled()
+    await searchEnrolCandidates(1, "a amy", true)
+    expect((prisma.person.findMany as jest.Mock).mock.calls[0][0].where.AND).toHaveLength(1)
+  })
+
   it("rate limits per actor", async () => {
     as(UserRole.ADMIN)
     liveClass()
