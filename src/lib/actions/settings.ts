@@ -406,7 +406,6 @@ export async function sendTestBirthdayEmail(draft: BirthdayTemplate): Promise<Ac
   const { session } = gate
   const off = await featureGuard("celebrations")
   if (off) return off
-  if (!testSendAllowed(gate.actor)) return TEST_SEND_LIMITED
 
   const parsed = BirthdayTemplateSchema.safeParse({ birthdayEmailSubject: draft.subject, birthdayEmailBody: draft.body })
   if (!parsed.success) return { error: parsed.error.issues[0].message }
@@ -418,6 +417,7 @@ export async function sendTestBirthdayEmail(draft: BirthdayTemplate): Promise<Ac
   )
   const recipient = await testSendRecipient(session)
   if ("error" in recipient) return recipient
+  if (!testSendAllowed(gate.actor)) return TEST_SEND_LIMITED
   const { to } = recipient
   try {
     await sendEmail(to, `[TEST] ${subject}`, html, text, undefined, { alertOwner: false })
@@ -493,7 +493,6 @@ export async function sendTestAnniversaryEmail(draft: AnniversaryTemplate): Prom
   const { session } = gate
   const off = await featureGuard("celebrations")
   if (off) return off
-  if (!testSendAllowed(gate.actor)) return TEST_SEND_LIMITED
 
   const parsed = AnniversaryTemplateSchema.safeParse({ anniversaryEmailSubject: draft.subject, anniversaryEmailBody: draft.body })
   if (!parsed.success) return { error: parsed.error.issues[0].message }
@@ -505,6 +504,7 @@ export async function sendTestAnniversaryEmail(draft: AnniversaryTemplate): Prom
   )
   const recipient = await testSendRecipient(session)
   if ("error" in recipient) return recipient
+  if (!testSendAllowed(gate.actor)) return TEST_SEND_LIMITED
   const { to } = recipient
   try {
     await sendEmail(to, `[TEST] ${subject}`, html, text, undefined, { alertOwner: false })

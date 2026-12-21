@@ -176,7 +176,7 @@ export function describeSendError(cause: unknown): string {
  * @param message raw error message
  */
 export function scrubAddresses(message: string): string {
-  return message.replace(/"[^"\r\n]+"@[^\s<>"',;()]+|[^\s<>",;()]+@[^\s<>"',;()]+/g, "[address removed]")
+  return message.replace(/"(?:[^"\\\r\n]|\\.)+"@[^\s<>"',;()]+|[^\s<>",;()]+@[^\s<>"',;()]+/g, "[address removed]")
 }
 
 /**

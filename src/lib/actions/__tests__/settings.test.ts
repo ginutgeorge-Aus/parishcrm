@@ -1,6 +1,7 @@
 /** @jest-environment node */
 jest.mock("@/lib/featureFlags")
 jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn(() => true) }))
+jest.mock("@/lib/actorEmail", () => ({ ...jest.requireActual("@/lib/actorEmail"), testSendRecipient: jest.fn().mockResolvedValue({ to: "admin@example.org" }) }))
 jest.mock("@/lib/email", () => ({ sendEmail: jest.fn() }))
 import { upsertSetting, updateMembershipSettings, updateLetterSettings, updateChurchInfo, sendTestBirthdayEmail, sendTestAnniversaryEmail } from "@/lib/actions/settings"
 import { updateTag } from "next/cache"
@@ -234,6 +235,13 @@ describe("test emails are throttled (AUD-5-47)", () => {
     ;(rateLimit as jest.Mock).mockReturnValueOnce(false)
     expect(await act()).toEqual({ error: expect.stringContaining("Too many test emails") })
     expect(sendEmail).not.toHaveBeenCalled()
+  })
+  it.each([
+    ["birthday", () => sendTestBirthdayEmail({ subject: "", body: "b" })],
+    ["anniversary", () => sendTestAnniversaryEmail({ subject: "", body: "b" })],
+  ])("%s test send with an invalid draft does not use a throttle slot", async (_n, act) => {
+    expect(await act()).toEqual({ error: expect.any(String) })
+    expect(rateLimit).not.toHaveBeenCalled()
   })
 })
 
