@@ -129,13 +129,10 @@ const FIELD_LABELS: Record<string, string> = {
   privacyConsent: "Privacy consent", photoConsent: "Photo consent", children: "Children", parents: "Parents",
 }
 
-const TOP_LEVEL_LABELS: Record<string, string> = { privacyConsent: "Privacy notice", photoConsent: "Photo consent", children: "Children" }
 
 /** Plain label for a dotted payload path, e.g. "spouse.dateOfBirth" -> "Spouse date of birth". */
 export function labelForPath(path: ReadonlyArray<PropertyKey>): string {
   const [section, ...rest] = path.map(String)
-  // Top-level fields with no section: label them by name instead of "Entry field".
-  if (rest.length === 0 && TOP_LEVEL_LABELS[section]) return TOP_LEVEL_LABELS[section]
   const field = rest.filter((k) => !/^\d+$/.test(k)).pop() ?? section
   const idx = rest.find((k) => /^\d+$/.test(k))
   // A top-level field with its own label ("privacyConsent") reads on its own, not as "Entry privacy consent".

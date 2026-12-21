@@ -128,7 +128,7 @@ describe("consent and children labels", () => {
   it("shows the privacy notice message for an unticked privacy box", () => {
     const r = sundaySchoolRegistrationSchema.safeParse({ ...valid, privacyConsent: false })
     if (r.success) throw new Error("expected failure")
-    expect(firstIssueMessage(r.error).error).toBe("Privacy notice: You must accept the privacy notice")
+    expect(firstIssueMessage(r.error).error).toBe("Privacy consent: You must accept the privacy notice")
   })
   it("shows the schema message for an empty children list", () => {
     const r = sundaySchoolRegistrationSchema.safeParse({ ...valid, children: [] })
