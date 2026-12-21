@@ -135,10 +135,10 @@ describe("upsertSetting", () => {
     expect(result).toEqual({ success: "Settings saved" })
   })
 
-  it("rejects a non-email churchEmail via the generic path", async () => {
+  it("rejects churchEmail on the generic path (updateChurchInfo is its only writer)", async () => {
     mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
-    const result = await upsertSetting(undefined, makeFormData("churchEmail", "nope"))
-    expect(result).toEqual({ error: "Invalid email address" })
+    const result = await upsertSetting(undefined, makeFormData("churchEmail", "a@b.com"))
+    expect(result).toEqual({ error: "Invalid setting key" })
   })
 
   it("accepts a valid membershipSecretaryEmail", async () => {

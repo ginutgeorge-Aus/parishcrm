@@ -18,6 +18,9 @@ jest.mock("@/lib/prisma", () => ({
     },
     backupCode: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     passkey: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    eventManager: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    groupLeaderAccess: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    sundaySchoolRollMarker: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     auditLog: { findFirst: jest.fn().mockResolvedValue(null) },
   },
   // user.ts now re-imports `Prisma` from this module instead of the generated

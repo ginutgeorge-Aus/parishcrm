@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import { readFileSync } from "node:fs"
 import { createHmac, hkdfSync } from "node:crypto"
+import { resetKeyringCache } from "@/lib/cryptoCore"
 import { signBadge, verifyBadge } from "@/lib/sundaySchoolBadge"
 
 describe("sundaySchoolBadge", () => {
@@ -60,6 +61,7 @@ describe("sundaySchoolBadge", () => {
       restore("ENCRYPTION_KEY_ID", saved.id)
       restore("ENCRYPTION_KEY_V1", saved.v1)
       restore("ENCRYPTION_KEY_V2", saved.v2)
+      resetKeyringCache()
     })
     const v1Key = () => Buffer.from(process.env.ENCRYPTION_KEY!, "base64")
     const expected = (id: number, key: Buffer) =>
@@ -74,12 +76,14 @@ describe("sundaySchoolBadge", () => {
       process.env.ENCRYPTION_KEY_V1 = process.env.ENCRYPTION_KEY
       process.env.ENCRYPTION_KEY_V2 = Buffer.alloc(32, 9).toString("base64")
       process.env.ENCRYPTION_KEY_ID = "v2"
+      resetKeyringCache()
       expect(signBadge(5)).toBe(printed)
       expect(verifyBadge(printed)).toBe(5)
     })
     it("invalidates every printed badge if v1 changes (never retire v1)", () => {
       const printed = signBadge(5)
       process.env.ENCRYPTION_KEY_V1 = Buffer.alloc(32, 7).toString("base64")
+      resetKeyringCache()
       expect(verifyBadge(printed)).toBeNull()
     })
   })

@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { resetKeyringCache } from "@/lib/cryptoCore"
 import { collectEnvErrors, collectEnvWarnings, assertRequiredEnv } from "@/lib/envCheck"
 
 const VALID_KEY = Buffer.alloc(32).toString("base64")
@@ -44,6 +45,7 @@ describe("env-check", () => {
     process.env.GMAIL_USER = "a@b.com"
     process.env.GMAIL_APP_PASSWORD = "pass"
     process.env.CRON_SECRET = "cron-secret"
+    resetKeyringCache() // the keyring is cached; this suite swaps ENCRYPTION_KEY per test
   })
 
   afterAll(() => {
@@ -80,11 +82,13 @@ describe("env-check", () => {
 
   it("flags missing ENCRYPTION_KEY", () => {
     delete process.env.ENCRYPTION_KEY
+    resetKeyringCache()
     expect(collectEnvErrors().join()).toMatch(/ENCRYPTION_KEY/)
   })
 
   it("flags wrong-length ENCRYPTION_KEY", () => {
     process.env.ENCRYPTION_KEY = Buffer.alloc(16).toString("base64")
+    resetKeyringCache()
     expect(collectEnvErrors().join()).toMatch(/32 bytes/)
   })
 

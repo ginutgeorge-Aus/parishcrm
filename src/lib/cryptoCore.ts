@@ -61,9 +61,23 @@ function hasEncryptedShape(value: string): boolean {
 
 type Keyring = { keys: Map<string, Buffer>; currentId: string }
 
-// Resolved from env on every call (like the previous per-call getKey()) so
-// tests and rotations can change the keyring without module reloads.
+// Resolved from env once and cached: scanning every env var per encrypt/decrypt made large
+// exports and lists slow. A key rotation is an env change plus a process restart, so the cache
+// never needs to invalidate in production; tests that change the env call resetKeyringCache().
+let cachedKeyring: Keyring | null = null
+
+/** Drops the cached keyring so the next crypto call re-reads the env (tests, key-rotation scripts that swap env in-process). */
+export function resetKeyringCache(): void {
+  cachedKeyring = null
+}
+
 function loadKeyring(): Keyring {
+  // Only a fully validated keyring is cached, so a misconfigured env keeps throwing on every call.
+  cachedKeyring ??= readKeyringFromEnv()
+  return cachedKeyring
+}
+
+function readKeyringFromEnv(): Keyring {
   const keys = new Map<string, Buffer>()
   for (const [name, val] of Object.entries(process.env)) {
     const m = /^ENCRYPTION_KEY_(V\d+)$/.exec(name)
