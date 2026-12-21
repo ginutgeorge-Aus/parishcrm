@@ -274,7 +274,7 @@ type PaymentStatusBlockProps = Readonly<{
     publicToken: string
     totalAmount: import("@/lib/generated/prisma/client").Prisma.Decimal | string | number
   }
-  event: { bankBsb: string | null; bankAccount: string | null; onlinePaymentEnabled: boolean; passCardFee: boolean }
+  event: { bankBsb: string | null; bankAccount: string | null; bankAccountName: string | null; onlinePaymentEnabled: boolean; passCardFee: boolean }
   resolvedRef: string
   isFree: boolean
   /** Exact card fee in cents shown on the pay-now button, or 0 when none/unknown. */
@@ -350,7 +350,7 @@ function PaymentStatusBlock({ registration, event, resolvedRef, isFree, feeCents
       <div className="flex flex-col gap-2 text-sm">
         <div className="flex justify-between">
           <span className="text-muted-foreground">Account name</span>
-          <span className="font-semibold text-foreground">{churchName}</span>
+          <span className="font-semibold text-foreground">{event.bankAccountName?.trim() || churchName}</span>
         </div>
         {event.bankBsb && (
           <div className="flex justify-between">
@@ -435,7 +435,7 @@ export default async function SuccessPage(props: Readonly<Props>) {
   const event = await prisma.event.findUnique({
     where: { slug: params.slug },
     select: {
-      id: true, title: true, isPublished: true, bankBsb: true, bankAccount: true,
+      id: true, title: true, isPublished: true, bankBsb: true, bankAccount: true, bankAccountName: true,
       date: true, endDate: true, description: true, location: true,
       familyWaiverEnabled: true, familyWaiverThreshold: true, organizers: true,
       onlinePaymentEnabled: true, passCardFee: true,

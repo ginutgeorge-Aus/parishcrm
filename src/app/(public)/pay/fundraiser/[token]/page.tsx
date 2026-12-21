@@ -63,7 +63,7 @@ export default async function FundraiserPayPage(props: Readonly<Props>) {
       fundraiser: {
         select: {
           name: true, unitLabel: true, deliveryPrice: true,
-          event: { select: { title: true, onlinePaymentEnabled: true, passCardFee: true, bankBsb: true, bankAccount: true } },
+          event: { select: { title: true, onlinePaymentEnabled: true, passCardFee: true, bankBsb: true, bankAccount: true, bankAccountName: true } },
         },
       },
     },
@@ -108,6 +108,7 @@ export default async function FundraiserPayPage(props: Readonly<Props>) {
             {hasBankDetails(event.bankBsb, event.bankAccount) ? (
               <>
                 <p>Paying by bank transfer?</p>
+                {event.bankAccountName?.trim() && <p>Account name <span className="font-semibold text-foreground">{event.bankAccountName}</span></p>}
                 <p>BSB <span className="font-mono font-semibold text-foreground">{event.bankBsb}</span></p>
                 <p>Account number <span className="font-mono font-semibold text-foreground">{event.bankAccount}</span></p>
                 <p>Use reference <span className="font-mono font-semibold text-foreground">{entry.bankRef}</span>.</p>
