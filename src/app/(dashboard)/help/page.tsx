@@ -1,5 +1,5 @@
 import { auth } from "@/auth"
-import { canViewAccounting, canEdit } from "@/lib/roleGuard"
+import { canViewAccounting, canEdit, isAdmin } from "@/lib/roleGuard"
 import { PageHeader } from "@/components/shared/PageHeader"
 
 export const metadata = { title: "Help & Getting Started" }
@@ -50,6 +50,48 @@ export default async function HelpPage() {
           {showContent && <li>Create events and manage registrations.</li>}
         </ul>
       </section>
+
+      {showContent && (
+        <section className="space-y-2">
+          <h2 className="text-lg font-medium">Check-in</h2>
+          <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">
+            <li>Open an event and choose its check-in view to mark attendees as they arrive.</li>
+            <li>Event organisers can check in attendees for the events they manage.</li>
+          </ul>
+        </section>
+      )}
+
+      {showContent && (
+        <section className="space-y-2">
+          <h2 className="text-lg font-medium">Fundraisers</h2>
+          <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">
+            <li>An event can have one fundraiser, set up from the event&apos;s fundraiser tab.</li>
+            <li>Add an entry per family (or an outside buyer), with a quantity and pickup or delivery.</li>
+            <li>Record cash or bank payments against an entry; totals and balances update automatically.</li>
+            <li>Send payment reminders from the fundraiser page.</li>
+          </ul>
+        </section>
+      )}
+
+      {showContent && (
+        <section className="space-y-2">
+          <h2 className="text-lg font-medium">Venue usage</h2>
+          <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">
+            <li>If enabled by an admin, a Venue Usage link appears in the sidebar.</li>
+            <li>Use it to record and review who is using the church venue and when.</li>
+          </ul>
+        </section>
+      )}
+
+      {isAdmin(role) && (
+        <section className="space-y-2">
+          <h2 className="text-lg font-medium">Settings</h2>
+          <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">
+            <li>Admins configure church details, branding, features and integrations under Settings.</li>
+            <li>Manage staff accounts and roles from the users tab.</li>
+          </ul>
+        </section>
+      )}
 
       {showAccounting && (
         <section className="space-y-2">
