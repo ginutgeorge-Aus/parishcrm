@@ -129,11 +129,10 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
       take: 10,
       select: { date: true, attendance: { select: { status: true } } },
     }),
-    // AUD-5-37: people a teacher login can be linked to (live, tagged teachers; names only). A live person
-    // already linked to a login stays listed even if the tag was removed, so the select shows the current link.
+    // AUD-5-37: people a teacher login can be linked to (live, tagged teachers; names only).
     editor
       ? prisma.person.findMany({
-        where: { archivedAt: null, OR: [{ ministryRoles: { has: "SUNDAY_SCHOOL_TEACHER" } }, { linkedLogins: { some: { archivedAt: null } } }] },
+        where: { archivedAt: null, ministryRoles: { has: "SUNDAY_SCHOOL_TEACHER" } },
         select: { id: true, firstName: true, lastName: true },
         orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
       })
@@ -143,7 +142,17 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
   const enrolCandidates = [...childCandidates, ...otherCandidates]
     .sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName))
 
+  // Shared list stays tagged-only (linkLoginToPerson rejects untagged people). A marker's current person is
+  // added when untagged or archived so its Select is not blank.
   const linkableOptions = linkablePeople.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}` }))
+  if (editor) {
+    for (const { user } of rollMarkers) {
+      const lp = user.person
+      if (lp && !linkableOptions.some((o) => o.id === lp.id)) {
+        linkableOptions.push({ id: lp.id, name: `${lp.firstName} ${lp.lastName}${lp.archivedAt ? " (archived)" : ""}` })
+      }
+    }
+  }
 
   const today = sydneyToday()
   const teachers = cls.teachers.map(({ person: p }) => ({
