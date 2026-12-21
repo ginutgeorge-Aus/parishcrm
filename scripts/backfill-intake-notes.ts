@@ -22,49 +22,48 @@ import { applyFlags, dbHost, parseScriptArgs, requireConfirmation, requireHost }
 
 const HEADER = "--- Membership form (intake) ---"
 
+/** Case-insensitive marker used to spot intake blocks the splitter could not match (see `leftover`). */
+const MARKER = /membership form \(intake\)/i
+
+/** A line buildNotesBlock can write: `Label: value` (labels are configurable) or an indented `  - relative` line. */
+const isBlockLine = (l: string) => /^ {2}- /.test(l) || /^[^\s:][^:]*:( .*)?$/.test(l.trimEnd())
+
 /**
- * Split intake blocks out of a notes value. A block is the header line through
- * the line before the next blank line (or the end of the text), which is how
- * buildNotesBlock writes it (its lines are never blank).
+ * Split intake blocks out of a notes value. A block is the header line (matched ignoring case and
+ * surrounding whitespace) plus the following lines that have a buildNotesBlock shape (`Label: value`,
+ * `  - relative`). It ends at a blank line or at the first line of any other shape, so staff text typed
+ * directly under a block stays in `notes`. A staff line that itself looks like `Label: value` and has no
+ * blank line above it is still taken as part of the block (the label set is configurable).
+ * Only the block lines and one adjoining blank separator are removed; the rest is returned byte-for-byte.
  *
  * @param text - decrypted Family.notes
- * @returns the text without the blocks (blank-line runs collapsed, trimmed) and the blocks in order
+ * @returns the text without the blocks and the blocks in order (header normalised, lines right-trimmed)
  */
 export function splitIntakeBlocks(text: string): { rest: string; blocks: string[] } {
   const lines = text.split("\n")
-  if (!lines.some((l) => l.trimEnd() === HEADER)) return { rest: text, blocks: [] }
-  const kept: string[] = []
+  const isHeader = (l: string) => l.trim().toLowerCase() === HEADER.toLowerCase()
+  if (!lines.some(isHeader)) return { rest: text, blocks: [] }
+  const removed = new Set<number>()
   const blocks: string[] = []
   for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trimEnd() !== HEADER) {
-      kept.push(lines[i])
-      continue
-    }
-    const block = [lines[i].trimEnd()]
-    while (i + 1 < lines.length && lines[i + 1].trim() !== "") block.push(lines[++i].trimEnd())
+    if (!isHeader(lines[i])) continue
+    const start = i
+    const block = [HEADER]
+    while (i + 1 < lines.length && isBlockLine(lines[i + 1])) block.push(lines[++i].trimEnd())
     blocks.push(block.join("\n"))
+    for (let k = start; k <= i; k++) removed.add(k)
+    const blank = (k: number) => k >= 0 && k < lines.length && !removed.has(k) && lines[k].trim() === ""
+    if (blank(start - 1)) removed.add(start - 1)
+    else if (blank(i + 1)) removed.add(i + 1)
   }
-  const rest = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim()
-  return { rest, blocks }
+  const rest = lines.filter((_, k) => !removed.has(k)).join("\n")
+  return { rest: rest.trim() === "" ? "" : rest, blocks }
 }
 
-/** Minimal Prisma surface the backfill uses (lets the test pass a fake). */
-export type IntakeBackfillDb = {
-  family: {
-    findMany(args: {
-      where: { id: { gt: number }; notes: { not: null } }
-      orderBy: { id: "asc" }
-      take: number
-      select: { id: true; notes: true; intakeNotes: true }
-    }): Promise<{ id: number; notes: string | null; intakeNotes: string | null }[]>
-    updateMany(args: {
-      where: { id: number; notes: string; intakeNotes: string | null }
-      data: { notes: string | null; intakeNotes: string }
-    }): Promise<{ count: number }>
-  }
-}
+/** The slice of the Prisma client the backfill uses, so tsc checks the query shape against the real schema. */
+export type IntakeBackfillDb = Pick<PrismaClient, "family">
 
-export type IntakeBackfillResult = { changed: number; scanned: number; unreadable: number; conflicts: number }
+export type IntakeBackfillResult = { changed: number; scanned: number; unreadable: number; conflicts: number; leftover: number }
 
 /**
  * Walk families that have notes, by id cursor, moving intake blocks into intakeNotes.
@@ -72,11 +71,11 @@ export type IntakeBackfillResult = { changed: number; scanned: number; unreadabl
  * @param db - Prisma client (or a fake in tests)
  * @param apply - write the moves; otherwise only count
  * @param batch - page size
- * @returns rows moved (or that would be), rows scanned, unreadable rows skipped, rows skipped because they changed mid-run
+ * @returns rows moved (or that would be), rows scanned, unreadable rows skipped, rows skipped because they changed mid-run, rows whose notes still contain an unmatched intake header
  */
 export async function backfillIntakeNotes(db: IntakeBackfillDb, apply: boolean, batch: number): Promise<IntakeBackfillResult> {
   let afterId = 0
-  const result: IntakeBackfillResult = { changed: 0, scanned: 0, unreadable: 0, conflicts: 0 }
+  const result: IntakeBackfillResult = { changed: 0, scanned: 0, unreadable: 0, conflicts: 0, leftover: 0 }
   while (true) {
     const rows = await db.family.findMany({
       where: { id: { gt: afterId }, notes: { not: null } },
@@ -100,6 +99,10 @@ export async function backfillIntakeNotes(db: IntakeBackfillDb, apply: boolean, 
         continue
       }
       const { rest, blocks } = splitIntakeBlocks(plainNotes)
+      if (MARKER.test(rest)) {
+        console.warn(`  Family #${row.id}: an intake header is still in notes (variant the splitter does not match) — check by hand`)
+        result.leftover++
+      }
       if (blocks.length === 0) continue
       if (!apply) {
         result.changed++
@@ -128,8 +131,8 @@ async function main() {
     console.log(`Target DB host: ${dbHost(process.env.DATABASE_URL)}`)
     await requireHost(() => prisma.$disconnect())
     await requireConfirmation(apply, confirmed, () => prisma.$disconnect())
-    const r = await backfillIntakeNotes(prisma as unknown as IntakeBackfillDb, apply, batchSize)
-    console.log(`Family.notes: ${r.changed} row(s) ${apply ? "moved" : "would be moved"} (of ${r.scanned} with notes), ${r.unreadable} unreadable skipped, ${r.conflicts} changed mid-run skipped`)
+    const r = await backfillIntakeNotes(prisma, apply, batchSize)
+    console.log(`Family.notes: ${r.changed} row(s) ${apply ? "moved" : "would be moved"} (of ${r.scanned} with notes), ${r.unreadable} unreadable skipped, ${r.conflicts} changed mid-run skipped, ${r.leftover} with an unmatched intake header left in notes`)
     console.log(apply ? "Done." : `Dry run complete. Re-run with ${applyFlags()} to write.`)
   } finally {
     await prisma.$disconnect()

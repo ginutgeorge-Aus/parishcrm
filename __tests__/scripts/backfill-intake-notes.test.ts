@@ -71,6 +71,38 @@ describe("splitIntakeBlocks", () => {
   })
 })
 
+describe("splitIntakeBlocks edge cases", () => {
+  it("ends the block at a non-block line, so staff text with no blank line above it stays in notes", () => {
+    const r = mod.splitIntakeBlocks(`${BLOCK_A}\nCalled 3 Dec, ring back`)
+    expect(r).toEqual({ rest: "Called 3 Dec, ring back", blocks: [BLOCK_A] })
+  })
+  it("moves a header-only block", () => {
+    expect(mod.splitIntakeBlocks(`Staff\n\n${HEADER}`)).toEqual({ rest: "Staff", blocks: [HEADER] })
+  })
+  it("matches a header with leading whitespace or different case, and normalises it", () => {
+    expect(mod.splitIntakeBlocks(`  ${HEADER.toUpperCase()}  \nQualification/Profession: Nurse`)).toEqual({
+      rest: "",
+      blocks: [`${HEADER}\nQualification/Profession: Nurse`],
+    })
+  })
+  it("handles CRLF line endings and leaves the other lines byte-for-byte", () => {
+    expect(mod.splitIntakeBlocks(`Staff\r\n\r\n${HEADER}\r\nQualification/Profession: Nurse`)).toEqual({
+      rest: "Staff\r",
+      blocks: [`${HEADER}\nQualification/Profession: Nurse`],
+    })
+  })
+  it("leaves staff spacing untouched (no newline collapsing or trimming)", () => {
+    expect(mod.splitIntakeBlocks(`Line1\n\n\n\nLine2\n\n${BLOCK_A}`).rest).toBe("Line1\n\n\n\nLine2")
+    expect(mod.splitIntakeBlocks(`  indented\n\n${BLOCK_A}`).rest).toBe("  indented")
+  })
+  it("keeps a header with trailing text in notes (reported as leftover by the backfill)", () => {
+    expect(mod.splitIntakeBlocks(`${HEADER} extra\nQualification/Profession: Nurse`)).toEqual({
+      rest: `${HEADER} extra\nQualification/Profession: Nurse`,
+      blocks: [],
+    })
+  })
+})
+
 describe("backfillIntakeNotes", () => {
   beforeEach(() => jest.spyOn(console, "warn").mockImplementation(() => {}))
   afterEach(() => jest.restoreAllMocks())
@@ -138,5 +170,20 @@ describe("backfillIntakeNotes", () => {
     })
     expect(await run(db)).toMatchObject({ changed: 0, conflicts: 1 })
     expect(rows.get(1)!.notes).toBe(edited)
+  })
+
+  it("handles a legacy plaintext (not enc:) notes value", async () => {
+    const { db, rows } = fakeDb([{ id: 1, notes: `Staff\n\n${BLOCK_A}`, intakeNotes: null }])
+    expect(await run(db)).toMatchObject({ changed: 1, unreadable: 0 })
+    expect(plain(rows.get(1)!.notes)).toBe("Staff")
+    expect(plain(rows.get(1)!.intakeNotes)).toBe(BLOCK_A)
+  })
+
+  it("counts and warns about an unmatched header variant, leaving the row alone", async () => {
+    const orig = core.encrypt(`${HEADER} extra\nQualification/Profession: Nurse`)
+    const { db, rows, update } = fakeDb([{ id: 1, notes: orig, intakeNotes: null }])
+    expect(await run(db)).toMatchObject({ changed: 0, leftover: 1 })
+    expect(update).not.toHaveBeenCalled()
+    expect(rows.get(1)!.notes).toBe(orig)
   })
 })
