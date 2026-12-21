@@ -197,8 +197,8 @@ describe("labelForPath / firstIssueMessage whole-section paths", () => {
     expect(firstIssueMessage(err)).toEqual({ error: "Notes: Too long", field: "notes" })
   })
 
-  it("an empty parents list reads as required", () => {
+  it("an empty parents list shows the schema message", () => {
     const err = new z.ZodError([{ code: "too_small", origin: "array", minimum: 1, inclusive: true, input: [], path: ["parents"], message: "Add a parent" }])
-    expect(firstIssueMessage(err)).toEqual({ error: "Parents: This field is required", field: "parents" })
+    expect(firstIssueMessage(err)).toEqual({ error: "Parents: Add a parent", field: "parents" })
   })
 })
