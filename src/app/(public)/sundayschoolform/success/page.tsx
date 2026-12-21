@@ -27,7 +27,7 @@ export default async function SundaySchoolFormSuccessPage({ searchParams }: Read
   const token = first(q.t)
   const regId = verifyPayToken(token)
   // A token was supplied but is not genuine or has expired: say so instead of "nothing further to do".
-  const badLink = Boolean(token) && regId === null
+  const badLink = token !== undefined && regId === null
   const reg = regId === null ? null : await prisma.sundaySchoolRegistration.findUnique({
     where: { id: regId }, select: { id: true, paymentMethod: true, paymentStatus: true, feeCents: true, status: true },
   })

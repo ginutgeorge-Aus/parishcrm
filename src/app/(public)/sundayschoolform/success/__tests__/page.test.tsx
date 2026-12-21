@@ -96,6 +96,12 @@ it("tells the parent a supplied but invalid or expired payment link is not valid
   expect(screen.queryByText(/nothing further/)).not.toBeInTheDocument()
 })
 
+it("treats an empty ?t= as an invalid link", async () => {
+  await renderPage({ method: "bank", t: "" })
+  expect(screen.getByText(/not valid or has expired/)).toBeInTheDocument()
+  expect(screen.queryByText(/nothing further/)).not.toBeInTheDocument()
+})
+
 it("says the card payment is being confirmed after a paid return", async () => {
   await renderPage({ paid: "1" })
   expect(screen.getByText(/being confirmed/)).toBeInTheDocument()

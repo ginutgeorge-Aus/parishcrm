@@ -558,7 +558,9 @@ function matchedChildData(e: ExistingPerson, p: SundaySchoolRegistrationPayload,
   const health = buildChildHealthNotes(c)
   if (health) data.pastoralNotes = appendNote(e.pastoralNotes, health, PASTORAL_NOTES_MAX)
   if (!storedDob) data.dateOfBirth = c.dateOfBirth
-  // Fill an empty gender only: a value staff already recorded is never overwritten.
+  // Fill an empty gender only: a value staff already recorded is never overwritten. A submitted gender that
+  // differs from the stored one is dropped on purpose (unlike a date of birth it does not identify a different
+  // child, and a parent-supplied value must not block approval or override staff).
   const gender = approvedGender(c.gender)
   if (!e.gender && gender) data.gender = gender
   Object.assign(data, emergencyContactFill(e, p.emergencyContact))

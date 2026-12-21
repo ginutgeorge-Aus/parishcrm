@@ -303,6 +303,22 @@ describe("/sunday-school/[id]", () => {
     expect(await renderClass()).toContain('data-link="true"')
   })
 
+  it("offers Print badges to a manager on a locked year, where editing is off", async () => {
+    as("HEADMASTER")
+    ;(prisma.sundaySchoolClass.findUnique as jest.Mock).mockResolvedValue(cls())
+    ;(prisma.sundaySchoolYearLock.findMany as jest.Mock).mockResolvedValueOnce([{ year: 2026 }])
+    const html = await renderClass()
+    expect(html).toContain("Print badges")
+    expect(html).not.toContain(">Edit<")
+    expect(html).toContain('data-readonly="true"')
+  })
+
+  it("hides Print badges on an archived class", async () => {
+    as("ADMIN")
+    ;(prisma.sundaySchoolClass.findUnique as jest.Mock).mockResolvedValue(cls(new Date()))
+    expect(await renderClass()).not.toContain("Print badges")
+  })
+
   it("renders an archived class read-only even for an editor", async () => {
     as("ADMIN")
     ;(prisma.sundaySchoolClass.findUnique as jest.Mock).mockResolvedValue(cls(new Date()))

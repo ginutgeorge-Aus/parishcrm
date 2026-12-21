@@ -12,6 +12,8 @@ const PREFIX = "ss1"
 const SIG_BYTES = 16
 const KEY_LABEL = "ss-badge"
 // 16 bytes -> 22 base64url chars, no padding.
+// Postgres Int upper bound: verifyBadge rejects anything above it, so signBadge must not mint it.
+const MAX_PERSON_ID = 2_147_483_647
 const PAYLOAD_RE = /^ss1\.([1-9]\d{0,9})\.([A-Za-z0-9_-]{22})$/
 
 /**
@@ -27,7 +29,7 @@ function sign(personId: number): Buffer {
  * @param personId positive integer person id
  */
 export function signBadge(personId: number): string {
-  if (!Number.isSafeInteger(personId) || personId < 1) throw new Error("signBadge: invalid person id")
+  if (!Number.isSafeInteger(personId) || personId < 1 || personId > MAX_PERSON_ID) throw new Error("signBadge: invalid person id")
   return `${PREFIX}.${personId}.${sign(personId).toString("base64url")}`
 }
 
@@ -41,7 +43,7 @@ export function verifyBadge(text: string): number | null {
   const m = PAYLOAD_RE.exec(text.trim())
   if (!m) return null
   const personId = Number(m[1])
-  if (personId > 2_147_483_647) return null
+  if (personId > MAX_PERSON_ID) return null
   const given = Buffer.from(m[2], "base64url")
   const want = sign(personId)
   if (given.length !== want.length) return null

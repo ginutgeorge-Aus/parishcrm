@@ -171,6 +171,15 @@ describe("fee payment", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Mark paid" })).toHaveFocus())
   })
 
+  it("returns focus to Mark paid when marking fails", async () => {
+    markPaid.mockResolvedValue({ error: "This registration is not an unpaid bank transfer." })
+    render(<RegistrationReview reg={bank} classes={classes} year={2027} />)
+    fireEvent.click(screen.getByRole("button", { name: "Mark paid" }))
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Mark paid" }))
+    expect(await screen.findByText(/not an unpaid bank transfer/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole("button", { name: "Mark paid" })).toHaveFocus())
+  })
+
   it("offers no Mark paid for a card registration or a paid one", () => {
     const { rerender } = render(<RegistrationReview reg={{ ...bank, payment: { ...bank.payment, method: "CARD" as const } }} classes={classes} year={2027} />)
     expect(screen.queryByRole("button", { name: "Mark paid" })).not.toBeInTheDocument()

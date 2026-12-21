@@ -24,6 +24,8 @@ export function BadgeScanner({ classId, date }: Readonly<{ classId: number; date
   const [result, setResult] = useState<ScanResult | null>(null)
   const last = useRef<{ text: string; at: number }>({ text: "", at: 0 })
   const busy = useRef(false)
+  // The scanner that currently owns the reader element; a late clear() from a closed one must not wipe it.
+  const active = useRef<unknown>(null)
 
   useEffect(() => {
     if (!open) return
@@ -33,12 +35,15 @@ export function BadgeScanner({ classId, date }: Readonly<{ classId: number; date
     let scanner: { stop: () => Promise<void>; clear: () => void } | null = null
 
     void (async () => {
+      let mine: { stop: () => Promise<void>; clear: () => void } | null = null
       try {
         const { Html5Qrcode } = await import("html5-qrcode")
         if (cancelled) return
-        const mine = new Html5Qrcode(CONTAINER_ID)
-        scanner = mine
-        await mine.start(
+        const created = new Html5Qrcode(CONTAINER_ID)
+        mine = created
+        scanner = created
+        active.current = created
+        await created.start(
           { facingMode: "environment" },
           { fps: 10, qrbox: { width: 220, height: 220 } },
           async (decoded: string) => {
@@ -63,9 +68,16 @@ export function BadgeScanner({ classId, date }: Readonly<{ classId: number; date
         if (cancelled) {
           // Closed while the camera was starting: stop() throws mid-startup, so stop now.
           scanner = null
-          mine.stop().then(() => mine.clear()).catch(() => {})
+          if (active.current === created) active.current = null
+          created.stop().then(() => { if (active.current === null) created.clear() }).catch(() => {})
         }
       } catch {
+        // start() rejected: release the ref we claimed (only if still ours) and clear the failed scanner.
+        if (mine && active.current === mine) {
+          active.current = null
+          scanner = null
+          try { mine.clear() } catch { /* nothing to clear */ }
+        }
         if (!cancelled) setCameraError("Could not start the camera. Check camera permission and try again.")
       }
     })()
@@ -75,7 +87,9 @@ export function BadgeScanner({ classId, date }: Readonly<{ classId: number; date
       const s = scanner
       if (s && started) {
         scanner = null
-        s.stop().then(() => s.clear()).catch(() => {})
+        if (active.current === s) active.current = null
+        // Skip clear() if a reopened dialog's scanner has taken over the reader element meanwhile.
+        s.stop().then(() => { if (active.current === null) s.clear() }).catch(() => {})
       }
     }
   }, [open, classId, date, router])

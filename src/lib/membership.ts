@@ -129,6 +129,7 @@ const FIELD_LABELS: Record<string, string> = {
   privacyConsent: "Privacy consent", photoConsent: "Photo consent", children: "Children", parents: "Parents",
 }
 
+
 /** Plain label for a dotted payload path, e.g. "spouse.dateOfBirth" -> "Spouse date of birth". */
 export function labelForPath(path: ReadonlyArray<PropertyKey>): string {
   const [section, ...rest] = path.map(String)

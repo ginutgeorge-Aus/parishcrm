@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState, useTransition } from "react"
+import { useEffect, useRef, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { approveSundaySchoolRegistration, markSundaySchoolRegistrationPaid, rejectSundaySchoolRegistration, type RegistrationMatch } from "@/lib/actions/sundaySchoolRegistration"
@@ -80,6 +80,14 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
   const [note, setNote] = useState("")
   const { confirm, dialog } = useConfirm()
   const markPaidButton = useRef<HTMLButtonElement>(null)
+  const refocusMarkPaid = useRef(false)
+  // The button is disabled while the action runs and a disabled button cannot take focus, so restore it once pending ends.
+  useEffect(() => {
+    if (!pending && refocusMarkPaid.current) {
+      refocusMarkPaid.current = false
+      markPaidButton.current?.focus()
+    }
+  }, [pending])
 
   /** Marking paid is not undoable from the UI, so ask first. */
   async function confirmMarkPaid() {
@@ -88,7 +96,7 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
       description: `Confirm the ${reg.payment.feeCents == null ? "" : fmtAUD(centsToNumber(reg.payment.feeCents)) + " "}transfer with reference ${paymentReference(reg.id)} has arrived in the bank account.`,
       confirmLabel: "Mark paid",
     })
-    if (ok) run(() => markSundaySchoolRegistrationPaid(reg.id))
+    if (ok) run(() => markSundaySchoolRegistrationPaid(reg.id), () => { refocusMarkPaid.current = true })
     // The dialog is opened from code, not a Radix trigger, so hand focus back to the button that opened it.
     else markPaidButton.current?.focus()
   }
@@ -96,13 +104,14 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
   /**
    * Run an approve/reject action: show its error inline, or toast its result and refresh the list.
    * @param action the Server Action call to run
+   * @param onFail called after a failure is shown, e.g. to restore focus
    */
-  function run(action: () => Promise<{ error: string } | { success: string } | undefined>) {
+  function run(action: () => Promise<{ error: string } | { success: string } | undefined>, onFail?: () => void) {
     setError(null)
     startTransition(async () => {
       try {
         const res = await action()
-        if (res && "error" in res) setError(res.error)
+        if (res && "error" in res) { setError(res.error); onFail?.() }
         else {
           // The card leaves the list on refresh, so the result (e.g. which existing child was updated) goes to a toast.
           if (res) toastResult(res)
@@ -111,6 +120,7 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
       } catch {
         // Transport failure: the server action never answered, so show a retry message instead of an unhandled rejection.
         setError("Something went wrong. Please try again.")
+        onFail?.()
       }
     })
   }
