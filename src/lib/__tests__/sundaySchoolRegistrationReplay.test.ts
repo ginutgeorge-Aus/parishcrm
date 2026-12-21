@@ -67,7 +67,7 @@ describe("retrySundaySchoolCardPayment", () => {
     stripeCreate.mockResolvedValue({ id: "cs_new", url: "https://checkout.stripe.com/c/pay/cs_new" })
     const res = await retrySundaySchoolCardPayment(issuePayToken(41))
     expect(res).toMatchObject({ next: "https://checkout.stripe.com/c/pay/cs_new" })
-    expect(stripeCreate.mock.calls[0][1]).toEqual({ idempotencyKey: ["ss-reg", 41, "after", "cs_old"].join("-") })
+    expect(stripeCreate.mock.calls[0][1]).toEqual({ idempotencyKey: ["ss-reg", 41, "after", "cs_old"].join("-") + "-fee117" })
     const t = new URL(stripeCreate.mock.calls[0][0].cancel_url).searchParams.get("t")
     expect(verifyPayToken(t)).toBe(41)
   })

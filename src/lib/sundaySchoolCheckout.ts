@@ -48,7 +48,7 @@ export function replacementTokenAnchor(expiredAt: Date, now: Date = new Date()):
  * @param reg the stored registration id, its server-computed per-child fee and child count, and its creation time (the
  *   cancel-link token is minted from it, so the params are byte-identical on every retry under one idempotency key)
  * @param origin trusted return-URL origin (never from a request header)
- * @param idempotencyKey Stripe idempotency key (see {@link checkoutIdempotencyKey}); the params are deterministic so a repeat call returns the same session
+ * @param idempotencyKey Stripe idempotency key (see {@link checkoutIdempotencyKey}); the card-fee surcharge is appended before it is sent, because the params are deterministic only for a given surcharge
  * @returns session id and hosted checkout URL
  */
 export async function createSundaySchoolCheckoutSession(
@@ -62,6 +62,9 @@ export async function createSundaySchoolCheckoutSession(
   const surchargeCents = netCents > 0 ? roundCentsForCurrency(grossUpTotal(netCents, cfg.pct, cfg.fixedCents).feeCents) : 0
   // The surcharge rides in the metadata so the webhook checks the exact amount charged, immune to a later rate change.
   const meta: Record<string, string> = { [SS_METADATA_KEY]: String(reg.id), ...(surchargeCents > 0 ? { [SS_SURCHARGE_KEY]: String(surchargeCents) } : {}) }
+  // Stripe rejects a reused key whose params differ. The surcharge changes the line items, so it joins the key: a rate
+  // change (or this feature's first deploy) between a call and its retry starts a fresh key instead of an idempotency error.
+  const stripeKey = surchargeCents > 0 ? `${idempotencyKey}-fee${surchargeCents}` : idempotencyKey
   const session = await getStripe().checkout.sessions.create({
     mode: "payment",
     // Card only: a delayed method (bank debit) can leave a "complete" session whose payment later fails, with no path to retry.
@@ -82,7 +85,7 @@ export async function createSundaySchoolCheckoutSession(
     cancel_url: `${origin}/sundayschoolform/success?paid=0&t=${encodeURIComponent(issuePayToken(reg.id, reg.createdAt?.getTime()))}`,
     metadata: meta,
     payment_intent_data: { metadata: meta },
-  }, { idempotencyKey })
+  }, { idempotencyKey: stripeKey })
   if (!session.url) throw new Error("Stripe returned no checkout URL")
   return { id: session.id, url: session.url }
 }

@@ -7,7 +7,8 @@ jest.mock("@/lib/prisma", () => {
 })
 jest.mock("@/lib/notifications", () => ({ notifyStripeAlert: jest.fn() }))
 jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn() }))
-jest.mock("@/lib/cardFeeSettings", () => ({ getCardFeeConfig: async () => ({ pct: 1.7, fixedCents: 30 }) }))
+const mockCardFee = jest.fn(async () => ({ pct: 1.7, fixedCents: 30 }))
+jest.mock("@/lib/cardFeeSettings", () => ({ getCardFeeConfig: () => mockCardFee() }))
 const create = jest.fn()
 jest.mock("@/lib/stripe", () => ({ getStripe: () => ({ checkout: { sessions: { create } } }), stripeConfigured: () => true }))
 
@@ -67,7 +68,7 @@ describe("createSundaySchoolCheckoutSession", () => {
     expect(verifyPayToken(cancel.searchParams.get("t"))).toBe(41)
     expect(args.allowed_payment_method_types).toEqual(["card"])
     expect(args.expires_at).toBeUndefined()
-    expect(create.mock.calls[0][1]).toEqual({ idempotencyKey: "key-1" })
+    expect(create.mock.calls[0][1]).toEqual({ idempotencyKey: "key-1-fee117" }) // surcharge is part of the key
     expect(args.metadata).toEqual({ sundaySchoolRegistrationId: "41", sundaySchoolSurchargeCents: "117" })
     expect(args.payment_intent_data.metadata).toEqual(args.metadata)
   })
@@ -88,6 +89,24 @@ describe("createSundaySchoolCheckoutSession", () => {
     jest.useFakeTimers().setSystemTime(Date.now() + 3_600_000)
     try { await createSundaySchoolCheckoutSession(reg, "https://crm.example.com", "k") } finally { jest.useRealTimers() }
     expect(create.mock.calls[1][0].cancel_url).toBe(create.mock.calls[0][0].cancel_url)
+  })
+
+  it("uses a different idempotency key when the card-fee rate changes, so Stripe never sees one key with two param sets", async () => {
+    create.mockResolvedValue({ id: "cs_1", url: "https://checkout.stripe.com/c/pay/cs_1" })
+    const reg = { id: 41, perChildCents: 2500, childCount: 2 }
+    await createSundaySchoolCheckoutSession(reg, "https://crm.example.com", "key-1")
+    mockCardFee.mockResolvedValueOnce({ pct: 2, fixedCents: 30 })
+    await createSundaySchoolCheckoutSession(reg, "https://crm.example.com", "key-1")
+    const [a, b] = create.mock.calls.map((c) => c[1].idempotencyKey)
+    expect(a).toBe("key-1-fee117")
+    expect(b).not.toBe(a)
+  })
+
+  it("leaves the key untouched when there is no surcharge", async () => {
+    create.mockResolvedValue({ id: "cs_1", url: "https://checkout.stripe.com/c/pay/cs_1" })
+    mockCardFee.mockResolvedValueOnce({ pct: 0, fixedCents: 0 })
+    await createSundaySchoolCheckoutSession({ id: 41, perChildCents: 2500, childCount: 2 }, "https://crm.example.com", "key-1")
+    expect(create.mock.calls[0][1]).toEqual({ idempotencyKey: "key-1" })
   })
 
   it("throws when Stripe returns no URL", async () => {
