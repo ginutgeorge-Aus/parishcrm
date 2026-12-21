@@ -129,10 +129,11 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
       take: 10,
       select: { date: true, attendance: { select: { status: true } } },
     }),
-    // AUD-5-37: people a teacher login can be linked to (live, tagged teachers; names only).
+    // AUD-5-37: people a teacher login can be linked to (live, tagged teachers; names only). A live person
+    // already linked to a login stays listed even if the tag was removed, so the select shows the current link.
     editor
       ? prisma.person.findMany({
-        where: { archivedAt: null, ministryRoles: { has: "SUNDAY_SCHOOL_TEACHER" } },
+        where: { archivedAt: null, OR: [{ ministryRoles: { has: "SUNDAY_SCHOOL_TEACHER" } }, { linkedLogins: { some: { archivedAt: null } } }] },
         select: { id: true, firstName: true, lastName: true },
         orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
       })
