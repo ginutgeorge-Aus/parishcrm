@@ -10,6 +10,7 @@ import { TurnstileWidget } from "@/components/public/TurnstileWidget"
 // configured at build time; otherwise the form behaves exactly as before
 // (honeypot + timing token). Server verification is the real gate — this is UX.
 import { TURNSTILE_SITE_KEY } from "@/lib/appConfig"
+import { FORM_ALREADY_SUBMITTED_MESSAGE } from "@/lib/formNonceMessages"
 
 type SoldOutType = { id: number; name: string }
 
@@ -59,7 +60,12 @@ export function WaitlistForm({ slug, soldOutTypes, allSoldOut, formToken }: Read
         body: JSON.stringify({ ticketTypeId, name, email, website, formToken, turnstileToken }),
       })
       const data = await res.json()
-      if (!res.ok) { setError(`${stripTrailingPunctuation(data.error ?? "Failed to join waitlist")}.${retryHint}`); return }
+      if (!res.ok) {
+        // A spent nonce can't be cleared by re-verifying; its own message already says to refresh.
+        if (data.error === FORM_ALREADY_SUBMITTED_MESSAGE) { setError(FORM_ALREADY_SUBMITTED_MESSAGE); return }
+        setError(`${stripTrailingPunctuation(data.error ?? "Failed to join waitlist")}.${retryHint}`)
+        return
+      }
       setSuccess(true)
     } catch {
       setError(`Network error.${retryHint}`)
