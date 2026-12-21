@@ -97,6 +97,16 @@
     @page {
       margin: 1.5cm;
     }
+
+    /* Printed reports: repeat table headings on every page and never split a
+       row across a page break. */
+    thead {
+      display: table-header-group;
+    }
+
+    tr {
+      break-inside: avoid;
+    }
   }
 }
 

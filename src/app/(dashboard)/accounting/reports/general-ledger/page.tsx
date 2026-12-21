@@ -14,6 +14,7 @@ import { withRunningBalance, signedCents } from "@/lib/generalLedgerExport"
 import { currentFYYear, fyDateRange, parseFyYearParam, fyRangeLabel } from "@/lib/fiscalYear"
 import { parseRouteId } from "@/lib/validation"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { PrintReportHeader, getChurchName } from "@/components/shared/PrintReportHeader"
 
 type Props = { searchParams: Promise<{ account?: string; year?: string }> }
 
@@ -87,9 +88,11 @@ export default async function GeneralLedgerPage(props: Readonly<Props>) {
           </>
         }
       />
-      <h2 className="hidden print:block text-xl font-semibold mb-4">
-        General Ledger{selectedAccount ? ` — ${selectedAccount.code} ${selectedAccount.name}` : ""} — FY {fyRangeLabel(year)}
-      </h2>
+      <PrintReportHeader
+        churchName={await getChurchName()}
+        title={`General Ledger${selectedAccount ? ` — ${selectedAccount.code} ${selectedAccount.name}` : ""}`}
+        period={`FY ${fyRangeLabel(year)}`}
+      />
 
       {!selectedAccount ? (
         <p className="text-sm text-muted-foreground">Select an account to view its ledger.</p>
