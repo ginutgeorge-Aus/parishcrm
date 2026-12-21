@@ -11,6 +11,8 @@ describe("print layout", () => {
   it("sets A4 and a footer with page number and generated date", () => {
     const css = printCss("21 Dec 2026")
     expect(css).toContain("size: A4")
+    // margin boxes only render inside a page margin; Chrome's "Margins: None" would hide the footer
+    expect(css).toMatch(/margin: 10mm/)
     expect(css).toContain('--print-generated: "21 Dec 2026"')
     expect(css).toContain('"Generated " var(--print-generated)')
     expect(css).toContain('"Page " counter(page) " of " counter(pages)')
