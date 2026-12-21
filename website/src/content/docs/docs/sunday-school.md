@@ -206,7 +206,7 @@ Emails are only ever sent by hand. Nothing goes out automatically when a child i
 - Each email greets the parent by first name and ends with the class and church name. One send
   per class every 5 minutes. To stop misuse, one send reaches at most 200 parents, and one person can make 10 sends per hour and 30 per day. The subject and message text are stored encrypted. A class in a locked (rolled-over) year cannot be emailed. The children are chosen when you press send: a child who is archived or leaves the class after that is not re-checked on a retry, so their parents still receive the queued email.
 - Sent emails are listed on the class page and the email page with how many were sent, failed,
-  unconfirmed (the mail server gave an unclear answer, so it is never resent) or still queued. Failed sends retry automatically, up to 3 attempts within 7 days; an unconfirmed send is never retried, and anything still queued after 7 days is closed as failed or unconfirmed. Each send is in the audit log
+  unconfirmed (the mail server gave an unclear answer, so it is never resent) or still queued. Failed sends retry automatically, up to 3 attempts within 7 days (attempts aborted by a mail outage are not counted); an unconfirmed send is never retried, and anything still queued after 7 days is closed as failed or unconfirmed. Each send is in the audit log
   (counts only, no addresses).
 
 ### Reports and export
