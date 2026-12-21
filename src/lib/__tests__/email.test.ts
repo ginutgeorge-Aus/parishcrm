@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { ResendError } from "@/lib/resendTransport"
 import * as React from "react"
 import { render } from "@react-email/render"
 import { sendWelcomeEmail, sendPasswordResetEmail, sendRegistrationConfirmationEmail, sendMembershipNotificationEmail, isTransientSmtpError, isAmbiguousDeliveryError, EMAIL_NOT_CONFIGURED, describeSendError, sendEmail, appendEmailFooter } from "@/lib/email"
@@ -155,6 +156,8 @@ describe("email", () => {
       [new Error("550 parent@example.com rejected"), "unknown error"],
       ["parent@example.com", "unknown error"],
       [null, "unknown error"],
+      [new ResendError("Resend request failed (network error or timeout) parent@example.com", undefined, true), "network error or timeout"],
+      [new ResendError("rejected parent@example.com", undefined, false), "unknown error"],
     ])("describes %p as %s", (cause, expected) => {
       expect(describeSendError(cause)).toBe(expected)
     })

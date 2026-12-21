@@ -153,7 +153,7 @@ export function isAmbiguousDeliveryError(err: unknown): boolean {
  * SMTP response to `message`, which can echo a recipient address, so only the error
  * `code` and numeric SMTP `responseCode` are kept — never the message text.
  * @param cause the send error
- * @returns e.g. "EENVELOPE, SMTP 550", or "unknown error" when neither is present
+ * @returns e.g. "EENVELOPE, SMTP 550", "network error or timeout" for an ambiguous Resend failure, or "unknown error" when nothing safe is present
  */
 export function describeSendError(cause: unknown): string {
   const e = cause as { code?: unknown; responseCode?: unknown; status?: unknown } | null | undefined
@@ -161,7 +161,10 @@ export function describeSendError(cause: unknown): string {
   if (typeof e?.code === "string" && /^[A-Za-z0-9_]{1,40}$/.test(e.code)) parts.push(e.code)
   if (typeof e?.responseCode === "number") parts.push(`SMTP ${e.responseCode}`)
   if (typeof e?.status === "number") parts.push(`HTTP ${e.status}`) // Resend transport
-  return parts.length ? parts.join(", ") : "unknown error"
+  if (parts.length) return parts.join(", ")
+  // Resend network error/timeout carries no code or status; keep that category
+  // (a fixed string, never the raw error text).
+  return isResendAmbiguous(cause) ? "network error or timeout" : "unknown error"
 }
 
 // Best-effort owner alert when a transactional send exhausts its retries.
