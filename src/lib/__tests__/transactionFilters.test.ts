@@ -5,7 +5,41 @@ import {
   monthOptions,
   monthRange,
   monthFromRange,
+  activeFilterChips,
 } from "@/lib/transactionFilters"
+
+describe("activeFilterChips", () => {
+  const lookups = {
+    accounts: [{ id: 4, code: "4100", name: "Offerings" }],
+    families: [{ id: 7, name: "Smith" }],
+    paymentAccounts: [{ id: 2, name: "Main bank" }],
+  }
+  const chipsFor = (qs: string) => activeFilterChips(new URLSearchParams(qs), lookups)
+
+  it("returns nothing when no filters (page ignored)", () => {
+    expect(chipsFor("page=3")).toEqual([])
+  })
+
+  it("labels each filter and merges from/to into one chip", () => {
+    expect(chipsFor("q=rent&from=2026-01-01&to=2026-01-31&account=4&type=INCOME&family=7&paymentAccount=2&reconciled=false")).toEqual([
+      { keys: ["q"], label: "Search: rent" },
+      { keys: ["from", "to"], label: "2026-01-01 → 2026-01-31" },
+      { keys: ["account"], label: "4100 Offerings" },
+      { keys: ["type"], label: "Income" },
+      { keys: ["family"], label: "Smith" },
+      { keys: ["paymentAccount"], label: "Main bank" },
+      { keys: ["reconciled"], label: "Pending" },
+    ])
+  })
+
+  it("handles open-ended ranges and unknown ids", () => {
+    expect(chipsFor("from=2026-01-01&account=99&reconciled=true")).toEqual([
+      { keys: ["from", "to"], label: "2026-01-01 → …" },
+      { keys: ["account"], label: "Account 99" },
+      { keys: ["reconciled"], label: "Reconciled" },
+    ])
+  })
+})
 
 describe("transactionListQuery", () => {
   it("keeps only known filter keys with non-empty string values", () => {

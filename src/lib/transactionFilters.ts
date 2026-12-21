@@ -64,6 +64,55 @@ export function transactionEditHref(id: number, listQuery: string): string {
   return listQuery ? `${base}?back=${encodeURIComponent(listQuery)}` : base
 }
 
+/** One removable "active filter" chip: the URL params it clears and its label. */
+export type FilterChip = { keys: string[]; label: string }
+
+/** Lookup tables used to turn id-valued filters into readable chip labels. */
+export type ChipLookups = {
+  accounts: { id: number; code: string; name: string }[]
+  families: { id: number; name: string }[]
+  paymentAccounts: { id: number; name: string }[]
+}
+
+/**
+ * Active filters (from the list's query params) as chips, in display order.
+ * `from`/`to` collapse into a single date chip. Unknown ids fall back to the raw
+ * value. `page` and unrecognised params never produce a chip.
+ */
+export function activeFilterChips(
+  params: { get(key: string): string | null },
+  lookups: ChipLookups
+): FilterChip[] {
+  const chips: FilterChip[] = []
+  const q = params.get("q")
+  if (q) chips.push({ keys: ["q"], label: `Search: ${q}` })
+  const from = params.get("from")
+  const to = params.get("to")
+  if (from || to) {
+    chips.push({ keys: ["from", "to"], label: `${from || "…"} → ${to || "…"}` })
+  }
+  const account = params.get("account")
+  if (account) {
+    const a = lookups.accounts.find((x) => String(x.id) === account)
+    chips.push({ keys: ["account"], label: a ? `${a.code} ${a.name}` : `Account ${account}` })
+  }
+  const type = params.get("type")
+  if (type) chips.push({ keys: ["type"], label: type === "INCOME" ? "Income" : "Expense" })
+  const family = params.get("family")
+  if (family) {
+    const f = lookups.families.find((x) => String(x.id) === family)
+    chips.push({ keys: ["family"], label: f ? f.name : `Family ${family}` })
+  }
+  const pa = params.get("paymentAccount")
+  if (pa) {
+    const p = lookups.paymentAccounts.find((x) => String(x.id) === pa)
+    chips.push({ keys: ["paymentAccount"], label: p ? p.name : `Payment account ${pa}` })
+  }
+  const reconciled = params.get("reconciled")
+  if (reconciled) chips.push({ keys: ["reconciled"], label: reconciled === "true" ? "Reconciled" : "Pending" })
+  return chips
+}
+
 export type MonthOption = { value: string; label: string }
 
 /** Index (year*12 + zero-based month) of a UTC-midnight calendar date. */

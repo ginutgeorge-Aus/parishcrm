@@ -79,8 +79,8 @@ export function ReconciliationFilters({
         aria-label="To date"
       />
       <Select
-        value={status || "all"}
-        onValueChange={(v: string) => update("status", v === "all" ? "" : v)}
+        value={status || "pending"}
+        onValueChange={(v: string) => update("status", v)}
       >
         <SelectTrigger className="w-36" aria-label="Status">
           <SelectValue />
