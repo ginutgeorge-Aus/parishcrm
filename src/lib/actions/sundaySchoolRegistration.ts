@@ -325,7 +325,11 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
   })
 }
 
-export type RegistrationMatch = { familyId: number; familyName: string; reason: "email" | "mobile" | "surname"; memberCount: number }
+/** An address as shown to the reviewer; every part is plaintext here, never stored in this form. */
+export type ReviewAddress = { street: string; suburb: string; state: string; postcode: string }
+
+/** `address` is the family's stored address, or null when the family has none (or it cannot be read). */
+export type RegistrationMatch = { familyId: number; familyName: string; reason: "email" | "mobile" | "surname"; memberCount: number; address: ReviewAddress | null }
 
 /** Existing families that may already hold this parent. Staff only; Sunday School parent registration must be on. */
 export async function findRegistrationMatches(registrationId: number): Promise<RegistrationMatch[]> {
@@ -346,12 +350,12 @@ async function matchesImpl(registrationId: number): Promise<RegistrationMatch[]>
 
   const out: RegistrationMatch[] = []
   const seen = new Set<number>()
-  const sel = { familyId: true, family: { select: { name: true, _count: { select: { people: { where: { archivedAt: null } } } } } } } as const
-  type Hit = { familyId: number; family: { name: string; _count: { people: number } } }
+  const sel = { familyId: true, family: { select: { name: true, address: true, suburb: true, state: true, postcode: true, _count: { select: { people: { where: { archivedAt: null } } } } } } } as const
+  type Hit = { familyId: number; family: { name: string; address: string | null; suburb: string | null; state: string | null; postcode: string | null; _count: { people: number } } }
   const push = (h: Hit, reason: RegistrationMatch["reason"]) => {
     if (seen.has(h.familyId)) return
     seen.add(h.familyId)
-    out.push({ familyId: h.familyId, familyName: h.family.name, reason, memberCount: h.family._count.people })
+    out.push({ familyId: h.familyId, familyName: h.family.name, reason, memberCount: h.family._count.people, address: storedAddress(h.family) })
   }
   // The row's own hashes are the primary parent's; the payload adds the second parent's email and mobile.
   const parents = registrationParents(reg.payload)
@@ -363,6 +367,12 @@ async function matchesImpl(registrationId: number): Promise<RegistrationMatch[]>
     for (const h of await prisma.person.findMany({ where: { lastName: { equals: surname, mode: "insensitive" }, archivedAt: null, family: { archivedAt: null } }, select: sel, distinct: ["familyId"], orderBy: { id: "asc" }, take: 10 })) push(h, "surname")
   }
   return out.slice(0, 10)
+}
+
+/** A family's stored (encrypted) address as plaintext, or null when it has none. An unreadable part reads as blank. */
+function storedAddress(f: { address: string | null; suburb: string | null; state: string | null; postcode: string | null }): ReviewAddress | null {
+  const a = { street: readStoredOrNull(f.address) ?? "", suburb: readStoredOrNull(f.suburb) ?? "", state: readStoredOrNull(f.state) ?? "", postcode: readStoredOrNull(f.postcode) ?? "" }
+  return a.street || a.suburb || a.state || a.postcode ? a : null
 }
 
 /** The submitted parents, or null when the stored payload cannot be read. */
@@ -393,7 +403,8 @@ const placementArg = z.object({
 })
 const approveOptsArg = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("create") }),
-  z.object({ mode: z.literal("merge"), familyId: pgIdArg }),
+  // `address` only matters when the family already has one: "keep" (default) leaves it, "registration" replaces it.
+  z.object({ mode: z.literal("merge"), familyId: pgIdArg, address: z.enum(["keep", "registration"]).optional() }),
 ])
 type Placement = z.infer<typeof placementArg>
 type ApproveOpts = z.infer<typeof approveOptsArg>
@@ -604,16 +615,22 @@ async function updateExistingPerson(tx: Prisma.TransactionClient, e: ExistingPer
 }
 
 /**
- * On a merge into an existing family, add the registration's address only when the family has none:
- * staff-maintained data is never overwritten by a public submission.
+ * On a merge into an existing family, apply the registration's address. A family with no address always gets it.
+ * A family that already has one keeps it unless the reviewer chose the registration's (`"registration"`): staff-maintained
+ * data is never overwritten by a public submission without that explicit choice.
  * @param tx approval transaction
- * @param familyId target family
+ * @param familyId target family (row already locked)
  * @param a the registration's address, absent on registrations stored before it was collected
+ * @param choice the reviewer's pick when the family already has an address; anything but "registration" keeps it
  */
-async function fillBlankFamilyAddress(tx: Prisma.TransactionClient, familyId: number, a: SundaySchoolRegistrationPayload["address"]): Promise<void> {
+async function applyFamilyAddress(
+  tx: Prisma.TransactionClient, familyId: number, a: SundaySchoolRegistrationPayload["address"], choice: "keep" | "registration" | undefined,
+): Promise<void> {
   if (!a) return
   const fam = await tx.family.findUnique({ where: { id: familyId }, select: { address: true, suburb: true, state: true, postcode: true } })
-  if (!fam || fam.address || fam.suburb || fam.state || fam.postcode) return
+  if (!fam) return
+  const hasAddress = !!(fam.address || fam.suburb || fam.state || fam.postcode)
+  if (hasAddress && choice !== "registration") return
   const data: Record<string, unknown> = { address: a.street, suburb: a.suburb, state: a.state, postcode: a.postcode }
   encryptFamilyFields(data as never)
   await tx.family.update({ where: { id: familyId }, data: data as never })
@@ -655,7 +672,7 @@ async function runApproval(
     const fam = await tx.family.findUnique({ where: { id: familyId }, select: { archivedAt: true } })
     if (!fam) throw new TargetFamilyMissingError()
     if (fam.archivedAt) throw new ArchivedFamilyError()
-    await fillBlankFamilyAddress(tx, familyId, p.address)
+    await applyFamilyAddress(tx, familyId, p.address, opts.address)
   }
 
   // Person is unique per family + name, archived rows included. Active people count as "already present";

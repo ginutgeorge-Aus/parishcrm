@@ -352,6 +352,26 @@ describe("approveSundaySchoolRegistration", () => {
     expect(tx.family.update).not.toHaveBeenCalled()
   })
 
+  it("replaces a merged family's existing address only when the reviewer picks the registration's", async () => {
+    tx.person.findMany.mockResolvedValue([])
+    tx.family.findUnique.mockResolvedValueOnce({ archivedAt: null }).mockResolvedValueOnce({ address: "enc:9 Old Rd", suburb: "enc:Oldtown", state: "enc:VIC", postcode: "enc:3000" })
+    await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42, address: "registration" }, [{ childIndex: 0, classId: 3 }])
+    expect(tx.family.update).toHaveBeenCalledWith({ where: { id: 42 }, data: { address: "1 Example St", suburb: "Sampletown", state: "NSW", postcode: "2000" } })
+  })
+
+  it("keeps the existing address when the reviewer chose to keep it", async () => {
+    tx.person.findMany.mockResolvedValue([])
+    tx.family.findUnique.mockResolvedValueOnce({ archivedAt: null }).mockResolvedValueOnce({ address: "enc:9 Old Rd", suburb: null, state: null, postcode: null })
+    await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42, address: "keep" }, [{ childIndex: 0, classId: 3 }])
+    expect(tx.family.update).not.toHaveBeenCalled()
+  })
+
+  it("rejects an address choice that is not keep or registration", async () => {
+    const res = await approveSundaySchoolRegistration(9, { mode: "merge", familyId: 42, address: "overwrite" } as never, [{ childIndex: 0, classId: 3 }])
+    expect(res).toHaveProperty("error")
+    expect(tx.family.update).not.toHaveBeenCalled()
+  })
+
   it("adds the submitted details to a matched child, keeping what is already on the record", async () => {
     tx.family.findUnique.mockResolvedValue({ archivedAt: null })
     tx.person.findMany.mockResolvedValue([
@@ -677,8 +697,16 @@ describe("findRegistrationMatches", () => {
     regDb.findUnique.mockResolvedValue({ emailHash: "hash:pat@example.com", mobileHash: "mhash:0400000000", parentName: "Pat Example" })
     const hit = { familyId: 42, family: { name: "Example", _count: { people: 3 } } }
     ;(prisma.person.findMany as jest.Mock).mockResolvedValue([hit])
-    expect(await findRegistrationMatches(9)).toEqual([{ familyId: 42, familyName: "Example", reason: "email", memberCount: 3 }])
+    expect(await findRegistrationMatches(9)).toEqual([{ familyId: 42, familyName: "Example", reason: "email", memberCount: 3, address: null }])
     expect((prisma.person.findMany as jest.Mock).mock.calls[0][0].where).toMatchObject({ emailHash: "hash:pat@example.com", archivedAt: null })
+  })
+
+  it("returns a matched family's stored address decrypted, so the reviewer can compare it", async () => {
+    regDb.findUnique.mockResolvedValue({ emailHash: "hash:pat@example.com", mobileHash: null, parentName: "Pat Example" })
+    const family = { name: "Example", address: "enc:9 Old Rd", suburb: "enc:Oldtown", state: "enc:VIC", postcode: "enc:3000", _count: { people: 3 } }
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([{ familyId: 42, family }])
+    const [m] = await findRegistrationMatches(9)
+    expect(m.address).toEqual({ street: "9 Old Rd", suburb: "Oldtown", state: "VIC", postcode: "3000" })
   })
 
   it("falls back to everything after the first name when the payload is unreadable, in a stable order", async () => {
@@ -774,8 +802,8 @@ describe("approval hardening (review round 4)", () => {
     ;(prisma.person.findMany as jest.Mock).mockImplementation(async ({ where }: { where: Record<string, unknown> }) =>
       where.emailHash ? [shared] : where.mobileHash ? [shared, mobileOnly] : [])
     expect(await findRegistrationMatches(9)).toEqual([
-      { familyId: 1, familyName: "Shared", reason: "email", memberCount: 2 },
-      { familyId: 2, familyName: "Mobile", reason: "mobile", memberCount: 1 },
+      { familyId: 1, familyName: "Shared", reason: "email", memberCount: 2, address: null },
+      { familyId: 2, familyName: "Mobile", reason: "mobile", memberCount: 1, address: null },
     ])
   })
 
