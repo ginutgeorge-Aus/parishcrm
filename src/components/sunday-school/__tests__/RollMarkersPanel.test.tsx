@@ -53,4 +53,19 @@ describe("RollMarkersPanel", () => {
     render(<RollMarkersPanel classId={1} markers={[linked]} assignable={assignable} people={people} />)
     expect(screen.getByLabelText("Person record for Volunteer One")).toHaveTextContent("Una Untagged")
   })
+  it("shows each marker's linked person only in its own selector, even with an empty shared list", () => {
+    const one = { ...markers[0], personId: 9, linkedPerson: { id: 9, name: "Una Untagged" } }
+    const two = { id: 3, name: "Volunteer Three", email: "volunteer3@example.com", active: true, personId: 11, warning: null as string | null, linkedPerson: { id: 11, name: "Ari Archived" } }
+    render(<RollMarkersPanel classId={1} markers={[one, two]} assignable={assignable} people={[]} />)
+    const first = screen.getByLabelText("Person record for Volunteer One")
+    const second = screen.getByLabelText("Person record for Volunteer Three")
+    expect(first).toHaveTextContent("Una Untagged")
+    expect(first).not.toHaveTextContent("Ari Archived")
+    expect(second).toHaveTextContent("Ari Archived")
+    expect(second).not.toHaveTextContent("Una Untagged")
+  })
+  it("still hides the selector when there are no people and no linked person", () => {
+    render(<RollMarkersPanel classId={1} markers={markers} assignable={assignable} people={[]} />)
+    expect(screen.queryByLabelText("Person record for Volunteer One")).toBeNull()
+  })
 })
