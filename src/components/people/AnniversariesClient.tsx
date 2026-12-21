@@ -14,16 +14,16 @@ import {
 } from "@/components/ui/table"
 import { ANNIVERSARY_WINDOWS } from "@/lib/anniversaries"
 import { sendAnniversaryEmail, sendAnniversaryEmailsBulk } from "@/lib/actions/anniversary"
+import { greetingEligible, greetingReason, type GreetingRow } from "@/lib/greetingStatus"
 import { FetchCapNotice } from "@/components/people/FetchCapNotice"
 
-type Row = {
+type Row = GreetingRow & {
   familyId: number
   names: string
   family: string
   date: string
   years: number
-  hasEmail: boolean
-  emailConsent: boolean
+  daysUntil: number
 }
 
 export function AnniversariesClient({
@@ -46,9 +46,10 @@ export function AnniversariesClient({
   const [sentIds, setSentIds] = useState<Set<number>>(new Set())
 
   const isSent = (r: Row) => sentIds.has(r.familyId)
-  const eligible = (r: Row) => r.hasEmail && r.emailConsent && !isSent(r)
-  const reason = (r: Row) =>
-    isSent(r) ? "Sent" : !r.hasEmail ? "No email" : !r.emailConsent ? "No consent" : "Ready"
+  const eligible = (r: Row) => greetingEligible(r, isSent(r))
+  // Bulk send covers anniversaries due today only (PO-approved).
+  const bulkEligible = (r: Row) => eligible(r) && r.daysUntil === 0
+  const reason = (r: Row) => greetingReason(r, isSent(r))
 
   const sendOne = (r: Row) => {
     setMessage(null)
@@ -72,20 +73,16 @@ export function AnniversariesClient({
 
   const sendAll = () => {
     setMessage(null)
-    const targetIds = rows.filter(eligible).map((r) => r.familyId)
     startTransition(async () => {
       try {
-        const res = await sendAnniversaryEmailsBulk(windowDays)
+        const res = await sendAnniversaryEmailsBulk()
         if ("error" in res) {
           setMessage(`❌ ${res.error}`)
         } else {
           setMessage(`✅ Sent ${res.sent}, skipped ${res.skipped}, failed ${res.failed}`)
-          // Bulk API returns only aggregate counts, not per-row ids. Mark the batch
-          // Sent only when every target went out cleanly — on any skip/failure leave
-          // rows eligible so the unsent ones can be retried (mirrors birthday/).
-          if (res.failed === 0 && res.skipped === 0) {
-            setSentIds((prev) => new Set([...prev, ...targetIds]))
-          }
+          // Mark only the families the server confirms it emailed: one flagged
+          // no-greetings after this page loaded is excluded server-side and must stay unsent.
+          setSentIds((prev) => new Set([...prev, ...res.sentIds]))
         }
       } catch {
         setMessage(`❌ Failed to send bulk anniversary emails`)
@@ -93,7 +90,7 @@ export function AnniversariesClient({
     })
   }
 
-  const eligibleCount = rows.filter(eligible).length
+  const eligibleCount = rows.filter(bulkEligible).length
 
   return (
     <div className="space-y-4">
@@ -101,7 +98,7 @@ export function AnniversariesClient({
         <h2 className="text-2xl font-semibold text-foreground">💍 Upcoming Anniversaries</h2>
         {canEdit && (
           <Button size="sm" onClick={sendAll} disabled={pending || eligibleCount === 0}>
-            Send all ({eligibleCount})
+            Send all due today ({eligibleCount})
           </Button>
         )}
       </div>

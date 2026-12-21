@@ -14,6 +14,7 @@
 - [ ] Types check (`npx tsc --noEmit`) for component/action changes
 - [ ] PR title follows Conventional Commits (`feat:`, `fix:`, …) — it becomes the CHANGELOG entry
 - [ ] Schema change? migration committed (`prisma migrate dev`) + client regenerated
+- [ ] **Migration?** safe to roll back: the previous app version still works against the new schema (additive / expand-then-contract), and the rollback path is noted below
 - [ ] Role checks enforced at **both** page and action for any new mutation
 - [ ] **Feature?** docs page added/updated in `website/src/content/docs/docs/` (what, who, config) — see the **Wiki check** job summary (docs coverage)
 - [ ] **Feature or behaviour change?** README feature/stack summary still accurate (update it in this PR if the change makes a README claim stale)

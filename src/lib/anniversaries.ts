@@ -14,6 +14,16 @@ function coupleOf(people: AnniversaryPerson[]): AnniversaryPerson[] {
   return [...couple].sort((a, b) => (a.role === "HEAD" ? -1 : 1) - (b.role === "HEAD" ? -1 : 1))
 }
 
+/**
+ * AUD-5-49: the anniversary message goes only while BOTH spouses are active on the family, so a
+ * widowed member is not sent a blessing. `people` already excludes archived members.
+ * @param people - Active couple members of the family.
+ * @returns True when both a HEAD and a SPOUSE are present.
+ */
+export function hasBothSpouses(people: AnniversaryPerson[]): boolean {
+  return people.some((p) => p.role === "HEAD") && people.some((p) => p.role === "SPOUSE")
+}
+
 // Whole years at the upcoming (this-year-or-next) occurrence of the anniversary.
 export function anniversaryYears(marriageDate: Date, today: Date): number {
   const start = new Date(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate())
@@ -22,7 +32,7 @@ export function anniversaryYears(marriageDate: Date, today: Date): number {
   return occYear - marriageDate.getUTCFullYear()
 }
 
-// Families whose next anniversary falls within [today, today+windowDays], 1st anniversary onward.
+// Families whose next anniversary falls within [today, today+windowDays], 1st anniversary onward, both spouses active.
 export function upcomingAnniversaries(families: AnniversaryFamily[], windowDays: number, today: Date): DueAnniversary[] {
   const start = new Date(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate())
   const out: DueAnniversary[] = []
@@ -36,7 +46,7 @@ export function upcomingAnniversaries(families: AnniversaryFamily[], windowDays:
     const yearsMarried = occ.getFullYear() - m.getUTCFullYear()
     if (yearsMarried < 1) continue // skip the wedding year itself
     const couple = coupleOf(f.people)
-    if (couple.length === 0) continue
+    if (!hasBothSpouses(couple)) continue
     const dateLabel = `${String(m.getUTCDate()).padStart(2, "0")}/${String(m.getUTCMonth() + 1).padStart(2, "0")}`
     out.push({ familyId: f.id, familyName: f.name, yearsMarried, daysUntil, dateLabel, coupleNames: couple.map((p) => p.firstName).join(" and "), recipients: couple })
   }

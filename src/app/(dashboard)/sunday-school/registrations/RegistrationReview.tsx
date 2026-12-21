@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useEffect, useRef, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { approveSundaySchoolRegistration, markSundaySchoolRegistrationPaid, rejectSundaySchoolRegistration, type RegistrationMatch } from "@/lib/actions/sundaySchoolRegistration"
@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button"
 import { FormFeedback } from "@/components/ui/FormFeedback"
 import { Textarea } from "@/components/ui/textarea"
 import { toastResult } from "@/lib/toastResult"
+import { useConfirm } from "@/components/shared/useConfirm"
+import { paymentReference } from "@/lib/sundaySchoolPayment"
 import { fmtAUD, centsToNumber } from "@/lib/formatting"
 
 type Reg = {
@@ -15,7 +17,8 @@ type Reg = {
   submitted: string
   /** Payload could not be decrypted or validated: no details, reject only. */
   unreadable?: false
-  parent: { name: string; email: string; mobile: string }
+  /** Father then mother; a registration submitted before two parents were collected has one entry. */
+  parents: { name: string; email: string; mobile: string }[]
   emergency: { name: string; phone: string }
   /** Fee and how it is paid; method null on registrations from before fees existed. */
   payment: { method: "CARD" | "BANK_TRANSFER" | null; status: "UNPAID" | "PAID"; feeCents: number | null }
@@ -31,13 +34,13 @@ type ClassOpt = { id: number; name: string; location: string }
 const REASON: Record<RegistrationMatch["reason"], string> = { email: "same email", mobile: "same mobile", surname: "same surname" }
 
 /** One pending registration: details, a family choice (new or existing), a class per child, approve or reject. */
-export function RegistrationReview({ reg, classes, yearLocked = false }: Readonly<{ reg: Reg | UnreadableReg; classes: ClassOpt[]; yearLocked?: boolean }>) {
-  if (reg.unreadable) return <UnreadableRegistration reg={reg} />
-  return <ReadableRegistration reg={reg} classes={classes} yearLocked={yearLocked} />
+export function RegistrationReview({ reg, classes, yearLocked = false, year }: Readonly<{ reg: Reg | UnreadableReg; classes: ClassOpt[]; yearLocked?: boolean; year: number }>) {
+  if (reg.unreadable) return <UnreadableRegistration reg={reg} year={year} />
+  return <ReadableRegistration reg={reg} classes={classes} yearLocked={yearLocked} year={year} />
 }
 
 /** A pending row whose stored payload cannot be read. Staff can only reject it. */
-function UnreadableRegistration({ reg }: Readonly<{ reg: UnreadableReg }>) {
+function UnreadableRegistration({ reg, year }: Readonly<{ reg: UnreadableReg; year: number }>) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
@@ -59,7 +62,7 @@ function UnreadableRegistration({ reg }: Readonly<{ reg: UnreadableReg }>) {
   }
   return (
     <section className="space-y-3 rounded-lg border border-destructive/40 bg-card p-4">
-      <h3 className="font-semibold">Unreadable registration (submitted {reg.submitted})</h3>
+      <h3 className="font-semibold">Unreadable Sunday School {year} registration (submitted {reg.submitted})</h3>
       <p className="text-sm text-muted-foreground">This request could not be decrypted or read, so it cannot be approved. Reject it; the parent can submit the form again.</p>
       <FormFeedback state={{ error }} />
       <Button variant="destructive" disabled={pending} onClick={reject}>Reject</Button>
@@ -67,7 +70,7 @@ function UnreadableRegistration({ reg }: Readonly<{ reg: UnreadableReg }>) {
   )
 }
 
-function ReadableRegistration({ reg, classes, yearLocked }: Readonly<{ reg: Reg; classes: ClassOpt[]; yearLocked: boolean }>) {
+function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg: Reg; classes: ClassOpt[]; yearLocked: boolean; year: number }>) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
@@ -75,17 +78,40 @@ function ReadableRegistration({ reg, classes, yearLocked }: Readonly<{ reg: Reg;
   const [classFor, setClassFor] = useState<(number | null)[]>(reg.children.map(() => null))
   const [rejecting, setRejecting] = useState(false)
   const [note, setNote] = useState("")
+  const { confirm, dialog } = useConfirm()
+  const markPaidButton = useRef<HTMLButtonElement>(null)
+  const refocusMarkPaid = useRef(false)
+  // The button is disabled while the action runs and a disabled button cannot take focus, so restore it once pending ends.
+  useEffect(() => {
+    if (!pending && refocusMarkPaid.current) {
+      refocusMarkPaid.current = false
+      markPaidButton.current?.focus()
+    }
+  }, [pending])
+
+  /** Marking paid is not undoable from the UI, so ask first. */
+  async function confirmMarkPaid() {
+    const ok = await confirm({
+      title: "Mark this bank transfer as paid?",
+      description: `Confirm the ${reg.payment.feeCents == null ? "" : fmtAUD(centsToNumber(reg.payment.feeCents)) + " "}transfer with reference ${paymentReference(reg.id)} has arrived in the bank account.`,
+      confirmLabel: "Mark paid",
+    })
+    if (ok) run(() => markSundaySchoolRegistrationPaid(reg.id), () => { refocusMarkPaid.current = true })
+    // The dialog is opened from code, not a Radix trigger, so hand focus back to the button that opened it.
+    else markPaidButton.current?.focus()
+  }
 
   /**
    * Run an approve/reject action: show its error inline, or toast its result and refresh the list.
    * @param action the Server Action call to run
+   * @param onFail called after a failure is shown, e.g. to restore focus
    */
-  function run(action: () => Promise<{ error: string } | { success: string } | undefined>) {
+  function run(action: () => Promise<{ error: string } | { success: string } | undefined>, onFail?: () => void) {
     setError(null)
     startTransition(async () => {
       try {
         const res = await action()
-        if (res && "error" in res) setError(res.error)
+        if (res && "error" in res) { setError(res.error); onFail?.() }
         else {
           // The card leaves the list on refresh, so the result (e.g. which existing child was updated) goes to a toast.
           if (res) toastResult(res)
@@ -94,15 +120,23 @@ function ReadableRegistration({ reg, classes, yearLocked }: Readonly<{ reg: Reg;
       } catch {
         // Transport failure: the server action never answered, so show a retry message instead of an unhandled rejection.
         setError("Something went wrong. Please try again.")
+        onFail?.()
       }
     })
   }
 
   return (
     <section className="space-y-4 rounded-lg border bg-card p-4">
+      {dialog}
       <div>
-        <h3 className="font-semibold">{reg.parent.name}</h3>
-        <p className="text-sm text-muted-foreground">{reg.parent.email} · {reg.parent.mobile} · submitted {reg.submitted}</p>
+        <h3 className="font-semibold">Sunday School {year} registration</h3>
+        {reg.parents.map((x, i) => (
+          <p key={i} className="text-sm">
+            <span className="font-medium">{reg.parents.length > 1 ? `${i === 0 ? "Father" : "Mother"}: ` : ""}{x.name}</span>
+            <span className="text-muted-foreground"> · {x.email} · {x.mobile}</span>
+          </p>
+        ))}
+        <p className="text-sm text-muted-foreground">Submitted {reg.submitted}</p>
         <p className="text-sm text-muted-foreground">Emergency contact: {reg.emergency.name}, {reg.emergency.phone} · Photo consent: {reg.photoConsent ? "yes" : "no"}</p>
         {reg.notes && <p className="mt-1 text-sm">Note: {reg.notes}</p>}
         {reg.payment.method && (
@@ -113,7 +147,7 @@ function ReadableRegistration({ reg, classes, yearLocked }: Readonly<{ reg: Reg;
               {reg.payment.status === "PAID" ? "Paid" : "Not yet paid"}
             </span>
             {reg.payment.method === "BANK_TRANSFER" && reg.payment.status === "UNPAID" && (
-              <Button type="button" variant="outline" size="sm" className="ml-2" disabled={pending} onClick={() => run(() => markSundaySchoolRegistrationPaid(reg.id))}>
+              <Button ref={markPaidButton} type="button" variant="outline" size="sm" className="ml-2" disabled={pending} onClick={confirmMarkPaid}>
                 Mark paid
               </Button>
             )}

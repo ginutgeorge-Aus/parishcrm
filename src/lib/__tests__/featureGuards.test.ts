@@ -63,6 +63,9 @@ const GUARDED_ACTIONS: Record<string, string> = {
   "src/lib/actions/sundaySchool.ts": "sundaySchool",
   "src/lib/actions/sundaySchoolAttendance.ts": "sundaySchool",
   "src/lib/actions/sundaySchoolExam.ts": "sundaySchool",
+  "src/lib/actions/sundaySchoolImport.ts": "sundaySchool",
+  "src/lib/actions/sundaySchoolMessage.ts": "sundaySchool",
+  "src/lib/actions/sundaySchoolTeacherLink.ts": "sundaySchool",
   "src/lib/actions/sundaySchoolRegistration.ts": "sundaySchoolRegistration",
   "src/lib/actions/clearance.ts": "clearances",
   "src/lib/actions/familyUpdate.ts": "familyUpdates",
@@ -86,7 +89,6 @@ const GUARDED_ACTIONS: Record<string, string> = {
   "src/lib/actions/pettyCashReceipt.ts": "pettyCash",
   "src/lib/actions/pettyCashSession.ts": "pettyCash",
   "src/lib/actions/pettyCashTransfer.ts": "pettyCash",
-  "src/lib/actions/serviceType.ts": "pettyCash",
   "src/lib/actions/budget.ts": "budget",
   "src/lib/actions/transaction.ts": "accounting",
   "src/lib/actions/transactionAttachment.ts": "accounting",
@@ -111,8 +113,10 @@ const GUARDED_ROUTES: Record<string, string> = {
   "src/app/api/events/[slug]/export-csv/route.ts": "events",
   "src/app/api/event-exports/[id]/csv/route.ts": "events",
   "src/app/api/events/[slug]/image/[kind]/route.ts": "events",
+  "src/app/api/sunday-school/[id]/export/route.ts": "sundaySchool",
   "src/app/api/welcome-letter/preview/route.ts": "welcomeLetter",
   "src/app/api/clearances/export/route.ts": "clearances",
+  "src/app/api/sunday-school/[id]/roster/route.ts": "sundaySchool",
   "src/app/api/people/[id]/clearances/[clearanceId]/route.ts": "clearances",
   "src/app/api/import/bank-statement/route.ts": "bankImport",
   "src/app/api/import/bank-statement/confirm/route.ts": "bankImport",
@@ -127,6 +131,7 @@ const GUARDED_ROUTES: Record<string, string> = {
   "src/app/api/cron/send-reminders/route.ts": "events",
   "src/app/api/cron/send-celebrations/route.ts": "celebrations",
   "src/app/api/cron/send-clearance-digest/route.ts": "clearances",
+  "src/app/api/sunday-school/[id]/badges/route.ts": "sundaySchool",
   // Route handlers inside gated page segments: a segment layout never wraps a route.ts.
   "src/app/(dashboard)/accounting/dgr-receipts/[id]/pdf/route.ts": "dgrReceipts",
   "src/app/(dashboard)/accounting/giving-statements/[familyId]/pdf/route.ts": "receipts",
@@ -142,6 +147,7 @@ const EXEMPT_API_ROUTES: Record<string, string> = {
   "src/app/api/health/route.ts": "core: uptime/health probe",
   "src/app/api/cron/error-issues/route.ts": "core: error digest, not feature-owned",
   "src/app/api/cron/send-group-messages/route.ts": "core: group email retry (#657), groups has no feature flag",
+  "src/app/api/cron/send-ss-messages/route.ts": "an already-queued parent email must finish even if Sunday School is turned off (like the in-app ssMessages job)",
   "src/app/api/cron/sweep-checkouts/route.ts": "in-flight payments must settle while events is off",
   "src/app/api/stripe/webhook/route.ts": "in-flight payments must settle while events is off",
   "src/app/api/import/families/route.ts": "core: family CSV import (admin only)",
@@ -390,6 +396,8 @@ const CORE_ACTIONS = new Set([
   "groupMessage.ts",
   // Service headcount attendance (#308): core, no feature flag; role gated (attendance.test.ts).
   "attendance.ts",
+  // Service types (AUD-5-26): attendance uses them with Petty cash off, so no feature flag; ADMIN gated (roleMatrix.test.ts).
+  "serviceType.ts",
   // Pastoral care (#305): core, no feature flag; role gated (ADMIN | PASTOR, assignee
   // scope) in followUp.test.ts / prayerRequest.test.ts.
   "followUp.ts",
@@ -422,6 +430,7 @@ it("every Server Action file is classified (feature-owned, mixed, or core)", () 
 const PUBLIC_ACTIONS = new Set([
   "membership.ts:submitMembershipApplication",
   "sundaySchoolRegistration.ts:submitSundaySchoolRegistration",
+  "sundaySchoolRegistration.ts:retrySundaySchoolCardPayment",
   "familyUpdate.ts:submitFamilyUpdate",
   "eventCheckout.ts:startEventCheckout",
   "eventCheckout.ts:startExistingRegistrationCheckout",

@@ -207,8 +207,14 @@ export async function updateExam(id: number, _prev: ActionResult, formData: Form
   revalidateExams(g.classId)
 }
 
-/** Archive (never delete) an exam so its results survive. canMarkRoll-gated. */
+/**
+ * Archive (never delete) an exam so its results survive. Managers only
+ * (canManageSundaySchool): there is no restore, so a teacher must not hide a whole exam (AUD-5-33).
+ */
 export async function archiveExam(id: number): Promise<ActionResult> {
+  const pre = await examPreamble()
+  if ("error" in pre) return pre
+  if (!canManageSundaySchool(pre.session.user.role)) return { error: "Unauthorized" }
   const g = await examGuard(id)
   if ("error" in g) return { error: g.error }
   const r = await withAuditedLiveClass("archiveExam", g.classId, async (tx) => {

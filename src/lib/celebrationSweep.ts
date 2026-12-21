@@ -12,6 +12,7 @@ import { pronouns } from "@/lib/pronouns"
 import { upcomingBirthdays, type BirthdayPerson } from "@/lib/birthdays"
 import { upcomingAnniversaries, type AnniversaryFamily, type FamilyRoleLite } from "@/lib/anniversaries"
 import { claimCelebrationSend, hasLiveCelebrationSlot, isCelebrationUnresolved, BIRTHDAY_ACTION, ANNIVERSARY_ACTION, type CelebrationAction } from "@/lib/celebrationClaim"
+import { DeliveryStatus } from "@/lib/generated/prisma/enums"
 import { deliverCelebration } from "@/lib/celebrationDeliver"
 
 // inFlight: lost the claim to a slot still unresolved elsewhere (PENDING/FAILED); only present when > 0.
@@ -56,6 +57,7 @@ export async function sendDueCelebrations(
  * @returns Per-kind counts for today and for the catch-up pass.
  */
 export async function runCelebrationSweep(now: Date): Promise<Record<string, unknown>> {
+  await pruneCelebrationSends(now)
 
   const flags = await readAutoEmailFlags()
   const today = sydneyToday(now)
@@ -75,6 +77,34 @@ export async function runCelebrationSweep(now: Date): Promise<Record<string, unk
   const lateAnniversaries = flags.anniversary ? await sendDueAnniversaries(catchUp) : ZERO
 
   return { birthdays, anniversaries, catchUp: { birthdays: lateBirthdays, anniversaries: lateAnniversaries } }
+}
+
+// Slots older than this are dead weight: the catch-up pass only looks back one day and bulk sends are
+// due-today only. Birthday rows also hold a readable day and month of birth, so they are not kept (AUD-5-50).
+const SEND_LOG_RETENTION_DAYS = 7
+// UNKNOWN rows are terminal and may mean the mail is already out, so they outlive the normal window as a
+// guard against a re-send, but still go eventually: they hold the same day and month of birth.
+const UNKNOWN_RETENTION_DAYS = 90
+
+/**
+ * Deletes celebration send-log rows older than the retention window (UNKNOWN rows: the longer one).
+ * Best-effort: a failure is logged and never blocks the day's sends.
+ * @param now - Run instant; picks the Sydney day.
+ */
+async function pruneCelebrationSends(now: Date): Promise<void> {
+  const cutoffFor = (days: number) => new Date(sydneyToday(now).getTime() - days * 86_400_000).toISOString().slice(0, 10)
+  try {
+    await prisma.celebrationSend.deleteMany({
+      where: {
+        OR: [
+          { sendDate: { lt: cutoffFor(SEND_LOG_RETENTION_DAYS) }, status: { not: DeliveryStatus.UNKNOWN } },
+          { sendDate: { lt: cutoffFor(UNKNOWN_RETENTION_DAYS) }, status: DeliveryStatus.UNKNOWN },
+        ],
+      },
+    })
+  } catch (e) {
+    logger.error(`[celebration] send-log cleanup failed: ${e instanceof Error ? e.message : String(e)}`)
+  }
 }
 
 /**
@@ -172,7 +202,7 @@ async function sendCelebrationBirthday(
  */
 async function sendDueBirthdays(pass: Pass): Promise<Counts> {
   const rows = await prisma.person.findMany({
-    where: { dateOfBirth: { not: null }, archivedAt: null },
+    where: { dateOfBirth: { not: null }, archivedAt: null, family: { noGreetings: false } },
     select: {
       id: true, firstName: true, lastName: true, dateOfBirth: true,
       email: true, emailConsent: true, gender: true, family: { select: { name: true } },
@@ -216,7 +246,7 @@ async function sendDueBirthdays(pass: Pass): Promise<Counts> {
 async function sendDueAnniversaries(pass: Pass): Promise<Counts> {
   const { sendDate } = pass
   const rows = await prisma.family.findMany({
-    where: { marriageDate: { not: null }, archivedAt: null },
+    where: { marriageDate: { not: null }, archivedAt: null, noGreetings: false },
     select: {
       id: true, name: true, marriageDate: true,
       people: {

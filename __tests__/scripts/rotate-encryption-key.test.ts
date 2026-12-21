@@ -402,7 +402,7 @@ describe("FIELDS map", () => {
   // Changing FIELDS without updating this list (or vice-versa) fails CI, so a
   // newly-encrypted column can never be silently omitted from key rotation.
   const CANONICAL: Record<string, string[]> = {
-    family: ["address", "suburb", "state", "postcode", "homePhone", "notes"],
+    family: ["address", "suburb", "state", "postcode", "homePhone", "notes", "intakeNotes"],
     // notes added: Person.notes is now encrypted on write, same as
     // Family.notes — previously it rode through unencrypted entirely.
     person: [
@@ -430,6 +430,7 @@ describe("FIELDS map", () => {
     // Parent Sunday School registration (src/lib/actions/sundaySchoolRegistration.ts).
     sundaySchoolRegistration: ["payload", "email", "mobile", "reviewNote"],
     groupMessage: ["body"],
+    sundaySchoolMessage: ["subject", "body"],
     // two more orphans the coverage guard surfaced — donorEmail
     // (dgrReceipt.ts) and filename (transactionAttachment.ts). The attachment
     // blob column `data` (BYTEA) is now re-keyed via the blob path and

@@ -1,5 +1,6 @@
 /** @jest-environment node */
-import { membershipPayloadSchema, membershipSubmitSchema, encryptPayload, readPayload, buildNotesBlock, deriveFamilyName, officeSignatureLabel, overseasFieldLabels, splitPhoneEmail } from "@/lib/membership"
+import { labelForPath, firstIssueMessage, membershipPayloadSchema, membershipSubmitSchema, encryptPayload, readPayload, buildNotesBlock, deriveFamilyName, officeSignatureLabel, overseasFieldLabels, splitPhoneEmail } from "@/lib/membership"
+import { z } from "zod"
 import { encrypt } from "@/lib/crypto"
 
 const base = {
@@ -169,5 +170,35 @@ describe("splitPhoneEmail", () => {
     expect(splitPhoneEmail(null)).toEqual({ email: null, mobile: null })
     expect(splitPhoneEmail("ask mum")).toEqual({ email: null, mobile: null })
     expect(splitPhoneEmail("kid@bad")).toEqual({ email: null, mobile: null })
+  })
+})
+
+describe("labelForPath / firstIssueMessage whole-section paths", () => {
+  it("labels top-level fields that have no sub-field", () => {
+    expect(labelForPath(["emergencyContact"])).toBe("Emergency contact")
+    expect(labelForPath(["notes"])).toBe("Notes")
+    expect(labelForPath(["children"])).toBe("Children")
+    expect(labelForPath(["parents"])).toBe("Parents")
+  })
+
+  it("keeps nested-path labels", () => {
+    expect(labelForPath(["emergencyContact", "phone"])).toBe("Emergency contact phone")
+    expect(labelForPath(["children", 1, "dateOfBirth"])).toBe("Child 2 date of birth")
+    expect(labelForPath(["spouse", "dateOfMarriage"])).toBe("Spouse date of marriage")
+  })
+
+  it("says 'Too many entries' (not 'Too long') for an oversized list, without echoing values", () => {
+    const err = new z.ZodError([{ code: "too_big", origin: "array", maximum: 6, inclusive: true, input: ["secret"], path: ["children"], message: "x" }])
+    expect(firstIssueMessage(err)).toEqual({ error: "Children: Too many entries", field: "children" })
+  })
+
+  it("still says 'Too long' for an oversized string", () => {
+    const err = new z.ZodError([{ code: "too_big", origin: "string", maximum: 5, inclusive: true, path: ["notes"], message: "x" }])
+    expect(firstIssueMessage(err)).toEqual({ error: "Notes: Too long", field: "notes" })
+  })
+
+  it("an empty parents list shows the schema message", () => {
+    const err = new z.ZodError([{ code: "too_small", origin: "array", minimum: 1, inclusive: true, input: [], path: ["parents"], message: "Add a parent" }])
+    expect(firstIssueMessage(err)).toEqual({ error: "Parents: Add a parent", field: "parents" })
   })
 })

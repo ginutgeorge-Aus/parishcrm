@@ -32,14 +32,21 @@ email, have no email address, or whose address cannot be read. Members who share
 sharing an address.
 
 - Each person gets their own email, greeted by first name, signed with the group and church name.
-  Addresses are never shown to other recipients and never stored with the message.
+  Addresses are never shown to other recipients and never stored with the message. When a church
+  email is saved in Settings (the mail sender address does not count), replies go to it (Reply-To)
+  and the email ends with a line telling the member to write there to stop group emails. Nothing
+  reads replies automatically: the office turns off that person's email consent by hand.
 - **Sent messages** shows the latest 20 messages (use *Older messages* for earlier ones), each
   with a count per status: *Queued*, *Sent*, *Failed* or *Unconfirmed*. Opening a message lists
   the people who have not been sent it yet; people who received it are counted, not listed.
 - A send that fails cleanly (for example the mail server was unreachable) is retried
   automatically, up to 3 tries, for 7 days after the message was written. A person who is no
   longer eligible when the email goes out (left the group, archived, opted out, or no address) is
-  marked *Failed* and is not retried. Anyone still *Queued* after 7 days is marked *Failed* if the app never tried to send, or
+  marked *Failed* and is not retried. If 3 sends in a row fail because the mail server is
+  unreachable, the pass stops early and the app gives those 3 tries back (best effort: if the
+  database is also failing at that moment, the tries stay used), so an outage does not normally
+  use up anyone's retries. An address the mail server rejects (for example "no such user") counts as
+  a normal failed try and does not stop the pass. Anyone still *Queued* after 7 days is marked *Failed* if the app never tried to send, or
   *Unconfirmed* if a send started but never finished.
 - When a send fails, the owner notification address gets one alert per delivery pass, not one
   per person. A retry of the same message can raise another alert. The alert is sent once

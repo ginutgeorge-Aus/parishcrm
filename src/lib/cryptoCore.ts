@@ -61,9 +61,23 @@ function hasEncryptedShape(value: string): boolean {
 
 type Keyring = { keys: Map<string, Buffer>; currentId: string }
 
-// Resolved from env on every call (like the previous per-call getKey()) so
-// tests and rotations can change the keyring without module reloads.
+// Resolved from env once and cached: scanning every env var per encrypt/decrypt made large
+// exports and lists slow. A key rotation is an env change plus a process restart, so the cache
+// never needs to invalidate in production; tests that change the env call resetKeyringCache().
+let cachedKeyring: Keyring | null = null
+
+/** Drops the cached keyring so the next crypto call re-reads the env (tests, key-rotation scripts that swap env in-process). */
+export function resetKeyringCache(): void {
+  cachedKeyring = null
+}
+
 function loadKeyring(): Keyring {
+  // Only a fully validated keyring is cached, so a misconfigured env keeps throwing on every call.
+  cachedKeyring ??= readKeyringFromEnv()
+  return cachedKeyring
+}
+
+function readKeyringFromEnv(): Keyring {
   const keys = new Map<string, Buffer>()
   for (const [name, val] of Object.entries(process.env)) {
     const m = /^ENCRYPTION_KEY_(V\d+)$/.exec(name)
@@ -258,6 +272,25 @@ function blindIndexKey(label: string): Buffer {
   const v1 = keys.get("v1")
   if (!v1) throw new Error(`${label} blind index requires the v1 encryption key`)
   return Buffer.from(hkdfSync("sha256", v1, Buffer.alloc(0), `${label}-blind-index-v1`, 32))
+}
+
+/**
+ * Derive a purpose-bound 32-byte HMAC key from the v1 encryption key (HKDF,
+ * info = `<label>-domain-key-v1`). Distinct from every blind-index key and from
+ * the encryption key itself, and stable across key rotation like the blind
+ * indexes. Use for signing tokens that must verify with no new env var.
+ *
+ * ROTATION RULE: the key derives from `ENCRYPTION_KEY_V1` ONLY, never the current
+ * key. Rotating to v2+ leaves every signature valid; retiring or changing v1
+ * invalidates every token already issued (all printed Sunday School badges stop
+ * scanning until reprinted). Never retire v1.
+ * @param label domain-separation label, unique per use (e.g. "ss-badge")
+ */
+export function deriveDomainKey(label: string): Buffer {
+  const { keys } = loadKeyring()
+  const v1 = keys.get("v1")
+  if (!v1) throw new Error(`${label} domain key requires the v1 encryption key`)
+  return Buffer.from(hkdfSync("sha256", v1, Buffer.alloc(0), `${label}-domain-key-v1`, 32))
 }
 
 export function hmacEmail(email: string): string {

@@ -135,10 +135,10 @@ describe("upsertSetting", () => {
     expect(result).toEqual({ success: "Settings saved" })
   })
 
-  it("rejects a non-email churchEmail via the generic path", async () => {
+  it("rejects churchEmail on the generic path (updateChurchInfo is its only writer)", async () => {
     mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
-    const result = await upsertSetting(undefined, makeFormData("churchEmail", "nope"))
-    expect(result).toEqual({ error: "Invalid email address" })
+    const result = await upsertSetting(undefined, makeFormData("churchEmail", "a@b.com"))
+    expect(result).toEqual({ error: "Invalid setting key" })
   })
 
   it("accepts a valid membershipSecretaryEmail", async () => {
@@ -469,14 +469,29 @@ describe("upsertSetting Sunday School fee keys", () => {
     expect(mockUpsert).toHaveBeenCalledWith({ where: { key: "sundaySchoolFeePerChild" }, create: { key: "sundaySchoolFeePerChild", value: stored }, update: { value: stored } })
   })
 
-  it.each(["abc", "-5", "1.234", "1000.01", "1e3"])("rejects fee %p", async (input) => {
+  it.each(["abc", "-5", "1.234", "1000.01", "1e3", "0.01", "0.49"])("rejects fee %p", async (input) => {
     expect(await upsertSetting(undefined, makeFormData("sundaySchoolFeePerChild", input))).toHaveProperty("error")
     expect(mockUpsert).not.toHaveBeenCalled()
   })
 
-  it("saves a bank BSB and account number", async () => {
-    expect(await upsertSetting(undefined, makeFormData("sundaySchoolBankBsb", "062-000"))).toEqual({ success: "Settings saved" })
-    expect(await upsertSetting(undefined, makeFormData("sundaySchoolBankAccount", "1234 5678"))).toEqual({ success: "Settings saved" })
+  it("accepts the 0.50 card minimum and 0 (no fee)", async () => {
+    expect(await upsertSetting(undefined, makeFormData("sundaySchoolFeePerChild", "0.50"))).toEqual({ success: "Settings saved" })
+    expect(await upsertSetting(undefined, makeFormData("sundaySchoolFeePerChild", "0"))).toEqual({ success: "Settings saved" })
+  })
+
+  it.each([["sundaySchoolBankBsb", "062-000"], ["sundaySchoolBankBsb", "062000"], ["sundaySchoolBankBsb", ""], ["sundaySchoolBankAccount", "1234 5678"]])("saves %s %p", async (key, input) => {
+    expect(await upsertSetting(undefined, makeFormData(key, input))).toEqual({ success: "Settings saved" })
+    expect(mockUpsert).toHaveBeenCalledWith(expect.objectContaining({ where: { key } }))
+  })
+
+  it.each(["---", " - ", "12345", "1234567", "062--00", "abc-def", "<b>x</b>"])("rejects BSB %p", async (input) => {
+    expect(await upsertSetting(undefined, makeFormData("sundaySchoolBankBsb", input))).toHaveProperty("error")
+    expect(mockUpsert).not.toHaveBeenCalled()
+  })
+
+  it.each(["- -", "---"])("rejects account number %p with no digits", async (input) => {
+    expect(await upsertSetting(undefined, makeFormData("sundaySchoolBankAccount", input))).toHaveProperty("error")
+    expect(mockUpsert).not.toHaveBeenCalled()
   })
 
   it.each(["<b>x</b>", "12345678901234567890123"])("rejects bank field %p", async (input) => {

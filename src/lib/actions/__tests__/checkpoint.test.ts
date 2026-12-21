@@ -120,6 +120,20 @@ describe("markBroken", () => {
     expect(logAuditTx).toHaveBeenCalledWith(prisma, 1, "CHECKPOINT_FAILED", "Report", 42, { checkpointId: validId })
   })
 
+  it("AUD-5-54: the issue names the reporter as `user #<id>` only (no name or role)", async () => {
+    mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN", name: "Sam Secret", email: "sam@example.org" } })
+    mockCreateIssue.mockResolvedValue({ number: 43 })
+    mockUpsert.mockResolvedValue({})
+    mockReportCreate.mockResolvedValue({})
+    await markBroken(validId, "button does nothing")
+    const { title, body } = mockCreateIssue.mock.calls[0][0] as { title: string; body: string }
+    expect(body).toContain("- Reported by: user #1\n")
+    for (const leaked of ["Sam", "Secret", "sam@example.org", "ADMIN"]) {
+      expect(body).not.toContain(leaked)
+      expect(title).not.toContain(leaked)
+    }
+  })
+
   it("returns the audit error when the in-transaction audit write fails after the issue is filed", async () => {
     mockCreateIssue.mockResolvedValue({ number: 42 })
     ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))

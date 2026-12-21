@@ -34,7 +34,7 @@ function dbHost(): string {
 // greps every `encrypt(...)` write site and fails CI if a new field is missing
 // from this map — that guard is what keeps this list from drifting.
 export const FIELDS: Record<string, string[]> = {
-  family: ["address", "suburb", "state", "postcode", "homePhone", "notes"],
+  family: ["address", "suburb", "state", "postcode", "homePhone", "notes", "intakeNotes"],
   // notes added: Person.notes was never encrypted at all — the field
   // name is reused by other models sharing this map, so the coverage-guard
   // test was already green on the field-name grep, but Person specifically
@@ -79,6 +79,9 @@ export const FIELDS: Record<string, string[]> = {
   sundaySchoolRegistration: ["payload", "email", "mobile", "reviewNote"],
   // Group email history body (actions/groupMessage.ts); subject stays plaintext.
   groupMessage: ["body"],
+  // Sunday School parent email history subject + body (actions/sundaySchoolMessage.ts). Rows written before the
+  // subject was encrypted hold plaintext; rotateRow skips values with no key id, and reads pass them through.
+  sundaySchoolMessage: ["subject", "body"],
   // Orphans caught by the coverage guard: donorEmail is encrypted in
   // dgrReceipt.ts; filename in transactionAttachment.ts. Both plain strings that
   // rotate cleanly. TransactionAttachment.data is the encrypted blob — a BYTEA

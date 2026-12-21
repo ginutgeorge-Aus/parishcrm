@@ -7,6 +7,7 @@ import { canBrowseSundaySchool, canManageSundaySchool, canViewClearanceStatus, c
 import { parseRouteId } from "@/lib/validation"
 import { isFeatureOn } from "@/lib/featureFlags"
 import { clearanceStatus } from "@/lib/clearanceStatus"
+import { teacherClearanceWarning } from "@/lib/teacherClearance"
 import { sydneyToday } from "@/lib/dates"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -15,8 +16,11 @@ import { TeachersPanel } from "@/components/sunday-school/TeachersPanel"
 import { EnrolPanel } from "@/components/sunday-school/EnrolPanel"
 import { RollMarkersPanel } from "@/components/sunday-school/RollMarkersPanel"
 import { enrolCandidateWhere } from "@/lib/sundaySchoolAccess"
+import { ExportPanel } from "@/components/sunday-school/ExportPanel"
 import { rollCounts } from "@/lib/sundaySchoolRollView"
 import { lockedYears } from "@/lib/sundaySchoolYearLock"
+import { ParentMessageHistory } from "@/components/sunday-school/parentMessageView"
+import { loadSsMessageHistory } from "@/lib/sundaySchoolMessageHistory"
 
 const CANDIDATE_CAP = 2000
 const byName = [{ lastName: "asc" as const }, { firstName: "asc" as const }]
@@ -35,7 +39,8 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
   // WWCC status is clearance data: HEADMASTER (and other roles without
   // canViewClearanceStatus) must not receive it, so the select takes none.
   // Also hidden while the Clearances feature is switched off.
-  const showWwcc = canViewClearanceStatus(session.user.role) && (await isFeatureOn("clearances"))
+  const clearancesOn = await isFeatureOn("clearances")
+  const showWwcc = canViewClearanceStatus(session.user.role) && clearancesOn
   const cls = await prisma.sundaySchoolClass.findUnique({
     where: { id },
     select: {
@@ -60,9 +65,10 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
 
   // A rolled-over year is closed: same read-only view as an archived class.
   const locked = (await lockedYears([cls.year])).has(cls.year)
-  // Locked years stay viewable: managers still see roll-marker assignments, read-only.
-  const markerViewer = canManageSundaySchool(session.user.role) && !cls.archivedAt
-  const editor = markerViewer && !locked
+  // Locked years and archived classes stay viewable: managers see roll-marker assignments read-only,
+  // but can still remove one so a teacher loses access to a closed roster (AUD-5-30).
+  const markerViewer = canManageSundaySchool(session.user.role)
+  const editor = markerViewer && !locked && !cls.archivedAt
   // HEADMASTER has no people access, so names are plain text, not /people links.
   const linkPeople = canViewPeople(session.user.role)
   // Children and everyone else are capped separately so a large adult roll can
@@ -92,11 +98,20 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
       adultsAllowed ? enrolQuery({ not: "CHILD" }) : Promise.resolve([]),
     ])
     : [[], [], []]
-  const [rollMarkers, assignableMarkers, sessions] = await Promise.all([
+  // Parent-email history (OSS-14): staff who can send see it; VIEWER does not.
+  const showMessages = canManageSundaySchool(session.user.role)
+  const [rollMarkers, assignableMarkers, sessions, linkablePeople, parentHistory] = await Promise.all([
     markerViewer
       ? prisma.sundaySchoolRollMarker.findMany({
         where: { classId: id, user: { archivedAt: null } },
-        select: { user: { select: { id: true, name: true, email: true, role: true } } },
+        select: {
+          user: {
+            select: {
+              id: true, name: true, email: true, role: true, personId: true,
+              person: { select: { id: true, firstName: true, lastName: true, archivedAt: true, clearances: { where: { type: "WWCC" }, take: showWwcc ? undefined : 0, select: { verifiedAt: true, expiresAt: true } } } },
+            },
+          },
+        },
         orderBy: { user: { name: "asc" } },
       })
       : [],
@@ -114,9 +129,20 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
       take: 10,
       select: { date: true, attendance: { select: { status: true } } },
     }),
+    // AUD-5-37: people a teacher login can be linked to (live, tagged teachers; names only).
+    editor
+      ? prisma.person.findMany({
+        where: { archivedAt: null, ministryRoles: { has: "SUNDAY_SCHOOL_TEACHER" } },
+        select: { id: true, firstName: true, lastName: true },
+        orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+      })
+      : [],
+    showMessages ? loadSsMessageHistory(id) : Promise.resolve({ messages: [], nextBefore: null }),
   ])
   const enrolCandidates = [...childCandidates, ...otherCandidates]
     .sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName))
+
+  const linkableOptions = linkablePeople.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}` }))
 
   const today = sydneyToday()
   const teachers = cls.teachers.map(({ person: p }) => ({
@@ -154,6 +180,19 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
             <Button variant="outline" asChild>
               <Link href={`/sunday-school/${cls.id}/progress`}>Progress</Link>
             </Button>
+            <Button variant="outline" asChild>
+              <a href={`/api/sunday-school/${cls.id}/roster`} download>Export roster (CSV)</a>
+            </Button>
+            {markerViewer && !cls.archivedAt && (
+              <Button variant="outline" asChild>
+                <a href={`/api/sunday-school/${cls.id}/badges`} target="_blank" rel="noreferrer">Print badges</a>
+              </Button>
+            )}
+            {editor && (
+              <Button variant="outline" asChild>
+                <Link href={`/sunday-school/${cls.id}/message`}>Email parents</Link>
+              </Button>
+            )}
             {editor && (
               <Button variant="outline" asChild>
                 <Link href={`/sunday-school/${cls.id}/edit`}>Edit</Link>
@@ -208,11 +247,35 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
         </CardContent>
       </Card>
 
+      {showMessages && (
+        <Card>
+          <CardHeader><CardTitle>Parent emails</CardTitle></CardHeader>
+          <CardContent>
+            <ParentMessageHistory messages={parentHistory.messages} nextBefore={parentHistory.nextBefore} olderHref={`/sunday-school/${id}/message`} />
+          </CardContent>
+        </Card>
+      )}
+
+      <ExportPanel classId={cls.id} year={cls.year} />
+
       {markerViewer && (
         <Card>
           <CardHeader><CardTitle>Roll markers</CardTitle></CardHeader>
           <CardContent>
-            <RollMarkersPanel classId={cls.id} markers={rollMarkers.map(({ user: { role, ...u } }) => ({ ...u, active: role === UserRole.TEACHER || role === UserRole.EVENT_ORGANISER }))} assignable={assignableMarkers} readOnly={!editor} />
+            <RollMarkersPanel classId={cls.id} markers={rollMarkers.map(({ user: { role, person, personId, ...u } }) => {
+              // An archived linked person counts as "not linked" for the clearance check.
+              const linked = personId !== null && person?.archivedAt === null
+              return {
+              ...u,
+              active: role === UserRole.TEACHER || role === UserRole.EVENT_ORGANISER,
+              personId,
+              // The marker's own current person (untagged or archived) joins only its own Select, so the Select is not blank and no other marker can pick an archived person.
+              linkedPerson: editor && person ? { id: person.id, name: `${person.firstName} ${person.lastName}${person.archivedAt ? " (archived)" : ""}` } : null,
+              // Clearance detail only for roles that may see clearance status; the unlinked notice leaks none.
+              // No warning at all while the Clearances feature is off: there is no WWCC to check.
+              warning: clearancesOn && (!linked || showWwcc) ? teacherClearanceWarning(linked, person?.clearances[0] ?? null, today) : null,
+              }
+            })} assignable={assignableMarkers} people={linkableOptions} readOnly={!editor} removable={markerViewer} />
           </CardContent>
         </Card>
       )}

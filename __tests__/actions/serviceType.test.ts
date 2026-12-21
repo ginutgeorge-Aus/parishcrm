@@ -52,6 +52,21 @@ beforeEach(() => {
   ;(prisma.$transaction as jest.Mock).mockImplementation(async (fn: (tx: unknown) => unknown) => fn({ serviceType: { create: stCreate, update: stUpdate, delete: stDelete } }))
 })
 
+describe("AUD-5-26: not gated on the petty cash feature", () => {
+  it("create, toggle and delete never consult featureGuard (attendance uses service types)", async () => {
+    mockAuth.mockResolvedValue(ADMIN)
+    const { featureGuard } = jest.requireMock("@/lib/featureFlags") as { featureGuard: jest.Mock }
+    featureGuard.mockResolvedValue({ error: "This feature is turned off." })
+    stCreate.mockResolvedValue({ id: 1 })
+    await expect(createServiceType(undefined, fd({ name: "Evening" }))).rejects.toThrow("REDIRECT")
+    stFindUnique.mockResolvedValue({ id: 2, isActive: true })
+    expect(await toggleServiceTypeActive(2)).toBeUndefined()
+    rcCount.mockResolvedValue(0)
+    expect(await deleteServiceType(2)).toBeUndefined()
+    expect(featureGuard).not.toHaveBeenCalled()
+  })
+})
+
 describe("createServiceType", () => {
   it("maps a concurrent duplicate (P2002) to a friendly error", async () => {
     mockAuth.mockResolvedValue(ADMIN)

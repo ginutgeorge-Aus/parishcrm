@@ -28,6 +28,15 @@ export function currentSchoolYear(at: Date = new Date()): number {
   return sydneyParts(at).year
 }
 
+/** Shown when a rollover names a source year older than last year. */
+export const ROLLOVER_SOURCE_ERROR = "Roll over is only available from this school year or last year"
+
+/** True when `year` may be rolled over: this school year or the one before it. */
+export function isRolloverSource(year: number, at: Date = new Date()): boolean {
+  const now = currentSchoolYear(at)
+  return year === now || year === now - 1
+}
+
 /** A `?year=` search param as a school year; anything missing or out of range = the current year. */
 export function parseSchoolYear(raw: string | undefined, at: Date = new Date()): number {
   const n = /^\d{4}$/.test(raw ?? "") ? Number(raw) : Number.NaN

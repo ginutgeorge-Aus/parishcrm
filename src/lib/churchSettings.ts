@@ -68,6 +68,22 @@ export async function getChurchSettings(): Promise<ChurchSettings> {
 }
 
 /**
+ * The church contact email only when an admin saved one. `getChurchSettings().email`
+ * falls back to the SMTP sender, which may be an unmonitored mailbox, so outbound text
+ * that tells people to write to the church must use this instead.
+ * @returns the saved address, or "" when none is set (or the DB read fails)
+ */
+export async function getChurchContactEmail(): Promise<string> {
+  try {
+    const rows = await getChurchSettingRows()
+    return rows.find((r) => r.key === "churchEmail")?.value?.trim() ?? ""
+  } catch (err) {
+    logger.error("[churchSettings] contact email read failed", { error: err instanceof Error ? err.message : String(err) })
+    return ""
+  }
+}
+
+/**
  * Uncached read that propagates DB errors but doesn't require a configured
  * identity — for documents frozen at issue (non-tax invoices): a DB blip must
  * abort the send, not freeze env/default placeholders into the document.

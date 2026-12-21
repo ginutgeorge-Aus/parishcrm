@@ -181,4 +181,8 @@ export function isP2003(e: unknown): boolean {
   return err.code === "P2003" || err.cause?.kind === "ForeignKeyConstraintViolation"
 }
 
+/** Shown when a date string is not a real calendar date. Plain text, safe to show publicly. */
+export const DATE_MSG = "Enter a valid date"
 export const EMAIL_MSG = "Enter a valid email address"
+/** Shown when a child gender is missing or not male/female. Plain text, safe to show publicly. */
+export const GENDER_MSG = "Select male or female"

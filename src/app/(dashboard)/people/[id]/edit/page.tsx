@@ -26,8 +26,10 @@ export default async function EditPersonPage(props: Readonly<{ params: Promise<{
   // Client-side hiding in PersonForm is insufficient — plaintext in the RSC payload
   // still reaches the browser for OFFICE_ADMIN (canEdit but not canSeePastoralNotes).
   const showPastoralNotes = canSeePastoralNotes(session?.user?.role)
+  // AUD-5-08: never send the blind-index hashes to the browser.
+  const { emailHash: _emailHash, mobileHash: _mobileHash, ...formPerson } = person
   const displayPerson = {
-    ...person,
+    ...formPerson,
     email: person.email ? safeDecrypt(person.email) : null,
     dateOfBirth: person.dateOfBirth ? safeDecrypt(person.dateOfBirth) : null,
     mobile: person.mobile ? safeDecrypt(person.mobile) : null,

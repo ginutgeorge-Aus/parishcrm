@@ -25,6 +25,7 @@ import { TURNSTILE_SITE_KEY } from "@/lib/appConfig"
 
 type TurnstileApi = {
   render: (el: HTMLElement, opts: Record<string, unknown>) => string
+  reset?: (widgetId?: string) => void
 }
 declare global {
   interface Window {
@@ -96,6 +97,7 @@ export function useRegistrationForm({
   const [turnstileLoadFailed, setTurnstileLoadFailed] = useState(false)
   const turnstileRef = useRef<HTMLDivElement>(null)
   const turnstileMounted = useRef(false)
+  const turnstileWidgetId = useRef<string | undefined>(undefined)
   const nonce = useNonce()
 
   // Load Turnstile's api.js (explicit render) once and mount the widget. The
@@ -104,7 +106,7 @@ export function useRegistrationForm({
     if (!TURNSTILE_SITE_KEY) return
     const mount = () => {
       if (!window.turnstile || !turnstileRef.current || turnstileRef.current.childElementCount > 0) return
-      window.turnstile.render(turnstileRef.current, {
+      turnstileWidgetId.current = window.turnstile.render(turnstileRef.current, {
         sitekey: TURNSTILE_SITE_KEY,
         callback: (t: string) => setTurnstileToken(t),
         "error-callback": () => setTurnstileToken(""),
@@ -223,6 +225,16 @@ export function useRegistrationForm({
     return customQuestions.filter(q => isAttendeeScoped(q) && isQuestionApplicable(q, new Set([tt.name])))
   }
 
+  /**
+   * Discard the spent CAPTCHA token and re-arm the widget. Cloudflare accepts a token once, so any
+   * submit that reached the server (even a failed one) must solve a fresh challenge before retrying.
+   */
+  function resetTurnstile() {
+    if (!TURNSTILE_SITE_KEY) return
+    setTurnstileToken("")
+    window.turnstile?.reset?.(turnstileWidgetId.current)
+  }
+
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     setError(null)
@@ -302,6 +314,7 @@ export function useRegistrationForm({
     } catch {
       setError("Network error. Please try again.")
     } finally {
+      resetTurnstile()
       setSubmitting(false)
     }
   }

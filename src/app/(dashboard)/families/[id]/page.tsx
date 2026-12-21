@@ -19,6 +19,8 @@ import {
 import { FollowUpCard } from "@/components/pastoral/FollowUpCard"
 import { PersonCard } from "@/components/people/PersonCard"
 import { PersonMobileList } from "@/components/people/PersonMobileList"
+import { PermanentDeletePersonButton } from "@/components/people/DeletePersonButton"
+import { restorePerson } from "@/lib/actions/person"
 import { ArchiveFamilyButton } from "@/components/families/ArchiveFamilyButton"
 import { PrintButton } from "@/components/ui/PrintButton"
 import { InviteFamilyButton } from "@/components/family-update/InviteFamilyButton"
@@ -35,7 +37,7 @@ import { UserPlus } from "lucide-react"
 // fields. Returns null for "doesn't exist" and "archived" alike — archived
 // families live only at /families/archived (ADMIN); blocking direct-URL
 // access here keeps archived PII from loading for any canViewPeople role.
-async function getFamilyForDisplay(id: number) {
+async function getFamilyForDisplay(id: number, includeIntake: boolean) {
   const family = await prisma.family.findUnique({
     where: { id },
     include: {
@@ -61,6 +63,8 @@ async function getFamilyForDisplay(id: number) {
     postcode: family.postcode ? safeDecrypt(family.postcode) : null,
     homePhone: family.homePhone ? safeDecrypt(family.homePhone) : null,
     notes: family.notes ? safeDecrypt(family.notes) : null,
+    // AUD-5-09: membership intake details (relatives, overseas address) are staff-only.
+    intakeNotes: includeIntake && family.intakeNotes ? safeDecrypt(family.intakeNotes) : null,
     people: family.people.map((p) => ({
       ...p,
       email: p.email ? safeDecrypt(p.email) : null,
@@ -178,7 +182,10 @@ function FamilyInfoCard({ family }: Readonly<{ family: DisplayFamily }>) {
         </div>
         <div>
           <span className="text-muted-foreground">Status</span>
-          <div className="mt-1"><Badge>{FAMILY_STATUS_LABELS[family.status]}</Badge></div>
+          <div className="mt-1 flex flex-wrap gap-1">
+            <Badge>{FAMILY_STATUS_LABELS[family.status]}</Badge>
+            {family.noGreetings && <Badge variant="outline">No greetings</Badge>}
+          </div>
         </div>
         <div>
           <span className="text-muted-foreground">Joined</span>
@@ -206,6 +213,12 @@ function FamilyInfoCard({ family }: Readonly<{ family: DisplayFamily }>) {
           <div className="sm:col-span-2">
             <span className="text-muted-foreground">Notes</span>
             <p className="mt-1 whitespace-pre-wrap">{family.notes}</p>
+          </div>
+        )}
+        {family.intakeNotes && (
+          <div className="sm:col-span-2">
+            <span className="text-muted-foreground">Membership intake (staff only)</span>
+            <p className="mt-1 whitespace-pre-wrap">{family.intakeNotes}</p>
           </div>
         )}
       </CardContent>
@@ -267,6 +280,45 @@ function MembersSection({
         <PersonMobileList people={people} />
         </>
       )}
+    </div>
+  )
+}
+
+/**
+ * ADMIN-only list of individually archived members (AUD-5-07) with Restore and Delete permanently,
+ * so an archive is reversible and an archived name can be freed for reuse.
+ * @param props the family id and its archived members (names only)
+ * @returns the card, or null when no member is archived
+ */
+function ArchivedMembersCard({
+  familyId,
+  archived,
+}: Readonly<{ familyId: number; archived: { id: number; firstName: string; lastName: string }[] }>) {
+  if (archived.length === 0) return null
+  return (
+    <div className="rounded-lg border bg-card p-4 print:hidden">
+      <h3 className="font-semibold text-foreground">Archived members ({archived.length})</h3>
+      <ul className="mt-2 divide-y">
+        {archived.map((p) => {
+          const name = `${p.firstName} ${p.lastName}`
+          return (
+            <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <span className="text-sm">{name}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <form
+                  action={async () => {
+                    "use server"
+                    await restorePerson(p.id, familyId)
+                  }}
+                >
+                  <Button type="submit" variant="outline" size="sm" className="h-11 min-h-11">Restore</Button>
+                </form>
+                <PermanentDeletePersonButton personId={p.id} familyId={familyId} personName={name} />
+              </div>
+            </li>
+          )
+        })}
+      </ul>
     </div>
   )
 }
@@ -381,7 +433,7 @@ export default async function FamilyDetailPage(props: Readonly<{ params: Promise
   const id = parseRouteId(params.id)
   if (id === null) notFound()
 
-  const result = await getFamilyForDisplay(id)
+  const result = await getFamilyForDisplay(id, canEdit(session?.user?.role))
   if (!result) notFound()
   const { family, displayFamily } = result
 
@@ -406,6 +458,14 @@ export default async function FamilyDetailPage(props: Readonly<{ params: Promise
       })
     : null
   const primaryEmail = displayFamily.people.find((p) => p.email)?.email || ""
+  // ADMIN only: individually archived members, to restore or delete permanently (AUD-5-07).
+  const archivedMembers = userIsAdmin
+    ? (await prisma.person.findMany({
+        where: { familyId: family.id, archivedAt: { not: null } },
+        orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
+        select: { id: true, firstName: true, lastName: true },
+      })) ?? []
+    : []
 
   return (
     <div className="space-y-6">
@@ -432,6 +492,8 @@ export default async function FamilyDetailPage(props: Readonly<{ params: Promise
       <FamilyInfoCard family={displayFamily} />
 
       <MembersSection familyId={family.id} people={displayFamily.people} userCanEdit={userCanEdit} />
+
+      <ArchivedMembersCard familyId={family.id} archived={archivedMembers} />
 
       {userCanEdit && <FollowUpCard target={{ familyId: family.id }} role={session?.user?.role} />}
 

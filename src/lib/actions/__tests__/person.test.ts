@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { createPerson, updatePerson, deletePerson } from "@/lib/actions/person"
+import { createPerson, updatePerson, deletePerson, archivePerson, restorePerson } from "@/lib/actions/person"
 import { prisma } from "@/lib/prisma"
 import { auth } from "@/auth"
 import { revalidatePath } from "next/cache"
@@ -32,7 +32,7 @@ jest.mock("@/lib/crypto", () => ({
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     family: { findUnique: jest.fn() },
-    person: { findUnique: jest.fn(), create: jest.fn(), updateMany: jest.fn(), delete: jest.fn() },
+    person: { findUnique: jest.fn(), create: jest.fn(), updateMany: jest.fn(), update: jest.fn(), delete: jest.fn() },
     transaction: { count: jest.fn() },
     dgrReceipt: { count: jest.fn() },
     pettyCashReceipt: { count: jest.fn() },
@@ -225,7 +225,83 @@ describe("updatePerson — pastoral-notes role strip", () => {
   })
 })
 
+describe("archivePerson (AUD-5-07)", () => {
+  it("requires ADMIN", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "PASTOR" } })
+    expect(await archivePerson(3, 5)).toEqual({ error: "Unauthorized" })
+    expect(prisma.person.findUnique).not.toHaveBeenCalled()
+  })
+
+  it("rejects a familyId mismatch and an already-archived person", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValueOnce({ familyId: 99, archivedAt: null })
+    expect(await archivePerson(3, 5)).toEqual({ error: "Person not found" })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValueOnce({ familyId: 5, archivedAt: new Date() })
+    expect(await archivePerson(3, 5)).toEqual({ error: "Person is already archived" })
+    expect(prisma.person.update).not.toHaveBeenCalled()
+  })
+
+  it("sets archivedAt (no delete) and audits PERSON_ARCHIVED in the same transaction", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5, archivedAt: null })
+    ;(prisma.person.update as jest.Mock).mockResolvedValue({})
+    await expect(archivePerson(3, 5)).rejects.toThrow("NEXT_REDIRECT")
+    expect(prisma.person.update).toHaveBeenCalledWith({ where: { id: 3 }, data: { archivedAt: expect.any(Date) } })
+    expect(personDeleteTx).not.toHaveBeenCalled()
+    expect(logAuditTx).toHaveBeenCalledWith(tx, 1, "PERSON_ARCHIVED", "Person", 3, { familyId: 5 })
+  })
+})
+
+describe("restorePerson (AUD-5-07)", () => {
+  it("requires ADMIN", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "PASTOR" } })
+    expect(await restorePerson(3, 5)).toEqual({ error: "Unauthorized" })
+    expect(prisma.person.findUnique).not.toHaveBeenCalled()
+  })
+
+  it("rejects a familyId mismatch, an active person and a member of an archived family", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValueOnce({ familyId: 99, archivedAt: new Date(), family: { archivedAt: null } })
+    expect(await restorePerson(3, 5)).toEqual({ error: "Person not found" })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValueOnce({ familyId: 5, archivedAt: null, family: { archivedAt: null } })
+    expect(await restorePerson(3, 5)).toEqual({ error: "Person is not archived" })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValueOnce({ familyId: 5, archivedAt: new Date(), family: { archivedAt: new Date() } })
+    expect(await restorePerson(3, 5)).toEqual({ error: "Restore the family first" })
+    expect(prisma.person.update).not.toHaveBeenCalled()
+  })
+
+  it("clears archivedAt and audits PERSON_RESTORED in the same transaction", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5, archivedAt: new Date(), family: { archivedAt: null } })
+    ;(prisma.person.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    expect(await restorePerson(3, 5)).toBeUndefined()
+    expect(prisma.person.updateMany).toHaveBeenCalledWith({
+      where: { id: 3, familyId: 5, archivedAt: { not: null }, family: { archivedAt: null } },
+      data: { archivedAt: null, archivedWithFamilyAt: null },
+    })
+    expect(logAuditTx).toHaveBeenCalledWith(tx, 1, "PERSON_RESTORED", "Person", 3, { familyId: 5 })
+    expect(revalidatePath).toHaveBeenCalledWith("/families/5")
+  })
+
+  it("refuses when the family was archived (or the person restored) concurrently since the read", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5, archivedAt: new Date(), family: { archivedAt: null } })
+    ;(prisma.person.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
+    expect(await restorePerson(3, 5)).toEqual({ error: "Person could not be restored — reload and try again" })
+    expect(logAuditTx).not.toHaveBeenCalledWith(tx, 1, "PERSON_RESTORED", "Person", 3, { familyId: 5 })
+  })
+})
+
 describe("deletePerson", () => {
+  it("re-checks archivedAt inside the transaction (a concurrent restore cannot delete an active person)", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.person.findUnique as jest.Mock)
+      .mockResolvedValueOnce({ familyId: 5, archivedAt: new Date() })
+      .mockResolvedValueOnce({ archivedAt: null })
+    expect(await deletePerson(3, 5)).toEqual({ error: expect.stringContaining("Archive this person first") })
+    expect(personDeleteTx).not.toHaveBeenCalled()
+  })
+
   it("requires ADMIN — a PASTOR (who may edit) cannot delete", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "PASTOR" } })
     const r = await deletePerson(3, 5)
@@ -241,12 +317,21 @@ describe("deletePerson", () => {
     expect(personDeleteTx).not.toHaveBeenCalled()
   })
 
+  it("refuses to hard-delete a person who is not archived yet", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5, archivedAt: null })
+    const r = await deletePerson(3, 5)
+    expect(r).toEqual({ error: expect.stringContaining("Archive this person first") })
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+    expect(personDeleteTx).not.toHaveBeenCalled()
+  })
+
   // Transaction.personId / PettyCashReceipt.personId / DgrReceipt.personId
   // are all SetNull on delete — a hard delete would silently sever donor links
   // on tax-deductible giving/receipt records. Mirror deleteFamily's guard.
   it("blocks deletion when linked giving/receipt records exist", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
-    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5 })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5, archivedAt: new Date("2026-01-01") })
     ;(prisma.transaction.count as jest.Mock).mockResolvedValue(1)
     const r = await deletePerson(3, 5)
     expect(r).toMatchObject({ error: expect.stringContaining("Cannot delete") })
@@ -255,7 +340,7 @@ describe("deletePerson", () => {
 
   it("blocks deletion when sacramental register records name the person or spouse", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
-    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5 })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5, archivedAt: new Date("2026-01-01") })
     ;(prisma.sacramentRecord.count as jest.Mock).mockResolvedValue(2)
     const r = await deletePerson(3, 5)
     expect(r).toEqual({ error: expect.stringContaining("2 sacramental register record(s)") })
@@ -265,7 +350,7 @@ describe("deletePerson", () => {
 
   it("surfaces the friendly error when the Serializable tx aborts on a concurrent write (P2034)", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
-    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5 })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5, archivedAt: new Date("2026-01-01") })
     ;(prisma.$transaction as jest.Mock).mockRejectedValue({ code: "P2034" })
     const r = await deletePerson(3, 5)
     expect(r).toMatchObject({ error: expect.stringContaining("Cannot delete") })
@@ -274,7 +359,7 @@ describe("deletePerson", () => {
 
   it("maps a concurrent register insert (P2003 Restrict FK) to the archive-instead error", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
-    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5 })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5, archivedAt: new Date("2026-01-01") })
     ;(prisma.$transaction as jest.Mock).mockRejectedValue({ code: "P2003" })
     const r = await deletePerson(3, 5)
     expect(r).toEqual({
@@ -285,7 +370,7 @@ describe("deletePerson", () => {
 
   it("allows deletion when no linked records exist", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
-    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5 })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5, archivedAt: new Date("2026-01-01") })
     await expect(deletePerson(3, 5)).rejects.toThrow("NEXT_REDIRECT")
     expect(personDeleteTx).toHaveBeenCalledWith({ where: { id: 3 } })
     expect(logAuditTx).toHaveBeenCalledWith(tx, 1, "PERSON_DELETED", "Person", 3, { familyId: 5 })
@@ -293,7 +378,7 @@ describe("deletePerson", () => {
 
   it("audits each cascaded clearance as CLEARANCE_REMOVED inside the delete transaction", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
-    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5 })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5, archivedAt: new Date("2026-01-01") })
     ;(prisma.personClearance.findMany as jest.Mock).mockResolvedValueOnce([{ id: "ckclr1", type: "WWCC" }])
     await expect(deletePerson(3, 5)).rejects.toThrow("NEXT_REDIRECT")
     expect(logAuditManyTx).toHaveBeenCalledWith(tx, [
@@ -312,7 +397,7 @@ describe("deletePerson", () => {
     ["cascaded CLEARANCE_REMOVED", logAuditManyTx],
   ])("a failed %s audit write rejects the delete transaction (rolled back, no redirect)", async (_n, failing) => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
-    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5 })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5, archivedAt: new Date("2026-01-01") })
     ;(prisma.personClearance.findMany as jest.Mock).mockResolvedValueOnce([{ id: "ckclr1", type: "WWCC" }])
     const auditDown = new Error("audit table unavailable")
     ;(failing as jest.Mock).mockRejectedValueOnce(auditDown)

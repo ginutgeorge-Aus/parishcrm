@@ -66,6 +66,7 @@ let hashStoredBankRef: (ref: string) => string
 let encrypt: (plaintext: string) => string
 let hmacEmail: (email: string) => string
 let hmacMobile: (mobile: string) => string
+let resetKeyringCache: () => void
 /** A description encrypted under the test's v1 key. */
 const v1Canary = () => encrypt("Opening balance")
 
@@ -77,7 +78,7 @@ beforeEach(async () => {
   mod = await import("../../scripts/hash-bankref-account")
   const { createBankRefHasher } = await import("@/lib/bankRefHash")
   hashStoredBankRef = (ref) => createBankRefHasher().stored(ref)
-  ;({ encrypt, hmacEmail, hmacMobile } = await import("@/lib/cryptoCore"))
+  ;({ encrypt, hmacEmail, hmacMobile, resetKeyringCache } = await import("@/lib/cryptoCore"))
   jest.spyOn(console, "log").mockImplementation(() => {})
   jest.spyOn(console, "warn").mockImplementation(() => {})
 })
@@ -225,6 +226,7 @@ describe("v1 key check (apply only)", () => {
     const rotate = () => {
       process.env.ENCRYPTION_KEY_V2 = KEY2
       process.env.ENCRYPTION_KEY_ID = "v2"
+      resetKeyringCache()
     }
     /** A Person row as the app writes it: v2 ciphertext + v1-derived blind indexes. */
     const person = (id: number): PersonRow => ({
@@ -254,11 +256,12 @@ describe("v1 key check (apply only)", () => {
       })
     })
 
-    // cryptoCore rebuilds its keyring from process.env on every call, so no jest.resetModules() is needed.
+    // cryptoCore caches its keyring, so each env change below is followed by resetKeyringCache().
     it("refuses when this run's v1 key differs (current key still decrypts) — nothing written, no PII in the error", async () => {
       rotate()
       const persons = [person(12)]
       process.env.ENCRYPTION_KEY_V1 = Buffer.alloc(32, 9).toString("base64") // wrong v1, right v2
+      resetKeyringCache()
       const db = fakeDb(seed(), {}, () => [], () => persons)
       const err = await mod.hashBankRefs({ delegate: db.delegate, people: db.people, runWrites: db.runWrites, apply: true }).catch((e: Error) => e)
       expect(err).toBeInstanceOf(Error)
@@ -272,6 +275,7 @@ describe("v1 key check (apply only)", () => {
       rotate()
       const persons = [person(13)]
       process.env.ENCRYPTION_KEY_V2 = Buffer.alloc(32, 5).toString("base64") // v2 not the DB's
+      resetKeyringCache()
       const db = fakeDb(seed(), {}, () => [], () => persons)
       await expect(mod.hashBankRefs({ delegate: db.delegate, people: db.people, runWrites: db.runWrites, apply: true })).rejects.toThrow(
         /Key check failed/,

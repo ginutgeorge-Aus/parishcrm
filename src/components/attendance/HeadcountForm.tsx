@@ -50,8 +50,8 @@ export function HeadcountForm({
     return (
       <p className="rounded-lg border p-4 text-sm text-muted-foreground">
         No active services. Ask an admin to add or reactivate one, such as Sunday Service, under{" "}
-        <Link href="/accounting/petty-cash/service-types" className="underline">
-          Petty cash → Service types
+        <Link href="/attendance/service-types" className="underline">
+          Attendance → Service types
         </Link>
         .
       </p>

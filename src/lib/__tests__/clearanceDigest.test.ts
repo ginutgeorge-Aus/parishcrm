@@ -104,9 +104,9 @@ beforeEach(() => {
 })
 
 describe("runClearanceDigestLocked", () => {
-  it("emails every active ADMIN and PASTOR once, with names and no sensitive values, then records the month", async () => {
+  it("emails every active ADMIN, PASTOR and OFFICE_ADMIN once, with names and no sensitive values, then records the month", async () => {
     const r = await runClearanceDigestLocked(FIRST)
-    expect(users).toHaveBeenCalledWith({ where: { role: { in: ["ADMIN", "PASTOR"] }, archivedAt: null }, select: { email: true } })
+    expect(users).toHaveBeenCalledWith({ where: { role: { in: ["ADMIN", "PASTOR", "OFFICE_ADMIN"] }, archivedAt: null }, select: { email: true } })
     expect(send).toHaveBeenCalledTimes(2)
     const [to, subject, html, text] = send.mock.calls[0]
     expect(to).toBe("admin@example.com")

@@ -4,7 +4,7 @@ import { getStripe } from "@/lib/stripe"
 import { sessionChargeMatches, toStripeAmount, STRIPE_CURRENCY } from "@/lib/stripeAmount"
 import { notifyStripeAlert } from "@/lib/notifications"
 import { logAuditTx } from "@/lib/audit"
-import { paymentReference } from "@/lib/sundaySchoolPayment"
+import { issuePayToken } from "@/lib/sundaySchoolPayToken"
 
 /** Stripe session/PaymentIntent metadata key that marks a Sunday School registration fee payment. */
 export const SS_METADATA_KEY = "sundaySchoolRegistrationId"
@@ -29,14 +29,26 @@ export function isSundaySchoolSession(session: { metadata?: Record<string, strin
 }
 
 /**
+ * Anchor time for a replacement checkout's cancel-link token: the expired session's expiry, or the start of the current
+ * UTC day if that is later. Day granularity keeps the Stripe params identical for concurrent retries under one key.
+ * @param expiredAt when the expired session ended
+ * @param now current time (injectable for tests)
+ */
+export function replacementTokenAnchor(expiredAt: Date, now: Date = new Date()): Date {
+  const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  return new Date(Math.max(expiredAt.getTime(), dayStart))
+}
+
+/**
  * Create the Stripe Checkout Session for a registration's fee: one line, per-child price x child count.
- * @param reg the stored registration id and its server-computed per-child fee and child count
+ * @param reg the stored registration id, its server-computed per-child fee and child count, and its creation time (the
+ *   cancel-link token is minted from it, so the params are byte-identical on every retry under one idempotency key)
  * @param origin trusted return-URL origin (never from a request header)
  * @param idempotencyKey Stripe idempotency key (see {@link checkoutIdempotencyKey}); the params are deterministic so a repeat call returns the same session
  * @returns session id and hosted checkout URL
  */
 export async function createSundaySchoolCheckoutSession(
-  reg: { id: number; perChildCents: number; childCount: number },
+  reg: { id: number; perChildCents: number; childCount: number; createdAt?: Date },
   origin: string,
   idempotencyKey: string,
 ): Promise<{ id: string; url: string }> {
@@ -54,7 +66,8 @@ export async function createSundaySchoolCheckoutSession(
       },
     }],
     success_url: `${origin}/sundayschoolform/success?paid=1`,
-    cancel_url: `${origin}/sundayschoolform/success?paid=0&ref=${encodeURIComponent(paymentReference(reg.id))}&amt=${reg.perChildCents * reg.childCount}`,
+    // Only a signed token: the return page reads the fee and reference from the stored row, never from the URL.
+    cancel_url: `${origin}/sundayschoolform/success?paid=0&t=${encodeURIComponent(issuePayToken(reg.id, reg.createdAt?.getTime()))}`,
     metadata: meta,
     payment_intent_data: { metadata: meta },
   }, { idempotencyKey })
@@ -73,7 +86,7 @@ export async function completeSundaySchoolPayment(session: Stripe.Checkout.Sessi
   const id = Number(session.metadata?.[SS_METADATA_KEY])
   const reg = Number.isSafeInteger(id)
     ? await prisma.sundaySchoolRegistration.findUnique({
-        where: { id }, select: { id: true, paymentStatus: true, feeCents: true, stripeSessionId: true },
+        where: { id }, select: { id: true, status: true, paymentStatus: true, feeCents: true, stripeSessionId: true },
       })
     : null
   if (!reg || reg.feeCents == null || reg.stripeSessionId !== session.id) {
@@ -85,6 +98,15 @@ export async function completeSundaySchoolPayment(session: Stripe.Checkout.Sessi
     return { status: 200 }
   }
   if (reg.paymentStatus === "PAID") return { status: 200 }
+  // A rejected registration may not be turned into a paid one behind the reviewer's back: keep the money for a manual refund.
+  if (reg.status === "REJECTED") {
+    console.error(`Stripe webhook: Sunday School session ${session.id} paid for rejected registration ${reg.id}; not marked paid`)
+    await notifyStripeAlert(
+      "Sunday School payment: rejected registration",
+      `Session ${session.id}: a card payment of ${session.amount_total} ${session.currency} settled for registration ${reg.id}, which staff rejected. Not marked paid; refund or reinstate it manually.`,
+    )
+    return { status: 200 }
+  }
   if (!sessionChargeMatches(session, reg.feeCents)) {
     console.error(`Stripe webhook: Sunday School session ${session.id} amount/currency does not match registration ${reg.id}; not marked paid`)
     await notifyStripeAlert(
@@ -95,12 +117,53 @@ export async function completeSundaySchoolPayment(session: Stripe.Checkout.Sessi
   }
   const pi = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id ?? null
   // One transaction: the PAID flip never commits without its audit row (a retry would see PAID and skip the audit).
-  await prisma.$transaction(async (tx) => {
+  const flipped = await prisma.$transaction(async (tx) => {
+    // Re-checks REJECTED in the write: staff may reject between the read above and this update.
     const res = await tx.sundaySchoolRegistration.updateMany({
-      where: { id: reg.id, paymentStatus: "UNPAID" },
+      where: { id: reg.id, paymentStatus: "UNPAID", status: { not: "REJECTED" } },
       data: { paymentStatus: "PAID", paymentMethod: "CARD", paymentRef: pi },
     })
     if (res.count > 0) await logAuditTx(tx, null, "SS_REGISTRATION_PAID_CARD", "SundaySchoolRegistration", reg.id, { feeCents: reg.feeCents })
+    return res.count
   })
+  if (flipped === 0) {
+    // Nothing changed: either a concurrent delivery already marked it PAID (fine) or the row was rejected mid-flight (money held).
+    const now = await prisma.sundaySchoolRegistration.findUnique({ where: { id: reg.id }, select: { paymentStatus: true } })
+    if (now?.paymentStatus !== "PAID") {
+      console.error(`Stripe webhook: Sunday School session ${session.id} paid for registration ${reg.id} but it could not be marked paid; manual review needed`)
+      await notifyStripeAlert(
+        "Sunday School payment: could not mark paid",
+        `Session ${session.id}: a card payment of ${session.amount_total} ${session.currency} settled for registration ${reg.id}, but it was rejected or changed before it could be marked paid. Refund or reinstate it manually.`,
+      )
+    }
+  }
+  return { status: 200 }
+}
+
+/**
+ * Webhook handling for `checkout.session.async_payment_failed` on a Sunday School fee: the money did not arrive. Card-only
+ * checkout never emits this event today; it is defense in depth for a delayed method added later. The
+ * registration stays UNPAID (that is true), but the failure is recorded in the audit log and ops are alerted so
+ * someone follows up with the parent instead of the event vanishing. Idempotent for a PAID or unknown registration (no write).
+ * @param session the failed Checkout Session carrying the Sunday School metadata
+ */
+export async function failSundaySchoolPayment(session: Stripe.Checkout.Session): Promise<{ status: number }> {
+  const id = Number(session.metadata?.[SS_METADATA_KEY])
+  const reg = Number.isSafeInteger(id)
+    ? await prisma.sundaySchoolRegistration.findUnique({ where: { id }, select: { id: true, paymentStatus: true, stripeSessionId: true } })
+    : null
+  if (!reg || reg.stripeSessionId !== session.id) {
+    console.error(`Stripe webhook: failed Sunday School session ${session.id} matches no registration; manual review needed`)
+    await notifyStripeAlert("Sunday School payment: failure with no matching registration", `Session ${session.id} reported a failed payment but matches no Sunday School registration.`)
+    return { status: 200 }
+  }
+  if (reg.paymentStatus === "PAID") return { status: 200 }
+  await prisma.$transaction(async (tx) => {
+    await logAuditTx(tx, null, "SS_REGISTRATION_PAYMENT_FAILED", "SundaySchoolRegistration", reg.id, { sessionId: session.id })
+  })
+  await notifyStripeAlert(
+    "Sunday School payment: card payment failed",
+    `Session ${session.id}: the card payment for registration ${reg.id} failed. It stays unpaid; contact the parent.`,
+  )
   return { status: 200 }
 }

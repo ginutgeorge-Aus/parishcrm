@@ -1,6 +1,7 @@
 import type { Metadata } from "next"
 import { SundaySchoolRegistrationForm } from "./SundaySchoolRegistrationForm"
 import { getChurchSettings } from "@/lib/churchSettings"
+import { currentSchoolYear } from "@/lib/sundaySchool"
 import { readSundaySchoolPaymentSettings } from "@/lib/sundaySchoolPaymentSettings"
 import { requireFeature } from "@/lib/featureFlags"
 
@@ -17,5 +18,5 @@ export default async function SundaySchoolFormPage() {
   const payment = pay
     ? { paymentRequired: pay.paymentRequired, feePerChildCents: pay.feePerChildCents, cardAvailable: pay.cardAvailable, bankAvailable: pay.bankAvailable }
     : undefined
-  return <SundaySchoolRegistrationForm churchName={name} payment={payment} />
+  return <SundaySchoolRegistrationForm churchName={name} year={currentSchoolYear()} payment={payment} />
 }

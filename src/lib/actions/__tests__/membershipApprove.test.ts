@@ -68,7 +68,8 @@ describe("approveMembershipApplication — create", () => {
     const fam = tx.family.create.mock.calls[0][0].data
     expect(fam.name).toBe("Miller")
     expect(fam.address).toBe("enc:1 Example St") // encrypted
-    expect(fam.notes).toContain("enc:") // notes block encrypted
+    expect(fam.notes).toBeUndefined() // AUD-5-09: VIEWER-visible notes stay clear of the intake block
+    expect(fam.intakeNotes).toContain("enc:") // staff-only intake block, encrypted
     expect(fam.monthlyDues).toBe("80")
     expect(fam.joinedDate).toBeInstanceOf(Date) // approval date = membership start
     // Sydney calendar date at UTC midnight (storage convention), not the raw instant
@@ -130,7 +131,7 @@ describe("approveMembershipApplication — merge", () => {
     const tx = {
       $queryRaw: jest.fn().mockResolvedValue([{ id: 7 }]),
       family: {
-        findUnique: jest.fn().mockResolvedValue({ id: 7, address: "enc:existing", suburb: null, state: null, postcode: null, marriageDate: null, monthlyDues: null, notes: "enc:old note" }),
+        findUnique: jest.fn().mockResolvedValue({ id: 7, address: "enc:existing", suburb: null, state: null, postcode: null, marriageDate: null, monthlyDues: null, intakeNotes: "enc:old note" }),
         update: jest.fn().mockResolvedValue({}),
       },
       person: {
@@ -147,13 +148,41 @@ describe("approveMembershipApplication — merge", () => {
     const patch = tx.family.update.mock.calls[0][0].data
     expect(patch.address).toBeUndefined() // existing kept
     expect(patch.suburb).toBe("enc:Sampletown") // blank filled + encrypted
+    expect(patch.state).toBe("enc:NSW")
     expect(patch.monthlyDues).toBe("80")
     // existing (encrypted) note is decrypted, appended, and re-encrypted
-    expect(patch.notes.startsWith("enc:")).toBe(true) // stored encrypted at rest
-    expect(patch.notes.replace(/^enc:/, "").startsWith("old note\n\n")).toBe(true) // appended, not clobbered
+    expect(patch.notes).toBeUndefined() // AUD-5-09: public notes untouched
+    expect(patch.intakeNotes.startsWith("enc:")).toBe(true) // stored encrypted at rest
+    expect(patch.intakeNotes.replace(/^enc:/, "").startsWith("old note\n\n")).toBe(true) // appended, not clobbered
 
     expect(tx.person.createMany).toHaveBeenCalledTimes(1)
     expect(tx.person.createMany.mock.calls[0][0].data).toHaveLength(2) // SPOUSE + CHILD (HEAD skipped)
+  })
+
+  it("keeps the whole appended intake block: intakeNotes is not form-edited, so it is never cut (AUD-5-12)", async () => {
+    ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 7 }]),
+      family: {
+        findUnique: jest.fn().mockResolvedValue({ id: 7, address: null, suburb: null, state: null, postcode: null, marriageDate: null, monthlyDues: null, intakeNotes: `enc:${"x".repeat(1990)}`, archivedAt: null }),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      person: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn().mockResolvedValue({ count: 3 }) },
+      membershipApplication: { update: jest.fn().mockResolvedValue({}), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    }
+    ;(prisma.$transaction as jest.Mock).mockImplementation((cb) => cb(tx))
+    await approveMembershipApplication(1, { mode: "merge", familyId: 7 })
+    const stored = tx.family.update.mock.calls[0][0].data.intakeNotes.replace(/^enc:/, "")
+    expect(stored.length).toBeGreaterThan(2000)
+    expect(stored.startsWith("x".repeat(1990))).toBe(true)
+  })
+
+  it("returns a clear error when two people share a name (AUD-5-11)", async () => {
+    const dup = { ...payload, children: [{ name: "john miller", sex: "M", dateOfBirth: "2010-01-01", occupation: null, phoneEmail: null }] }
+    ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp({ payload: JSON.stringify(dup) }))
+    const r = await approveMembershipApplication(1, { mode: "create" })
+    expect(r).toEqual({ error: expect.stringContaining("Duplicate member name") })
+    expect(prisma.$transaction).not.toHaveBeenCalled()
   })
 
   function mergeTx(existing: Array<{ firstName: string; lastName: string; role: string }>) {
@@ -210,7 +239,8 @@ describe("approveMembershipApplication — merge", () => {
 
   it("does not let an ARCHIVED same-name person suppress creating the active member", async () => {
     ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
-    const findMany = jest.fn().mockResolvedValue([]) // no ACTIVE persons; a same-name archived one exists
+    // no ACTIVE persons; a different-name archived one exists (loaded, but must not suppress or block)
+    const findMany = jest.fn().mockResolvedValue([{ firstName: "Zed", lastName: "Other", role: "CHILD", archivedAt: new Date() }])
     const tx = {
       $queryRaw: jest.fn().mockResolvedValue([{ id: 7 }]),
       family: {
@@ -225,10 +255,51 @@ describe("approveMembershipApplication — merge", () => {
     const r = await approveMembershipApplication(1, { mode: "merge", familyId: 7 })
     expect(r).toEqual({ success: "Application approved", familyId: expect.any(Number) })
 
-    // The existing-person lookup must exclude archived rows...
-    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ familyId: 7, archivedAt: null }) }))
+    // Archived rows are loaded but never counted as "already present"...
+    // ...the lookup now also loads archived rows (to detect exact-name collisions) but filters them out by archivedAt.
     // ...so the applicant (HEAD) is created, not silently dropped as "already present".
     expect(tx.person.createMany.mock.calls[0][0].data).toHaveLength(3) // HEAD + SPOUSE + CHILD
+  })
+
+  it("returns a clear error when a seed exactly matches an ARCHIVED member of the target family", async () => {
+    ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
+    const tx = mergeTx([{ firstName: "Mary", lastName: "Miller", role: "SPOUSE", archivedAt: new Date() } as never])
+    ;(prisma.$transaction as jest.Mock).mockImplementation((cb) => cb(tx))
+    const r = await approveMembershipApplication(1, { mode: "merge", familyId: 7 })
+    expect(r).toEqual({ error: expect.stringContaining("Mary Miller is archived in that family") })
+    expect(tx.person.createMany).not.toHaveBeenCalled()
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1) // not retried as a concurrency error
+  })
+
+  it("does not advise restoring an archived SPOUSE when an active SPOUSE already holds the role", async () => {
+    ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
+    const tx = mergeTx([
+      { firstName: "Mary", lastName: "Miller", role: "SPOUSE", archivedAt: new Date() } as never,
+      { firstName: "Sue", lastName: "Miller", role: "SPOUSE", archivedAt: null } as never,
+    ])
+    ;(prisma.$transaction as jest.Mock).mockImplementation((cb) => cb(tx))
+    const r = await approveMembershipApplication(1, { mode: "merge", familyId: 7 })
+    expect(r).toEqual({ error: expect.stringContaining("would duplicate a Head or Spouse role") })
+    expect(r).toEqual({ error: expect.not.stringContaining("Restore them first") })
+  })
+
+  it("does not advise restoring two archived holders of the same HEAD role when no active member holds it", async () => {
+    ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
+    const tx = mergeTx([
+      { firstName: "John", lastName: "Miller", role: "HEAD", archivedAt: new Date() } as never,
+      { firstName: "Mary", lastName: "Miller", role: "HEAD", archivedAt: new Date() } as never,
+    ])
+    ;(prisma.$transaction as jest.Mock).mockImplementation((cb) => cb(tx))
+    const r = await approveMembershipApplication(1, { mode: "merge", familyId: 7 })
+    expect(r).toEqual({ error: expect.stringContaining("would duplicate a Head or Spouse role") })
+    expect(r).toEqual({ error: expect.not.stringContaining("Restore them first") })
+  })
+
+  it("does not block on an archived member whose name differs only in case (DB unique is case-sensitive)", async () => {
+    ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
+    const tx = mergeTx([{ firstName: "mary", lastName: "miller", role: "SPOUSE", archivedAt: new Date() } as never])
+    ;(prisma.$transaction as jest.Mock).mockImplementation((cb) => cb(tx))
+    expect(await approveMembershipApplication(1, { mode: "merge", familyId: 7 })).toEqual({ success: "Application approved", familyId: 7 })
   })
 
   it("refuses to merge into an archived family", async () => {
@@ -267,7 +338,7 @@ describe("guards", () => {
   it("rejects a non-editor role", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "3", role: "VIEWER" } })
     const r = await approveMembershipApplication(1, { mode: "create" })
-    expect(r).toEqual({ error: "Not authorized" })
+    expect(r).toEqual({ error: "Unauthorized" })
     expect(prisma.$transaction).not.toHaveBeenCalled()
   })
 
@@ -345,6 +416,6 @@ describe("rejectMembershipApplication", () => {
 
   it("rejects a non-editor role", async () => {
     ;(auth as jest.Mock).mockResolvedValue({ user: { id: "3", role: "VIEWER" } })
-    expect(await rejectMembershipApplication(1)).toEqual({ error: "Not authorized" })
+    expect(await rejectMembershipApplication(1)).toEqual({ error: "Unauthorized" })
   })
 })

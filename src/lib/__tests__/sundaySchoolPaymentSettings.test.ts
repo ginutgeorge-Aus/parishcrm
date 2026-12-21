@@ -25,6 +25,16 @@ describe("readSundaySchoolPaymentSettings", () => {
     expect(await readSundaySchoolPaymentSettings()).toMatchObject({ feePerChildCents: 2500, cardAvailable: true, bankAvailable: false, paymentRequired: true })
   })
 
+  it("does not offer card for a legacy per-child fee below Stripe's minimum (bank stays available)", async () => {
+    findMany.mockResolvedValue(rows({ sundaySchoolFeePerChild: "0.30", sundaySchoolBankBsb: "000-000", sundaySchoolBankAccount: "12345678" }))
+    expect(await readSundaySchoolPaymentSettings()).toMatchObject({ feePerChildCents: 30, cardAvailable: false, bankAvailable: true, paymentRequired: true })
+  })
+
+  it("keeps payment required (blocking the form) with Stripe on for a legacy low fee with no bank details, never a free registration", async () => {
+    findMany.mockResolvedValue(rows({ sundaySchoolFeePerChild: "0.30" }))
+    expect(await readSundaySchoolPaymentSettings()).toMatchObject({ cardAvailable: false, bankAvailable: false, paymentRequired: true })
+  })
+
   it("offers bank transfer only with both BSB and account number", async () => {
     ;(stripeConfigured as jest.Mock).mockReturnValue(false)
     findMany.mockResolvedValue(rows({ sundaySchoolFeePerChild: "25", sundaySchoolBankBsb: "000-000" }))

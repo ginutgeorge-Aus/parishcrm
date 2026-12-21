@@ -20,10 +20,9 @@ import { DEFAULT_BIRTHDAY_TEMPLATE, renderBirthdayEmail, type BirthdayTemplate }
 import { DEFAULT_ANNIVERSARY_TEMPLATE, renderAnniversaryEmail, type AnniversaryTemplate } from "@/lib/anniversaryTemplate"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { LETTER_SETTING_KEYS } from "@/lib/letterSettings"
-import { VENUE_CALENDAR_TOKEN_KEY } from "@/lib/venueCalendar"
-import { VENUE_USAGE_SETTING_KEYS, normaliseCcList } from "@/lib/venueUsage"
+import { VENUE_USAGE_SETTING_KEYS } from "@/lib/venueUsage"
 import { parseMoneyInput } from "@/lib/moneyInput"
-import { BANK_FIELD_PATTERN, MAX_FEE_PER_CHILD, SUNDAY_SCHOOL_PAYMENT_KEYS } from "@/lib/sundaySchoolPayment"
+import { BANK_BSB_PATTERN, BANK_FIELD_PATTERN, MAX_FEE_PER_CHILD, MIN_CARD_TOTAL_CENTS, SUNDAY_SCHOOL_PAYMENT_KEYS } from "@/lib/sundaySchoolPayment"
 import { AUTO_EMAIL_KEYS, readAutoEmailFlags, type AutoEmailFlags } from "@/lib/celebrationSettings"
 import { EMAIL_FOOTER_KEY, EMAIL_FOOTER_MAX } from "@/lib/emailTemplates"
 import { isHttpUrl } from "@/lib/httpUrl"
@@ -73,17 +72,17 @@ async function saveSettingsAudited(userId: number | null, entries: { key: string
 const CHURCH_INFO_KEYS = ["churchName", "churchAddress", "churchABN", "churchEmail", "churchWebsite"] as const
 const BIRTHDAY_TEMPLATE_KEYS = ["birthdayEmailSubject", "birthdayEmailBody"] as const
 const ANNIVERSARY_TEMPLATE_KEYS = ["anniversaryEmailSubject", "anniversaryEmailBody"] as const
-// Keys owned by a dedicated action that applies its own checks (feature guard, bounds, existence, cache refresh).
-// The generic upsertSetting refuses them (AUD-5-41); they stay in ALLOWED_KEYS for those actions' own allowlist check.
+// One write path per key (AUD-5-41, AUD-5-42): every key below has a dedicated action with its own
+// validation, feature gate and cache busting, so the generic upsertSetting rejects it.
 const DEDICATED_ACTION_KEYS = new Set<string>([
-  ...LETTER_SETTING_KEYS,
+  ...CHURCH_INFO_KEYS,
   ...BIRTHDAY_TEMPLATE_KEYS,
   ...ANNIVERSARY_TEMPLATE_KEYS,
   ...AUTO_EMAIL_KEYS,
+  ...LETTER_SETTING_KEYS,
+  ...VENUE_USAGE_SETTING_KEYS,
   "pettyCashDefaultCustodianId",
-  "churchWebsite",
 ])
-const CHURCH_INFO_KEY_SET = new Set<string>(CHURCH_INFO_KEYS)
 
 const ALLOWED_KEYS = new Set<string>([
   "ownerNotificationEmail",
@@ -101,8 +100,7 @@ const ALLOWED_KEYS = new Set<string>([
   ...VENUE_USAGE_SETTING_KEYS,
   ...SUNDAY_SCHOOL_PAYMENT_KEYS,
 ])
-// Generic-path keys owned by a feature: upsertSetting refuses them while it's
-// off, matching the dedicated actions (updateAutoEmailFlags etc.).
+// Generic-path keys owned by a feature: upsertSetting refuses them while it's off.
 const KEY_FEATURE = new Map<string, FeatureKey>([
   ["membershipSecretaryEmail", "memberships"],
   // Card surcharge applies to event card payments.
@@ -111,9 +109,7 @@ const KEY_FEATURE = new Map<string, FeatureKey>([
   ...SUNDAY_SCHOOL_PAYMENT_KEYS.map((k) => [k, "sundaySchoolRegistration"] as const),
 ])
 const IDLE_TIMEOUT_OPTIONS = new Set(IDLE_TIMEOUT_OPTIONS_LIST.map(String))
-const EMAIL_KEYS = new Set([
-  "ownerNotificationEmail", "churchEmail", "venueUsage.contactEmail", "venueUsage.replyToEmail",
-])
+const EMAIL_KEYS = new Set(["ownerNotificationEmail"])
 // Numeric-valued settings and their sane bounds. Card surcharge rate: a blended
 // domestic percent + a fixed AUD component. Reader lives in cardFeeSettings.ts
 // (cached, busted via the "card-fee" tag below).
@@ -129,11 +125,7 @@ const CARD_FEE_KEYS = new Set(Object.keys(NUMERIC_KEY_BOUNDS))
 const MULTI_EMAIL_KEYS = new Set(["membershipSecretaryEmail"])
 const MAX_RECIPIENTS = 10
 
-// Per-field bounds for the church-info keys, shared by upsertSetting (single-key
-// generic writes) and updateChurchInfo (the dedicated form) — upsertSetting
-// previously only ran the allowlist + email-format checks, so it could write a
-// blank churchName or an arbitrarily long churchAddress/churchABN that the
-// dedicated form's ChurchInfoSchema would have rejected.
+// Per-field bounds for the church-info keys (updateChurchInfo's ChurchInfoSchema).
 const CHURCH_INFO_FIELD_SCHEMAS = {
   // No quotes or control characters: the name is the display name of every outgoing email's From line (AUD-5-44).
   churchName: z.string().trim().min(1, "Church name is required").max(200)
@@ -151,17 +143,17 @@ function normaliseRecipientList(value: string): string | null {
   return parts.join(", ")
 }
 
-// Key-only checks: unknown/blank keys and keys with a dedicated action (which apply their own
-// bounds, feature guard and cache refresh) are rejected before any value is looked at.
+// Key-only checks: unknown/blank keys and keys owned by a dedicated action are rejected before any value is looked at.
 function validateSettingKey(key: string): string | null {
   if (!key) return "Missing key"
   if (!ALLOWED_KEYS.has(key)) return "Invalid setting key"
+  // The dedicated action is the only writer for these (validation, feature gate, cache busting).
   if (DEDICATED_ACTION_KEYS.has(key)) return "Invalid setting key"
   return null
 }
 
 /**
- * Sunday School fee keys: the fee is dollars with at most two decimals (blank = no fee); bank fields hold digits, spaces and dashes.
+ * Sunday School fee keys: the fee is dollars with at most two decimals (blank = no fee); the BSB is 6 digits (optional dash); the account number holds digits, spaces and dashes.
  * @param key setting key
  * @param value trimmed value
  * @returns an error result, a normalised value (fee), or null when the key is not a Sunday School payment key
@@ -171,10 +163,13 @@ function validateSundaySchoolPaymentValue(key: string, value: string): { error: 
     if (value === "") return { value }
     const parsed = parseMoneyInput(value)
     if (!parsed.ok || parsed.cents > MAX_FEE_PER_CHILD * 100) return { error: `Enter an amount from 0 to ${MAX_FEE_PER_CHILD}, e.g. 25.00` }
+    // 0 means "no fee"; anything between 0 and Stripe's minimum could never be charged by card.
+    if (parsed.cents > 0 && parsed.cents < MIN_CARD_TOTAL_CENTS) return { error: "The fee must be at least 0.50 (the card minimum), or 0 for no fee" }
     return { value: parsed.normalized }
   }
-  if ((key === "sundaySchoolBankBsb" || key === "sundaySchoolBankAccount") && !BANK_FIELD_PATTERN.test(value)) {
-    return { error: "Use digits, spaces and dashes only (20 characters at most)" }
+  if (key === "sundaySchoolBankBsb" && !BANK_BSB_PATTERN.test(value)) return { error: "Enter the 6-digit BSB, e.g. 123-456" }
+  if (key === "sundaySchoolBankAccount" && !BANK_FIELD_PATTERN.test(value)) {
+    return { error: "Use digits, spaces and dashes only, with at least one digit (20 characters at most)" }
   }
   return null
 }
@@ -205,27 +200,11 @@ function validateCardFeeConfirmation(key: string, value: string, confirmed: bool
   return `Above Stripe's cost of acceptance (${limit}). A surcharge over cost may breach ACCC rules: tick the confirmation box to save it anyway.`
 }
 
-// Church-info keys carry the same min/max bounds here as the dedicated
-// updateChurchInfo form — this generic action must not be a bypass.
-function validateChurchInfoSettingValue(key: string, value: string): { error: string } | { value: string } {
-  const churchInfoField = CHURCH_INFO_FIELD_SCHEMAS[key as keyof typeof CHURCH_INFO_FIELD_SCHEMAS]
-  if (!churchInfoField) return { value }
-  const parsed = churchInfoField.safeParse(value)
-  if (!parsed.success) return { error: parsed.error.issues[0].message }
-  return { value: parsed.data }
-}
-
 // Validates + normalises a value against its key's type-specific rules.
 // Assumes `key` already passed validateSettingKey.
 function validateSettingValue(key: string, value: string): { error: string } | { value: string } {
   if (key === "SESSION_IDLE_TIMEOUT_MINUTES" && !IDLE_TIMEOUT_OPTIONS.has(value)) {
     return { error: "Invalid timeout value" }
-  }
-  if (key === "venueUsage.enabled" && value !== "true" && value !== "false") return { error: "Invalid value" }
-  if (key === "venueUsage.bookingCcEmails" || key === "venueUsage.ccEmail") {
-    if (value.length > 1000) return { error: "Value is too long" }
-    const list = normaliseCcList(value)
-    return list.ok ? { value: list.value } : { error: list.error }
   }
   // Blank is valid: it stores "" = footer off (same as no row).
   // Form posts textarea newlines as CRLF; normalise first so the length matches the browser's maxLength count.
@@ -234,7 +213,6 @@ function validateSettingValue(key: string, value: string): { error: string } | {
     if (footer.length > EMAIL_FOOTER_MAX) return { error: `Footer must be ${EMAIL_FOOTER_MAX} characters or fewer` }
     return { value: footer }
   }
-  if (key.startsWith("venueUsage.") && value.length > 254) return { error: "Value is too long" }
   const paymentError = validateSundaySchoolPaymentValue(key, value)
   if (paymentError) return paymentError
   // Email-valued keys must hold a real address (blank clears) — a bad value
@@ -251,14 +229,13 @@ function validateSettingValue(key: string, value: string): { error: string } | {
   }
   const numericError = validateNumericSettingValue(key, value)
   if (numericError) return { error: numericError }
-  return validateChurchInfoSettingValue(key, value)
+  return { value }
 }
 
 /**
  * Generic single-key settings write (allowlisted keys). ADMIN; a feature-owned key is refused while its feature is off.
  * Card-fee values above Stripe's cost (1.7% / $0.30) also need `confirmAboveCost=true` (AUD-4-18).
- * Enabling `venueUsage.enabled` is refused while no venue contact email is stored. Saving that key reads its prior
- * value FOR UPDATE inside the transaction so the calendar-token cleanup cannot race a concurrent save or link reset (#1226).
+ * Keys owned by a dedicated action (church info, templates, auto-email flags, letters, venue usage, petty-cash custodian) are refused: one write path per key.
  */
 export async function upsertSetting(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
   const demo = assertNotDemo()
@@ -284,43 +261,14 @@ export async function upsertSetting(_prev: ActionResultWithSuccess, formData: Fo
   const confirmError = validateCardFeeConfirmation(key, value, formData.get("confirmAboveCost") === "true")
   if (confirmError) return { error: confirmError }
 
-  // Same rule as the venue settings form (AUD-4-34): the job and send need a contact email, so enabling without one is refused.
-  if (key === "venueUsage.enabled" && value === "true") {
-    const contact = await prisma.appSetting.findUnique({ where: { key: "venueUsage.contactEmail" }, select: { value: true } })
-    if (!contact?.value?.trim()) return { error: "Enter the venue contact email to enable venue usage" }
-  }
-
-  // Blanking the contact email while venue usage is on recreates the same state.
-  if (key === "venueUsage.contactEmail" && !value.trim()) {
-    const on = await prisma.appSetting.findUnique({ where: { key: "venueUsage.enabled" }, select: { value: true } })
-    if (on?.value === "true") return { error: "Venue usage is enabled: keep a contact email or disable it first" }
-  }
-
   const userId = gate.actor
   // Log the key only — raw values can hold PII (emails) or 5000-char HTML. The audit row commits with the upsert.
   const saveFailed = await runAuditedWrite("upsertSetting", () => prisma.$transaction(async (tx) => {
-    // FOR UPDATE: a concurrent enable save or calendar-link reset waits for this commit, so the token cleanup below
-    // is decided on the committed state and never deletes a link minted in between (#1226).
-    let wasEnabled = false
-    if (key === "venueUsage.enabled") {
-      // Known limit: when the enabled row does not exist yet (first-ever save), FOR UPDATE locks nothing, so two
-      // concurrent first saves are not serialised here. Acceptable: with no row, wasEnabled is false and a link can
-      // only be minted while the row reads "true" (resetVenueCalendarLink re-checks under its own lock), so the
-      // worst case is a redundant token delete; both upserts converge on the same row. An advisory lock would
-      // close it but adds a lock class for a state reachable once per install.
-      const prior = await tx.$queryRaw<{ value: string }[]>`SELECT value FROM "AppSetting" WHERE key = 'venueUsage.enabled' FOR UPDATE` // nosemgrep: crm-no-raw-sql
-      wasEnabled = prior[0]?.value === "true"
-    }
     await tx.appSetting.upsert({
       where: { key },
       create: { key, value },
       update: { value },
     })
-    // #78: the public calendar link dies when venue usage is switched off, and also on the off-to-on flip
-    // (clears a link left by a site disabled before this rule existed), so turning it on never revives an old URL.
-    if (key === "venueUsage.enabled" && (value !== "true" || !wasEnabled)) {
-      await tx.appSetting.deleteMany({ where: { key: VENUE_CALENDAR_TOKEN_KEY } })
-    }
     // Card-fee numbers are not PII: record a confirmed over-cost value so a compliance review can see it.
     const overCost = CARD_FEE_KEYS.has(key) && exceedsCardFeeCost(key, Number(value))
     await logAuditGuardedTx(tx, userId, "SETTING_UPDATED", "AppSetting", undefined, overCost ? { key, value, aboveCost: true } : { key })
@@ -330,8 +278,6 @@ export async function upsertSetting(_prev: ActionResultWithSuccess, formData: Fo
   // updateTag (not SWR revalidateTag) — the very next checkout must gross up at
   // the new rate, or the church absorbs the difference.
   if (CARD_FEE_KEYS.has(key)) updateTag("card-fee")
-  // AUD-5-42: church details are cached under this tag; refresh so emails and public pages show the new value now.
-  if (CHURCH_INFO_KEY_SET.has(key)) updateTag("church-settings")
   revalidatePath("/settings")
   return { success: "Settings saved" }
 }

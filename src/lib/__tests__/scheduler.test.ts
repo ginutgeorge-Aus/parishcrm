@@ -20,6 +20,7 @@ function state(patch: Partial<Record<keyof SchedulerState, Partial<SchedulerStat
   if (!("telemetryPurge" in patch)) s.telemetryPurge.lastStart = Infinity
   // Monthly PII purge: open all month, so park it the same way.
   if (!("piiPurge" in patch)) s.piiPurge.lastStart = Infinity
+  if (!("ssMessages" in patch)) s.ssMessages.lastStart = Infinity
   for (const [k, v] of Object.entries(patch)) Object.assign(s[k as keyof SchedulerState], v)
   return s
 }
@@ -152,10 +153,10 @@ describe("dueJobs — clearanceDigest (monthly)", () => {
   it("does not need ERROR_DIGEST or GitHub config", () => {
     expect(dueJobs(FIRST_0700, state(quiet), { ...ON, ERROR_DIGEST: "false" })).toEqual(["clearanceDigest"])
   })
-  it("is skipped unless CLEARANCE_DIGEST=true (opt-in)", () => {
-    expect(dueJobs(FIRST_0700, state(quiet), {})).toEqual([])
+  it("is on by default; only CLEARANCE_DIGEST=false opts out (AUD-5-36)", () => {
+    expect(dueJobs(FIRST_0700, state(quiet), {})).toEqual(["clearanceDigest"])
+    expect(dueJobs(FIRST_0700, state(quiet), { CLEARANCE_DIGEST: "1" })).toEqual(["clearanceDigest"])
     expect(dueJobs(FIRST_0700, state(quiet), { CLEARANCE_DIGEST: "false" })).toEqual([])
-    expect(dueJobs(FIRST_0700, state(quiet), { CLEARANCE_DIGEST: "1" })).toEqual([])
   })
   it("3 failures on the 1st stop it that day but it is due again on the 2nd", () => {
     const s = state(quiet)
@@ -231,6 +232,15 @@ describe("dueJobs — venue invoice (monthly, Sydney 1st-7th from 09:00)", () =>
     expect(dueJobs(new Date(t), s, {})).toEqual([])
     // Fresh budget at 09:00 the next Sydney day.
     expect(dueJobs(new Date(first(9).getTime() + 24 * 60 * MIN), s, {})).toEqual(["venueInvoice"])
+  })
+})
+
+describe("dueJobs — ssMessages", () => {
+  it("is an interval job: due every 30 minutes, no window", () => {
+    expect(dueJobs(at(3), state({ ssMessages: {} }), {})).toContain("ssMessages")
+    const s = state({ ssMessages: { lastStart: at(3).getTime() } })
+    expect(dueJobs(at(3, 29), s, {})).not.toContain("ssMessages")
+    expect(dueJobs(at(3, 30), s, {})).toContain("ssMessages")
   })
 })
 

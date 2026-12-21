@@ -12,7 +12,7 @@ export { schedulerEnabled, type Env } from "@/lib/schedulerFlag"
  * period; the clearance digest's and venue invoice's budgets are per Sydney day) until one attempt fully succeeds. This in-memory state only avoids wasted work — the
  * jobs' own DB markers are what prevent duplicate sends after a restart.
  */
-export type JobName = "reminders" | "checkouts" | "celebrations" | "errorDigest" | "clearanceDigest" | "venueInvoice" | "groupMessages" | "telemetryPurge" | "piiPurge"
+export type JobName = "reminders" | "checkouts" | "celebrations" | "errorDigest" | "clearanceDigest" | "venueInvoice" | "groupMessages" | "telemetryPurge" | "piiPurge" | "ssMessages"
 type JobState = {
   lastStart: number | null
   lastSuccessKey: string | null // Sydney day / week of the last full success (period jobs only)
@@ -21,7 +21,7 @@ type JobState = {
 }
 export type SchedulerState = Record<JobName, JobState>
 
-const JOB_NAMES: readonly JobName[] = ["reminders", "checkouts", "celebrations", "errorDigest", "clearanceDigest", "venueInvoice", "groupMessages", "telemetryPurge", "piiPurge"]
+const JOB_NAMES: readonly JobName[] = ["reminders", "checkouts", "celebrations", "errorDigest", "clearanceDigest", "venueInvoice", "groupMessages", "telemetryPurge", "piiPurge", "ssMessages"]
 
 const EVERY_MS = 30 * 60_000
 const CELEBRATIONS_FROM_HOUR = 7
@@ -32,7 +32,7 @@ const MAX_ATTEMPTS_PER_PERIOD = 3
 
 export function initialState(): SchedulerState {
   const fresh = (): JobState => ({ lastStart: null, lastSuccessKey: null, attempts: { key: null, count: 0 }, running: false })
-  return { reminders: fresh(), checkouts: fresh(), celebrations: fresh(), errorDigest: fresh(), clearanceDigest: fresh(), venueInvoice: fresh(), groupMessages: fresh(), telemetryPurge: fresh(), piiPurge: fresh() }
+  return { reminders: fresh(), checkouts: fresh(), celebrations: fresh(), errorDigest: fresh(), clearanceDigest: fresh(), venueInvoice: fresh(), groupMessages: fresh(), telemetryPurge: fresh(), piiPurge: fresh(), ssMessages: fresh() }
 }
 
 /**
@@ -79,10 +79,10 @@ function windowOpen(job: JobName, now: Date, env: Env): boolean {
   if (job === "piiPurge") return env.PII_PURGE !== "false"
   // Monthly: opens on the 1st (Sydney) from 07:00 and stays open to the end of
   // the 7th, so an outage on the 1st catches up; the Sydney-month success key
-  // sends once, and the 3-attempt cap applies per Sydney day. Opt-in like the
-  // error digest (CLEARANCE_DIGEST=true); the manual cron route needs no flag.
+  // sends once, and the 3-attempt cap applies per Sydney day. ON by default, unlike
+  // the error digest (AUD-5-36): CLEARANCE_DIGEST=false opts out; the manual cron route needs no flag.
   if (job === "clearanceDigest") {
-    if (env.CLEARANCE_DIGEST !== "true") return false
+    if (env.CLEARANCE_DIGEST === "false") return false
     const day = Number(c.ymd.slice(8, 10))
     return day <= 7 && (day > 1 || c.hour >= CLEARANCE_DIGEST_FROM_HOUR)
   }

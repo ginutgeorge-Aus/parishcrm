@@ -2,6 +2,8 @@
 
 import { requireRole } from "@/lib/requireRole"
 import { revalidatePath } from "next/cache"
+import { actorId } from "@/lib/actor"
+import { guardedAction, pgIdArg } from "@/lib/guardedAction"
 import { redirect } from "next/navigation"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
@@ -124,7 +126,7 @@ export async function createPerson(
     const audited = auditTxErrorResult(e, "createPerson", "Another change was in progress. Please try again.")
     if (audited) return audited
     if (typeof e === "object" && e !== null && "code" in e && (e as { code?: unknown }).code === "P2002") {
-      return { error: "A person with this name already exists in this family" }
+      return { error: "A person with this name already exists in this family (it may be an archived member; an admin can restore it)" }
     }
     throw e
   }
@@ -205,7 +207,7 @@ export async function updatePerson(
     const audited = auditTxErrorResult(e, "updatePerson", "Another change was in progress. Please try again.")
     if (audited) return audited
     if (typeof e === "object" && e !== null && "code" in e && (e as { code?: unknown }).code === "P2002") {
-      return { error: "A person with this name already exists in this family" }
+      return { error: "A person with this name already exists in this family (it may be an archived member; an admin can restore it)" }
     }
     throw e
   }
@@ -224,7 +226,70 @@ export async function updatePerson(
 }
 
 /**
- * Permanently delete a person (ADMIN only) unless giving/receipt or sacramental
+ * Archive a person (ADMIN only). AUD-5-07: the first, reversible step before any
+ * permanent delete — mirrors archiveFamily. Hidden from lists/pages, nothing cascades.
+ * @param id Person.id
+ * @param familyId expected family (IDOR guard)
+ */
+export async function archivePerson(id: number, familyId: number): Promise<ActionResult> {
+  return guardedAction(
+    { guard: isAdmin, args: z.tuple([pgIdArg, pgIdArg]) },
+    [id, familyId],
+    async ({ session }, [id, familyId]): Promise<ActionResult> => {
+      const person = await prisma.person.findUnique({ where: { id }, select: { familyId: true, archivedAt: true } })
+      if (person?.familyId !== familyId) return { error: "Person not found" }
+      if (person.archivedAt) return { error: "Person is already archived" }
+
+      await prisma.$transaction(async (tx) => {
+        await tx.person.update({ where: { id }, data: { archivedAt: new Date() } })
+        await logAuditTx(tx, actorId(session), "PERSON_ARCHIVED", "Person", id, { familyId })
+      })
+      revalidatePath(`/families/${familyId}`)
+      revalidatePath("/people")
+      redirect(`/families/${familyId}`)
+    },
+  )
+}
+
+/**
+ * Restore an individually archived person (ADMIN only). AUD-5-07: undoes archivePerson,
+ * e.g. after archiving by mistake, or to reuse the name (Person is unique on family + name).
+ * @param id Person.id
+ * @param familyId expected family (IDOR guard)
+ */
+export async function restorePerson(id: number, familyId: number): Promise<ActionResult> {
+  return guardedAction(
+    { guard: isAdmin, args: z.tuple([pgIdArg, pgIdArg]) },
+    [id, familyId],
+    async ({ session }, [id, familyId]): Promise<ActionResult> => {
+      const person = await prisma.person.findUnique({
+        where: { id }, select: { familyId: true, archivedAt: true, family: { select: { archivedAt: true } } },
+      })
+      if (person?.familyId !== familyId) return { error: "Person not found" }
+      if (!person.archivedAt) return { error: "Person is not archived" }
+      // An archived family is restored as a whole (unarchiveFamily), never member by member.
+      if (person.family.archivedAt) return { error: "Restore the family first" }
+
+      // Conditional write: a family archived (or a person restored) concurrently since the read matches nothing.
+      const restored = await prisma.$transaction(async (tx) => {
+        const r = await tx.person.updateMany({
+          where: { id, familyId, archivedAt: { not: null }, family: { archivedAt: null } },
+          data: { archivedAt: null, archivedWithFamilyAt: null },
+        })
+        if (r.count === 0) return false
+        await logAuditTx(tx, actorId(session), "PERSON_RESTORED", "Person", id, { familyId })
+        return true
+      })
+      if (!restored) return { error: "Person could not be restored — reload and try again" }
+      revalidatePath(`/families/${familyId}`)
+      revalidatePath("/people")
+      return undefined
+    },
+  )
+}
+
+/**
+ * Permanently delete an already-archived person (ADMIN only; AUD-5-07: archive first) unless giving/receipt or sacramental
  * register records link to them. Clearances cascade with the person, so each is audited as
  * CLEARANCE_REMOVED (cascade) in the same transaction as the delete.
  * @param id Person.id
@@ -236,8 +301,9 @@ export async function deletePerson(id: number, familyId: number): Promise<Action
 
   // IDOR guard: supplied familyId must scope the delete, not just
   // drive revalidate/redirect.
-  const person = await prisma.person.findUnique({ where: { id }, select: { familyId: true } })
+  const person = await prisma.person.findUnique({ where: { id }, select: { familyId: true, archivedAt: true } })
   if (person?.familyId !== familyId) return { error: "Person not found" }
+  if (!person.archivedAt) return { error: "Archive this person first — only archived people can be permanently deleted." }
 
   // Transaction.personId, PettyCashReceipt.personId, DgrReceipt.personId are
   // all SetNull on delete — deleting an active donor would silently sever the
@@ -259,6 +325,7 @@ export async function deletePerson(id: number, familyId: number): Promise<Action
     `Cannot delete — ${n} Sunday School record(s) in a locked school year reference this person. Archive the family instead.`
   type DeleteOutcome =
     | { blocked: "linked" | "sacrament" | "lockedSs"; count: number }
+    | { blocked: "notArchived" }
     | { blocked: null }
   // PersonClearance cascades on person delete; its ids/types are captured
   // inside the transaction so the removal can be audited (no decrypted values).
@@ -269,6 +336,9 @@ export async function deletePerson(id: number, familyId: number): Promise<Action
       async (tx): Promise<DeleteOutcome> => {
         // First statement, before the snapshot: see blockYearClosers (#234).
         await blockYearClosers(tx)
+        // Re-check inside the Serializable tx: a concurrent restore must not let an active person be deleted.
+        const current = await tx.person.findUnique({ where: { id }, select: { archivedAt: true } })
+        if (!current?.archivedAt) return { blocked: "notArchived" }
         const linked = await countLinkedGivingTx(tx, { personId: id })
         const total = linked.transactions + linked.receipts
         if (total > 0) return { blocked: "linked", count: total }
@@ -321,6 +391,7 @@ export async function deletePerson(id: number, familyId: number): Promise<Action
     if (isP2034(e) || isP2003(e)) return { error: CONCURRENT_LINK_ERROR }
     throw e
   }
+  if (outcome.blocked === "notArchived") return { error: "Archive this person first — only archived people can be permanently deleted." }
   if (outcome.blocked === "linked") return { error: linkedMsg(outcome.count) }
   if (outcome.blocked === "lockedSs") return { error: lockedSsMsg(outcome.count) }
   if (outcome.blocked === "sacrament") {

@@ -19,10 +19,24 @@ VIEWER can look but not change anything. **Teacher** logins only see the classes
 - **Children** — *Add children* lists people not in this class; *Children only* (on by default)
   shows people whose family role is Child. A child can be in one class per year: enrolling a child
   who is already in another class moves them. The child's class also shows on their profile.
+- **Import enrolments (CSV)** — on the class list, *Import enrolments (CSV)* enrols many children at once
+  into the classes of the year you are viewing. Columns: `family_name`, `first_name`, `last_name`,
+  `class_name`, and an optional `location` (only needed when two classes that year share a name).
+  Each student must already be in People: they are matched by family name plus first and last name
+  (ignoring case), the same way the family CSV import identifies a person, and the class by name
+  within the year. *Check file* shows a row-by-row preview (Enrol, Move, Already in class, or Error
+  with the reason). Nothing is written until every row is valid; fix the file and check again.
+  Importing runs in one step and is safe to repeat: students already in their class are left
+  alone, and a student enrolled in another class that year is moved, as with *Add children*. Locked
+  years cannot be imported into. Up to 2000 rows and 1 MB per file. The import is in the audit log.
+- **Export roster (CSV)** — on a class, *Export roster (CSV)* downloads the class's children (student,
+  family, class, level, location, year), the same names the class page shows. Anyone who can open the
+  class page can export it.
 - **Archive** — removing a class archives it; enrolments and attendance history are kept.
 - **Roll over to next year** — on the class list, once per year: copies every active class and its
   still-tagged teachers into next year and moves each child up one level at the same location. Children in the
   top class, or where two next-level classes exist at the same location, are left for you to place.
+  Only this school year or last year can be rolled over.
   Rolling over **locks the year you rolled from**: its classes, teachers, enrolments, roll markers and
   rolls become read-only (a *Locked* badge shows, and edit controls are hidden), so history can't drift
   after children have moved on. An **admin** can reopen a locked year with **Unlock year** on the class list, and can lock an open past year that has classes with **Lock year**; both ask to confirm. Roll over into a locked year is refused. Locking blocks edits to that year's classes, enrolments and rolls until an admin unlocks it, and a person with Sunday School history in a locked year can't be permanently deleted (archive their family instead). Years rolled over before this feature arrived aren't locked automatically — use **Lock year** to close them.
@@ -42,7 +56,7 @@ land on **Classes** (`/my-classes`) and see only the classes they're assigned to
 assigned to any number of classes, and a class can have several. VIEWER accounts can see rolls but not
 change them. (Older Event organiser logins that were assigned to classes keep working; the upgrade
 converted the ones used only for rolls to Teacher.) Rolls for archived classes, and for a year that has been rolled over, are read-only. Future dates, and dates outside the class's
-year, are refused.
+year, are refused. **Mark unmarked present** on a past date skips children who joined the class after that date. A roll marker can still be removed from an archived class or a locked year. When **Child-safety clearances** is switched on, link each roll marker login to its person record (the select under its name): the class shows a warning when that person's Working With Children Check is missing, unverified or expired, or when the login isn't linked. The warning never blocks taking the roll.
 
 ### Exams
 
@@ -50,8 +64,8 @@ Open a class and press **Exams** (`/sunday-school/[id]/exams`). *Add an exam* ta
 Bible"), a date and **total marks**. A class can have any number of exams in its year; use a
 separate exam for each subject. Press **Edit** beside an exam to change its name, date or total
 marks, or **Archive** to remove it from the list (its scores are kept). Headmasters, editors
-(ADMIN, PASTOR, OFFICE_ADMIN) and teachers assigned to the class see Edit and Archive; read-only
-roles such as VIEWER do not.
+(ADMIN, PASTOR, OFFICE_ADMIN) see Edit and Archive; teachers assigned to the class see Edit only (there
+is no restore, so archiving is for managers); read-only roles such as VIEWER see neither.
 
 An exam cannot repeat another's name and date, and the total cannot go below a score already
 entered.
@@ -93,7 +107,7 @@ cannot yet.
 
 Turn on **Settings → Features → Sunday School parent registration** (off by default) to publish a
 public form at `/sundayschoolform`. A parent enters their own details, one to six children (name,
-date of birth, school grade, optional allergies or medical needs), an emergency contact, a photo
+date of birth, gender (male or female, required), school grade, optional allergies or medical needs), an emergency contact, a photo
 consent tick and a privacy-notice tick. Link to it from your parish website; it needs no login and is
 protected by the same spam checks as the membership form (hidden honeypot field, Cloudflare Turnstile
 when configured, and per-address rate limits).
@@ -108,27 +122,39 @@ Set **Settings → General → App Settings → Sunday School fee per child** to
 blank (or 0) for no fee: the form then asks for no payment, as before. With a fee set, the form shows
 the per-child fee and a total that follows the number of children, and the parent must choose how to
 pay before they can submit. The server works out the fee from your setting and the number of children;
-the browser never sends an amount.
+the browser never sends an amount. The smallest fee is 0.50 per child (Stripe's card minimum).
 
 - **Pay online by card**: offered when Stripe is configured on the server (see
   [Card Payments (Stripe)](/parishcrm/docs/card-payments-stripe/)). The parent is sent to Stripe's
   hosted page (cards only). The webhook marks the request **Paid** once the charge matches the stored fee.
   No card fee is added on top (the church absorbs it). If the parent backs out of the Stripe page, the
-  request stays on file as **Not yet paid** and the team contacts them; pressing Send again on the same
-  form reopens the checkout, including after it expired.
+  request stays on file as **Not yet paid** and the page they return to offers **Try card payment again**
+  (card only: there is no switch to bank transfer from there); pressing Send again on the same form also
+  reopens the checkout, including after it expired. If a payment settles for a request staff already
+  rejected, it is not marked paid and the ops alert email asks you to refund or reinstate it by hand. Card
+  checkout is card only, so a declined card is simply retried on Stripe's page and is not recorded. If a delayed
+  payment method is ever enabled, its failure is recorded in the audit log and alerts ops; the request stays
+  **Not yet paid**.
 - **Pay by bank transfer**: offered when **Sunday School bank BSB** and **Sunday School bank account
-  number** are both set. After submitting, the parent sees the BSB, account number, amount and a
-  reference such as `SS-42`. When the money arrives, press **Mark paid** on the request. Approving a
+  number** are both set (the BSB must be 6 digits, e.g. `123-456`). After submitting, the parent sees the
+  BSB, account number, amount and a reference such as `SS-42`. The amount and reference come from the
+  stored request through a signed link, never from the web address. When the money arrives, press
+  **Mark paid** on the request and confirm the prompt. Approving a
   request does not require payment first: once approved it leaves the review queue and appears under
   **Approved, awaiting bank transfer** on the same page until you mark it paid. Only an unpaid
   bank-transfer request can be marked by hand; card payments are marked only by Stripe.
 - If the fee setting cannot be read when a parent submits, the form asks them to try again rather than
   saving a request without a fee.
-- If a fee is set but neither card nor bank transfer is available, the form asks for no payment.
+- The registrations page shows 50 requests at a time in each list (pending, and approved awaiting
+  bank transfer); use **Next 50 / Previous 50** under the list to see the rest.
+- If a fee is set but neither card nor bank transfer is available, the form asks for no payment. The exception
+  is a fee below 0.50 per child with card as the only way to pay: card cannot charge that, so the form cannot be
+  submitted until you raise the fee or add bank details (it never turns into a free registration).
 
 Each request shows its fee, method and **Paid / Not yet paid** status in the review queue. Payment does
 not decide approval: staff still approve or reject as usual. Refunds are done in the Stripe dashboard
-and are not reflected in the queue; reconcile them by hand.
+and are not reflected in the queue; reconcile them by hand. A request whose fee is marked **Paid** cannot be
+rejected until the administrator reconciles the payment.
 
 Submitting creates a **pending request only**: no person, family or enrolment exists yet. Editors
 (ADMIN, PASTOR, OFFICE_ADMIN) review requests under **Sunday School → Registrations**
@@ -158,13 +184,73 @@ same monthly purge as membership applications (with `IN_APP_CRON=false`, run `sc
 available", while the feature is off. The queue shows the 50 oldest pending requests and says so
 when more are waiting.
 
+### Emailing parents
+
+Anyone who can take a class's roll can email that class's parents. Press **Email parents** on the
+class (`/sunday-school/[id]/message`, or **Email parents** next to the class on `/my-classes` for a
+Teacher login), tick the children, and write a subject (up to 200 characters) and a plain-text
+message (up to 10,000 characters). On a roll that has absentees, **Email parents of absent
+students** opens the same page with only the children marked absent that day ticked.
+
+Emails are only ever sent by hand. Nothing goes out automatically when a child is marked absent.
+
+- **Who gets it**: the HEAD and SPOUSE of each ticked child's family who have a readable email
+  address and have not opted out of email. A parent of two ticked siblings gets one email.
+- **Skipped children**: a child whose family has no HEAD/SPOUSE, or none that can be emailed, is
+  listed by name with the reason. Addresses are never shown.
+- **Privacy**: every parent gets their own separate email, so no parent sees another's address.
+  When the church has a contact address saved in Settings, replies go to it and each email says how
+  to stop receiving them. Replies are not processed automatically: the office turns email consent
+  off by hand. A parent who opts out, is archived, or whose address is removed is skipped even if
+  the email was already queued, and this is re-checked on every retry.
+- Each email greets the parent by first name and ends with the class and church name. One send
+  per class every 5 minutes. To stop misuse, one send reaches at most 200 parents, and one person can make 10 sends per hour and 30 per day. The subject and message text are stored encrypted. A class in a locked (rolled-over) year cannot be emailed. The children are chosen when you press send: a child who is archived or leaves the class after that is not re-checked on a retry, so their parents still receive the queued email.
+- Sent emails are listed on the class page and the email page with how many were sent, failed,
+  unconfirmed (the mail server gave an unclear answer, so it is never resent) or still queued. Failed sends retry automatically for a week. Each send is in the audit log
+  (counts only, no addresses).
+
+### Reports and export
+
+The class page has a "Reports and export" card. Pick a report, a date range (it starts as the class's
+school year; the most you can export at once is 2 years) and CSV or PDF:
+
+- **Class attendance summary**: one row per child with present, late, absent, unmarked and attendance rate.
+- **Student attendance history**: one row per child per roll date.
+- **Exam results**: children by exams, score / total in each cell, plus each child's average. Archived exams are left out.
+
+Reports list enrolled children only (adults are never included) and carry at most 5,000 rows; a longer report is cut and the file ends with a note saying so (CSV downloads also send `X-Export-Truncated`). For the history report, narrow the date range to see the rest.
+
+The numbers use the same rules as the progress pages (rolls before a child joined are left out, unmarked
+is not absent). Everyone who can open progress pages can export; each export is written to the audit log.
+CSV cells that start with `=`, `+`, `-` or `@` are prefixed with `'` so spreadsheets never run them as formulas.
+
+### Badges and QR check-in
+
+On a class page, **Print badges** opens an A4 sheet of cut-out cards (eight per page), one for each
+enrolled child, with their name, class, year, church name and a QR code. Only people who can set up
+classes (ADMIN, PASTOR, OFFICE_ADMIN, Headmaster) can print them.
+
+On the roll page, **Scan badges** opens the camera. Point it at a badge and the child is marked
+present; the screen shows their name and "marked present". The camera stays open so you can scan a
+queue of children. A child already marked Present or Late is left as is ("already marked"), and one
+marked Absent becomes Present, the same as tapping Present by hand. The QR identifies the child only;
+the class name on the card is just a label. A scan is accepted when the child is enrolled in the class
+being scanned right now, so after a class move an old card still works in the new class and fails in
+the old one. A badge scanned in a class the child is not in, a
+child who has left the class, or a code that did not come from this app shows an error and marks
+nothing. Scanning follows the same rules as marking by hand: assigned teachers and roll markers can
+scan for their own classes, and a locked year cannot be changed.
+
+The QR holds only a number and a signature made with a key derived from your server's encryption
+key, so it carries no name or contact detail and cannot be forged. It needs no new setting.
+
 ### Who sees what
 
 | Role | Sunday School access |
 |---|---|
 | ADMIN, PASTOR, OFFICE_ADMIN | Everything: classes, teachers, enrolment, rolls, exams, rollover |
 | **Headmaster** | All classes: setup, enrolment (children only, not adults), rolls, exams, rollover. Nothing outside Sunday School: no People, accounting or pastoral notes. Can reach their own account page and help |
-| **Teacher** | Only classes they are assigned to (`/my-classes`): see the children, take the roll, enter exam marks. Cannot change class setup. Sees child names and class only, no family contact details |
+| **Teacher** | Only classes they are assigned to (`/my-classes`): see the children, take the roll, enter exam marks, email the class's parents. Cannot change class setup. Sees child names and class only, no family contact details |
 | VIEWER | Read-only |
 
 There can be several Headmasters. OFFICE_ADMIN and ADMIN can create Headmaster and Teacher logins

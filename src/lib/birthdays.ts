@@ -11,7 +11,7 @@ export type BirthdayPerson = {
   email: string | null
   emailConsent: boolean
   gender?: Gender | null
-  family: { name: string }
+  family: { name: string; noGreetings?: boolean }
 }
 
 export type UpcomingBirthday = BirthdayPerson & {

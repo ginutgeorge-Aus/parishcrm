@@ -236,8 +236,8 @@ If the reminder was already sent and the new schedule is already inside its lead
 (for example a time fix on the day), it is not sent again. Move the event to a date beyond
 the window to get a fresh reminder.
 
-Run a single app replica: each replica runs its own timer. The weekly error digest is opt-in (`ERROR_DIGEST=true`), as is the monthly
-clearance digest (`CLEARANCE_DIGEST=true`). `POST /api/cron/send-clearance-digest`
+Run a single app replica: each replica runs its own timer. The weekly error digest is opt-in (`ERROR_DIGEST=true`); the monthly
+clearance digest is on by default (`CLEARANCE_DIGEST=false` turns it off). `POST /api/cron/send-clearance-digest`
 works without the flag and skips if this month's digest was already sent
 (`?force=1` resends).
 
@@ -257,6 +257,7 @@ with `Authorization: Bearer $CRON_SECRET`:
 | `send-celebrations` | 07:00 **and** 07:30 Sydney (`0,30 21 * * *` UTC in winter, `0,30 20 * * *` in summer) — the second call retries failed sends; a later day can't, since only that day's birthdays are due |
 | `send-clearance-digest` | daily at 07:00 Sydney (`0 21 * * *` UTC in winter, `0 20 * * *` in summer). It sends once, on the first call of each Sydney month, and skips the rest — unless an email failed, in which case the next daily call retries only addresses not recorded as sent. If the sent list could not be saved in that run, the month is closed instead and the failed address waits for next month (this avoids repeats) |
 | `send-group-messages` | every 5 min, only with `IN_APP_CRON=false` (retries queued/failed group emails) |
+| `send-ss-messages` | every 5 min, only with `IN_APP_CRON=false` (retries queued/failed Sunday School parent emails) |
 | `error-issues` | weekly, Monday 09:00 Sydney — only if you want the GitHub error digest |
 
 ```bash
@@ -264,6 +265,7 @@ curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://crm.example.or
 curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://crm.example.org/api/cron/sweep-checkouts
 curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://crm.example.org/api/cron/send-celebrations
 curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://crm.example.org/api/cron/send-group-messages
+curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://crm.example.org/api/cron/send-ss-messages
 curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://crm.example.org/api/cron/send-clearance-digest
 curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://crm.example.org/api/cron/error-issues
 ```

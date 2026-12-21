@@ -48,6 +48,7 @@ export function decryptFamilyScalars<T extends {
   postcode: string | null
   homePhone: string | null
   notes: string | null
+  intakeNotes?: string | null
 }>(family: T): T {
   return {
     ...family,
@@ -57,6 +58,8 @@ export function decryptFamilyScalars<T extends {
     postcode: family.postcode ? safeDecrypt(family.postcode) : null,
     homePhone: family.homePhone ? safeDecrypt(family.homePhone) : null,
     notes: family.notes ? safeDecrypt(family.notes) : null,
+    // AUD-5-09 staff-only membership intake block; the export is ADMIN-only, so include it readable.
+    ...(family.intakeNotes === undefined ? {} : { intakeNotes: family.intakeNotes ? safeDecrypt(family.intakeNotes) : null }),
   }
 }
 

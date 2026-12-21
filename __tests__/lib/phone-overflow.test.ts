@@ -31,7 +31,7 @@ const SRC = path.join(__dirname, "../../src")
 const BASELINE: Record<string, number> = {
   "app/(dashboard)/accounting/accounts/groups/page.tsx": 1,
   "app/(dashboard)/accounting/page.tsx": 1,
-  "app/(dashboard)/accounting/petty-cash/service-types/page.tsx": 1,
+  "app/(dashboard)/attendance/service-types/page.tsx": 1,
   "app/(dashboard)/accounting/reports/funds/page.tsx": 1,
   "app/(dashboard)/accounting/settings/funds/page.tsx": 1,
   "app/(dashboard)/events/[id]/fundraiser/page.tsx": 1,

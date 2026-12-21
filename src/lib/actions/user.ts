@@ -345,6 +345,29 @@ async function buildUserUpdateData(parsedData: {
   return data
 }
 
+// Roles that may hold each per-user access link; mirrors the assign-side checks in eventAccess.ts,
+// group.ts (addGroupLeaderAccess) and sundaySchoolAttendance.ts (addRollMarker).
+const EVENT_AND_GROUP_LINK_ROLES: readonly UserRole[] = [UserRole.EVENT_ORGANISER]
+const ROLL_MARKER_ROLES: readonly UserRole[] = [UserRole.TEACHER, UserRole.EVENT_ORGANISER]
+
+/**
+ * Removes the event-manager, group-leader and class roll-marker links the user's NEW role no longer
+ * permits, so a role change leaves no stale access rows. Links the new role still allows are kept.
+ * Runs in the caller's transaction.
+ * @param tx interactive-transaction client
+ * @param userId the user whose role changed
+ * @param toRole the user's new role
+ */
+async function pruneStaleRoleLinks(tx: Prisma.TransactionClient, userId: number, toRole: UserRole): Promise<void> {
+  if (!EVENT_AND_GROUP_LINK_ROLES.includes(toRole)) {
+    await tx.eventManager.deleteMany({ where: { userId } })
+    await tx.groupLeaderAccess.deleteMany({ where: { userId } })
+  }
+  if (!ROLL_MARKER_ROLES.includes(toRole)) {
+    await tx.sundaySchoolRollMarker.deleteMany({ where: { userId } })
+  }
+}
+
 /**
  * Reloads the target inside the Serializable transaction, re-checks that the
  * actor may manage its CURRENT role (AUD-1-02b), runs the last-admin guard, and
@@ -353,7 +376,7 @@ async function buildUserUpdateData(parsedData: {
  * assertNotLastAdmin; the role is reloaded in-transaction so a concurrent
  * promotion cannot slip past the guard on a stale pre-tx read. An email change
  * voids any outstanding reset link and OTP code and ends live sessions; a role
- * change ends live sessions (AUD-1-02d). An email change also drops the
+ * change ends live sessions (AUD-1-02d) and prunes access links the new role no longer permits. An email change also drops the
  * target's trusted devices and passkeys.
  * @param tx interactive-transaction client
  * @param id the target user
@@ -389,6 +412,7 @@ async function applyUserUpdate(
   }
   if (emailChanged || roleChanged) write.sessionsValidFrom = new Date()
   await tx.user.update({ where: { id }, data: write })
+  if (roleChanged) await pruneStaleRoleLinks(tx, id, toRole)
   if (emailChanged) {
     // Trusted devices skip OTP and passkeys bypass the password, so neither may
     // outlive the address they were enrolled under.

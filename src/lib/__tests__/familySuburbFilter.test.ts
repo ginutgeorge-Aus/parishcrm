@@ -3,6 +3,7 @@
 // These tests run real crypto (test key) against an in-memory Family table and
 // check the results equal the old decrypt-scan for full-suburb queries,
 // including case/whitespace variants, and that not-yet-backfilled rows still match.
+import { resetKeyringCache } from "@/lib/cryptoCore"
 import type { Prisma } from "@/lib/generated/prisma/client"
 
 type Row = { id: number; name: string; status: string; suburb: string | null; suburbHash: string | null }
@@ -14,6 +15,7 @@ let fields: typeof import("@/lib/familyFields")
 beforeAll(async () => {
   process.env.ENCRYPTION_KEY_V1 = Buffer.alloc(32, 5).toString("base64")
   process.env.ENCRYPTION_KEY_ID = "v1"
+  resetKeyringCache()
   crypto = await import("@/lib/crypto")
   filter = await import("@/lib/familySuburbFilter")
   fields = await import("@/lib/familyFields")
@@ -22,6 +24,7 @@ beforeAll(async () => {
 afterAll(() => {
   delete process.env.ENCRYPTION_KEY_V1
   delete process.env.ENCRYPTION_KEY_ID
+  resetKeyringCache()
 })
 
 /** Build a stored row through the real write helper (encrypts + hashes), or legacy (encrypt only, no hash). */
@@ -74,10 +77,12 @@ describe("hmacSuburb / normaliseSuburb", () => {
   it("changes with the v1 key (per-key HMAC)", () => {
     const before = crypto.hmacSuburb("Parramatta")
     process.env.ENCRYPTION_KEY_V1 = Buffer.alloc(32, 6).toString("base64")
+    resetKeyringCache()
     try {
       expect(crypto.hmacSuburb("Parramatta")).not.toBe(before)
     } finally {
       process.env.ENCRYPTION_KEY_V1 = Buffer.alloc(32, 5).toString("base64")
+      resetKeyringCache()
     }
   })
 })

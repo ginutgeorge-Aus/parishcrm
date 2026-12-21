@@ -13,8 +13,8 @@ import { ExamMarksForm } from "@/components/sunday-school/ExamMarksForm"
  * is read-only.
  */
 export async function renderExamList({
-  classId, canMark, hrefBase, backHref, backLabel,
-}: Readonly<{ classId: number; canMark: boolean; hrefBase: string; backHref: string; backLabel: string }>) {
+  classId, canMark, canArchive = false, hrefBase, backHref, backLabel,
+}: Readonly<{ classId: number; canMark: boolean; canArchive?: boolean; hrefBase: string; backHref: string; backLabel: string }>) {
   const cls = await prisma.sundaySchoolClass.findUnique({
     where: { id: classId },
     select: {
@@ -53,6 +53,7 @@ export async function renderExamList({
         enrolledCount={cls.enrolments.length}
         hrefBase={hrefBase}
         readOnly={!canMark || locked || cls.archivedAt !== null}
+        canArchive={canArchive}
       />
     </div>
   )

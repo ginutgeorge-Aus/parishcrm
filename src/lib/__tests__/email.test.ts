@@ -1,7 +1,8 @@
 /** @jest-environment node */
+import { ResendError } from "@/lib/resendTransport"
 import * as React from "react"
 import { render } from "@react-email/render"
-import { sendWelcomeEmail, sendPasswordResetEmail, sendRegistrationConfirmationEmail, sendMembershipNotificationEmail, isTransientSmtpError, isAmbiguousDeliveryError, EMAIL_NOT_CONFIGURED, sendEmail, appendEmailFooter, mailFrom, scrubAddresses } from "@/lib/email"
+import { sendWelcomeEmail, sendPasswordResetEmail, sendRegistrationConfirmationEmail, sendMembershipNotificationEmail, isTransientSmtpError, isAmbiguousDeliveryError, EMAIL_NOT_CONFIGURED, sendEmail, appendEmailFooter, describeSendError, mailFrom, scrubAddresses } from "@/lib/email"
 import { WelcomeEmail } from "@/lib/emails/WelcomeEmail"
 import { ReceiptEmail, type ReceiptData } from "@/lib/emails/ReceiptEmail"
 
@@ -127,6 +128,38 @@ describe("email", () => {
       expect(sendMailMock.mock.calls[1][0].to).toBe("owner@example.com")
       // Owner alert must say delivery is unknown, not "failed" (it may have gone out).
       expect(String(sendMailMock.mock.calls[1][0].subject).toLowerCase()).toContain("unknown")
+    })
+  })
+
+  describe("owner alert redaction", () => {
+    it("does not forward raw SMTP error text (which may echo a recipient address) to the owner", async () => {
+      appSettingFindUnique.mockResolvedValue({ value: "owner@example.com" })
+      sendMailMock.mockRejectedValueOnce(
+        Object.assign(new Error("Invalid recipient parent@example.com: 550 5.1.1 user unknown"), {
+          code: "EENVELOPE",
+          responseCode: 550,
+        }),
+      )
+      await expect(sendPasswordResetEmail("parent@example.com", "https://reset/x")).rejects.toBeDefined()
+      const alertText = String(sendMailMock.mock.calls[1][0].text)
+      expect(alertText).not.toContain("parent@example.com")
+      expect(alertText).toContain("EENVELOPE")
+      expect(alertText).toContain("550")
+    })
+  })
+
+  describe("describeSendError", () => {
+    it.each([
+      [{ code: "EAUTH", responseCode: 535 }, "EAUTH, SMTP 535"],
+      [{ code: "validation_error", status: 422 }, "validation_error, HTTP 422"],
+      [{ code: "bad@example.com" }, "unknown error"],
+      [new Error("550 parent@example.com rejected"), "unknown error"],
+      ["parent@example.com", "unknown error"],
+      [null, "unknown error"],
+      [new ResendError("Resend request failed (network error or timeout) parent@example.com", undefined, true), "network error or timeout"],
+      [new ResendError("rejected parent@example.com", undefined, false), "unknown error"],
+    ])("describes %p as %s", (cause, expected) => {
+      expect(describeSendError(cause)).toBe(expected)
     })
   })
 
