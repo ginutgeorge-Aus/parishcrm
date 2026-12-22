@@ -173,7 +173,7 @@ export function SundaySchoolRegistrationForm({ churchName, year, payment = NO_PA
         <legend className="text-lg font-semibold">Home address</legend>
         <div className="space-y-1.5"><Label htmlFor="a-street">Street address</Label><Input id="a-street" required maxLength={500} autoComplete="street-address" value={address.street} onChange={(e) => setAddress({ ...address, street: e.target.value })} /></div>
         <div className="grid gap-4 sm:grid-cols-3">
-          <div className="space-y-1.5"><Label htmlFor="a-suburb">Suburb</Label><Input id="a-suburb" required maxLength={200} autoComplete="address-level2" value={address.suburb} onChange={(e) => setAddress({ ...address, suburb: e.target.value })} /></div>
+          <div className="space-y-1.5"><Label htmlFor="a-suburb">Suburb</Label><Input id="a-suburb" required maxLength={100} autoComplete="address-level2" value={address.suburb} onChange={(e) => setAddress({ ...address, suburb: e.target.value })} /></div>
           <div className="space-y-1.5">
             <Label htmlFor="a-state">State</Label>
             <select id="a-state" required autoComplete="address-level1" className={`w-full ${NATIVE_SELECT_CLASS}`} value={address.state} onChange={(e) => setAddress({ ...address, state: e.target.value })}>
