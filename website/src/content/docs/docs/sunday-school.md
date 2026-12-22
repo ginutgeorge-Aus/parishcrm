@@ -33,13 +33,15 @@ VIEWER can look but not change anything. **Teacher** logins only see the classes
   family, class, level, location, year), the same names the class page shows. Anyone who can open the
   class page can export it.
 - **Archive** — removing a class archives it; enrolments and attendance history are kept.
-- **Roll over to next year** — on the class list, once per year: copies every active class and its
+- **Restore** — archived classes are listed under **Archived classes** at the bottom of the class list (managers only). **Restore** returns a class with its enrolments and history. A class in a locked year can't be restored.
+- **Roll over to next year** — on the class list, once per year. The confirm box previews what will happen (classes and teacher assignments copied, children moved up, children left to place by hand). It copies every active class and its
   still-tagged teachers into next year and moves each child up one level at the same location. Children in the
   top class, or where two next-level classes exist at the same location, are left for you to place.
   Only this school year or last year can be rolled over.
   Rolling over **locks the year you rolled from**: its classes, teachers, enrolments, roll markers and
   rolls become read-only (a *Locked* badge shows, and edit controls are hidden), so history can't drift
   after children have moved on. An **admin** can reopen a locked year with **Unlock year** on the class list, and can lock an open past year that has classes with **Lock year**; both ask to confirm. Roll over into a locked year is refused. Locking blocks edits to that year's classes, enrolments and rolls until an admin unlocks it, and a person with Sunday School history in a locked year can't be permanently deleted (archive their family instead). Years rolled over before this feature arrived aren't locked automatically — use **Lock year** to close them.
+  **Undo roll over** (admin only) appears on the new year's class list while the source year is still locked: it deletes the new year's classes (with their teachers and enrolments) and reopens the source year, so a mistaken roll over can be redone. It only works on a year that a roll over filled, and is refused once the new year has any rolls, exams or messages, once classes or children were added to it after the roll over, or if the new year is locked.
 
 ### Taking the roll
 
@@ -64,8 +66,9 @@ Open a class and press **Exams** (`/sunday-school/[id]/exams`). *Add an exam* ta
 Bible"), a date and **total marks**. A class can have any number of exams in its year; use a
 separate exam for each subject. Press **Edit** beside an exam to change its name, date or total
 marks, or **Archive** to remove it from the list (its scores are kept). Headmasters, editors
-(ADMIN, PASTOR, OFFICE_ADMIN) see Edit and Archive; teachers assigned to the class see Edit only (there
-is no restore, so archiving is for managers); read-only roles such as VIEWER see neither.
+(ADMIN, PASTOR, OFFICE_ADMIN) see Edit and Archive, plus an **Archived exams** list with **Restore** (refused if a live
+exam with the same name and date exists); teachers assigned to the class see Edit only (archiving and restoring
+are for managers); read-only roles such as VIEWER see neither.
 
 An exam cannot repeat another's name and date, and the total cannot go below a score already
 entered.

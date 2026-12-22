@@ -23,6 +23,13 @@ jest.mock("next/navigation", () => ({
 jest.mock("@/components/sunday-school/RolloverButton", () => ({
   RolloverButton: ({ fromYear }: { fromYear: number }) => <button type="button">Roll over to {fromYear + 1}</button>,
 }))
+jest.mock("@/lib/sundaySchoolRolloverPreview", () => ({
+  loadRolloverPreview: jest.fn().mockResolvedValue({ classes: 2, teachers: 1, moved: 1, needPlacing: 0 }),
+}))
+jest.mock("@/components/sunday-school/RestoreButtons", () => ({
+  RestoreClassButton: ({ name }: { name: string }) => <button type="button">Restore {name}</button>,
+  UndoRolloverButton: ({ fromYear }: { fromYear: number }) => <button type="button">Undo roll over from {fromYear}</button>,
+}))
 jest.mock("@/components/sunday-school/ClassForm", () => ({ ClassForm: () => null }))
 jest.mock("@/components/sunday-school/ArchiveClassButton", () => ({ ArchiveClassButton: () => null }))
 jest.mock("@/components/sunday-school/TeachersPanel", () => ({
@@ -60,6 +67,7 @@ beforeEach(() => {
   jest.clearAllMocks()
   ;(prisma.sundaySchoolClass.findMany as jest.Mock).mockResolvedValue(rows)
   ;(prisma.sundaySchoolClass.count as jest.Mock).mockResolvedValue(0)
+  ;(prisma.sundaySchoolYearLock.findMany as jest.Mock).mockResolvedValue([])
 })
 
 describe("/sunday-school", () => {
@@ -113,6 +121,26 @@ describe("/sunday-school", () => {
     as("ADMIN")
     ;(prisma.sundaySchoolClass.count as jest.Mock).mockResolvedValue(4)
     expect(await render("2026")).not.toContain("Roll over")
+  })
+
+  it("lists archived classes with Restore for an editor only", async () => {
+    as("ADMIN")
+    const html = await render("2026")
+    expect(html).toContain("Archived classes")
+    expect(html).toContain("Restore Kindy")
+    expect((prisma.sundaySchoolClass.findMany as jest.Mock).mock.calls[1][0].where).toEqual({ year: 2026, archivedAt: { not: null } })
+    as("VIEWER")
+    expect(await render("2026")).not.toContain("Archived classes")
+  })
+
+  it("offers Undo roll over to an admin only while the source year is locked", async () => {
+    const year = currentSchoolYear()
+    as("ADMIN")
+    expect(await render(String(year))).not.toContain("Undo roll over")
+    ;(prisma.sundaySchoolYearLock.findMany as jest.Mock).mockResolvedValue([{ year: year - 1 }])
+    expect(await render(String(year))).toContain(`Undo roll over from ${year - 1}`)
+    as("HEADMASTER")
+    expect(await render(String(year))).not.toContain("Undo roll over")
   })
 
   it("falls back to the current school year for a bad ?year=", async () => {

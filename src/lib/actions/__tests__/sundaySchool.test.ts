@@ -5,10 +5,14 @@ import { UserRole } from "@/lib/generated/prisma/enums"
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => {
   const m = {
-    sundaySchoolClass: { findFirst: jest.fn(), findMany: jest.fn(), create: jest.fn(), createManyAndReturn: jest.fn(), update: jest.fn(), updateMany: jest.fn(), count: jest.fn() },
+    sundaySchoolClass: { findFirst: jest.fn(), findMany: jest.fn(), create: jest.fn(), createManyAndReturn: jest.fn(), update: jest.fn(), updateMany: jest.fn(), count: jest.fn(), deleteMany: jest.fn() },
     sundaySchoolTeacher: { create: jest.fn(), createMany: jest.fn(), deleteMany: jest.fn() },
-    sundaySchoolEnrolment: { findMany: jest.fn(), upsert: jest.fn(), updateMany: jest.fn(), createMany: jest.fn(), deleteMany: jest.fn() },
+    sundaySchoolEnrolment: { findMany: jest.fn(), upsert: jest.fn(), updateMany: jest.fn(), createMany: jest.fn(), deleteMany: jest.fn(), count: jest.fn().mockResolvedValue(0) },
     sundaySchoolYearLock: { upsert: jest.fn(), deleteMany: jest.fn(), createMany: jest.fn() },
+    auditLog: { findFirst: jest.fn() },
+    sundaySchoolSession: { count: jest.fn() },
+    sundaySchoolExam: { count: jest.fn() },
+    sundaySchoolMessage: { count: jest.fn() },
     person: { findFirst: jest.fn(), findMany: jest.fn(), count: jest.fn() },
     $transaction: jest.fn(),
     $queryRaw: jest.fn(),
@@ -32,7 +36,9 @@ import { redirect } from "next/navigation"
 import { revalidatePath } from "next/cache"
 import {
   addTeacher, enrolChildren, rolloverYear, createClass, updateClass, archiveClass, unenrolChild, removeTeacher, unlockSundaySchoolYear, lockSundaySchoolYear,
+  restoreClass, undoRollover,
 } from "@/lib/actions/sundaySchool"
+import { currentSchoolYear } from "@/lib/sundaySchool"
 
 const as = (role: UserRole) => (auth as jest.Mock).mockResolvedValue({ user: { id: "1", role } })
 const liveClass = () => (prisma.sundaySchoolClass.findFirst as jest.Mock).mockResolvedValue({ id: 1, year: 2026 })
@@ -798,5 +804,131 @@ describe("rolloverYear", () => {
     expect(await rolloverYear(2026)).toEqual({
       error: "2027 already has a class with the same name and location (it may be archived) — rename or remove it first",
     })
+  })
+})
+
+describe("restoreClass", () => {
+  const archivedRow = () => (prisma.sundaySchoolClass.findFirst as jest.Mock).mockResolvedValue({ year: 2026 })
+  it.each([UserRole.VIEWER, UserRole.AUDITOR, UserRole.TEACHER, UserRole.EVENT_ORGANISER])("%s is rejected", async (role) => {
+    as(role)
+    expect(await restoreClass(1)).toEqual({ error: "Unauthorized" })
+    expect(prisma.sundaySchoolClass.updateMany).not.toHaveBeenCalled()
+  })
+  it("rejects an invalid id and a class that is not archived", async () => {
+    as(UserRole.ADMIN)
+    expect(await restoreClass(0)).toEqual({ error: "Invalid ID" })
+    ;(prisma.sundaySchoolClass.findFirst as jest.Mock).mockResolvedValue(null)
+    expect(await restoreClass(1)).toEqual({ error: "Class not found" })
+    expect(prisma.sundaySchoolClass.updateMany).not.toHaveBeenCalled()
+  })
+  it("clears archivedAt and audits", async () => {
+    as(UserRole.HEADMASTER)
+    archivedRow()
+    ;(prisma.sundaySchoolClass.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    expect(await restoreClass(1)).toBeUndefined()
+    expect(prisma.sundaySchoolClass.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 1, archivedAt: { not: null } } }))
+    expect(prisma.sundaySchoolClass.updateMany).toHaveBeenCalledWith({ where: { id: 1, archivedAt: { not: null } }, data: { archivedAt: null } })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_CLASS_RESTORED", "SundaySchoolClass", 1, {})
+    expect(revalidatePath).toHaveBeenCalledWith("/sunday-school")
+  })
+  it("refuses a locked year without writing", async () => {
+    as(UserRole.ADMIN)
+    archivedRow()
+    raw.yearLocked = true
+    expect(await restoreClass(1)).toEqual({ error: LOCKED })
+    expect(prisma.sundaySchoolClass.updateMany).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+  it("reports a class restored by someone else without auditing", async () => {
+    as(UserRole.ADMIN)
+    archivedRow()
+    ;(prisma.sundaySchoolClass.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
+    expect(await restoreClass(1)).toEqual({ error: "Class not found" })
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+  it("returns the audit error when the audit write fails", async () => {
+    as(UserRole.ADMIN)
+    archivedRow()
+    ;(prisma.sundaySchoolClass.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    ;(logAuditTx as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    expect(await restoreClass(1)).toEqual({ error: AUDIT_FAILED_ERROR })
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+})
+
+describe("undoRollover", () => {
+  const from = currentSchoolYear()
+  const to = from + 1
+  /** Year-lock replies: only `lockedYears` are locked. */
+  const lockedOnly = (...lockedYears: number[]) =>
+    (prisma.$queryRaw as jest.Mock).mockImplementation((sql: TemplateStringsArray, ...vals: unknown[]) =>
+      Promise.resolve(sql.join("?").includes('FROM "SundaySchoolYearLock"') && lockedYears.includes(vals[0] as number) ? [{ year: vals[0] }] : []))
+  const setup = (counts: { classes?: number; sessions?: number; exams?: number; messages?: number } = {}) => {
+    as(UserRole.ADMIN)
+    lockedOnly(from)
+    // Classes added after the rollover (createdAt filter) default to none.
+    ;(prisma.sundaySchoolClass.count as jest.Mock).mockImplementation(({ where }: { where: { createdAt?: unknown } }) =>
+      Promise.resolve(where.createdAt ? 0 : (counts.classes ?? 3)))
+    ;(prisma.sundaySchoolSession.count as jest.Mock).mockResolvedValue(counts.sessions ?? 0)
+    ;(prisma.sundaySchoolExam.count as jest.Mock).mockResolvedValue(counts.exams ?? 0)
+    ;(prisma.sundaySchoolMessage.count as jest.Mock).mockResolvedValue(counts.messages ?? 0)
+    classDelete().mockResolvedValue({ count: 3 })
+    ;(prisma.auditLog.findFirst as jest.Mock).mockResolvedValue({ createdAt: new Date("2026-01-01") })
+  }
+  const classDelete = () => prisma.sundaySchoolClass.deleteMany as jest.Mock
+  it.each([UserRole.PASTOR, UserRole.OFFICE_ADMIN, UserRole.HEADMASTER, UserRole.VIEWER, UserRole.AUDITOR])("%s is rejected", async (role) => {
+    as(role)
+    expect(await undoRollover(from)).toEqual({ error: "Unauthorized" })
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+  })
+  it("rejects an invalid or too-old source year", async () => {
+    as(UserRole.ADMIN)
+    expect(await undoRollover(1999)).toEqual({ error: "Invalid school year" })
+    expect(await undoRollover(from - 5)).toMatchObject({ error: expect.any(String) })
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+  })
+  it("deletes the new year's classes, re-opens the source year and audits, under the rollover locks", async () => {
+    setup()
+    expect(await undoRollover(from)).toEqual({ success: `Removed 3 classes from ${to} and re-opened ${from}` })
+    expect((prisma.$executeRaw as jest.Mock).mock.calls[0][0].join("?")).toContain("SHARE ROW EXCLUSIVE MODE")
+    expect(classDelete()).toHaveBeenCalledWith({ where: { year: to } })
+    expect(prisma.sundaySchoolYearLock.deleteMany).toHaveBeenCalledWith({ where: { year: from } })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_ROLLOVER_UNDONE", "SundaySchoolClass", undefined, { fromYear: from, classesRemoved: 3 })
+    expect(revalidatePath).toHaveBeenCalledWith("/sunday-school")
+  })
+  it.each([["sessions"], ["exams"], ["messages"]])("is refused once the new year has %s", async (kind) => {
+    setup({ [kind]: 1 })
+    expect(await undoRollover(from)).toEqual({ error: `${to} already has rolls, exams or messages — it can no longer be undone` })
+    expect(classDelete()).not.toHaveBeenCalled()
+    expect(prisma.sundaySchoolYearLock.deleteMany).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+  it("is refused when no rollover is on record for the year", async () => {
+    setup()
+    ;(prisma.auditLog.findFirst as jest.Mock).mockResolvedValue(null)
+    expect(await undoRollover(from)).toEqual({ error: `${to} was not created by a roll over from ${from}, so it can't be undone` })
+    expect(prisma.auditLog.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { action: "SS_ROLLOVER", resourceType: "SundaySchoolClass", metadata: { path: ["fromYear"], equals: from } },
+    }))
+    expect(classDelete()).not.toHaveBeenCalled()
+  })
+  it("is refused when classes or enrolments were added to the new year after the rollover", async () => {
+    setup()
+    ;(prisma.sundaySchoolClass.count as jest.Mock).mockImplementation(({ where }: { where: { createdAt?: unknown } }) =>
+      Promise.resolve(where.createdAt ? 1 : 3))
+    expect(await undoRollover(from)).toEqual({ error: `${to} has been changed since the roll over — it can no longer be undone` })
+    expect(classDelete()).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+  it("is refused when the source year was not locked, or the new year is locked or empty", async () => {
+    setup()
+    lockedOnly()
+    expect(await undoRollover(from)).toEqual({ error: `${from} is not locked, so there is no roll over to undo` })
+    lockedOnly(from, to)
+    expect(await undoRollover(from)).toEqual({ error: `${to} is locked — unlock it first` })
+    setup({ classes: 0 })
+    expect(await undoRollover(from)).toEqual({ error: `${to} has no classes to remove` })
+    expect(classDelete()).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })
