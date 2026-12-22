@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/select"
 import { APP_TIMEZONE } from "@/lib/appConfig"
 import { DgrReceiptRowActions } from "@/components/accounting/DgrReceiptRowActions"
+import { DgrBulkSendButton } from "@/components/accounting/DgrBulkSendButton"
 import { EmptyState } from "@/components/shared/EmptyState"
 import { Receipt } from "lucide-react"
 
@@ -43,6 +44,8 @@ export default async function DgrReceiptsPage(props: Readonly<Props>) {
   const rows = result
 
   const canManage = canAccessAccounting(session?.user?.role)
+  // Drives the bulk-send button; only meaningful when one year is selected (the list is capped, so it may undercount on huge years).
+  const unsentCount = rows.filter((r) => r.status === "DRAFT" || r.status === "FAILED").length
   const fyOptions = Array.from({ length: 6 }, (_, i) => fyEndNow - i)
 
   return (
@@ -50,9 +53,14 @@ export default async function DgrReceiptsPage(props: Readonly<Props>) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-2xl font-semibold text-foreground">DGR Receipts</h2>
         {canManage && (
-          <Button asChild>
-            <Link href="/accounting/dgr-receipts/new">New DGR Receipt</Link>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {fyEndYear && unsentCount > 0 && (
+              <DgrBulkSendButton fyEndYear={fyEndYear} fyText={fyLabel(fyEndYear)} unsentCount={unsentCount} />
+            )}
+            <Button asChild>
+              <Link href="/accounting/dgr-receipts/new">New DGR Receipt</Link>
+            </Button>
+          </div>
         )}
       </div>
 

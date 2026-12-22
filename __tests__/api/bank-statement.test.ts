@@ -6,6 +6,8 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { parseAnzStatement } from "@/lib/anzParser"
 import { __resetRateLimit } from "@/lib/rateLimit"
+import { extractText } from "unpdf"
+import { PdfExtractTimeoutError } from "@/lib/pdfTextWorker"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({
@@ -13,6 +15,17 @@ jest.mock("@/lib/prisma", () => ({
     transaction: { findMany: jest.fn() },
     appSetting: { findUnique: jest.fn().mockResolvedValue(null) },
     paymentAccount: { findFirst: jest.fn().mockResolvedValue(null) },
+  },
+}))
+// The route extracts PDF text in a worker thread (not visible to jest mocks);
+// route it through the mocked unpdf in-process instead.
+jest.mock("@/lib/pdfTextWorker", () => ({
+  PDF_EXTRACT_TIMEOUT_MS: 20000,
+  PdfExtractTimeoutError: class PdfExtractTimeoutError extends Error {},
+  extractPdfTextBudgeted: async (buf: Buffer) => {
+    const { extractText } = await import("unpdf")
+    const { text } = await extractText(new Uint8Array(buf), { mergePages: false })
+    return text.join("\n")
   },
 }))
 jest.mock("unpdf", () => ({
@@ -57,6 +70,24 @@ describe("POST /api/import/bank-statement", () => {
     expect(res.status).toBe(200)
     expect(body.accountSuffix).toBe("4321")
     expect(body.accountNumber).toBeUndefined()
+  })
+
+  test("returns 422 when PDF extraction exceeds its time budget", async () => {
+    ;(extractText as jest.Mock).mockRejectedValueOnce(new PdfExtractTimeoutError(20000))
+    const formData = new FormData()
+    formData.append("file", new Blob(["%PDF-1.4"], { type: "application/pdf" }), "test.pdf")
+    const res = await POST(new Request("http://localhost", { method: "POST", body: formData, headers: { "content-length": "1024" } }))
+    const body = await res.json()
+    expect(res.status).toBe(422)
+    expect(body.error).toMatch(/too long/)
+  })
+
+  test("returns 400 when PDF extraction fails", async () => {
+    ;(extractText as jest.Mock).mockRejectedValueOnce(new Error("bad pdf"))
+    const formData = new FormData()
+    formData.append("file", new Blob(["%PDF-1.4"], { type: "application/pdf" }), "test.pdf")
+    const res = await POST(new Request("http://localhost", { method: "POST", body: formData, headers: { "content-length": "1024" } }))
+    expect(res.status).toBe(400)
   })
 
   test("returns 401 for unauthenticated user", async () => {

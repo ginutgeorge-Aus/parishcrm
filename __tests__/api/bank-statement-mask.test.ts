@@ -34,6 +34,15 @@ jest.mock("@/lib/prisma", () => ({
     $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(jest.requireMock("@/lib/prisma").prisma)),
   },
 }))
+jest.mock("@/lib/pdfTextWorker", () => ({
+  PDF_EXTRACT_TIMEOUT_MS: 20000,
+  PdfExtractTimeoutError: class extends Error {},
+  extractPdfTextBudgeted: async (buf: Buffer) => {
+    const { extractText } = await import("unpdf")
+    const { text } = await extractText(new Uint8Array(buf), { mergePages: false })
+    return text.join("\n")
+  },
+}))
 jest.mock("unpdf", () => ({ extractText: jest.fn() }))
 // Lets a test make a row's own account differ from the statement-level one.
 const mockOfx: { rewrite: ((r: import("@/lib/anzParser").ParseResult) => import("@/lib/anzParser").ParseResult) | null } = { rewrite: null }
