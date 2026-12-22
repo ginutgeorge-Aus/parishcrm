@@ -20,10 +20,25 @@ describe("claimStripeEvent", () => {
   it("#1233: two same-millisecond claims get different tokens (a shared Date token let one release the other)", async () => {
     jest.useFakeTimers().setSystemTime(new Date("2026-12-22T00:00:00.000Z"))
     try {
-      // First delivery inserts; the second hits P2002 and takes over the (stale) claim in the same millisecond.
+      // First delivery inserts; the second's insert errors (not P2002), so it fails open with its own attempted token.
+      prisma.stripeEvent.create.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("connection reset"))
+      const a = await claimStripeEvent("evt_1", 0.5)
+      const b = await claimStripeEvent("evt_1", 0.5)
+      const attempted = (n: number) => prisma.stripeEvent.create.mock.calls[n][0].data.claimToken
+      expect(a).toEqual({ kind: "claimed", token: attempted(0) })
+      expect(b).toEqual({ kind: "claimed", token: attempted(1) })
+      expect(attempted(0)).not.toBe(attempted(1))
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+  it("#1233: a takeover after the lease mints a token different from the first owner's", async () => {
+    jest.useFakeTimers().setSystemTime(new Date("2026-12-22T00:00:00.000Z"))
+    try {
       prisma.stripeEvent.create.mockResolvedValueOnce({}).mockRejectedValueOnce({ code: "P2002" })
       prisma.stripeEvent.updateMany.mockResolvedValue({ count: 1 })
       const a = await claimStripeEvent("evt_1", 0.5)
+      jest.setSystemTime(new Date("2026-12-22T00:06:00.000Z")) // past the 5-minute lease
       const b = await claimStripeEvent("evt_1", 0.5)
       expect(a).toEqual({ kind: "claimed", token: expect.any(String) })
       expect(b).toEqual({ kind: "claimed", token: expect.any(String) })
