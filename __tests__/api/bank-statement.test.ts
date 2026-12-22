@@ -15,6 +15,17 @@ jest.mock("@/lib/prisma", () => ({
     paymentAccount: { findFirst: jest.fn().mockResolvedValue(null) },
   },
 }))
+// The route extracts PDF text in a worker thread (not visible to jest mocks);
+// route it through the mocked unpdf in-process instead.
+jest.mock("@/lib/pdfTextWorker", () => ({
+  PDF_EXTRACT_TIMEOUT_MS: 20000,
+  PdfExtractTimeoutError: class extends Error {},
+  extractPdfTextBudgeted: async (buf: Buffer) => {
+    const { extractText } = await import("unpdf")
+    const { text } = await extractText(new Uint8Array(buf), { mergePages: false })
+    return text.join("\n")
+  },
+}))
 jest.mock("unpdf", () => ({
   extractText: jest.fn().mockResolvedValue({ text: ["MOCK PDF TEXT"] }),
 }))
