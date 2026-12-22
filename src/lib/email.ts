@@ -18,6 +18,8 @@ import { RosterAssignmentEmail, rosterEmailSubject } from "@/lib/emails/RosterAs
 import type { RosterAssignmentData } from "@/lib/emails/RosterAssignmentEmail"
 import { PaymentReminderEmail } from "@/lib/emails/PaymentReminderEmail"
 import type { PaymentReminderData } from "@/lib/emails/PaymentReminderEmail"
+import { WaitlistSeatEmail } from "@/lib/emails/WaitlistSeatEmail"
+import type { WaitlistSeatData } from "@/lib/emails/WaitlistSeatEmail"
 import { FundraiserReminderEmail } from "@/lib/emails/FundraiserReminderEmail"
 import type { FundraiserReminderData } from "@/lib/emails/FundraiserReminderEmail"
 import { MembershipNotificationEmail } from "@/lib/emails/MembershipNotificationEmail"
@@ -520,6 +522,27 @@ export async function sendPaymentReminderEmail(
     // Event title is organiser-authored via the authenticated CRM, not attacker
     // input — safe in the subject. No PII, no amount in the subject.
     subject: `Payment pending — ${data.eventTitle}`,
+    html: await render(el),
+    text: await render(el, { plainText: true }),
+  })
+}
+
+/**
+ * Tell a waitlist entrant a seat has opened. Subject carries only the
+ * organiser-authored event title: no recipient PII.
+ * @param to - Recipient email.
+ * @param data - Email content.
+ */
+export async function sendWaitlistSeatEmail(
+  to: string,
+  data: WaitlistSeatData
+): Promise<void> {
+  const { transporter, user } = makeTransporter()
+  const el = React.createElement(WaitlistSeatEmail, data)
+  await sendMailWithRetry(transporter, {
+    from: mailFrom(data.churchName, user),
+    to,
+    subject: `A seat is available — ${data.eventTitle}`,
     html: await render(el),
     text: await render(el, { plainText: true }),
   })

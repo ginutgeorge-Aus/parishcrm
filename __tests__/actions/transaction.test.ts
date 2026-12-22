@@ -61,7 +61,7 @@ import { logAudit, logAuditTx } from "@/lib/audit"
 import { prisma } from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
-import { createTransaction, updateTransaction, deleteTransaction } from "@/lib/actions/transaction"
+import { createTransaction, updateTransaction, deleteTransaction, reverseTransaction } from "@/lib/actions/transaction"
 import { toggleReconciled, reconcileMany } from "@/lib/actions/transactionReconcile"
 import { encrypt } from "@/lib/crypto"
 import { assertUnlocked, assertUnlockedTx } from "@/lib/accountingLock"
@@ -1046,6 +1046,7 @@ describe("toggleReconciled", () => {
     expect(prisma.auditLog.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ OR: [
         { resourceId: 5, metadata: { path: ["source"], equals: "invoice-unmark" } },
+        { resourceId: 5, metadata: { path: ["source"], equals: "manual-reversal" } },
         { metadata: { path: ["reversesTransactionId"], equals: 5 } },
       ] }),
     }))
@@ -1349,5 +1350,92 @@ describe("period lock", () => {
     const result = await toggleReconciled(5, 1)
     expect(result).toEqual({ error: LOCK_ERR })
     expect(mockUpdate).not.toHaveBeenCalled()
+  })
+})
+
+// --- reverseTransaction ---
+describe("reverseTransaction", () => {
+  const plain = {
+    id: 7, date: new Date("2026-01-10"), reconciled: false, amount: { toString: () => "120.00" }, type: "EXPENSE", accountId: 5000,
+    paymentAccountId: 1, fundId: null, familyId: null, personId: null, isGiving: false,
+    pettyCashReceiptId: null, pettyCashExpenseId: null, pettyCashTransferId: null, invoiceId: null,
+  }
+
+  beforeEach(() => {
+    mockAccountFindUnique.mockResolvedValue({ type: "EXPENSE", isActive: true })
+    mockUpdateMany.mockResolvedValue({ count: 1 })
+    mockCreate.mockResolvedValue({ id: 8 })
+    ;(prisma.auditLog.findFirst as jest.Mock).mockResolvedValue(null)
+  })
+
+  it("blocks roles without accounting entry access", async () => {
+    for (const role of ["VIEWER", "AUDITOR", "OFFICE_ADMIN"]) {
+      mockSession.mockResolvedValue({ user: { id: "999", role } })
+      expect(await reverseTransaction(7)).toEqual({ error: "Unauthorized" })
+    }
+    expect(mockCreate).not.toHaveBeenCalled()
+  })
+
+  it("posts a negative offset of the same type and category, freezes the original, and audits the link", async () => {
+    mockSession.mockResolvedValue({ user: { id: "999", role: "PASTOR" } })
+    mockFindUnique.mockResolvedValue(plain)
+    const result = await reverseTransaction(7)
+    expect(result).toBeUndefined()
+    expect(mockUpdateMany).toHaveBeenCalledWith({ where: { id: 7, reconciled: false, invoiceId: null }, data: { reconciled: true } })
+    expect(mockCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ amount: "-120.00", type: "EXPENSE", accountId: 5000, paymentAccountId: 1, reconciled: true }),
+      select: { id: true },
+    })
+    expect(mockLogAuditTx).toHaveBeenCalledWith(
+      expect.anything(), expect.anything(), "TRANSACTION_CREATED", "Transaction", 8,
+      expect.objectContaining({ source: "manual-reversal", reversesTransactionId: 7, amount: "-120.00" }),
+    )
+    expect(mockRevalidate).toHaveBeenCalledWith("/accounting/transactions")
+  })
+
+  it.each([
+    ["reconciled", { reconciled: true }],
+    ["petty cash", { pettyCashExpenseId: 3 }],
+    ["invoice-linked", { invoiceId: 4 }],
+    ["negative", { amount: { toString: () => "-5.00" } }],
+  ])("refuses a %s row", async (_label, patch) => {
+    mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
+    mockFindUnique.mockResolvedValue({ ...plain, ...patch })
+    const result = await reverseTransaction(7)
+    expect(result).toEqual({ error: expect.any(String) })
+    expect(mockCreate).not.toHaveBeenCalled()
+  })
+
+  it("refuses a row that is already part of a reversal pair", async () => {
+    mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
+    mockFindUnique.mockResolvedValue(plain)
+    ;(prisma.auditLog.findFirst as jest.Mock).mockResolvedValueOnce({ id: 1 })
+    expect(await reverseTransaction(7)).toEqual({ error: "This transaction has already been reversed." })
+    expect(mockCreate).not.toHaveBeenCalled()
+  })
+
+  it("refuses when the period is locked", async () => {
+    mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
+    mockFindUnique.mockResolvedValue(plain)
+    mockAssertUnlocked.mockResolvedValueOnce("This date is in a locked accounting period.")
+    expect(await reverseTransaction(7)).toEqual({ error: "This date is in a locked accounting period." })
+    expect(mockCreate).not.toHaveBeenCalled()
+  })
+
+  it("refuses an imported deposit adopted by a petty cash transfer", async () => {
+    mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
+    mockFindUnique
+      .mockResolvedValueOnce({ ...plain, type: "INCOME" }) // pre-read
+      .mockResolvedValueOnce({ ...plain, type: "INCOME", bankRef: "ANZ_1", account: { code: "XFER" } }) // in-tx row
+      .mockResolvedValueOnce({ pettyCashTransferId: 7 }) // paired XFER_OUT leg
+    const result = await reverseTransaction(7)
+    expect(result).toEqual({ error: "This imported deposit is linked to a petty cash transfer. Delete the transfer first." })
+    expect(mockCreate).not.toHaveBeenCalled()
+  })
+
+  it("returns Not found for a missing row", async () => {
+    mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
+    mockFindUnique.mockResolvedValue(null)
+    expect(await reverseTransaction(7)).toEqual({ error: "Not found" })
   })
 })
