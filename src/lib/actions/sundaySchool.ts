@@ -29,6 +29,12 @@ const PERSON_GONE = "Person not found"
 const NOT_TEACHER = "Tag this person as a Sunday school teacher first"
 const ENTITY = "SundaySchoolClass"
 const BUSY = "Another change was in progress. Please try again."
+/** Table lock shared by rollover, undo and manual year lock (always after holdYear). */
+async function lockSchoolTables(tx: Prisma.TransactionClient): Promise<void> {
+  // nosemgrep: crm-no-raw-sql — table lock; Prisma has no locking API
+  await tx.$executeRaw`LOCK TABLE "SundaySchoolClass", "SundaySchoolTeacher", "SundaySchoolEnrolment" IN SHARE ROW EXCLUSIVE MODE`
+}
+
 /** A rollover source year: an integer in range with a next year (undoRollover's argument). */
 const SOURCE_YEAR_ARG = z.number({ error: "Invalid school year" }).int({ error: "Invalid school year" })
   .min(MIN_YEAR, { error: "Invalid school year" }).lt(MAX_YEAR, { error: "Invalid school year" })
@@ -388,8 +394,7 @@ export async function rolloverYear(fromYear: number): Promise<ActionResultWithSu
       // (and other rollovers) but not plain reads. At READ COMMITTED each later
       // statement sees everything committed before the lock was granted, so the
       // toYear check and the source read below can't miss a concurrent write.
-      // nosemgrep: crm-no-raw-sql — row/table lock; Prisma has no locking API
-      await tx.$executeRaw`LOCK TABLE "SundaySchoolClass", "SundaySchoolTeacher", "SundaySchoolEnrolment" IN SHARE ROW EXCLUSIVE MODE`
+      await lockSchoolTables(tx)
       // A manual lock that committed while we waited closes the source year too.
       if (await isYearLockedTx(tx, fromYear)) throw new Error(YEAR_LOCKED)
       // createClass refuses a locked year; the copy must too.
@@ -479,8 +484,7 @@ export async function undoRollover(fromYear: number): Promise<ActionResultWithSu
       const out = await runAuditedValue("undoRollover", () => prisma.$transaction(async (tx) => {
         await holdYear(tx, from, "exclusive")
         await holdYear(tx, toYear, "exclusive")
-        // nosemgrep: crm-no-raw-sql — table lock; Prisma has no locking API
-        await tx.$executeRaw`LOCK TABLE "SundaySchoolClass", "SundaySchoolTeacher", "SundaySchoolEnrolment" IN SHARE ROW EXCLUSIVE MODE`
+        await lockSchoolTables(tx)
         if (!(await isYearLockedTx(tx, from))) return `${from} is not locked, so there is no roll over to undo`
         if (await isYearLockedTx(tx, toYear)) return `${toYear} is locked — unlock it first`
         const inNew = { year: toYear }
@@ -540,8 +544,7 @@ export async function lockSundaySchoolYear(year: number): Promise<ActionResultWi
   const NO_CLASSES = `No classes in ${year} to lock`
   const out = await runAuditedValue("lockSundaySchoolYear", () => prisma.$transaction(async (tx) => {
     await holdYear(tx, year, "exclusive")
-    // nosemgrep: crm-no-raw-sql — table lock; Prisma has no locking API
-    await tx.$executeRaw`LOCK TABLE "SundaySchoolClass", "SundaySchoolTeacher", "SundaySchoolEnrolment" IN SHARE ROW EXCLUSIVE MODE`
+    await lockSchoolTables(tx)
     // Under the table lock, so a concurrent archive can't empty the year after this check.
     if ((await tx.sundaySchoolClass.count({ where: { year, archivedAt: null } })) === 0) return null
     // skipDuplicates = ON CONFLICT DO NOTHING; count 0 = it was already locked.
