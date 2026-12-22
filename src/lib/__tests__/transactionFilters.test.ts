@@ -43,12 +43,24 @@ describe("activeFilterChips", () => {
     expect(chipsFor("fund=5")).toEqual([{ keys: ["fund"], label: "Fund 5" }])
   })
 
-  it("handles open-ended ranges and unknown ids", () => {
-    expect(chipsFor("from=2026-01-01&account=99&reconciled=true")).toEqual([
+  it("handles open-ended ranges and a family id with no record (it still filters, to nothing)", () => {
+    expect(chipsFor("from=2026-01-01&family=99&reconciled=true")).toEqual([
       { keys: ["from", "to"], label: "2026-01-01 → …" },
-      { keys: ["account"], label: "Account 99" },
+      { keys: ["family"], label: "Family 99" },
       { keys: ["reconciled"], label: "Reconciled" },
     ])
+  })
+
+  it("shows no chip for values the list drops: missing account/payment account, non-digit ids, bad fund", () => {
+    expect(chipsFor("account=99&paymentAccount=99")).toEqual([]) // no such record: the page removes the constraint
+    expect(chipsFor("account=abc&family=12abc&paymentAccount=-1")).toEqual([])
+    expect(chipsFor("fund=general:abc&fund=0")).toEqual([])
+    expect(chipsFor("fund=bogus")).toEqual([])
+  })
+
+  it("shows no chip for an unparseable date or a blank search, and only the valid end of a range", () => {
+    expect(chipsFor("from=2026-02-31&to=nope&q=%20%20")).toEqual([])
+    expect(chipsFor("from=nope&to=2026-01-31")).toEqual([{ keys: ["from", "to"], label: "… → 2026-01-31" }])
   })
 })
 

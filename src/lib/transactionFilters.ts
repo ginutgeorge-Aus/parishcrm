@@ -74,48 +74,59 @@ export type ChipLookups = {
   paymentAccounts: { id: number; name: string }[]
 }
 
+/** `YYYY-MM-DD` that is a real calendar date (mirrors the list query's date parsing). */
+function isRealDate(s: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s)
+  if (!m) return false
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3])
+}
+
+/** A positive all-digits id, as the list query requires (anything else is dropped there). */
+function isId(s: string | null): s is string {
+  return s !== null && /^\d+$/.test(s) && Number(s) > 0
+}
+
 /**
  * Active filters (from the list's query params) as chips, in display order.
- * `from`/`to` collapse into a single date chip. Unknown ids fall back to the raw
- * value. `page` and unrecognised params never produce a chip.
+ * `from`/`to` collapse into a single date chip. A chip appears only for a value the
+ * list actually applies: malformed ids, bad dates, blank search, a bad `fund`, and
+ * an `account`/`paymentAccount` id that doesn't exist are all dropped by the query,
+ * so they get no chip. A `family` id that doesn't exist still filters (to nothing),
+ * so it keeps a raw-id chip. `page` and unrecognised params never produce a chip.
  */
 export function activeFilterChips(
   params: { get(key: string): string | null },
   lookups: ChipLookups
 ): FilterChip[] {
   const chips: FilterChip[] = []
-  const q = params.get("q")
+  const q = params.get("q")?.trim()
   if (q) chips.push({ keys: ["q"], label: `Search: ${q}` })
   const from = params.get("from")
   const to = params.get("to")
-  if (from || to) {
-    chips.push({ keys: ["from", "to"], label: `${from || "…"} → ${to || "…"}` })
+  const fromOk = from !== null && isRealDate(from)
+  const toOk = to !== null && isRealDate(to)
+  if (fromOk || toOk) {
+    chips.push({ keys: ["from", "to"], label: `${fromOk ? from : "…"} → ${toOk ? to : "…"}` })
   }
   const account = params.get("account")
-  if (account) {
-    const a = lookups.accounts.find((x) => String(x.id) === account)
-    chips.push({ keys: ["account"], label: a ? `${a.code} ${a.name}` : `Account ${account}` })
-  }
+  const a = isId(account) ? lookups.accounts.find((x) => String(x.id) === String(Number(account))) : undefined
+  if (a) chips.push({ keys: ["account"], label: `${a.code} ${a.name}` })
   const type = params.get("type")
   // Only values the list actually applies get a chip; an unrecognised one is ignored by the query, so it must not claim a filter.
   if (type === "INCOME" || type === "EXPENSE") chips.push({ keys: ["type"], label: type === "INCOME" ? "Income" : "Expense" })
   const family = params.get("family")
-  if (family) {
-    const f = lookups.families.find((x) => String(x.id) === family)
-    chips.push({ keys: ["family"], label: f ? f.name : `Family ${family}` })
+  if (isId(family)) {
+    const f = lookups.families.find((x) => String(x.id) === String(Number(family)))
+    chips.push({ keys: ["family"], label: f ? f.name : `Family ${Number(family)}` })
   }
   const pa = params.get("paymentAccount")
-  if (pa) {
-    const p = lookups.paymentAccounts.find((x) => String(x.id) === pa)
-    chips.push({ keys: ["paymentAccount"], label: p ? p.name : `Payment account ${pa}` })
-  }
-  const fund = params.get("fund")
-  if (fund) {
-    let label = `Fund ${fund}`
-    if (fund === "none") label = "No fund"
-    else if (fund.startsWith("general:")) label = "General fund"
-    chips.push({ keys: ["fund"], label })
-  }
+  const p = isId(pa) ? lookups.paymentAccounts.find((x) => String(x.id) === String(Number(pa))) : undefined
+  if (p) chips.push({ keys: ["paymentAccount"], label: p.name })
+  const fund = parseFundParam(params.get("fund"))
+  if (fund.kind === "none") chips.push({ keys: ["fund"], label: "No fund" })
+  else if (fund.kind === "general") chips.push({ keys: ["fund"], label: "General fund" })
+  else if (fund.kind === "id") chips.push({ keys: ["fund"], label: `Fund ${fund.id}` })
   const reconciled = params.get("reconciled")
   if (reconciled === "true" || reconciled === "false") chips.push({ keys: ["reconciled"], label: reconciled === "true" ? "Reconciled" : "Pending" })
   return chips

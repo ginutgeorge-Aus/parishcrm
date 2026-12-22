@@ -230,6 +230,14 @@ export function TransactionFilters({
 
   /** Remove one chip's params from the URL (page reset). */
   const removeChip = (keys: string[]) => {
+    // A search typed but not yet applied would otherwise land after the chip is gone and bring the search back.
+    if (keys.includes("q")) {
+      if (qTimer.current) {
+        clearTimeout(qTimer.current)
+        qTimer.current = null
+      }
+      setQLocal("")
+    }
     const params = new URLSearchParams(searchParams.toString())
     for (const k of keys) params.delete(k)
     params.delete("page")
