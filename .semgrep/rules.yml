@@ -146,8 +146,8 @@ rules:
         - "**/__tests__/**"
     patterns:
       - pattern-either:
-          - pattern: $FN(..., {..., $K: $O.error, ...}, ...)
-          - pattern: $FN(..., {..., $K: $O.error.$P, ...}, ...)
+          - pattern: '$FN(..., {..., $K: $O.error, ...}, ...)'
+          - pattern: '$FN(..., {..., $K: $O.error.$P, ...}, ...)'
       - metavariable-regex:
           metavariable: $FN
           regex: ^(logAudit|logAuditTx|logAuditGuardedTx|logAuditManyTx)$
