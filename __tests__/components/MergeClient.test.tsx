@@ -108,8 +108,21 @@ describe("MergeClient", () => {
       transactionCount: 7,
       fundraiserEntryCount: 0,
       fundraiserEntriesKeptSeparate: 0,
-      conflicts: [], droppedFields: [],
+      conflicts: [], droppedFields: [], duplicateHeads: [],
     }
+
+    it("offers to demote the source's head and passes the choice to the merge", async () => {
+      mockPreview.mockResolvedValue({ ...successPreview, duplicateHeads: ["Ann Smith"] })
+      mockMerge.mockResolvedValue(null)
+      render(<MergeClient families={families} />)
+      selectSource("1")
+      selectTarget("2")
+      fireEvent.click(screen.getByRole("button", { name: /preview merge/i }))
+      expect(await screen.findByText(/two heads/i)).toBeInTheDocument()
+      fireEvent.click(screen.getByRole("checkbox"))
+      fireEvent.click(screen.getByRole("button", { name: /confirm merge/i }))
+      await waitFor(() => expect(mockMerge).toHaveBeenCalledWith(1, 2, true))
+    })
 
     it("renders people and transaction counts after successful preview", async () => {
       mockPreview.mockResolvedValue(successPreview)
@@ -194,7 +207,7 @@ describe("MergeClient", () => {
       target: { id: 2, name: "Jones Family" },
       peopleCount: 2,
       transactionCount: 4,
-      conflicts: [], droppedFields: [],
+      conflicts: [], droppedFields: [], duplicateHeads: [],
     }
 
     async function reachConfirmScreen() {
