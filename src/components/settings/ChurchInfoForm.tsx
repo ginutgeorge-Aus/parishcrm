@@ -3,7 +3,6 @@
 import { updateChurchInfo } from "@/lib/actions/settings"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { FormFeedback } from "@/components/ui/FormFeedback"
 import { FormError } from "@/components/shared/FormError"
 import { useKeepFormValues } from "@/components/shared/useKeepFormValues"
 import { useFormDirty } from "./unsavedChanges"
@@ -103,7 +102,6 @@ export function ChurchInfoForm({ churchName, churchAddress, churchABN, churchEma
           )}
         </SettingsRow>
         <FormError error={state?.error} errorKey={errorSeq} />
-        <FormFeedback state={{ success: state?.success }} />
       </SettingsCard>
     </form>
   )

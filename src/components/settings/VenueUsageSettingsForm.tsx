@@ -3,7 +3,6 @@
 import { updateVenueUsageSettings } from "@/lib/actions/venueUsage"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { FormFeedback } from "@/components/ui/FormFeedback"
 import { FormError } from "@/components/shared/FormError"
 import type { VenueUsageSettings } from "@/lib/venueUsageSettings"
 import { useKeepFormValues } from "@/components/shared/useKeepFormValues"
@@ -77,7 +76,6 @@ export function VenueUsageSettingsForm({ settings }: Readonly<{ settings: VenueU
           )}
         </SettingsRow>
         <FormError error={state?.error} errorKey={errorSeq} />
-        <FormFeedback state={{ success: state?.success }} />
       </SettingsCard>
     </form>
   )
