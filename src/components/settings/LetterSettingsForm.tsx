@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { FormError } from "@/components/shared/FormError"
+import { FormFeedback } from "@/components/ui/FormFeedback"
 import { useKeepFormValues } from "@/components/shared/useKeepFormValues"
 import { useFormDirty } from "./unsavedChanges"
 import { SettingsCard } from "./ui/SettingsCard"
@@ -69,6 +70,8 @@ export function LetterSettingsForm({ settings }: Readonly<{ settings: LetterSett
           automatically after the first intro paragraph.
         </p>
         <FormError error={state?.error} errorKey={errorSeq} />
+        {/* error shows in FormError above; this keeps a warning (which suppresses the toast) and its success line visible */}
+        <FormFeedback state={{ success: state?.success, warning: state?.warning }} hideSuccess />
       </SettingsCard>
     </form>
   )

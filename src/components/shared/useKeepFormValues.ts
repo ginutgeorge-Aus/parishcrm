@@ -4,7 +4,7 @@ import { useActionState } from "react"
 import { toastResult } from "@/lib/toastResult"
 import type { ActionResultWithSuccess } from "@/lib/actions/types"
 
-type Feedback = { error?: string | null; success?: string | null } | undefined
+type Feedback = { error?: string | null; success?: string | null; warning?: string | null } | undefined
 
 type Wrapped<R> = { result: R; values?: Record<string, string>; errorSeq: number }
 
