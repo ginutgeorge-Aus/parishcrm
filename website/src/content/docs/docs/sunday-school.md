@@ -106,7 +106,7 @@ cannot yet.
 ### Parent registration (optional)
 
 Turn on **Settings → Features → Sunday School parent registration** (off by default) to publish a
-public form at `/sundayschoolform`. A parent enters their own details, one to six children (name,
+public form at `/sundayschoolform`. A parent enters their own details, a required home address (street, suburb, state, 4-digit postcode), one to six children (name,
 date of birth, gender (male or female, required), school grade, optional allergies or medical needs), an emergency contact, a photo
 consent tick and a privacy-notice tick. Link to it from your parish website; it needs no login and is
 protected by the same spam checks as the membership form (hidden honeypot field, Cloudflare Turnstile
@@ -169,7 +169,7 @@ read-only viewers); the parent's note goes on the parent. A child who is **alrea
 matched by name: the same grade, photo consent and allergy lines are **added below** their existing
 notes and pastoral notes (nothing is overwritten), a missing date of birth or emergency contact is
 filled in, and the class you pick adds or moves their enrolment as usual. If the parent is already
-in the family, their note is added below their existing notes. Two people in one request cannot share
+in the family, their note is added below their existing notes. A **new** family gets the submitted home address (stored encrypted); a family you merge into keeps its address by default (the approval screen shows both and lets you pick the submitted one), and a family with no address always gets the submitted one. Two people in one request cannot share
 a name. Approval stops with a message, and nothing is saved, when: an adult in the family has a
 child's name (or a child has the parent's name); an archived person holds a submitted name (restore
 them first); a same-named child has a different date of birth (a different child, so check the
