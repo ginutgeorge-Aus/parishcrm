@@ -17,7 +17,7 @@ describe("claimStripeEvent", () => {
     expect(r).toEqual({ kind: "claimed", token: expect.any(String) })
     expect(prisma.stripeEvent.create).toHaveBeenCalledWith({ data: { id: "evt_1", processedAt: expect.any(Date), claimToken: (r as { token: string }).token } })
   })
-  it("gives two same-millisecond claims different tokens", async () => {
+  it("#1233: two same-millisecond claims get different tokens (a shared Date token let one release the other)", async () => {
     jest.useFakeTimers().setSystemTime(new Date("2026-12-22T00:00:00.000Z"))
     try {
       // First delivery inserts; the second hits P2002 and takes over the (stale) claim in the same millisecond.
