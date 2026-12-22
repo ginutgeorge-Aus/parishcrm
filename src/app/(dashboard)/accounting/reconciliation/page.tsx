@@ -60,6 +60,8 @@ type OutstandingResult = {
     family: { name: string } | null
   }>
   totals: Array<{ type: TransactionType; _sum: { amount: { toString(): string } | null } }>
+  /** True only when more than OUTSTANDING_LIST_CAP rows matched (some are hidden). */
+  truncated: boolean
 }
 
 /**
@@ -76,7 +78,7 @@ async function fetchOutstanding(paymentAccountId: number, asOfDate: Date, end: D
     prisma.transaction.findMany({
       where,
       orderBy: [{ date: "asc" }, { id: "asc" }],
-      take: OUTSTANDING_LIST_CAP,
+      take: OUTSTANDING_LIST_CAP + 1, // one extra row tells us whether any are hidden
       select: {
         id: true,
         date: true,
@@ -88,7 +90,8 @@ async function fetchOutstanding(paymentAccountId: number, asOfDate: Date, end: D
     }),
     prisma.transaction.groupBy({ by: ["type"], where, _sum: { amount: true } }),
   ])
-  return { rows, totals }
+  const truncated = rows.length > OUTSTANDING_LIST_CAP
+  return { rows: truncated ? rows.slice(0, OUTSTANDING_LIST_CAP) : rows, totals, truncated }
 }
 
 /**
@@ -110,6 +113,7 @@ function differenceLabel(difference: number, hasItems: boolean): string {
  */
 function OutstandingItemsPanel({
   rows,
+  truncated,
   depositsTotal,
   paymentsTotal,
   adjusted,
@@ -117,6 +121,7 @@ function OutstandingItemsPanel({
   hasStatement,
 }: Readonly<{
   rows: Array<{ id: number; dateLabel: string; description: string; amount: number; type: TransactionType; familyName: string | null }>
+  truncated: boolean
   depositsTotal: number
   paymentsTotal: number
   adjusted: number | null
@@ -154,7 +159,7 @@ function OutstandingItemsPanel({
           </table>
         </div>
       )}
-      {rows.length >= OUTSTANDING_LIST_CAP && (
+      {truncated && (
         <p className="mt-2 text-xs text-warning">
           Showing the first {OUTSTANDING_LIST_CAP} outstanding items. The totals below include all of them.
         </p>
@@ -415,7 +420,7 @@ export default async function ReconciliationPage(props: Readonly<{
       fetchIf(
         periodAnchor,
         () => fetchOutstanding(selectedAccount.id, openingBalance!.asOfDate, endOfDayUTC(toDate)),
-        { rows: [], totals: [] } as OutstandingResult
+        { rows: [], totals: [], truncated: false } as OutstandingResult
       ),
     ])
 
@@ -435,6 +440,13 @@ export default async function ReconciliationPage(props: Readonly<{
     runningBalanceIncome._sum.amount ?? 0,
     runningBalanceExpense._sum.amount ?? 0
   )
+  // Same book balance in integer cents (no float round-trip through `calculated`).
+  const bookCents =
+    openingBalance && periodAnchor
+      ? toCents(openingBalance.amount) +
+        toCents(runningBalanceIncome._sum.amount ?? 0) -
+        toCents(runningBalanceExpense._sum.amount ?? 0)
+      : null
   const userCanEdit = canAccessAccounting(session?.user?.role)
 
   // Outstanding items: bank-side adjustment against the book balance (display only).
@@ -443,7 +455,7 @@ export default async function ReconciliationPage(props: Readonly<{
   const outstandingDepositsCents = outstandingCentsOf(TransactionType.INCOME)
   const outstandingPaymentsCents = outstandingCentsOf(TransactionType.EXPENSE)
   const { adjustedCents, differenceCents } = computeOutstandingAdjustment({
-    bookCents: calculated === null ? null : toCents(calculated),
+    bookCents,
     statementClosingCents: savedStatement ? toCents(savedStatement.closingBalance) : null,
     outstandingDepositsCents,
     outstandingPaymentsCents,
@@ -553,6 +565,7 @@ export default async function ReconciliationPage(props: Readonly<{
       {periodAnchor && (
         <OutstandingItemsPanel
           rows={outstandingRows}
+          truncated={outstanding.truncated}
           depositsTotal={centsToNumber(outstandingDepositsCents)}
           paymentsTotal={centsToNumber(outstandingPaymentsCents)}
           adjusted={adjustedCents === null ? null : centsToNumber(adjustedCents)}
