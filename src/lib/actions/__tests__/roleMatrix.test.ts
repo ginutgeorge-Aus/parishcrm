@@ -568,6 +568,7 @@ dgrReceipt.createDgrReceipt:canAccessAccounting
 dgrReceipt.updateDgrReceipt:canAccessAccounting
 dgrReceipt.deleteDgrReceipt:canAccessAccounting
 dgrReceipt.sendDgrReceipt:canAccessAccounting
+dgrReceipt.sendDgrReceiptsForYear:canAccessAccounting
 dgrReceipt.getDonorEmail:canAccessAccounting
 dgrReceipt.listDgrReceipts:canViewAccounting
 emailTemplates.updateEmailTemplate:isAdmin

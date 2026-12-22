@@ -1,0 +1,38 @@
+"use client"
+
+import { sendDgrReceiptsForYear } from "@/lib/actions/dgrReceipt"
+import { DGR_BULK_SEND_CAP } from "@/lib/dgr"
+import { DeleteConfirmButton } from "@/components/shared/DeleteConfirmButton"
+
+/**
+ * Button + confirm dialog that emails every unsent receipt of one financial year.
+ *
+ * @param fyEndYear Year the financial year ends in.
+ * @param fyText Human label of that year, shown in the dialog.
+ * @param unsentCount Number of unsent (draft or failed) receipts listed for the year.
+ */
+export function DgrBulkSendButton({
+  fyEndYear,
+  fyText,
+  unsentCount,
+}: Readonly<{ fyEndYear: number; fyText: string; unsentCount: number }>) {
+  /** Runs the bulk send; an error keeps the dialog open so the failed receipt numbers stay visible. */
+  async function handleSend(): Promise<{ error?: string } | void> {
+    const res = await sendDgrReceiptsForYear(fyEndYear)
+    if ("error" in res) return { error: res.error }
+  }
+
+  return (
+    <DeleteConfirmButton
+      onConfirm={handleSend}
+      title={`Send all unsent receipts for ${fyText}?`}
+      description={`Email ${unsentCount > DGR_BULK_SEND_CAP ? `the first ${DGR_BULK_SEND_CAP} of ${unsentCount}` : unsentCount} unsent receipt${unsentCount === 1 ? "" : "s"} for ${fyText} to the email address saved on each one. Each sent receipt is permanently frozen and can no longer be edited or deleted. Check the drafts and donor emails first.`}
+      triggerLabel={`Send all unsent (${unsentCount})`}
+      triggerVariant="outline"
+      triggerSize="default"
+      triggerClassName=""
+      confirmLabel="Send all"
+      pendingLabel="Sending…"
+    />
+  )
+}
