@@ -196,8 +196,8 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
 
       <div className="space-y-2">
         <p className="text-sm font-medium">Family</p>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="radio" name={`fam-${reg.id}`} checked={familyId === null} onChange={() => { setFamilyId(null); setAddressChoice("keep") }} />
+        <label htmlFor={`fam-${reg.id}-new`} className="flex items-center gap-2 text-sm">
+          <input id={`fam-${reg.id}-new`} type="radio" name={`fam-${reg.id}`} checked={familyId === null} onChange={() => { setFamilyId(null); setAddressChoice("keep") }} />
           Create a new family
         </label>
         {reg.matches === null && (
@@ -211,8 +211,8 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
           </p>
         )}
         {(reg.matches ?? []).map((m) => (
-          <label key={`${m.familyId}-${m.reason}`} className="flex items-center gap-2 text-sm">
-            <input type="radio" name={`fam-${reg.id}`} checked={familyId === m.familyId} onChange={() => { setFamilyId(m.familyId); setAddressChoice("keep") }} />
+          <label key={`${m.familyId}-${m.reason}`} htmlFor={`fam-${reg.id}-${m.familyId}-${m.reason}`} className="flex items-center gap-2 text-sm">
+            <input id={`fam-${reg.id}-${m.familyId}-${m.reason}`} type="radio" name={`fam-${reg.id}`} checked={familyId === m.familyId} onChange={() => { setFamilyId(m.familyId); setAddressChoice("keep") }} />
             <span>
               Add to{" "}
               <Link href={`/families/${m.familyId}`} target="_blank" rel="noopener noreferrer" className="text-primary underline">{m.familyName}</Link>{" "}
@@ -225,12 +225,12 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
       {existingAddress && reg.address && (
         <fieldset className="space-y-2 rounded-md border p-3 text-sm" data-testid="address-choice">
           <legend className="px-1 font-medium">Home address differs: which should the family keep?</legend>
-          <label className="flex items-start gap-2">
-            <input type="radio" name={`addr-${reg.id}`} checked={addressChoice === "keep"} onChange={() => setAddressChoice("keep")} />
+          <label htmlFor={`addr-${reg.id}-keep`} className="flex items-start gap-2">
+            <input id={`addr-${reg.id}-keep`} type="radio" name={`addr-${reg.id}`} checked={addressChoice === "keep"} onChange={() => setAddressChoice("keep")} />
             <span><span className="font-medium">Keep existing</span><br /><span className="text-muted-foreground">{addressLine(existingAddress)}</span></span>
           </label>
-          <label className="flex items-start gap-2">
-            <input type="radio" name={`addr-${reg.id}`} checked={addressChoice === "registration"} onChange={() => setAddressChoice("registration")} />
+          <label htmlFor={`addr-${reg.id}-registration`} className="flex items-start gap-2">
+            <input id={`addr-${reg.id}-registration`} type="radio" name={`addr-${reg.id}`} checked={addressChoice === "registration"} onChange={() => setAddressChoice("registration")} />
             <span><span className="font-medium">Use registration&apos;s</span><br /><span className="text-muted-foreground">{addressLine(reg.address)}</span></span>
           </label>
         </fieldset>
