@@ -496,6 +496,7 @@ export async function deleteTransaction(id: number): Promise<ActionResult> {
 
 const REVERSE_BUSY = { error: "Couldn't reverse the transaction because it was being changed at the same time. Try again." }
 const ALREADY_REVERSED_ERROR = "This transaction has already been reversed."
+const REVERSE_XFER_ERROR = "Transactions on the internal transfer account cannot be reversed here."
 const REVERSE_UNSUPPORTED_ERROR = "Only a plain ledger entry can be reversed here. Petty cash and invoice payments are reversed from their own screens."
 
 /**
@@ -550,6 +551,8 @@ async function reverseTransactionHandler(actor: number, id: number): Promise<Act
       // An imported deposit adopted by a petty cash transfer must be handled from the transfer, as with delete.
       if (row.bankRef && row.type === "INCOME" && row.account?.code === "XFER" && (await depositLinkedToTransfer(tx, row.bankRef)))
         return { error: DEPOSIT_LINKED_ERROR }
+      // The internal-transfer account is a clearing account (mirrors updateTransaction): the offset would post onto it.
+      if (row.account?.code === XFER_CODE) return { error: REVERSE_XFER_ERROR }
       if (row.pettyCashReceiptId != null || row.pettyCashExpenseId != null || row.pettyCashTransferId != null || row.invoiceId != null)
         return { error: REVERSE_UNSUPPORTED_ERROR }
       if (row.reconciled) return { error: "This transaction is reconciled. Un-reconcile it on the Reconciliation page before reversing it." }
@@ -573,6 +576,9 @@ async function reverseTransactionHandler(actor: number, id: number): Promise<Act
       await logAuditGuardedTx(tx, actor, "TRANSACTION_CREATED", "Transaction", reversal.id, {
         amount: `-${row.amount.toString()}`, type: row.type, accountId: row.accountId, source: "manual-reversal", reversesTransactionId: id,
       })
+      // Both rows end up reconciled (the original flipped above, the reversal created reconciled), as toggleReconciled audits.
+      await logAuditGuardedTx(tx, actor, "TRANSACTION_RECONCILED", "Transaction", id, { reconciled: true, paymentAccountId: row.paymentAccountId, reason: "manual-reversal" })
+      await logAuditGuardedTx(tx, actor, "TRANSACTION_RECONCILED", "Transaction", reversal.id, { reconciled: true, paymentAccountId: row.paymentAccountId, reason: "manual-reversal" })
       return { reversalId: reversal.id }
     }, REVERSE_BUSY, GONE)
   } catch (e) {
@@ -582,5 +588,6 @@ async function reverseTransactionHandler(actor: number, id: number): Promise<Act
   if ("error" in result) return result
   revalidatePath("/accounting")
   revalidatePath("/accounting/transactions")
+  revalidatePath("/accounting/reconciliation")
   revalidateReports()
 }
