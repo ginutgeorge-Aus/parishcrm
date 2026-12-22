@@ -311,6 +311,15 @@ describe("approveMembershipApplication — merge", () => {
     expect(await approveMembershipApplication(1, { mode: "merge", familyId: 7 })).toEqual({ success: "Application approved", familyId: 7 })
   })
 
+  it("inserts a seed whose name differs only in case from an ACTIVE member (DB unique is case-sensitive)", async () => {
+    ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
+    const tx = mergeTx([{ firstName: "john", lastName: "miller", role: "CHILD", archivedAt: null } as never])
+    ;(prisma.$transaction as jest.Mock).mockImplementation((cb) => cb(tx))
+    await approveMembershipApplication(1, { mode: "merge", familyId: 7 })
+    const names = (tx.person.createMany as jest.Mock).mock.calls[0][0].data.map((d: { firstName: string }) => d.firstName)
+    expect(names).toContain("John")
+  })
+
   it("refuses to merge into an archived family", async () => {
     ;(prisma.membershipApplication.findUnique as jest.Mock).mockResolvedValue(makeApp())
     const tx = {
