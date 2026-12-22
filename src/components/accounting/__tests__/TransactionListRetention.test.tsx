@@ -6,6 +6,9 @@ import type { TransactionRow } from "@/lib/reports/transactionsQuery"
 jest.mock("@/components/accounting/DeleteTransactionButton", () => ({
   DeleteTransactionButton: ({ id }: { id: number }) => <button>Delete tx {id}</button>,
 }))
+jest.mock("@/components/accounting/ReverseTransactionButton", () => ({
+  ReverseTransactionButton: ({ id }: { id: number }) => <button>Reverse tx {id}</button>,
+}))
 jest.mock("@/components/accounting/ReconcileToggleButton", () => ({
   ReconcileToggleButton: () => <button>Reconcile</button>,
 }))
