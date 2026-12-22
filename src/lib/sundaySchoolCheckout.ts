@@ -44,7 +44,7 @@ export function replacementTokenAnchor(expiredAt: Date, now: Date = new Date()):
 }
 
 /**
- * Create the Stripe Checkout Session for a registration's fee: one line, per-child price x child count.
+ * Create the Stripe Checkout Session for a registration's fee: per-child price x child count, plus a separate "Card processing fee" line when a surcharge applies.
  * @param reg the stored registration id, its server-computed per-child fee and child count, and its creation time (the
  *   cancel-link token is minted from it, so the params are byte-identical on every retry under one idempotency key)
  * @param origin trusted return-URL origin (never from a request header)
