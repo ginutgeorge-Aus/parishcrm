@@ -1,5 +1,5 @@
 import { auth } from "@/auth"
-import { canViewAccounting, canEdit, isAdmin } from "@/lib/roleGuard"
+import { canViewAccounting, canEdit, canEditOrOrganise, isAdmin } from "@/lib/roleGuard"
 import { PageHeader } from "@/components/shared/PageHeader"
 
 export const metadata = { title: "Help & Getting Started" }
@@ -8,6 +8,8 @@ export default async function HelpPage() {
   const session = await auth()
   const role = session?.user?.role
   const showContent = canEdit(role)
+  // Event organisers check in attendees for their own events, so they see the Check-in section too.
+  const showCheckIn = canEditOrOrganise(role)
   const showAccounting = canViewAccounting(role)
 
   return (
@@ -51,7 +53,7 @@ export default async function HelpPage() {
         </ul>
       </section>
 
-      {showContent && (
+      {showCheckIn && (
         <section className="space-y-2">
           <h2 className="text-lg font-medium">Check-in</h2>
           <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">

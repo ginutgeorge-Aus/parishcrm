@@ -29,16 +29,20 @@ const CASES: Array<{ role: string; people: boolean; accounting: boolean }> = [
   { role: "VIEWER", people: false, accounting: false },
 ]
 
-// Check-in / Fundraisers / Venue usage guidance is gated on canEdit; Settings on isAdmin.
+// Fundraisers / Venue usage guidance is gated on canEdit; Check-in on canEditOrOrganise (event organisers check in
+// attendees for their own events); Settings on isAdmin.
 it.each([
-  { role: "ADMIN", ops: true, settings: true },
-  { role: "PASTOR", ops: true, settings: false },
-  { role: "OFFICE_ADMIN", ops: true, settings: false },
-  { role: "AUDITOR", ops: false, settings: false },
-  { role: "VIEWER", ops: false, settings: false },
-])("$role: ops=$ops settings=$settings", async ({ role, ops, settings }) => {
+  { role: "ADMIN", checkIn: true, ops: true, settings: true },
+  { role: "PASTOR", checkIn: true, ops: true, settings: false },
+  { role: "OFFICE_ADMIN", checkIn: true, ops: true, settings: false },
+  { role: "EVENT_ORGANISER", checkIn: true, ops: false, settings: false },
+  { role: "AUDITOR", checkIn: false, ops: false, settings: false },
+  { role: "VIEWER", checkIn: false, ops: false, settings: false },
+])("$role: checkIn=$checkIn ops=$ops settings=$settings", async ({ role, checkIn, ops, settings }) => {
   const text = await renderFor(role)
-  for (const s of ["Check-in", "Fundraisers", "Venue usage"]) {
+  if (checkIn) expect(text).toContain("Check-in")
+  else expect(text).not.toContain("Check-in")
+  for (const s of ["Fundraisers", "Venue usage"]) {
     if (ops) expect(text).toContain(s)
     else expect(text).not.toContain(s)
   }
