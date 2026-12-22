@@ -835,7 +835,8 @@ describe("searchEnrolCandidates", () => {
     expect(args.where.AND).toHaveLength(2)
     expect(args.where.AND[0].OR).toHaveLength(3)
     expect(args.take).toBe(30)
-    expect(Object.keys(args.select)).not.toEqual(expect.arrayContaining(["email", "mobile"]))
+    expect(Object.keys(args.select)).not.toContain("email")
+    expect(Object.keys(args.select)).not.toContain("mobile")
   })
 
   it("drops the role filter when Children only is off (staff)", async () => {
@@ -872,12 +873,24 @@ describe("searchEnrolCandidates", () => {
     expect((prisma.person.findMany as jest.Mock).mock.calls[0][0].where.AND).toHaveLength(1)
   })
 
-  it("rate limits per actor", async () => {
+  it("escapes % and _ so they match literally, not as ILIKE wildcards", async () => {
     as(UserRole.ADMIN)
     liveClass()
     ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
-    let last: unknown
-    for (let i = 0; i < 61; i++) last = await searchEnrolCandidates(1, "amy", true)
-    expect(last).toEqual({ error: "Too many searches. Wait a minute and try again." })
+    await searchEnrolCandidates(1, "a_b 50%", true)
+    const ands = (prisma.person.findMany as jest.Mock).mock.calls[0][0].where.AND
+    expect(ands[0].OR[0]).toEqual({ firstName: { contains: "a\\_b", mode: "insensitive" } })
+    expect(ands[1].OR[1]).toEqual({ lastName: { contains: "50\\%", mode: "insensitive" } })
+  })
+
+  it("rate limits per actor: 60 searches pass, the 61st fails, another actor is unaffected", async () => {
+    const limited = { error: "Too many searches. Wait a minute and try again." }
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "9001", role: UserRole.ADMIN } })
+    liveClass()
+    for (let i = 0; i < 60; i++) expect(await searchEnrolCandidates(1, "amy", true)).not.toEqual(limited)
+    expect(await searchEnrolCandidates(1, "amy", true)).toEqual(limited)
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "9002", role: UserRole.ADMIN } })
+    expect(await searchEnrolCandidates(1, "amy", true)).not.toEqual(limited)
   })
 })

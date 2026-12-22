@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
+import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react"
 
 jest.mock("@/lib/actions/sundaySchool", () => ({
   enrolChildren: jest.fn().mockResolvedValue({ success: "Enrolled 2" }),
@@ -114,9 +114,50 @@ describe("EnrolPanel", () => {
     fireEvent.change(screen.getByLabelText("Search people"), { target: { value: "ben" } })
     fireEvent.submit(screen.getByRole("search"))
     expect(await screen.findByLabelText(/Ben Brown/)).toBeInTheDocument()
-    releaseSlow({ people: [people[0]] })
-    await waitFor(() => expect(screen.getByRole("button", { name: "Search" })).toBeInTheDocument())
+    await act(async () => { releaseSlow({ people: [people[0]] }) })
     expect(screen.queryByLabelText(/Amy Brown/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText(/Ben Brown/)).toBeInTheDocument()
+  })
+
+  it("drops the previous results when the next search fails", async () => {
+    render(<EnrolPanel classId={9} enrolled={enrolled} readOnly={false} />)
+    await search("brown")
+    expect(await screen.findByLabelText(/Amy Brown/)).toBeInTheDocument()
+    ;(searchEnrolCandidates as jest.Mock).mockResolvedValueOnce({ error: "Too many searches." })
+    fireEvent.change(screen.getByLabelText("Search people"), { target: { value: "other" } })
+    fireEvent.click(screen.getByRole("button", { name: "Search" }))
+    expect(await screen.findByText("Too many searches.")).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Amy Brown/)).not.toBeInTheDocument()
+  })
+
+  it("drops a search still running when Children only changes, and searches again with the new value", async () => {
+    let releaseSlow: (v: unknown) => void = () => {}
+    ;(searchEnrolCandidates as jest.Mock)
+      .mockImplementationOnce(() => new Promise((r) => { releaseSlow = r }))
+      .mockResolvedValueOnce({ people: [people[1]] })
+    render(<EnrolPanel classId={9} enrolled={enrolled} readOnly={false} />)
+    fireEvent.change(screen.getByLabelText("Search people"), { target: { value: "brown" } })
+    fireEvent.submit(screen.getByRole("search"))
+    await waitFor(() => expect(searchEnrolCandidates).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByLabelText("Children only")) // off while the first search is in flight
+    await waitFor(() => expect(searchEnrolCandidates).toHaveBeenLastCalledWith(9, "brown", false))
+    expect(await screen.findByLabelText(/Ben Brown/)).toBeInTheDocument()
+    await act(async () => { releaseSlow({ people: [people[0]] }) })
+    expect(screen.queryByLabelText(/Amy Brown/)).not.toBeInTheDocument()
+  })
+
+  it("drops a search still running when the enrolment succeeds", async () => {
+    let releaseSlow: (v: unknown) => void = () => {}
+    render(<EnrolPanel classId={9} enrolled={enrolled} readOnly={false} />)
+    await search("brown")
+    fireEvent.click(await screen.findByLabelText(/Amy Brown/))
+    ;(searchEnrolCandidates as jest.Mock).mockImplementationOnce(() => new Promise((r) => { releaseSlow = r }))
+    fireEvent.submit(screen.getByRole("search"))
+    await waitFor(() => expect(searchEnrolCandidates).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByRole("button", { name: "Enrol 1" }))
+    expect(await screen.findByText("Enrolled 2")).toBeInTheDocument()
+    await act(async () => { releaseSlow({ people: [people[1]] }) })
+    expect(screen.queryByLabelText(/Ben Brown/)).not.toBeInTheDocument()
   })
 
   it("removes a child after confirming", async () => {

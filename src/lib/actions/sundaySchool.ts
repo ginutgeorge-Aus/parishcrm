@@ -350,7 +350,8 @@ export async function searchEnrolCandidates(
         return { error: "Too many searches. Wait a minute and try again." }
       }
       // Every word must be a real fragment: single letters would match almost everyone.
-      const terms = q.split(/\s+/).filter((t) => t.length >= MIN_ENROL_SEARCH).slice(0, 3)
+      // Escape LIKE wildcards: Prisma's insensitive `contains` is ILIKE and would treat a typed % or _ as a pattern.
+      const terms = q.split(/\s+/).filter((t) => t.length >= MIN_ENROL_SEARCH).slice(0, 3).map((t) => t.replace(/[\\%_]/g, "\\$&"))
       if (terms.length === 0) return { people: [] }
       const people = await prisma.person.findMany({
         where: {

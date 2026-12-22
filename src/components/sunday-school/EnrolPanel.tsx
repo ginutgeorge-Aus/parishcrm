@@ -50,10 +50,16 @@ export function EnrolPanel({
         const res = await searchEnrolCandidates(classId, query, onlyChildren)
         // A newer search has started: drop this (stale) answer.
         if (mine !== latestSearch.current) return
-        if ("error" in res) setSearchError(res.error)
-        else setResults(res.people)
+        if ("error" in res) {
+          // Don't leave the previous query's people selectable under the new error.
+          setResults(null)
+          setSearchError(res.error)
+        } else setResults(res.people)
       } catch {
-        if (mine === latestSearch.current) setSearchError("Search failed. Please try again.")
+        if (mine === latestSearch.current) {
+          setResults(null)
+          setSearchError("Search failed. Please try again.")
+        }
       }
     })
   }
@@ -80,6 +86,8 @@ export function EnrolPanel({
         const r = await enrolChildren(classId, ids)
         setResult(r ?? null)
         if (r && "success" in r) {
+          // Drop any search still in flight: it was for the query we are about to clear.
+          latestSearch.current++
           setSelected(new Map())
           setResults(null)
           setQuery("")
@@ -144,7 +152,10 @@ export function EnrolPanel({
                 checked={childrenOnly}
                 onChange={(e) => {
                   setChildrenOnly(e.target.checked)
-                  if (results !== null && query.trim().length >= 2) search(e.target.checked)
+                  // Whatever is on screen or in flight used the old filter: drop it, then re-run if there is a query.
+                  latestSearch.current++
+                  if ((results !== null || searching) && query.trim().length >= 2) search(e.target.checked)
+                  else setResults(null)
                 }}
                 className="size-4"
               />
