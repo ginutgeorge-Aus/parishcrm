@@ -63,7 +63,12 @@ async function checkSuccessPageRateLimit(
 ): Promise<ReactNode | null> {
   if (!ref && !cardToken) return null
   const ip = rateKeyFromHeaders(await headers())
-  if (await dbRateLimit(`success:${ip}`, SUCCESS_LOOKUP_LIMIT, SUCCESS_LOOKUP_WINDOW_MS)) return null
+  try {
+    if (await dbRateLimit(`success:${ip}`, SUCCESS_LOOKUP_LIMIT, SUCCESS_LOOKUP_WINDOW_MS)) return null
+  } catch {
+    // Fail open: a limiter DB hiccup must not hide a payer's confirmation page.
+    return null
+  }
   return <RateLimitedNotice churchEmail={churchEmail} />
 }
 

@@ -31,15 +31,14 @@ jest.mock("@/lib/crypto", () => ({
   hmacEmail: jest.fn((v: string) => `hash:${v.trim().toLowerCase()}`),
 }))
 // Mock the confirmation email so tests assert it was (or wasn't) sent without
-// touching SMTP. rateLimit is intentionally NOT mocked — the real in-memory
-// limiter backs both the per-IP 429 test and the recipient-throttle test below.
+// touching SMTP. The per-IP limiter (dbRateLimit) is mocked above; the in-memory
+// rateLimit is intentionally NOT mocked — it backs the recipient-throttle test below.
 jest.mock("@/lib/email", () => ({
   sendRegistrationConfirmationEmail: jest.fn(async () => {}),
 }))
 
-// Unique IP per request — the module-level rate limiter (10 req/min/IP)
-// persists across tests in this file and would 429 later tests otherwise.
-// Pass an explicit ip to exercise the rate limiter itself.
+// Unique IP per request (keeps recipient/IP keys independent across tests).
+// Pass an explicit ip to assert the limiter key.
 let ipCounter = 0
 const makeRequest = (body: object, ip?: string) => {
   const full = { formToken: validToken(), ...body } as {
