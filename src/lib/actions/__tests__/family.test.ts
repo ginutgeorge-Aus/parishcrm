@@ -640,8 +640,8 @@ describe("previewMerge / mergeFamilies", () => {
   const tgt = { id: 2, name: "New", memberNo: "M2" }
 
   function stubPreview({
-    sourcePeople = [] as { firstName: string; lastName: string }[],
-    targetPeople = [] as { firstName: string; lastName: string }[],
+    sourcePeople = [] as { firstName: string; lastName: string; role?: string; archivedAt?: Date | null }[],
+    targetPeople = [] as { firstName: string; lastName: string; role?: string; archivedAt?: Date | null }[],
     txCount = 0,
     pending = 0,
   } = {}) {
@@ -702,8 +702,45 @@ describe("previewMerge / mergeFamilies", () => {
       .toBeLessThan(familyDeleteTx.mock.invocationCallOrder[0])
     // Audited inside the transaction, with ids and counts only (no family name).
     expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "FAMILY_MERGED", "Family", 2, {
-      sourceId: 1, noGreetingsCarried: false, fundraiserEntries: { moved: 1, folded: 1, unlinked: 1 },
+      sourceId: 1, demotedHeads: 0, noGreetingsCarried: false, fundraiserEntries: { moved: 1, folded: 1, unlinked: 1 },
     })
+  })
+
+  it("previewMerge lists the source's heads when the target already has an active head", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    stubPreview({
+      sourcePeople: [{ firstName: "Ann", lastName: "Old", role: "HEAD", archivedAt: null }],
+      targetPeople: [{ firstName: "Bob", lastName: "New", role: "HEAD", archivedAt: null }],
+    })
+    expect(await previewMerge(1, 2)).toMatchObject({ duplicateHeads: ["Ann Old"] })
+  })
+
+  it("previewMerge reports no duplicate heads when the target has none or its head is archived", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    stubPreview({
+      sourcePeople: [{ firstName: "Ann", lastName: "Old", role: "HEAD", archivedAt: null }],
+      targetPeople: [{ firstName: "Bob", lastName: "New", role: "HEAD", archivedAt: new Date() }],
+    })
+    expect(await previewMerge(1, 2)).toMatchObject({ duplicateHeads: [] })
+  })
+
+  it("mergeFamilies demotes the source's active heads to Other before moving them when asked", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    stubPreview()
+    personCountTx.mockResolvedValue(1)
+    ;(prisma.person.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    expect(await mergeFamilies(1, 2, true)).toMatchObject({ success: true })
+    const calls = (prisma.person.updateMany as jest.Mock).mock.calls.map((c) => c[0])
+    expect(calls[0]).toEqual({ where: { familyId: 1, role: "HEAD", archivedAt: null }, data: { role: "OTHER" } })
+    expect(calls[1]).toEqual({ where: { familyId: 1 }, data: { familyId: 2 } })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "FAMILY_MERGED", "Family", 2, expect.objectContaining({ demotedHeads: 1 }))
+  })
+
+  it("mergeFamilies leaves roles alone unless asked", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    stubPreview()
+    await mergeFamilies(1, 2)
+    expect(prisma.person.updateMany).toHaveBeenCalledTimes(1)
   })
 
   it("mergeFamilies carries the source's no-greetings opt-out onto the survivor and audits it (#1253)", async () => {
