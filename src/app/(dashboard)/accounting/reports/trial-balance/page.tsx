@@ -13,6 +13,7 @@ import { currentFYYear, fyDateRange, parseFyYearParam, fyRangeLabel } from "@/li
 import { loadFyAccountTotals } from "@/lib/reports/fyAccountTotals"
 import { centsToNumber, fmtAUDAccounting } from "@/lib/formatting"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { PrintReportHeader, getChurchName } from "@/components/shared/PrintReportHeader"
 
 type Props = { searchParams: Promise<{ year?: string }> }
 
@@ -86,7 +87,7 @@ export default async function TrialBalancePage(props: Readonly<Props>) {
           </>
         }
       />
-      <h2 className="hidden print:block text-xl font-semibold mb-4">Trial Balance — FY {fyRangeLabel(year)}</h2>
+      <PrintReportHeader churchName={await getChurchName()} title="Trial Balance" period={`FY ${fyRangeLabel(year)}`} />
 
       <div className="overflow-x-auto">
         <table className="w-full min-w-table text-sm">

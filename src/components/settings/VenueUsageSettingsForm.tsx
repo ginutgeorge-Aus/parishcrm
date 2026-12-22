@@ -3,9 +3,9 @@
 import { updateVenueUsageSettings } from "@/lib/actions/venueUsage"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { FormFeedback } from "@/components/ui/FormFeedback"
+import { FormError } from "@/components/shared/FormError"
 import type { VenueUsageSettings } from "@/lib/venueUsageSettings"
-import { useKeepFormValues } from "./useKeepFormValues"
+import { useKeepFormValues } from "@/components/shared/useKeepFormValues"
 import { useFormDirty } from "./unsavedChanges"
 import { SettingsCard } from "./ui/SettingsCard"
 import { SettingsRow } from "./ui/SettingsRow"
@@ -16,7 +16,7 @@ import { SettingsRow } from "./ui/SettingsRow"
  * @param props the current saved settings
  */
 export function VenueUsageSettingsForm({ settings }: Readonly<{ settings: VenueUsageSettings }>) {
-  const [state, formAction, isPending, keep, keepChecked] = useKeepFormValues(updateVenueUsageSettings)
+  const [state, formAction, isPending, keep, keepChecked, errorSeq] = useKeepFormValues(updateVenueUsageSettings)
   const { ref } = useFormDirty(state)
 
   return (
@@ -75,7 +75,7 @@ export function VenueUsageSettingsForm({ settings }: Readonly<{ settings: VenueU
             <Input id="venue-reply-to" aria-describedby={descId} name="replyToEmail" type="email" defaultValue={keep("replyToEmail", settings.replyToEmail)} placeholder="office@example.com" className="md:w-80" maxLength={254} />
           )}
         </SettingsRow>
-        <FormFeedback state={state} hideSuccess />
+        <FormError error={state?.error} errorKey={errorSeq} />
       </SettingsCard>
     </form>
   )

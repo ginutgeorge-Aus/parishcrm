@@ -14,7 +14,7 @@ import {
 import { FormFeedback } from "@/components/ui/FormFeedback"
 import { APP_CURRENCY } from "@/lib/appConfig"
 import { CARD_FEE_COST } from "@/lib/cardFeeCost"
-import { useKeepFormValues } from "./useKeepFormValues"
+import { useKeepFormValues } from "@/components/shared/useKeepFormValues"
 import { useFormDirty } from "./unsavedChanges"
 import { SettingsCard } from "./ui/SettingsCard"
 import { SettingsRow, joinDescribedBy } from "./ui/SettingsRow"

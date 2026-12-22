@@ -6,8 +6,8 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { FormFeedback } from "@/components/ui/FormFeedback"
-import { useKeepFormValues } from "./useKeepFormValues"
+import { FormError } from "@/components/shared/FormError"
+import { useKeepFormValues } from "@/components/shared/useKeepFormValues"
 import { useFormDirty } from "./unsavedChanges"
 import { SettingsCard } from "./ui/SettingsCard"
 import { SettingsRow } from "./ui/SettingsRow"
@@ -18,7 +18,7 @@ import { SettingsSubgroup } from "./ui/SettingsSubgroup"
  * @param props.settings the stored letter settings
  */
 export function LetterSettingsForm({ settings }: Readonly<{ settings: LetterSettings }>) {
-  const [state, formAction, isPending, keep] = useKeepFormValues(updateLetterSettings)
+  const [state, formAction, isPending, keep, , errorSeq] = useKeepFormValues(updateLetterSettings)
   const { ref } = useFormDirty(state)
 
   /** One single-line text setting as a row. */
@@ -68,7 +68,7 @@ export function LetterSettingsForm({ settings }: Readonly<{ settings: LetterSett
           Separate paragraphs with a blank line. Placeholders: {"{churchName}"}, {"{memberNo}"}. The enrolment sentence is added
           automatically after the first intro paragraph.
         </p>
-        <FormFeedback state={state} hideSuccess />
+        <FormError error={state?.error} errorKey={errorSeq} />
       </SettingsCard>
     </form>
   )
