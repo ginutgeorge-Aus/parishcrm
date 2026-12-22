@@ -31,7 +31,7 @@ it("commits a non-empty batch in a single transaction, not per-row", async () =>
   // Reload script with v2 as the current key id so rotateRow re-encrypts v1 -> v2.
   jest.resetModules()
   process.env.ENCRYPTION_KEY_ID = "v2"
-  const { rotateModel } = await import("../../scripts/rotate-encryption-key")
+  const { rotateModel } = await import("../../../scripts/rotate-encryption-key")
 
   const update = jest.fn((arg: unknown) => ({ __op: arg })) // PrismaPromise stand-in
   const runTx = jest.fn(okTx)
@@ -58,7 +58,7 @@ it("does not write in dry-run (apply: false)", async () => {
   const v1a = enc("x")
   jest.resetModules()
   process.env.ENCRYPTION_KEY_ID = "v2"
-  const { rotateModel } = await import("../../scripts/rotate-encryption-key")
+  const { rotateModel } = await import("../../../scripts/rotate-encryption-key")
 
   const runTx = jest.fn()
   const delegate = {
@@ -78,7 +78,7 @@ it("skips rows already on the current key and non-string values", async () => {
   const v2current = enc("already-current")
   jest.resetModules()
   process.env.ENCRYPTION_KEY_ID = "v2"
-  const { rotateModel } = await import("../../scripts/rotate-encryption-key")
+  const { rotateModel } = await import("../../../scripts/rotate-encryption-key")
 
   const runTx = jest.fn(okTx)
   const delegate = {
@@ -108,7 +108,7 @@ it("re-keys a BYTEA blob column (transactionAttachment.data)", async () => {
 
   jest.resetModules()
   process.env.ENCRYPTION_KEY_ID = "v2"
-  const { rotateModel } = await import("../../scripts/rotate-encryption-key")
+  const { rotateModel } = await import("../../../scripts/rotate-encryption-key")
   const { decrypt, keyIdOf } = await import("@/lib/cryptoCore")
 
   const update = jest.fn((arg: unknown) => ({ __op: arg }))
@@ -140,7 +140,7 @@ it("re-keys a blob returned as a plain Uint8Array (not a Buffer)", async () => {
 
   jest.resetModules()
   process.env.ENCRYPTION_KEY_ID = "v2"
-  const { rotateModel } = await import("../../scripts/rotate-encryption-key")
+  const { rotateModel } = await import("../../../scripts/rotate-encryption-key")
   const { decrypt, keyIdOf } = await import("@/lib/cryptoCore")
 
   const update = jest.fn((arg: unknown) => ({ __op: arg }))
@@ -167,7 +167,7 @@ it("re-keys the invoice frozenPdf BYTEA blob and registers it as a blob field", 
 
   jest.resetModules()
   process.env.ENCRYPTION_KEY_ID = "v2"
-  const { rotateModel, BLOB_FIELDS } = await import("../../scripts/rotate-encryption-key")
+  const { rotateModel, BLOB_FIELDS } = await import("../../../scripts/rotate-encryption-key")
   const { decrypt, keyIdOf } = await import("@/lib/cryptoCore")
   expect(BLOB_FIELDS.invoice).toEqual(["frozenPdf"])
 
@@ -206,7 +206,7 @@ describe("resilience to a malformed ciphertext row", () => {
     const badRow = [partsGood[0], partsGood[1], partsGood[2], partsOther[3], partsGood[4]].join(":")
     jest.resetModules()
     process.env.ENCRYPTION_KEY_ID = "v2"
-    const { rotateModel } = await import("../../scripts/rotate-encryption-key")
+    const { rotateModel } = await import("../../../scripts/rotate-encryption-key")
 
     const update = jest.fn((arg: unknown) => ({ __op: arg }))
     const runTx = jest.fn(okTx)
@@ -247,7 +247,7 @@ describe("resilience to a malformed ciphertext row", () => {
     const corrupt = "enc:v1:aXY=:dGFn:corrupt!payload with spaces"
     jest.resetModules()
     process.env.ENCRYPTION_KEY_ID = "v2"
-    const { rotateModel } = await import("../../scripts/rotate-encryption-key")
+    const { rotateModel } = await import("../../../scripts/rotate-encryption-key")
 
     const update = jest.fn((arg: unknown) => ({ __op: arg }))
     const runTx = jest.fn(okTx)
@@ -279,7 +279,7 @@ describe("resilience to a malformed ciphertext row", () => {
     const badRow = [partsGood[0], partsGood[1], partsGood[2], partsOther[3], partsGood[4]].join(":")
     jest.resetModules()
     process.env.ENCRYPTION_KEY_ID = "v2"
-    const { rotateModel } = await import("../../scripts/rotate-encryption-key")
+    const { rotateModel } = await import("../../../scripts/rotate-encryption-key")
 
     // Model 1 ("family") has only the bad row — rotateModel must return, not throw.
     const familyDelegate = {
@@ -319,7 +319,7 @@ describe("concurrent edits between read and write", () => {
     const userEdit = enc("new-number") // user saves while rotation is mid-batch
     jest.resetModules()
     process.env.ENCRYPTION_KEY_ID = "v2"
-    const mod = await import("../../scripts/rotate-encryption-key")
+    const mod = await import("../../../scripts/rotate-encryption-key")
     const crypto = await import("@/lib/cryptoCore")
     return { ...mod, ...crypto, stale, userEdit }
   }
@@ -464,7 +464,7 @@ describe("FIELDS map", () => {
 
   it("matches the canonical encrypted-field set exactly", async () => {
     setBaseEnv()
-    const { FIELDS } = await import("../../scripts/rotate-encryption-key")
+    const { FIELDS } = await import("../../../scripts/rotate-encryption-key")
     expect(FIELDS).toEqual(CANONICAL)
   })
 
@@ -472,7 +472,7 @@ describe("FIELDS map", () => {
   // silently stay on the old key forever once it's retired.
   it("includes MembershipApplication's 4 encrypted fields", async () => {
     setBaseEnv()
-    const { FIELDS } = await import("../../scripts/rotate-encryption-key")
+    const { FIELDS } = await import("../../../scripts/rotate-encryption-key")
     expect(Object.keys(FIELDS)).toContain("membershipApplication")
     expect(FIELDS.membershipApplication).toEqual(
       expect.arrayContaining(["payload", "signature", "email", "mobile"])
@@ -481,13 +481,13 @@ describe("FIELDS map", () => {
 
   it("includes Registration.customAnswers alongside email/phone", async () => {
     setBaseEnv()
-    const { FIELDS } = await import("../../scripts/rotate-encryption-key")
+    const { FIELDS } = await import("../../../scripts/rotate-encryption-key")
     expect(FIELDS.registration).toContain("customAnswers")
   })
 
   it("only names real Prisma models (every key is a valid delegate)", async () => {
     setBaseEnv()
-    const { FIELDS } = await import("../../scripts/rotate-encryption-key")
+    const { FIELDS } = await import("../../../scripts/rotate-encryption-key")
     const { Prisma } = await import("@/lib/generated/prisma/client")
     // FIELDS keys are camelCase delegate names; ModelName values are PascalCase.
     const delegates = new Set(
@@ -510,7 +510,7 @@ describe("pagination under concurrent deletes", () => {
     const v1 = enc("x")
     jest.resetModules()
     process.env.ENCRYPTION_KEY_ID = "v2"
-    const { rotateModel } = await import("../../scripts/rotate-encryption-key")
+    const { rotateModel } = await import("../../../scripts/rotate-encryption-key")
 
     const fullPage = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, description: v1 }))
     const findMany = jest.fn().mockResolvedValueOnce(fullPage).mockResolvedValueOnce([{ id: 102, description: v1 }])
@@ -531,7 +531,7 @@ describe("pagination under concurrent deletes", () => {
     const v1 = enc("x")
     jest.resetModules()
     process.env.ENCRYPTION_KEY_ID = "v2"
-    const { rotateModel } = await import("../../scripts/rotate-encryption-key")
+    const { rotateModel } = await import("../../../scripts/rotate-encryption-key")
 
     const fullPage = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, description: v1 }))
     // count said 101, but the 101st row was deleted before page 2 was read.
@@ -547,7 +547,7 @@ describe("pagination under concurrent deletes", () => {
 
 it("the post-run warning says ENCRYPTION_KEY_V1 must never be retired and names the bankRef hashes", async () => {
   setBaseEnv()
-  const { v1RetirementWarning } = await import("../../scripts/rotate-encryption-key")
+  const { v1RetirementWarning } = await import("../../../scripts/rotate-encryption-key")
   const text = v1RetirementWarning()
   expect(text).toMatch(/never retire ENCRYPTION_KEY_V1/)
   expect(text).toMatch(/Transaction\.bankRef/)

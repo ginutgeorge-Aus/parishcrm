@@ -21,7 +21,7 @@ import { join } from "node:path"
 const ROOT = process.cwd()
 const CHANGELOG = join(ROOT, "CHANGELOG.md")
 const WHATS_NEW = join(ROOT, "src/lib/whatsNew.ts")
-const WHATS_NEW_TEST = join(ROOT, "__tests__/lib/whatsNew.test.ts")
+const WHATS_NEW_TEST = join(ROOT, "src/__tests__/lib/whatsNew.test.ts")
 
 function fail(msg: string): never {
   console.error(`✗ ${msg}`)
@@ -83,7 +83,7 @@ if (write) {
   writeFileSync(WHATS_NEW, nextWhatsNew)
   writeFileSync(WHATS_NEW_TEST, nextTest)
   console.log(`✓ wrote release ${version} (${date}) — ${highlights.length} highlight(s)`)
-  console.log("  edited: CHANGELOG.md, src/lib/whatsNew.ts, __tests__/lib/whatsNew.test.ts")
+  console.log("  edited: CHANGELOG.md, src/lib/whatsNew.ts, src/__tests__/lib/whatsNew.test.ts")
 } else {
   console.log(`DRY RUN — release ${version} (${date}), ${highlights.length} highlight(s). Pass --write to apply.\n`)
   console.log("whatsNew.ts new entry:")

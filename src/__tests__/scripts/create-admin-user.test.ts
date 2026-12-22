@@ -8,7 +8,7 @@ const create = jest.fn()
 const auditCreate = jest.fn(async () => ({}))
 const disconnect = jest.fn(async () => {})
 
-jest.mock("../../src/lib/generated/prisma/client", () => ({
+jest.mock("../../lib/generated/prisma/client", () => ({
   Prisma: { empty: "", sql: () => "" },
   PrismaClient: jest.fn(() => ({
     // No top-level user/auditLog writers: both inserts must go through the transaction client.
@@ -43,7 +43,7 @@ describe("create-admin-user script", () => {
 
   it("exits non-zero when create fails", async () => {
     create.mockRejectedValue(new Error("db down"))
-    await import("../../scripts/create-admin-user")
+    await import("../../../scripts/create-admin-user")
     await flush()
     expect(process.exitCode).toBe(1)
     expect(disconnect).toHaveBeenCalled()
@@ -51,7 +51,7 @@ describe("create-admin-user script", () => {
 
   it("exits zero on success", async () => {
     create.mockResolvedValue({ id: 1, email: "new.admin@church.test", role: "ADMIN" })
-    await import("../../scripts/create-admin-user")
+    await import("../../../scripts/create-admin-user")
     await flush()
     expect(process.exitCode).toBeUndefined()
     expect(auditCreate).toHaveBeenCalledWith({
@@ -62,7 +62,7 @@ describe("create-admin-user script", () => {
   it("rolls back via the transaction: audit failure fails the run (user insert and audit share one tx)", async () => {
     create.mockResolvedValue({ id: 1, email: "new.admin@church.test", role: "ADMIN" })
     auditCreate.mockRejectedValueOnce(new Error("audit down"))
-    await import("../../scripts/create-admin-user")
+    await import("../../../scripts/create-admin-user")
     await flush()
     expect(process.exitCode).toBe(1)
     expect(disconnect).toHaveBeenCalled()
@@ -70,7 +70,7 @@ describe("create-admin-user script", () => {
 
   it("refuses a password that fails the app policy and creates nothing (AUD-1-10)", async () => {
     process.env.USER_PASSWORD = "Short1!"
-    await import("../../scripts/create-admin-user")
+    await import("../../../scripts/create-admin-user")
     await flush()
     expect(process.exitCode).toBe(1)
     expect(create).not.toHaveBeenCalled()

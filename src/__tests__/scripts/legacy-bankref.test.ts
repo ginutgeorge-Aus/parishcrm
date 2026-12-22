@@ -9,14 +9,14 @@ const ACCT = "987654321"
 type Row = { id: number; bankRef: string | null }
 type Args = { where: { id: { gt: number } }; take: number }
 
-let mod: typeof import("../../scripts/lib/legacy-bankref")
+let mod: typeof import("../../../scripts/lib/legacy-bankref")
 let hashStoredBankRef: (ref: string) => string
 
 beforeEach(async () => {
   jest.resetModules()
   process.env.ENCRYPTION_KEY_V1 = Buffer.alloc(32, 7).toString("base64")
   process.env.ENCRYPTION_KEY_ID = "v1"
-  mod = await import("../../scripts/lib/legacy-bankref")
+  mod = await import("../../../scripts/lib/legacy-bankref")
   const { createBankRefHasher } = await import("@/lib/bankRefHash")
   hashStoredBankRef = (ref) => createBankRefHasher().stored(ref)
 })

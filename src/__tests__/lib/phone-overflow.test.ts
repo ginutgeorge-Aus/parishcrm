@@ -24,7 +24,7 @@
 import * as fs from "fs"
 import * as path from "path"
 
-const SRC = path.join(__dirname, "../../src")
+const SRC = path.join(__dirname, "../..")
 
 // Existing offenders (file relative to src/ -> count). Fix the row, then lower
 // or delete the entry. Do not add entries for new code: wrap or stack the row.

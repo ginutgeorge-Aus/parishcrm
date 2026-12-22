@@ -2,7 +2,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { findDestructiveStatements, run, stripCommentsAndStrings } from "../../scripts/check-migration-safety"
+import { findDestructiveStatements, run, stripCommentsAndStrings } from "../../../scripts/check-migration-safety"
 
 /**
  * Rule names flagged for a SQL snippet.

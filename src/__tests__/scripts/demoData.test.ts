@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { buildDemoData, centsToDecimal, ymd } from "../../scripts/demo/demoData"
+import { buildDemoData, centsToDecimal, ymd } from "../../../scripts/demo/demoData"
 import { pettyCashTitle } from "@/lib/formatting"
 
 const TODAY = new Date(Date.UTC(2026, 9, 2)) // 2 Oct 2026

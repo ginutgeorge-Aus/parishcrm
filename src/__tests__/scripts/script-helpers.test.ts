@@ -1,6 +1,6 @@
 /** @jest-environment node */
 // AUD-7-12: wrong-database guard prints host/dbname and honours an optional --host expectation.
-import { applyFlags, backfillWhere, dbHost, dbTarget, requireConfirmation, requireHost } from "../../scripts/lib/script-helpers"
+import { applyFlags, backfillWhere, dbHost, dbTarget, requireConfirmation, requireHost } from "../../../scripts/lib/script-helpers"
 
 describe("script-helpers wrong-database guard", () => {
   const prevArgv = process.argv

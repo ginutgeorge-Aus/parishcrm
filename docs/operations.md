@@ -99,9 +99,9 @@ Migration status:
    zero legacy rows in every deployment and `audit-data-integrity` passes its `Transaction.bankRef`
    check (same detection as the dry run).
 
-`__tests__/api/bank-statement-mask.test.ts` pins the hashed write format and dual-format dedup;
-`__tests__/scripts/hash-bankref-account.test.ts` covers the backfill's idempotency, conflict
-safety and key check; `__tests__/scripts/legacy-bankref.test.ts` covers the shared legacy-ref
+`src/__tests__/api/bank-statement-mask.test.ts` pins the hashed write format and dual-format dedup;
+`src/__tests__/scripts/hash-bankref-account.test.ts` covers the backfill's idempotency, conflict
+safety and key check; `src/__tests__/scripts/legacy-bankref.test.ts` covers the shared legacy-ref
 detection the audit uses.
 
 ## Upgrading: raw-token fallbacks removed (breaking)
