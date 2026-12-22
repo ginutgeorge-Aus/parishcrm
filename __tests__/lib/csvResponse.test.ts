@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { csvResponse } from "@/lib/csvResponse"
+import { csvResponse, csvStreamResponse } from "@/lib/csvResponse"
 
 describe("csvResponse", () => {
   it("sets UTF-8 content type, no-store, attachment filename and a BOM", async () => {
@@ -23,5 +23,29 @@ describe("csvResponse", () => {
   it("sets x-export-truncated only when truncated", () => {
     expect(csvResponse("x", "a.csv", { truncated: true }).headers.get("x-export-truncated")).toBe("true")
     expect(csvResponse("x", "a.csv", { truncated: false }).headers.get("x-export-truncated")).toBeNull()
+  })
+})
+
+describe("csvStreamResponse", () => {
+  const streamOf = (...parts: string[]) =>
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        parts.forEach((p) => c.enqueue(new TextEncoder().encode(p)))
+        c.close()
+      },
+    })
+
+  it("prepends one BOM, joins chunks and sets the shared headers", async () => {
+    const res = csvStreamResponse(streamOf("a,b", "\n1,2"), "r.csv", { truncated: true })
+    expect(res.headers.get("content-type")).toBe("text/csv; charset=utf-8")
+    expect(res.headers.get("cache-control")).toBe("no-store")
+    expect(res.headers.get("content-disposition")).toBe('attachment; filename="r.csv"')
+    expect(res.headers.get("x-export-truncated")).toBe("true")
+    expect(Buffer.from(await res.arrayBuffer()).toString("utf8")).toBe("﻿a,b\n1,2")
+  })
+
+  it("propagates a source error to the reader", async () => {
+    const bad = new ReadableStream<Uint8Array>({ start: (c) => c.error(new Error("boom")) })
+    await expect(csvStreamResponse(bad, "r.csv").text()).rejects.toThrow("boom")
   })
 })

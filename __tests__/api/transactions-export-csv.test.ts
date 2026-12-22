@@ -13,6 +13,8 @@ jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
 jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn(() => true) }))
 jest.mock("@/lib/transactionExport", () => ({
   generateTransactionCsv: jest.fn(() => "csv"),
+  transactionCsvHeader: jest.fn(() => "header"),
+  transactionCsvLine: jest.fn(() => "line"),
 }))
 
 import { generateTransactionCsv } from "@/lib/transactionExport"
@@ -20,20 +22,46 @@ import { GET } from "@/app/api/accounting/transactions/export-csv/route"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { NextRequest } from "next/server"
+import { logAudit } from "@/lib/audit"
 
 const mockAuth = auth as jest.Mock
 const mockFindMany = prisma.transaction.findMany as jest.Mock
+// The unsearched export first probes one row past the cap (a `select` query); answer it as "no
+// more rows" and serve the fixture rows to the page queries.
+mockFindMany.mockResolvedValue = ((rows: unknown[]) =>
+  mockFindMany.mockImplementation(async (args?: { select?: unknown }) => (args?.select ? [] : rows))) as never
 
 beforeEach(() => jest.clearAllMocks())
 
-// One extra row is read so the route can tell whether the 10,000 cap cut the result short.
-it("caps findMany at 10,000 rows (+1 probe row)", async () => {
+// The unsearched export streams in small pages and probes one row past the 10,000 cap.
+it("pages the export (bounded take) and probes one row past the 10,000 cap", async () => {
   mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
   mockFindMany.mockResolvedValue([])
-  await GET(new NextRequest("http://localhost/api/accounting/transactions/export-csv"))
-  expect(mockFindMany).toHaveBeenCalledWith(
-    expect.objectContaining({ take: 10001 })
-  )
+  const res = await GET(new NextRequest("http://localhost/api/accounting/transactions/export-csv"))
+  await res.text()
+  expect(mockFindMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 10000, take: 1 }))
+  expect(mockFindMany).toHaveBeenCalledWith(expect.objectContaining({ take: 1000 }))
+  expect(mockFindMany).not.toHaveBeenCalledWith(expect.objectContaining({ take: 10001 }))
+})
+
+it("streams page by page: second page uses the last id as cursor, stops at the cap", async () => {
+  mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
+  let n = 0
+  const mk = () => ({ id: ++n, date: new Date("2026-03-15"), description: "enc:x", amount: 1, type: "INCOME", account: { code: "4", name: "T" }, family: null, person: null, notes: null, reference: null, reconciled: false, paymentAccountRel: null })
+  mockFindMany.mockImplementation(async (args: { select?: unknown; take: number }) =>
+    args.select ? [mk()] : Array.from({ length: args.take }, mk))
+  const res = await GET(new NextRequest("http://localhost/api/accounting/transactions/export-csv"))
+  const text = await res.text()
+  const pageCalls = mockFindMany.mock.calls.filter((c) => !c[0].select)
+  expect(pageCalls).toHaveLength(10)
+  expect(pageCalls[1][0].cursor).toBeUndefined()
+  expect(pageCalls[1][0].where.AND[1].OR).toEqual([
+    { date: { lt: new Date("2026-03-15") } },
+    { date: new Date("2026-03-15"), id: { lt: 1001 } }, // ids 2..1001: id 1 went to the probe
+  ])
+  expect(text.split("\n").filter((l) => l === "line")).toHaveLength(10000)
+  expect(res.headers.get("x-export-truncated")).toBe("true")
+  expect(text).toContain("Export truncated at 10000 rows")
 })
 
 it("search scans past the first page and keeps only matches (AUD-3-11)", async () => {
@@ -86,10 +114,25 @@ it("bounds an open-ended range to the end of the financial year (AUD-3-11)", asy
 it("flags a truncated export with a header and a notice line (AUD-3-11)", async () => {
   mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
   const row = { description: "enc:x", notes: null, reference: null, paymentAccountRel: null }
-  mockFindMany.mockResolvedValue(Array.from({ length: 10001 }, () => row))
+  mockFindMany.mockImplementation(async (args: { select?: unknown; take: number }) =>
+    args.select ? [{ id: 1 }] : Array.from({ length: args.take }, () => row))
   const res = await GET(new NextRequest("http://localhost/api/accounting/transactions/export-csv"))
   expect(res.headers.get("x-export-truncated")).toBe("true")
   expect(await res.text()).toContain("Export truncated at 10000 rows")
+})
+
+it("audits a partial export when a later page fails", async () => {
+  mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
+  const row = { id: 5, date: new Date("2026-03-15"), description: "enc:x", notes: null, reference: null, paymentAccountRel: null }
+  let pages = 0
+  mockFindMany.mockImplementation(async (args: { select?: unknown; take: number }) => {
+    if (args.select) return []
+    if (++pages === 2) throw new Error("db down")
+    return Array.from({ length: args.take }, () => row)
+  })
+  const res = await GET(new NextRequest("http://localhost/api/accounting/transactions/export-csv"))
+  await expect(res.text()).rejects.toThrow("db down")
+  expect(logAudit).toHaveBeenCalledWith(1, "EXPORT_TRANSACTION_CSV", "Transaction", undefined, { rowCount: 1000, truncated: false, error: true }, undefined)
 })
 
 it("does not flag an export under the cap", async () => {
