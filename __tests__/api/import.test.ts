@@ -4,7 +4,7 @@
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => {
   const client: Record<string, unknown> = {
-    family: { upsert: jest.fn() },
+    family: { upsert: jest.fn(), findFirst: jest.fn() },
     person: { findMany: jest.fn(), createMany: jest.fn() },
     auditLog: { create: jest.fn() },
   }
@@ -27,7 +27,9 @@ import { NextRequest } from "next/server"
 
 const mockSession = auth as jest.Mock
 const mockFamilyUpsert = prisma.family.upsert as jest.Mock
-const mockPersonFindMany = prisma.person.findMany as jest.Mock
+const mockFamilyFindFirst = prisma.family.findFirst as jest.Mock
+const mockAuditCreate = (prisma as unknown as { auditLog: { create: jest.Mock } }).auditLog.create
+const mockPersonFindMany =prisma.person.findMany as jest.Mock
 const mockPersonCreateMany = prisma.person.createMany as jest.Mock
 
 function makeCsvRequest(csvContent: string) {
@@ -45,6 +47,7 @@ const HEADER = "family_name,address,suburb,state,postcode,first_name,last_name,d
 beforeEach(() => {
   jest.clearAllMocks()
   mockFamilyUpsert.mockResolvedValue({ id: 1 })
+  mockFamilyFindFirst.mockResolvedValue(null) // default: family does not exist yet
   mockPersonFindMany.mockResolvedValue([]) // default: no existing persons
   mockPersonCreateMany.mockImplementation(async ({ data }: { data: unknown[] }) => ({ count: data.length }))
 })
@@ -112,6 +115,27 @@ describe("POST /api/import/families", () => {
     expect(mockPersonCreateMany).toHaveBeenCalledTimes(1)
     expect(mockPersonCreateMany.mock.calls[0][0].data).toHaveLength(3)
     expect(body).toMatchObject({ imported: 3, skipped: 0, errors: [] })
+  })
+
+  it("records only newly created family ids in the audit row", async () => {
+    // distinct actor id: the route rate-limits 10 imports/min per actor
+    mockSession.mockResolvedValue({ user: { id: "998", role: "ADMIN" } })
+    // Smith is new (id 11); Jones already exists (id 12) so is not "created".
+    mockFamilyFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 12 })
+    mockFamilyUpsert.mockResolvedValueOnce({ id: 11 }).mockResolvedValueOnce({ id: 12 })
+
+    const csv = [
+      HEADER,
+      "Smith,12 High St,Sampletown,NSW,2150,John,Smith,,,HEAD,MEMBER,,",
+      "Jones,14 High St,Sampletown,NSW,2150,Ann,Jones,,,HEAD,MEMBER,,",
+    ].join("\n")
+
+    const res = await POST(makeCsvRequest(csv))
+    expect(res.status).toBe(200)
+    const audit = mockAuditCreate.mock.calls.map((c) => JSON.stringify(c[0])).find((s) => s.includes("IMPORT_CSV"))
+    expect(audit).toBeDefined()
+    expect(audit).toContain("createdFamilyIds")
+    expect(audit).toContain("[11]")
   })
 
   it("encrypts email and mobile on import", async () => {

@@ -29,11 +29,17 @@ type ParsedRows = ReturnType<typeof parseCsv>["rows"]
  * Re-import never overwrites an existing person, so a match is a skip.
  * @param rows every parsed row of one family (first row carries the family fields)
  * @param rowIdxs indexes of those rows in the original CSV
- * @returns counts of members imported and skipped
+ * @returns counts of members imported and skipped, the family id, and whether this import created the family
  */
-async function importFamilyGroup(rows: ParsedRows, rowIdxs: number[]): Promise<{ imported: number; skipped: number }> {
+async function importFamilyGroup(
+  rows: ParsedRows,
+  rowIdxs: number[]
+): Promise<{ imported: number; skipped: number; familyId: number; createdFamily: boolean }> {
   const { family } = rows[rowIdxs[0]]
   return prisma.$transaction(async (tx) => {
+    // upsert cannot say whether it created the row, so look first (same
+    // archived-excluded match as the upsert, inside the same transaction).
+    const preExisting = await tx.family.findFirst({ where: { name: family.name, archivedAt: null }, select: { id: true } })
     const upserted = await tx.family.upsert({
       // exclude archived families from the match — Family.name is
       // globally unique, so scoping the lookup to archivedAt: null means an
@@ -103,7 +109,7 @@ async function importFamilyGroup(rows: ParsedRows, rowIdxs: number[]): Promise<{
       // constraint (e.g. a concurrent import) — count those as skipped too.
       skipped += createData.length - result.count
     }
-    return { imported, skipped }
+    return { imported, skipped, familyId, createdFamily: !preExisting }
   })
 }
 
@@ -197,6 +203,7 @@ export async function POST(req: NextRequest) {
   let imported = 0
   let skipped = 0
   let familiesProcessed = 0
+  const createdFamilyIds: number[] = []
   const importErrors = [...errors]
 
   // Group rows by family name — parseCsv already inherits family fields across
@@ -216,6 +223,7 @@ export async function POST(req: NextRequest) {
       imported += result.imported
       skipped += result.skipped
       familiesProcessed++
+      if (result.createdFamily) createdFamilyIds.push(result.familyId)
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Unknown error"
       // Log the full error server-side for diagnosis; return a friendly,
@@ -242,7 +250,7 @@ export async function POST(req: NextRequest) {
     "IMPORT_CSV",
     "Family",
     undefined,
-    { imported, skipped, familiesProcessed, errorCount: importErrors.length },
+    { imported, skipped, familiesProcessed, createdFamilyIds, errorCount: importErrors.length },
     ip
   )
 
