@@ -15,6 +15,7 @@ import { TransactionType } from "@/lib/generated/prisma/enums"
 import { sydneyToday, endOfDayUTC } from "@/lib/dates"
 import { getPaymentAccounts, type PaymentAccountLite } from "@/lib/paymentAccounts"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { PrintReportHeader, getChurchName } from "@/components/shared/PrintReportHeader"
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -138,9 +139,7 @@ export default async function BalanceSheetPage(props: Readonly<{
           </>
         }
       />
-      <h2 className="hidden print:block text-xl font-semibold mb-4">
-        Balance Sheet — As at {toDMY(asAtDate)}
-      </h2>
+      <PrintReportHeader churchName={await getChurchName()} title="Balance Sheet" period={`As at ${toDMY(asAtDate)}`} />
 
       <div className="overflow-x-auto">
       <table className="w-full min-w-table text-sm">

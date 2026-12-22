@@ -20,6 +20,8 @@ Accounting reports live under `/accounting/reports/*` (the Dues report is at `/a
 | **Dues** (`/accounting/dues`) | Per-family subscription/membership-dues payment status for a FY, with an "owing only" filter | Matches against a specific seeded income account by its account code |
 | **Reconciliation report** (`/accounting/reports/reconciliation`) | Printable snapshot of the reconciliation equation for one statement date | The day-to-day working version is [Reconciliation](/parishcrm/docs/reconciliation/) |
 
+When printed, the on-screen reports (all except the dedicated P&L print page and the Reconciliation report, which have their own layouts) start with a shared header showing the church name, report title, period (financial year or "as at" date) and the date it was printed. Table headings repeat on each printed page and rows are not split across page breaks.
+
 The Giving Summary CSV rejects a malformed `?year=` with a 400 instead of silently exporting the current financial year. CSV exports (e.g. the transaction list, giving summary) prefix any cell starting with `=`, `+`, `-`, or `@` with a leading apostrophe — a standard defence against formula injection when a spreadsheet later opens the file.
 
 ## How it works

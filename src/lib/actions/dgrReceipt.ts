@@ -24,6 +24,7 @@ import {
   isDgrPossiblyDelivered,
   isDgrReceiptEditable,
   isDgrReceiptDeletable,
+  DGR_BULK_SEND_CAP,
 } from "@/lib/dgr"
 import { renderDgrReceiptPdf } from "@/lib/pdf/DgrReceiptPdf"
 import { sendDgrReceiptEmail, isAmbiguousDeliveryError } from "@/lib/email"
@@ -33,6 +34,7 @@ import { sumCents, centsToNumber, formatLongDate } from "@/lib/formatting"
 import { isValidEmail, MIN_YEAR, MAX_YEAR, isP2002, isTwoDecimalMoney, isValidPgId, isRealCalendarDate } from "@/lib/validation"
 import { featureGuard } from "@/lib/featureFlags"
 import { serializableWrite } from "@/lib/serializableWrite"
+import { guardedAction } from "@/lib/guardedAction"
 
 const LIST_PATH = "/accounting/dgr-receipts"
 
@@ -577,6 +579,77 @@ export async function sendDgrReceipt(id: number, confirmedEmail?: string | null)
   await logAudit(uid, "DGR_RECEIPT_SENT", "DgrReceipt", id, { receiptNo: row.receiptNo })
   revalidatePath(LIST_PATH)
   return { success: "Receipt emailed." }
+}
+
+/** Most receipts one bulk send will process, so a single request stays bounded. */
+const BULK_SEND_CAP = DGR_BULK_SEND_CAP
+
+/** True for a send error that means the donor may already hold the receipt (not a definite failure). */
+function mayHaveBeenDelivered(message: string): boolean {
+  return /may have been delivered|delivery status unknown|email was sent/i.test(message)
+}
+
+/** True when the receipt was not sent because another send already took it (so it is not a failure). */
+function alreadyHandled(message: string): boolean {
+  return message === SEND_RACE_ERROR || message === SEND_SENT_ERROR
+}
+
+/**
+ * Email every unsent (DRAFT or FAILED) DGR receipt of one financial year, one after another.
+ * ADMIN/PASTOR only. Each receipt goes through {@link sendDgrReceipt}, so claiming, freezing,
+ * audit and failure handling are identical to a single send; a failure on one receipt never stops the rest.
+ *
+ * @param fyEndYear Calendar year the financial year ends in.
+ * @returns A summary message (sent / failed counts), or an error when nothing could be started.
+ */
+export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error: string } | { success: string }> {
+  return guardedAction(
+    {
+      guard: canAccessAccounting,
+      feature: "dgrReceipts",
+      args: z.tuple([z.number({ error: "Choose a financial year." }).int({ error: "Choose a financial year." }).min(MIN_YEAR, { error: "Choose a financial year." }).max(MAX_YEAR, { error: "Choose a financial year." })]),
+    },
+    [fyEndYear],
+    async (_ctx, [year]) => {
+      const rows = await prisma.dgrReceipt.findMany({
+        where: { fyEndYear: year, status: { in: [DGR_STATUS.DRAFT, DGR_STATUS.FAILED] } },
+        orderBy: { seq: "asc" },
+        take: BULK_SEND_CAP + 1,
+        select: { id: true, receiptNo: true },
+      })
+      if (rows.length === 0) return { error: "There are no unsent receipts for this financial year." }
+      const batch = rows.slice(0, BULK_SEND_CAP)
+      const more = rows.length > BULK_SEND_CAP
+
+      let sent = 0
+      let processed = 0
+      const failed: string[] = []
+      const check: string[] = []
+      for (const r of batch) {
+        processed++
+        const res = await sendDgrReceipt(r.id)
+        if (!("error" in res)) {
+          sent++
+        } else if (mayHaveBeenDelivered(res.error)) {
+          check.push(r.receiptNo)
+          // The mail provider may be down or dropping connections: stop rather than freeze more receipts as UNKNOWN.
+          if (!res.error.includes("email was sent")) break
+        } else if (!alreadyHandled(res.error)) {
+          failed.push(r.receiptNo)
+        }
+      }
+
+      revalidatePath(LIST_PATH)
+      let message = `Sent ${sent} of ${batch.length} receipts.`
+      if (failed.length > 0) message += ` Not sent: ${failed.join(", ")}. Open each one to see why.`
+      if (check.length > 0) message += ` May already have been delivered, check before resending: ${check.join(", ")}.`
+      if (processed < batch.length) message += ` Stopped early after a delivery problem; ${batch.length - processed} receipts were not attempted.`
+      if (more) message += ` More unsent receipts remain; run it again.`
+      // Anything other than a complete run is returned as an error so the confirm dialog stays open and shows it.
+      const complete = failed.length === 0 && check.length === 0 && processed === batch.length && !more
+      return complete ? { success: message } : { error: message }
+    }
+  )
 }
 
 /**

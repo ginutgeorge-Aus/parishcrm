@@ -11,6 +11,7 @@ import { getGivingSummary } from "@/lib/givingSummary"
 import { currentFYYear, parseFyYearParam, fyRangeLabel } from "@/lib/fiscalYear"
 import { fmtAUDAccounting, formatDMY, centsToNumber } from "@/lib/formatting"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { PrintReportHeader, getChurchName } from "@/components/shared/PrintReportHeader"
 
 type Props = {
   searchParams: Promise<{ year?: string }>
@@ -55,9 +56,7 @@ export default async function GivingSummaryPage(props: Readonly<Props>) {
           </>
         }
       />
-      <h2 className="hidden print:block text-xl font-semibold mb-4">
-        Giving Summary — FY {fyRangeLabel(year)}
-      </h2>
+      <PrintReportHeader churchName={await getChurchName()} title="Giving Summary" period={`FY ${fyRangeLabel(year)}`} />
 
       {rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">
