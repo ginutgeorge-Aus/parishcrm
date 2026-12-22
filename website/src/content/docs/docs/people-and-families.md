@@ -16,6 +16,7 @@ ParishCRM organises every member around two linked records: a **Family** (a hous
 - **Import CSV** (ADMIN) links to the bulk family/member importer — see [Family CSV Import](/parishcrm/docs/family-csv-import/).
 - **Print Directory** (ADMIN) opens a print-friendly family directory in a new tab.
 - **View archived** and **Merge duplicates** links (ADMIN only) — see below.
+- **Merge preview and two heads**: if both families have an active "head" member, the merge preview offers a checkbox to change the merged-away family's head(s) to "Other", so the merged family keeps one head. It is off by default; without it, roles are left as they are.
 - **Empty lists** tell "nothing yet" apart from "no matches": an empty directory offers **Add family** / **Add person** (editors) and **Import CSV** (ADMIN), while a filter that hides everything offers **Clear filters**. Read-only roles see the message without the add/import buttons (**Clear filters** still shows). A suburb search that could not check every family (only before an upgrade's suburb index backfill has run) says so instead of claiming nothing matches. Groups, Sunday School classes, the organiser pages and several other lists use the same empty-state block (groups also offer **Clear filters** when a category hides everything). Events, invoices and customers have their own empty states: Events offers **View all events** on an empty tab, and Customers has no filters.
 
 ### Family detail (`/families/[id]`)
