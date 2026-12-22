@@ -99,7 +99,7 @@ export async function submitPublicPrayerRequest(input: PublicPrayerRequestInput)
   const timing = verifyFormToken(input.formToken, Date.now())
   if (timing === "tooFast") return { error: TOO_FAST }
   if (timing !== "ok") return { error: STALE_FORM }
-  if (!rateLimit(`prayer:pre:${rateKey}`, 30, 60_000)) return { error: TOO_MANY }
+  if (!await rateLimit(`prayer:pre:${rateKey}`, 30, 60_000)) return { error: TOO_MANY }
 
   const parsed = PublicPrayerSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0].message }

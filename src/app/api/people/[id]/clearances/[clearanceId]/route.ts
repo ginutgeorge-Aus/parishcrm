@@ -30,7 +30,7 @@ export async function GET(
   const off = await featureNotFound("clearances")
   if (off) return off
 
-  if (!rateLimit(`clearance:${actorId(session)}`, 30, 60_000)) {
+  if (!await rateLimit(`clearance:${actorId(session)}`, 30, 60_000)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 })
   }
 

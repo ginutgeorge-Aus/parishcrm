@@ -13,10 +13,10 @@ see [Roles-and-Permissions](/parishcrm/docs/roles-and-permissions/); for data-at
 There is nothing for day-to-day staff to configure here — these protections are always on.
 The one operationally-relevant behaviour to know about:
 
-- If the app is ever deployed behind more than one running instance, the in-memory rate
-  limiter (used for a handful of lower-stakes public endpoints) stops being fully effective,
-  because each instance keeps its own counters. The app logs a boot warning if it detects a
-  replica count above 1. Self-hosters running a single instance are unaffected.
+- Rate limits are stored in the database, so they survive restarts and are shared across
+  instances: running more than one instance does not weaken them. The app logs a boot
+  warning when the replica count is above 1 and the in-app scheduler is on, because the
+  scheduler runs on every instance.
 - Every response carries a strict cross-origin policy. If you embed a ParishCRM page inside
   another site (e.g. an iframe), it will refuse to render there by design — `frame-ancestors`
   is set to deny all framing.
@@ -120,7 +120,7 @@ session auth: `/api/stripe/webhook`, `/api/cron/send-reminders` and `/api/cron/s
 |---|---|
 | `AUTH_SECRET` | Signs session tokens; see [Login-and-Two-Step-Verification](/parishcrm/docs/login-and-two-step-verification/). |
 | `AUTH_URL` | Must be the real `https://` origin in production — session cookies are only marked `Secure` when the app detects a production environment, and NextAuth uses this URL to reason about the deployment origin. |
-| `CONTAINER_APP_REPLICA_COUNT` | Set by the hosting platform, not by hand. If greater than 1, a boot warning fires because the in-memory rate limiter is only fully correct at a single instance. |
+| `CONTAINER_APP_REPLICA_COUNT` | Set by the hosting platform, not by hand. If greater than 1 while the in-app scheduler is on, a boot warning fires because the scheduler runs on every instance. |
 
 No CSP or security-header values are environment-configurable — they're fixed in code so a
 misconfiguration can't accidentally weaken them.

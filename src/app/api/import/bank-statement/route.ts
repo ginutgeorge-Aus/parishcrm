@@ -260,7 +260,7 @@ export async function POST(req: Request) {
   const off = await featureNotFound("bankImport")
   if (off) return off
 
-  if (!rateLimit(`import:bank:${actorId(session)}`, 10, 60_000)) {
+  if (!await rateLimit(`import:bank:${actorId(session)}`, 10, 60_000)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 })
   }
 

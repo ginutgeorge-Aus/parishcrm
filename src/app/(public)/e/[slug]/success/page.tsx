@@ -30,7 +30,7 @@ type Props = { params: Promise<{ slug: string }>; searchParams: Promise<{ ref?: 
 // Throttle lookups per IP so brute-forcing tokens is not viable, and
 // expire the token 30 days after registration so an intercepted/screenshotted
 // link is not a permanent key — well past the 7-day payment window.
-// Single replica → the in-memory limiter is authoritative (see rateLimit.ts).
+// The database-backed limiter is authoritative across replicas (see rateLimit.ts).
 const SUCCESS_LOOKUP_LIMIT = 20
 const SUCCESS_LOOKUP_WINDOW_MS = 60_000
 
@@ -63,7 +63,7 @@ async function checkSuccessPageRateLimit(
 ): Promise<ReactNode | null> {
   if (!ref && !cardToken) return null
   const ip = rateKeyFromHeaders(await headers())
-  if (rateLimit(`success:${ip}`, SUCCESS_LOOKUP_LIMIT, SUCCESS_LOOKUP_WINDOW_MS)) return null
+  if (await rateLimit(`success:${ip}`, SUCCESS_LOOKUP_LIMIT, SUCCESS_LOOKUP_WINDOW_MS)) return null
   return <RateLimitedNotice churchEmail={churchEmail} />
 }
 

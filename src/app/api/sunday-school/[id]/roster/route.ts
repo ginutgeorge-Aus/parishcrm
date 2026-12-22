@@ -27,7 +27,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   if (off) return off
   const id = parseRouteId((await ctx.params).id)
   if (id === null) return NextResponse.json({ error: "Not found" }, { status: 404 })
-  if (!rateLimit(`export:ss-roster:${actorId(session)}`, 30, 60_000)) {
+  if (!await rateLimit(`export:ss-roster:${actorId(session)}`, 30, 60_000)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 })
   }
 

@@ -268,10 +268,10 @@ describe("env-check", () => {
       expect(collectEnvWarnings().join()).not.toMatch(/CHURCH_NAME/)
     })
 
-    it("warns when CONTAINER_APP_REPLICA_COUNT > 1", () => {
+    it("no longer warns about the rate limiter when CONTAINER_APP_REPLICA_COUNT > 1 (limiter is DB-backed)", () => {
       process.env.CHURCH_NAME = "Example Church"
       process.env.CONTAINER_APP_REPLICA_COUNT = "3"
-      expect(collectEnvWarnings().join()).toMatch(/rate limiter is per-replica/)
+      expect(collectEnvWarnings().join()).not.toMatch(/rate limiter/)
     })
 
     it("does not warn on a single replica", () => {

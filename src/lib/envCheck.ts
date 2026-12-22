@@ -223,16 +223,11 @@ export function collectEnvWarnings(): string[] {
     warnings.push("CHURCH_NAME is not set — receipts fall back to a placeholder unless the churchName AppSetting is configured")
   }
 
-  // The in-memory rate limiter (src/lib/rateLimit.ts) is correct only at a
-  // single replica. deploy.yml pins --max-replicas 1, so this env is normally
-  // unset/1; if it is ever raised the limiter silently degrades (each replica
-  // keeps its own bucket) — surface it loudly.
+  // The rate limiter (src/lib/rateLimit.ts) is Postgres-backed and replica-safe, so scaling out
+  // no longer degrades it. The in-app scheduler still runs on every replica.
   const replicas = Number(process.env.CONTAINER_APP_REPLICA_COUNT)
-  if (Number.isFinite(replicas) && replicas > 1) {
-    warnings.push(`CONTAINER_APP_REPLICA_COUNT=${replicas} > 1 — the in-memory rate limiter is per-replica and no longer enforces global limits; move it to a shared store before scaling out`)
-    if (schedulerEnabled()) {
-      warnings.push(`IN_APP_CRON: the in-app scheduler runs on each of the ${replicas} replicas — jobs are idempotent but run ${replicas}× per slot; set IN_APP_CRON=false on all but one replica`)
-    }
+  if (Number.isFinite(replicas) && replicas > 1 && schedulerEnabled()) {
+    warnings.push(`IN_APP_CRON: the in-app scheduler runs on each of the ${replicas} replicas — jobs are idempotent but run ${replicas}× per slot; set IN_APP_CRON=false on all but one replica`)
   }
 
   // CRON_SECRET gates the scheduled cron endpoints (send-reminders + sweep-checkouts).

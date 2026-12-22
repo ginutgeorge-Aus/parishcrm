@@ -180,7 +180,7 @@ unrecoverable.
 
 | Variable | Purpose |
 |---|---|
-| `CONTAINER_APP_REPLICA_COUNT` | Replica count reported by the hosting platform. Above `1` logs a warning — the rate limiter is in-memory, so run a single replica. |
+| `CONTAINER_APP_REPLICA_COUNT` | Replica count reported by the hosting platform. Above `1` with the in-app scheduler on logs a warning — the scheduler runs on every replica. Rate limits are database-backed and unaffected. |
 | `NEXT_PUBLIC_APP_VERSION`, `NEXT_PUBLIC_GIT_SHA` | Version and commit SHA shown in Settings and the sidebar. Baked into the image at build time from the Docker build args `APP_VERSION` / `GIT_SHA`. |
 
 ## Local development only — never in production

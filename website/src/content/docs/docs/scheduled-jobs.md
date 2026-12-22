@@ -93,9 +93,8 @@ environment and your scheduler's `Authorization: Bearer` header.
 - None of these endpoints require a session login — they authenticate only
   via the `CRON_SECRET` bearer token, so they're safe to call from an
   external scheduler with no browser session.
-- The container runs as a **single replica** (the rate limiter is in-memory —
-  see [Installation](/parishcrm/docs/installation/)), so there's no risk of two replicas racing each
-  other's claims.
+- Run the scheduler on a **single replica** (see [Installation](/parishcrm/docs/installation/)),
+  so there's no risk of two replicas racing each other's claims.
 
 ## Configuration
 

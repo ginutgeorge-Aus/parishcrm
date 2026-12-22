@@ -37,7 +37,7 @@ const TEST_SEND_LIMITED = { error: "Too many test emails. Wait a minute and try 
  * Per-admin throttle for test emails (AUD-5-47): 5 per minute.
  * @param actor acting user id
  */
-function testSendAllowed(actor: number | null): boolean {
+async function testSendAllowed(actor: number | null): Promise<boolean> {
   return rateLimit(`test-email:${actor ?? "none"}`, 5, 60_000)
 }
 
@@ -417,7 +417,7 @@ export async function sendTestBirthdayEmail(draft: BirthdayTemplate): Promise<Ac
   )
   const recipient = await testSendRecipient(session)
   if ("error" in recipient) return recipient
-  if (!testSendAllowed(gate.actor)) return TEST_SEND_LIMITED
+  if (!await testSendAllowed(gate.actor)) return TEST_SEND_LIMITED
   const { to } = recipient
   try {
     await sendEmail(to, `[TEST] ${subject}`, html, text, undefined, { alertOwner: false })
@@ -504,7 +504,7 @@ export async function sendTestAnniversaryEmail(draft: AnniversaryTemplate): Prom
   )
   const recipient = await testSendRecipient(session)
   if ("error" in recipient) return recipient
-  if (!testSendAllowed(gate.actor)) return TEST_SEND_LIMITED
+  if (!await testSendAllowed(gate.actor)) return TEST_SEND_LIMITED
   const { to } = recipient
   try {
     await sendEmail(to, `[TEST] ${subject}`, html, text, undefined, { alertOwner: false })

@@ -152,7 +152,7 @@ async function createWaitlistEntry(
 export async function POST(req: NextRequest, props: { params: Promise<{ slug: string }> }) {
   const params = await props.params
   const ip = rateKeyFromRequest(req)
-  if (!rateLimit(`waitlist:${ip}`, 10, 60_000)) {
+  if (!await rateLimit(`waitlist:${ip}`, 10, 60_000)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 })
   }
   const off = await featureNotFound("events")

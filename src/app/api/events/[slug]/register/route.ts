@@ -29,8 +29,8 @@ const MAX_BODY_BYTES = 100 * 1024
 export async function POST(req: NextRequest, props: { params: Promise<{ slug: string }> }) {
   const params = await props.params
   const ip = rateKeyFromRequest(req)
-  // 10 requests per IP per minute via the shared in-memory limiter.
-  if (!rateLimit(`register:${ip}`, 10, 60_000)) {
+  // 10 requests per IP per minute via the shared database-backed limiter.
+  if (!await rateLimit(`register:${ip}`, 10, 60_000)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 })
   }
   const off = await featureNotFound("events")

@@ -3,8 +3,8 @@ import { prisma } from "@/lib/prisma"
 import { isP2002 } from "@/lib/validation"
 
 // Postgres-backed fixed-window rate limiter, keyed by an arbitrary string.
-// Correct across replicas (unlike the in-memory limiters), so it is safe even
-// if --max-replicas is raised above 1. Returns true if the request is
+// Correct across replicas and restarts, so it is safe even
+// if --max-replicas is raised above 1. The only rate limiter in the app. Returns true if the request is
 // allowed, false if the key has already hit `limit` within the current window.
 //
 // Best-effort: no row lock. Two simultaneous requests opening a fresh window

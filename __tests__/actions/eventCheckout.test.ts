@@ -1,6 +1,7 @@
 /** @jest-environment node */
 
 jest.mock("@/lib/featureFlags")
+jest.mock("@/lib/rateLimit", () => jest.requireActual("@/test-utils/memoryRateLimit"))
 jest.mock("@/lib/stripe", () => ({ stripeConfigured: jest.fn() }))
 jest.mock("@/lib/eventRegistrationPricing", () => ({
   fetchEventWithTickets: jest.fn(),
@@ -19,7 +20,7 @@ import { startEventCheckout } from "@/lib/actions/eventCheckout"
 import { stripeConfigured } from "@/lib/stripe"
 import { fetchEventWithTickets, validateAndPriceRegistration } from "@/lib/eventRegistrationPricing"
 import { createEventCheckoutSession } from "@/lib/stripeCheckout"
-import { __resetRateLimit } from "@/lib/rateLimit"
+import { __resetRateLimit } from "@/test-utils/memoryRateLimit"
 
 const mockConfigured = stripeConfigured as jest.Mock
 const mockFetchEvent = fetchEventWithTickets as jest.Mock

@@ -21,10 +21,6 @@ jest.mock("@/lib/formToken", () => ({
 jest.mock("@/lib/turnstile", () => ({
   verifyTurnstile: jest.fn(() => Promise.resolve(true)),
 }))
-jest.mock("@/lib/rateLimit", () => ({
-  rateLimit: jest.fn(() => true),
-  rateLimitRefund: jest.fn(),
-}))
 jest.mock("@/lib/dbRateLimit", () => {
   const dbRateLimit = jest.fn(() => Promise.resolve(true))
   // dbRateLimitCharge delegates to dbRateLimit so tests keep steering allow/deny through one mock.
@@ -58,7 +54,6 @@ import { prisma } from "@/lib/prisma"
 import { Prisma } from "@/lib/generated/prisma/client"
 import { verifyFormToken } from "@/lib/formToken"
 import { verifyTurnstile } from "@/lib/turnstile"
-import { rateLimit, rateLimitRefund } from "@/lib/rateLimit"
 import { dbRateLimit, dbRateLimitRefund } from "@/lib/dbRateLimit"
 import { sendRegistrationConfirmationEmail } from "@/lib/email"
 import { logAudit } from "@/lib/audit"
@@ -67,7 +62,6 @@ const findUnique = prisma.event.findUnique as jest.Mock
 const $transaction = prisma.$transaction as jest.Mock
 const verifyFormTokenMock = verifyFormToken as jest.Mock
 const verifyTurnstileMock = verifyTurnstile as jest.Mock
-const rateLimitMock = rateLimit as jest.Mock
 const dbRateLimitMock = dbRateLimit as jest.Mock
 const sendConfirmationMock = sendRegistrationConfirmationEmail as jest.Mock
 
@@ -136,8 +130,7 @@ beforeEach(() => {
   $transaction.mockImplementation(async (cb: (tx: unknown) => unknown) => cb(tx))
   verifyFormTokenMock.mockReturnValue("ok")
   verifyTurnstileMock.mockResolvedValue(true)
-  rateLimitMock.mockReturnValue(true)
-  ;(rateLimitRefund as jest.Mock).mockClear()
+  ;(dbRateLimitRefund as jest.Mock).mockClear()
   dbRateLimitMock.mockResolvedValue(true)
   sendConfirmationMock.mockResolvedValue(undefined)
 })
@@ -169,9 +162,9 @@ describe("AUD-2-03 — confirmation mail budgets", () => {
     // The event slot charged before the global denial is given back.
     expect(dbRateLimitRefund).toHaveBeenCalledWith("regmail:event:1", new Date(5000))
     expect(logAudit).toHaveBeenCalledWith(null, "EVENT_MAIL_BUDGET_EXHAUSTED", "System", undefined, { scope: "global" })
-    // The in-memory per-recipient slot is refunded too: no mail was sent.
-    expect(rateLimitRefund).toHaveBeenCalledTimes(1)
-    expect(rateLimitRefund).toHaveBeenCalledWith("regmail:hash:jane@example.com", expect.any(Number))
+    // The per-recipient slot is refunded too: no mail was sent.
+    expect(dbRateLimitRefund).toHaveBeenCalledTimes(2)
+    expect(dbRateLimitRefund).toHaveBeenCalledWith("regmail:hash:jane@example.com", new Date(5000))
   })
 
   it("flags mailSkipped when the send itself fails", async () => {

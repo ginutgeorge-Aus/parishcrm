@@ -1,6 +1,7 @@
 /**
  * @jest-environment node
  */
+jest.mock("@/lib/rateLimit", () => jest.requireActual("@/test-utils/memoryRateLimit"))
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => {
   const client: Record<string, unknown> = {

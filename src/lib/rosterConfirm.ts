@@ -42,8 +42,8 @@ export function rosterSecret(): string {
  * valid volunteers behind one church network are never throttled.
  * @param ip rate-limit key for the client
  */
-function failure(ip: string): RosterFailure {
-  if (!rateLimit(`rosterConfirmFail:${ip}`, FAIL_LIMIT, FAIL_WINDOW_MS)) return { ok: false, limited: true }
+async function failure(ip: string): Promise<RosterFailure> {
+  if (!await rateLimit(`rosterConfirmFail:${ip}`, FAIL_LIMIT, FAIL_WINDOW_MS)) return { ok: false, limited: true }
   return { ok: false }
 }
 
@@ -78,7 +78,7 @@ async function resolve(token: string, nowMs: number) {
  */
 export async function previewRosterResponse(token: string, client: RosterClient, nowMs: number = Date.now()): Promise<RosterPreview | RosterFailure> {
   const r = await resolve(token, nowMs)
-  if (!r) return failure(client.key)
+  if (!r) return await failure(client.key)
   return {
     ok: true,
     action: r.action,
@@ -101,7 +101,7 @@ export async function previewRosterResponse(token: string, client: RosterClient,
  */
 export async function applyRosterResponse(token: string, client: RosterClient, nowMs: number = Date.now()): Promise<RosterApplyResult> {
   const r = await resolve(token, nowMs)
-  if (!r) return failure(client.key)
+  if (!r) return await failure(client.key)
   const status = r.action === "confirm" ? "CONFIRMED" : "DECLINED"
   // A DECLINED row is final for links: declining frees the place (staff may have refilled it), so an
   // old confirm link must not flip it back. Decline is allowed from PENDING or CONFIRMED.

@@ -1,11 +1,12 @@
 /** @jest-environment node */
 
 jest.mock("@/lib/featureFlags")
+jest.mock("@/lib/rateLimit", () => jest.requireActual("@/test-utils/memoryRateLimit"))
 import { POST } from "@/app/api/import/bank-statement/route"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { parseAnzStatement } from "@/lib/anzParser"
-import { __resetRateLimit } from "@/lib/rateLimit"
+import { __resetRateLimit } from "@/test-utils/memoryRateLimit"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({

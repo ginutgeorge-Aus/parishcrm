@@ -22,7 +22,7 @@ export async function GET(
   // before any DB work. Higher N than register/waitlist's 10/min since a
   // single page load can fan out to both banner + poster.
   const ip = rateKeyFromRequest(req)
-  if (!rateLimit(`event-image:${ip}`, 60, 60_000)) {
+  if (!await rateLimit(`event-image:${ip}`, 60, 60_000)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 })
   }
   const off = await featureNotFound("events")

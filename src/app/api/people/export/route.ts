@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
   if (!isAdmin(session.user.role)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 })
   }
-  if (!rateLimit(`export:people:${actorId(session)}`, 10, 60_000)) {
+  if (!await rateLimit(`export:people:${actorId(session)}`, 10, 60_000)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 })
   }
 
