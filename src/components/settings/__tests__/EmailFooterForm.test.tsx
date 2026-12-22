@@ -21,7 +21,7 @@ describe("EmailFooterForm", () => {
   })
 
   it("pre-fills the stored footer and posts the emailFooter key", async () => {
-    ;(upsertSetting as jest.Mock).mockResolvedValueOnce({ success: true })
+    ;(upsertSetting as jest.Mock).mockResolvedValueOnce({ success: "Footer saved" })
     render(<EmailFooterForm footer="Sent via {churchName}" />)
     const textarea = screen.getByLabelText("Footer text")
     expect(textarea).toHaveValue("Sent via {churchName}")
