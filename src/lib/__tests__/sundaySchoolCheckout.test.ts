@@ -15,7 +15,7 @@ jest.mock("@/lib/stripe", () => ({ getStripe: () => ({ checkout: { sessions: { c
 import { prisma } from "@/lib/prisma"
 import { notifyStripeAlert } from "@/lib/notifications"
 import { logAuditTx } from "@/lib/audit"
-import { STRIPE_CURRENCY } from "@/lib/stripeAmount"
+import { STRIPE_CURRENCY, roundCentsForCurrency, toStripeAmount } from "@/lib/stripeAmount"
 import { verifyPayToken } from "@/lib/sundaySchoolPayToken"
 import { checkoutIdempotencyKey, completeSundaySchoolPayment, failSundaySchoolPayment, createSundaySchoolCheckoutSession, isSundaySchoolSession, replacementTokenAnchor } from "@/lib/sundaySchoolCheckout"
 
@@ -56,9 +56,10 @@ describe("createSundaySchoolCheckoutSession", () => {
     expect(out).toEqual({ id: "cs_9", url: "https://checkout.stripe.com/c/pay/cs_9" })
     const args = create.mock.calls[0][0]
     expect(args.line_items[0]).toMatchObject({ quantity: 2, price_data: { unit_amount: 2500 } })
-    // Net 5000c grossed up at 1.7% + 30c: total round(5030/0.983)=5117, fee 117c, as a separate line.
-    expect(args.line_items[1]).toMatchObject({ quantity: 1, price_data: { unit_amount: 117, product_data: { name: "Card processing fee" } } })
-    expect(args.metadata.sundaySchoolSurchargeCents).toBe("117")
+    // Net 5000c grossed up at 1.7% + 30c: total round(5030/0.983)=5117, fee 117c (rounded to what the currency can charge), as a separate line.
+    const fee = roundCentsForCurrency(117)
+    expect(args.line_items[1]).toMatchObject({ quantity: 1, price_data: { unit_amount: toStripeAmount(fee), product_data: { name: "Card processing fee" } } })
+    expect(args.metadata.sundaySchoolSurchargeCents).toBe(String(fee))
     expect(args.success_url).toBe("https://crm.example.com/sundayschoolform/success?paid=1")
     // The cancel URL carries only a signed token naming the registration: no amount or reference a client could edit.
     const cancel = new URL(args.cancel_url)
@@ -68,9 +69,14 @@ describe("createSundaySchoolCheckoutSession", () => {
     expect(verifyPayToken(cancel.searchParams.get("t"))).toBe(41)
     expect(args.allowed_payment_method_types).toEqual(["card"])
     expect(args.expires_at).toBeUndefined()
-    expect(create.mock.calls[0][1]).toEqual({ idempotencyKey: "key-1-fee117" }) // surcharge is part of the key
-    expect(args.metadata).toEqual({ sundaySchoolRegistrationId: "41", sundaySchoolSurchargeCents: "117" })
+    expect(create.mock.calls[0][1]).toEqual({ idempotencyKey: `key-1-fee${fee}` }) // surcharge is part of the key
+    expect(args.metadata).toEqual({ sundaySchoolRegistrationId: "41", sundaySchoolSurchargeCents: String(fee) })
     expect(args.payment_intent_data.metadata).toEqual(args.metadata)
+  })
+
+  it("refuses to open card checkout when the fee is below the card minimum", async () => {
+    await expect(createSundaySchoolCheckoutSession({ id: 41, perChildCents: 49, childCount: 3 }, "https://crm.example.com", "k")).rejects.toThrow("below the card minimum")
+    expect(create).not.toHaveBeenCalled()
   })
 
   it("keeps the cancel_url identical on a later call for a registration created a day ago", async () => {

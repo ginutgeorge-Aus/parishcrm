@@ -7,6 +7,7 @@ import { getCardFeeConfig } from "@/lib/cardFeeSettings"
 import { notifyStripeAlert } from "@/lib/notifications"
 import { logAuditTx } from "@/lib/audit"
 import { issuePayToken } from "@/lib/sundaySchoolPayToken"
+import { MIN_CARD_TOTAL_CENTS } from "@/lib/sundaySchoolPayment"
 
 /** Stripe session/PaymentIntent metadata key that marks a Sunday School registration fee payment. */
 export const SS_METADATA_KEY = "sundaySchoolRegistrationId"
@@ -56,6 +57,10 @@ export async function createSundaySchoolCheckoutSession(
   origin: string,
   idempotencyKey: string,
 ): Promise<{ id: string; url: string }> {
+  // Same card minimum the submit action and settings enforce: a legacy CARD registration stored with a smaller fee must not reopen card checkout.
+  if (reg.perChildCents < MIN_CARD_TOTAL_CENTS || reg.perChildCents * reg.childCount < MIN_CARD_TOTAL_CENTS) {
+    throw new Error("Sunday School fee is below the card minimum")
+  }
   // Card fee passed to the parent: exact gross-up so the church nets the registration fee (same rule as events).
   const netCents = reg.perChildCents * reg.childCount
   const cfg = await getCardFeeConfig()
@@ -64,6 +69,9 @@ export async function createSundaySchoolCheckoutSession(
   const meta: Record<string, string> = { [SS_METADATA_KEY]: String(reg.id), ...(surchargeCents > 0 ? { [SS_SURCHARGE_KEY]: String(surchargeCents) } : {}) }
   // Stripe rejects a reused key whose params differ. The surcharge changes the line items, so it joins the key: a rate
   // change (or this feature's first deploy) between a call and its retry starts a fresh key instead of an idempotency error.
+  // Trade-off: if the first create succeeded but its session id was never stored and the fee then changed, the retry opens a
+  // second session. The webhook only credits the session whose id is stored on the registration (completeSundaySchoolPayment),
+  // so paying the orphan alerts ops and keeps the money for a manual refund; it can never mark the registration paid twice.
   const stripeKey = surchargeCents > 0 ? `${idempotencyKey}-fee${surchargeCents}` : idempotencyKey
   const session = await getStripe().checkout.sessions.create({
     mode: "payment",
