@@ -90,5 +90,7 @@ describe("settings forms keep typed values when the action returns an error", ()
     fireEvent.click(screen.getByRole("button", { name: /save membership/i }))
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Saved"))
     await waitFor(() => expect(dues()).toHaveValue("80"))
+    // The toast replaces the inline success line: no duplicate status message stays on the page.
+    expect(screen.queryByRole("status")).toBeNull()
   })
 })
