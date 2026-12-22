@@ -23,17 +23,16 @@ import { applyFlags, dbHost, parseScriptArgs, requireConfirmation, requireHost }
 const HEADER = "--- Membership form (intake) ---"
 
 /** Case-insensitive marker used to spot intake blocks the splitter could not match (see `leftover`). */
-const MARKER = /membership form \(intake\)/i
-
-/** A line buildNotesBlock can write: `Label: value` (labels are configurable) or an indented `  - relative` line. */
-const isBlockLine = (l: string) => /^ {2}- /.test(l) || /^[^\s:][^:]*:( .*)?$/.test(l.trimEnd())
+const MARKER = /membership\s+form\s*\(\s*intake\s*\)/i
 
 /**
  * Split intake blocks out of a notes value. A block is the header line (matched ignoring case and
- * surrounding whitespace) plus the following lines that have a buildNotesBlock shape (`Label: value`,
- * `  - relative`). It ends at a blank line or at the first line of any other shape, so staff text typed
- * directly under a block stays in `notes`. A staff line that itself looks like `Label: value` and has no
- * blank line above it is still taken as part of the block (the label set is configurable).
+ * surrounding whitespace) plus every following line up to the next blank line. Submitted values may
+ * contain newlines (buildNotesBlock does not restrict them), so continuation lines of any shape belong
+ * to the block: stopping at the first "odd" line would leave intake PII in the VIEWER-readable `notes`.
+ * Trade-off: staff text typed directly under a block with no blank line is moved with it (into the
+ * staff-only field, so nothing is lost or exposed). A multiline value that itself contains a blank line
+ * ends the block early; the remainder stays in `notes`.
  * Only the block lines and one adjoining blank separator are removed; the rest is returned byte-for-byte.
  *
  * @param text - decrypted Family.notes
@@ -49,7 +48,7 @@ export function splitIntakeBlocks(text: string): { rest: string; blocks: string[
     if (!isHeader(lines[i])) continue
     const start = i
     const block = [HEADER]
-    while (i + 1 < lines.length && isBlockLine(lines[i + 1])) block.push(lines[++i].trimEnd())
+    while (i + 1 < lines.length && lines[i + 1].trim() !== "") block.push(lines[++i].trimEnd())
     blocks.push(block.join("\n"))
     for (let k = start; k <= i; k++) removed.add(k)
     const blank = (k: number) => k >= 0 && k < lines.length && !removed.has(k) && lines[k].trim() === ""

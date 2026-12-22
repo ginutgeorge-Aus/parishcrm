@@ -72,9 +72,12 @@ describe("splitIntakeBlocks", () => {
 })
 
 describe("splitIntakeBlocks edge cases", () => {
-  it("ends the block at a non-block line, so staff text with no blank line above it stays in notes", () => {
-    const r = mod.splitIntakeBlocks(`${BLOCK_A}\nCalled 3 Dec, ring back`)
-    expect(r).toEqual({ rest: "Called 3 Dec, ring back", blocks: [BLOCK_A] })
+  it("moves multiline intake values (continuation lines of any shape) with the block", () => {
+    const block = `${HEADER}\nQualification/Profession: Nurse\nand midwife, 12 Example St\nSydney 2000\nSpouse's church: St Mary`
+    expect(mod.splitIntakeBlocks(`Staff\n\n${block}\n\nFollow up`)).toEqual({ rest: "Staff\n\nFollow up", blocks: [block] })
+  })
+  it("ends the block at a blank line, so separated staff text stays in notes", () => {
+    expect(mod.splitIntakeBlocks(`${BLOCK_A}\n\nCalled 3 Dec, ring back`)).toEqual({ rest: "Called 3 Dec, ring back", blocks: [BLOCK_A] })
   })
   it("moves a header-only block", () => {
     expect(mod.splitIntakeBlocks(`Staff\n\n${HEADER}`)).toEqual({ rest: "Staff", blocks: [HEADER] })
@@ -185,5 +188,25 @@ describe("backfillIntakeNotes", () => {
     expect(await run(db)).toMatchObject({ changed: 0, leftover: 1 })
     expect(update).not.toHaveBeenCalled()
     expect(rows.get(1)!.notes).toBe(orig)
+  })
+
+  it("moves a multiline intake block end to end and leaves no continuation text in notes", async () => {
+    const block = `${HEADER}\nQualification/Profession: Nurse\nsecond line of value\nthird line`
+    const { db, rows } = fakeDb([{ id: 1, notes: core.encrypt(`Staff\n\n${block}`), intakeNotes: null }])
+    expect(await run(db)).toMatchObject({ changed: 1, leftover: 0 })
+    expect(plain(rows.get(1)!.notes)).toBe("Staff")
+    expect(plain(rows.get(1)!.intakeNotes)).toBe(block)
+  })
+
+  it("pages through the id cursor: every row on later pages is moved and counted", async () => {
+    const { db, rows } = fakeDb([1, 2, 3, 4, 5].map((id) => ({ id, notes: core.encrypt(BLOCK_A), intakeNotes: null })))
+    expect(await run(db)).toMatchObject({ changed: 5, scanned: 5 })
+    for (const id of [1, 2, 3, 4, 5]) expect(rows.get(id)!.notes).toBeNull()
+  })
+
+  it("warns about a header with internal whitespace variants", async () => {
+    const orig = core.encrypt("--- Membership  form (intake) ---\nQualification/Profession: Nurse")
+    const { db } = fakeDb([{ id: 1, notes: orig, intakeNotes: null }])
+    expect(await run(db)).toMatchObject({ changed: 0, leftover: 1 })
   })
 })
