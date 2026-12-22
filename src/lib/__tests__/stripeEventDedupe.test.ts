@@ -20,10 +20,13 @@ describe("claimStripeEvent", () => {
   it("gives two same-millisecond claims different tokens", async () => {
     jest.useFakeTimers().setSystemTime(new Date("2026-12-22T00:00:00.000Z"))
     try {
-      prisma.stripeEvent.create.mockResolvedValue({})
+      // First delivery inserts; the second hits P2002 and takes over the (stale) claim in the same millisecond.
+      prisma.stripeEvent.create.mockResolvedValueOnce({}).mockRejectedValueOnce({ code: "P2002" })
+      prisma.stripeEvent.updateMany.mockResolvedValue({ count: 1 })
       const a = await claimStripeEvent("evt_1", 0.5)
       const b = await claimStripeEvent("evt_1", 0.5)
       expect(a).toEqual({ kind: "claimed", token: expect.any(String) })
+      expect(b).toEqual({ kind: "claimed", token: expect.any(String) })
       expect((a as { token: string }).token).not.toBe((b as { token: string }).token)
     } finally {
       jest.useRealTimers()
