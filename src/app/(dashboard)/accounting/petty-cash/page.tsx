@@ -70,11 +70,12 @@ export default async function PettyCashPage(
       return db - da
     })
 
-  // One cash-on-hand figure (latest session, independent of the list filters) compared with the
+  // One cash-on-hand figure (latest session's running balance, independent of the list filters) compared with the
   // CASH ledger balance so drift between the two shows up.
+  // A failure here must not take the whole list down: fall back to "no figure".
   const [sessionsCents, ledgerCents] = await Promise.all([
-    getSessionsCashCents(),
-    getCashLedgerCents(sydneyToday()),
+    getSessionsCashCents().catch(() => null),
+    getCashLedgerCents(sydneyToday()).catch(() => null),
   ])
   const comparison = sessionsCents === null ? null : compareCashOnHand(sessionsCents, ledgerCents)
 
@@ -151,20 +152,24 @@ export default async function PettyCashPage(
 
       <div className="rounded-lg border bg-card p-4 w-fit">
         <p className="text-xs text-muted-foreground">Cash on hand (latest session)</p>
-        <p className="text-2xl font-semibold">{fmt(centsToNumber(comparison?.sessionsCents ?? 0))}</p>
+        <p className="text-2xl font-semibold">
+          {comparison ? fmt(centsToNumber(comparison.sessionsCents)) : "—"}
+        </p>
+        {!comparison && <p className="mt-1 text-xs text-muted-foreground">No session figure available yet.</p>}
         {comparison?.status === "match" && (
           <p className="mt-1 text-xs text-muted-foreground">Matches the cash ledger balance.</p>
         )}
         {comparison?.status === "drift" && comparison.ledgerCents !== null && comparison.differenceCents !== null && (
           <p className="mt-1 text-xs text-warning">
-            Cash ledger balance is {fmt(centsToNumber(comparison.ledgerCents))} — sessions are{" "}
+            Cash ledger balance as at today is {fmt(centsToNumber(comparison.ledgerCents))} — sessions are{" "}
             {fmt(centsToNumber(Math.abs(comparison.differenceCents)))}{" "}
-            {comparison.differenceCents > 0 ? "higher" : "lower"}. Check for unrecorded cash-outs or entries.
+            {comparison.differenceCents > 0 ? "higher" : "lower"}. Check for unrecorded cash-outs, future-dated
+            entries or entries missing from the ledger.
           </p>
         )}
         {comparison?.status === "no-ledger" && (
           <p className="mt-1 text-xs text-muted-foreground">
-            Set a cash opening balance in accounting settings to compare with the ledger.
+            Set an opening balance for every cash account in accounting settings to compare with the ledger.
           </p>
         )}
       </div>

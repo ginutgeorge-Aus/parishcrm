@@ -19,13 +19,19 @@ export type CashComparison = {
  * @param sessions candidate sessions
  * @returns the latest session, or null when none has a parseable title
  */
-export function pickLatestSession<T extends { title: string; openedAt: Date }>(sessions: T[]): T | null {
+export function pickLatestSession<T extends { id: number; title: string; openedAt: Date }>(sessions: T[]): T | null {
   let best: T | null = null
   let bestT = -Infinity
   for (const c of sessions) {
     const d = sessionDateFromTitle(c.title)
     const t = (d ?? c.openedAt).getTime()
-    if (t > bestT || (t === bestT && best !== null && c.openedAt > best.openedAt)) {
+    // Ties: later openedAt, then higher id, so the choice is stable across requests.
+    if (
+      t > bestT ||
+      (t === bestT &&
+        best !== null &&
+        (c.openedAt > best.openedAt || (c.openedAt.getTime() === best.openedAt.getTime() && c.id > best.id)))
+    ) {
       best = c
       bestT = t
     }
@@ -34,19 +40,17 @@ export function pickLatestSession<T extends { title: string; openedAt: Date }>(s
 }
 
 /**
- * Cash in a session in cents: the physical count for a closed counted session, otherwise the
- * system running balance (opening + receipts − expenses − transfers).
+ * Cash in a session in cents: the system running balance (opening + receipts − expenses −
+ * transfers). The physical count is deliberately not used: the ledger is built from the same
+ * entries, so a counted variance must not read as ledger drift.
  * @param s session with its entry amounts
  */
 export function sessionCashCents(s: {
-  status: "OPEN" | "CLOSED"
-  countedCash: Money | null
   openingBalance: Money
   receipts: { amount: Money }[]
   expenses: { amount: Money }[]
   transfers: { amount: Money }[]
 }): number {
-  if (s.status === "CLOSED" && s.countedCash !== null) return toCents(s.countedCash)
   return toCents(calcRunningBalance(s.openingBalance, s.receipts, s.expenses, s.transfers))
 }
 
@@ -73,8 +77,6 @@ export async function getSessionsCashCents(): Promise<number | null> {
   const full = await prisma.pettyCashSession.findUnique({
     where: { id: latest.id },
     select: {
-      status: true,
-      countedCash: true,
       openingBalance: true,
       receipts: { select: { amount: true } },
       expenses: { select: { amount: true } },
@@ -86,10 +88,9 @@ export async function getSessionsCashCents(): Promise<number | null> {
 
 /**
  * CASH ledger balance in cents as at a date: each CASH payment account's opening balance plus
- * income minus expense from its anchor date (same rule as the balance sheet). Accounts with no
- * opening balance, or anchored after `asAt`, have no defined position and are skipped.
+ * income minus expense from its anchor date (same rule as the balance sheet).
  * @param asAt the as-at day (end of that day is included)
- * @returns total cents, or null when no CASH account has a usable anchor
+ * @returns total cents, or null when any CASH account has no opening balance or is anchored after `asAt`
  */
 export async function getCashLedgerCents(asAt: Date): Promise<number | null> {
   const accounts = await prisma.paymentAccount.findMany({ where: { kind: "CASH" }, select: { id: true } })
@@ -98,17 +99,16 @@ export async function getCashLedgerCents(asAt: Date): Promise<number | null> {
     where: { paymentAccountId: { in: accounts.map((a) => a.id) } },
   })
   const end = endOfDayUTC(asAt)
+  // A partial total would read as false drift, so every CASH account needs a usable anchor.
+  if (openings.length < accounts.length || openings.some((ob) => end < ob.asOfDate)) return null
   let total = 0
-  let anchored = false
   for (const ob of openings) {
-    if (end < ob.asOfDate) continue
     const range = { gte: ob.asOfDate, lte: end }
     const [income, expense] = await Promise.all([
       prisma.transaction.aggregate({ where: { paymentAccountId: ob.paymentAccountId, type: "INCOME", date: range }, _sum: { amount: true } }),
       prisma.transaction.aggregate({ where: { paymentAccountId: ob.paymentAccountId, type: "EXPENSE", date: range }, _sum: { amount: true } }),
     ])
     total += toCents(ob.amount) + toCents(income._sum.amount ?? 0) - toCents(expense._sum.amount ?? 0)
-    anchored = true
   }
-  return anchored ? total : null
+  return openings.length > 0 ? total : null
 }

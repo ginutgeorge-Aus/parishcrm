@@ -19,18 +19,16 @@ describe("pickLatestSession", () => {
   it("returns null for no sessions", () => {
     expect(pickLatestSession([])).toBeNull()
   })
+  it("breaks a full tie by higher id", () => {
+    expect(pickLatestSession([s(5, "14-DEC-2025"), s(6, "14-DEC-2025")])?.id).toBe(6)
+    expect(pickLatestSession([s(6, "14-DEC-2025"), s(5, "14-DEC-2025")])?.id).toBe(6)
+  })
 })
 
 describe("sessionCashCents", () => {
   const base = { openingBalance: "100.00", receipts: [{ amount: "50.00" }], expenses: [{ amount: "20.00" }], transfers: [{ amount: "10.00" }] }
-  it("uses the running balance for an open session", () => {
-    expect(sessionCashCents({ ...base, status: "OPEN", countedCash: null })).toBe(12000)
-  })
-  it("uses the physical count for a closed counted session", () => {
-    expect(sessionCashCents({ ...base, status: "CLOSED", countedCash: "118.50" })).toBe(11850)
-  })
-  it("falls back to the running balance for a closed session without a count", () => {
-    expect(sessionCashCents({ ...base, status: "CLOSED", countedCash: null })).toBe(12000)
+  it("is the running balance (opening + receipts - expenses - transfers)", () => {
+    expect(sessionCashCents(base)).toBe(12000)
   })
 })
 
@@ -52,7 +50,7 @@ describe("getSessionsCashCents", () => {
     m.pettyCashSession = { findMany: jest.fn(), findUnique: jest.fn() }
     m.pettyCashSession.findMany.mockResolvedValue([s(1, "14-DEC-2025"), s(2, "21-DEC-2025")])
     m.pettyCashSession.findUnique.mockResolvedValue({
-      status: "OPEN", countedCash: null, openingBalance: "10.00", receipts: [{ amount: "5.00" }], expenses: [], transfers: [],
+      openingBalance: "10.00", receipts: [{ amount: "5.00" }], expenses: [], transfers: [],
     })
     expect(await getSessionsCashCents()).toBe(1500)
     expect(m.pettyCashSession.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 2 } }))
@@ -84,7 +82,15 @@ describe("getCashLedgerCents", () => {
     expect(await getCashLedgerCents(new Date("2026-02-01T00:00:00Z"))).toBe(15525)
   })
 
-  it("skips an account whose anchor is after the as-at date", async () => {
+  it("returns null when only some CASH accounts have an opening balance", async () => {
+    ;(prisma.paymentAccount.findMany as jest.Mock).mockResolvedValue([{ id: 3 }, { id: 4 }])
+    ;(prisma.accountOpeningBalance.findMany as jest.Mock).mockResolvedValue([
+      { paymentAccountId: 3, amount: "100.00", asOfDate: new Date("2026-01-01T00:00:00Z") },
+    ])
+    expect(await getCashLedgerCents(new Date("2026-02-01T00:00:00Z"))).toBeNull()
+  })
+
+  it("returns null when the anchor is after the as-at date", async () => {
     ;(prisma.paymentAccount.findMany as jest.Mock).mockResolvedValue([{ id: 3 }])
     ;(prisma.accountOpeningBalance.findMany as jest.Mock).mockResolvedValue([
       { paymentAccountId: 3, amount: "100.00", asOfDate: new Date("2026-03-01T00:00:00Z") },
