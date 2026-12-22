@@ -77,7 +77,7 @@ export default async function HelpPage() {
         <section className="space-y-2">
           <h2 className="text-lg font-medium">Venue usage</h2>
           <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">
-            <li>If enabled by an admin, a Venue Usage link appears in the sidebar.</li>
+            <li>If enabled by an admin, a Venue bookings link appears in the sidebar.</li>
             <li>Use it to record and review who is using the church venue and when.</li>
           </ul>
         </section>
@@ -87,8 +87,8 @@ export default async function HelpPage() {
         <section className="space-y-2">
           <h2 className="text-lg font-medium">Settings</h2>
           <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">
-            <li>Admins configure church details, branding, features and integrations under Settings.</li>
-            <li>Manage staff accounts and roles from the users tab.</li>
+            <li>Admins configure church details, branding, email, members and receipts from App Settings in the sidebar.</li>
+            <li>Manage staff accounts and roles from the Users link under Settings in the sidebar.</li>
           </ul>
         </section>
       )}
