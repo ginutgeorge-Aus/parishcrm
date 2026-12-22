@@ -27,7 +27,7 @@ jest.mock("@/lib/crypto", () => ({
 }))
 jest.mock("@/lib/prisma", () => {
   const client: Record<string, unknown> = {
-    family: { upsert: jest.fn() },
+    family: { upsert: jest.fn(), findFirst: jest.fn() },
     person: { findMany: jest.fn(), createMany: jest.fn() },
   }
   // The transaction client is the same mocked client: callbacks run inline.
@@ -69,6 +69,7 @@ beforeEach(() => {
   ;(exceedsBodyLimit as jest.Mock).mockReturnValue(false)
   mockParse.mockReturnValue({ rows: [], errors: [] })
   ;(prisma.family.upsert as jest.Mock).mockResolvedValue({ id: 10 })
+  ;(prisma.family.findFirst as jest.Mock).mockResolvedValue(null)
   ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
   ;(prisma.person.createMany as jest.Mock).mockResolvedValue({ count: 0 })
 })
@@ -165,6 +166,22 @@ it("runs the family upsert and member insert in one transaction per family", asy
   ;(prisma.person.createMany as jest.Mock).mockResolvedValue({ count: 1 })
   await POST(req())
   expect(prisma.$transaction).toHaveBeenCalledTimes(2)
+})
+
+it("records only newly created family ids in the IMPORT_CSV audit row", async () => {
+  mockParse.mockReturnValue({ rows: [row("Smith", "A"), row("Jones", "B")], errors: [] })
+  ;(prisma.family.findFirst as jest.Mock).mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 11 })
+  ;(prisma.family.upsert as jest.Mock).mockResolvedValueOnce({ id: 10 }).mockResolvedValueOnce({ id: 11 })
+  ;(prisma.person.createMany as jest.Mock).mockResolvedValue({ count: 1 })
+  await POST(req())
+  expect(logAudit).toHaveBeenCalledWith(
+    1,
+    "IMPORT_CSV",
+    "Family",
+    undefined,
+    expect.objectContaining({ createdFamilyIds: [10] }),
+    undefined
+  )
 })
 
 it("reports row errors for the whole family when the member insert fails", async () => {
