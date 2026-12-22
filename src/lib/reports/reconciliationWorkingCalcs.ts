@@ -47,6 +47,29 @@ export function computeBookBalance(
   return centsToNumber(toCents(openingBalance.amount) + toCents(incomeAmount) - toCents(expenseAmount))
 }
 
+/**
+ * Bank-side adjustment for the outstanding-items panel: the statement closing
+ * balance plus unpresented deposits minus unpresented payments, compared with
+ * the book balance. A zero difference means the only gap between book and bank
+ * is items that have not cleared yet. Pure integer-cents math, display only —
+ * it never marks anything reconciled.
+ * @param input book balance and statement closing (null when unknown) plus the outstanding totals, all in cents
+ * @returns adjusted bank balance and book-minus-adjusted difference, or nulls when either anchor is missing
+ */
+export function computeOutstandingAdjustment(input: {
+  bookCents: number | null
+  statementClosingCents: number | null
+  outstandingDepositsCents: number
+  outstandingPaymentsCents: number
+}): { adjustedCents: number | null; differenceCents: number | null } {
+  if (input.bookCents === null || input.statementClosingCents === null) {
+    return { adjustedCents: null, differenceCents: null }
+  }
+  const adjustedCents =
+    input.statementClosingCents + input.outstandingDepositsCents - input.outstandingPaymentsCents
+  return { adjustedCents, differenceCents: input.bookCents - adjustedCents }
+}
+
 // Running book balance down the list. Only meaningful when there is an
 // opening-balance anchor, the view isn't status-filtered (a running balance
 // that skips rows means nothing), and the window starts on or after the
