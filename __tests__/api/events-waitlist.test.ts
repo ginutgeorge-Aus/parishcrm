@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma"
 import { NextRequest } from "next/server"
 import { verifyTurnstile } from "@/lib/turnstile"
 import { featureNotFound } from "@/lib/featureFlags"
-import { rateLimit } from "@/lib/rateLimit"
+import { dbRateLimit } from "@/lib/dbRateLimit"
 import { verifyFormToken } from "@/lib/formToken"
 import { spendFormNonce, purgeExpiredFormNonces } from "@/lib/formNonce"
 
@@ -21,8 +21,8 @@ jest.mock("@/lib/crypto", () => ({
   encrypt: jest.fn((v: string) => `enc:${v}`),
   hmacEmail: jest.fn((v: string) => `hash:${v}`),
 }))
-jest.mock("@/lib/rateLimit", () => ({
-  rateLimit: jest.fn(() => true),
+jest.mock("@/lib/dbRateLimit", () => ({
+  dbRateLimit: jest.fn(() => Promise.resolve(true)),
 }))
 jest.mock("@/lib/formToken", () => ({
   verifyFormToken: jest.fn(() => "ok"),
@@ -272,7 +272,7 @@ describe("POST /api/events/[slug]/waitlist", () => {
   })
 
   it("throttles before the feature check: a rate-limited request never reads the DB", async () => {
-    ;(rateLimit as jest.Mock).mockReturnValueOnce(false)
+    ;(dbRateLimit as jest.Mock).mockResolvedValueOnce(false)
     const res = await POST(req({}), ctx("camp"))
     expect(res.status).toBe(429)
     expect(featureNotFound).not.toHaveBeenCalled()

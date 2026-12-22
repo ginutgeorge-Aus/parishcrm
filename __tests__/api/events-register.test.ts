@@ -2,6 +2,7 @@
 jest.mock("@/lib/featureFlags")
 import { POST } from "@/app/api/events/[slug]/register/route"
 import { prisma } from "@/lib/prisma"
+import { dbRateLimit } from "@/lib/dbRateLimit"
 import { NextRequest } from "next/server"
 import { featureNotFound } from "@/lib/featureFlags"
 import { issueFormToken, issueNoncedFormToken } from "@/lib/formToken"
@@ -303,15 +304,13 @@ describe("POST /api/events/[slug]/register", () => {
     )
   })
 
-  it("returns 429 after 10 requests from the same IP within a minute", async () => {
+  it("returns 429 when the DB-backed per-IP limiter denies, keyed register:<ip> at 10/min", async () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent)
+    ;(dbRateLimit as jest.Mock).mockResolvedValueOnce(false)
     const body = { firstName: "A", lastName: "B", email: "a@b.com", tickets: {} }
-    for (let i = 0; i < 10; i++) {
-      const res = await POST(makeRequest(body, "10.99.99.99"), { params: Promise.resolve({ slug: "harvest" }) })
-      expect(res.status).not.toBe(429)
-    }
     const res = await POST(makeRequest(body, "10.99.99.99"), { params: Promise.resolve({ slug: "harvest" }) })
     expect(res.status).toBe(429)
+    expect(dbRateLimit).toHaveBeenCalledWith("register:10.99.99.99", 10, 60_000)
   })
 
   // ---: bounded maps + answer-key validation ---
@@ -1134,11 +1133,11 @@ describe("POST /api/events/[slug]/register — confirmation email", () => {
     expect(prisma.event.findUnique).not.toHaveBeenCalled()
   })
 
-  it("throttles before the feature check: the 11th request skips the feature lookup", async () => {
+  it("throttles before the feature check: a denied request skips the feature lookup", async () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent)
     const body = { firstName: "A", lastName: "B", email: "a@b.com", tickets: {} }
-    for (let i = 0; i < 10; i++) await POST(makeRequest(body, "10.66.66.66"), { params: Promise.resolve({ slug: "harvest" }) })
     ;(featureNotFound as jest.Mock).mockClear()
+    ;(dbRateLimit as jest.Mock).mockResolvedValueOnce(false)
     const res = await POST(makeRequest(body, "10.66.66.66"), { params: Promise.resolve({ slug: "harvest" }) })
     expect(res.status).toBe(429)
     expect(featureNotFound).not.toHaveBeenCalled()
