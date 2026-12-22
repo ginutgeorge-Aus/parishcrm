@@ -133,6 +133,25 @@ rules:
           # row.user.email (DB reads) stay out (#378).
           regex: ^(.*[.?!])?(session|auth)!?$|^.*Session!?$|^.*\bauth\(\)\)?$
 
+  - id: crm-audit-metadata-from-error-string
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >
+      Audit metadata must hold ids, flags and static reason codes only. A value read
+      from an `.error` property is a user-facing or exception message that can embed
+      PII or free text, and it would be stored in the append-only audit log forever.
+      Log a fixed reason code (and the row position or id) instead.
+    paths:
+      exclude:
+        - "**/__tests__/**"
+    patterns:
+      - pattern-either:
+          - pattern: '$FN(..., {..., $K: $O.error, ...}, ...)'
+          - pattern: '$FN(..., {..., $K: $O.error.$P, ...}, ...)'
+      - metavariable-regex:
+          metavariable: $FN
+          regex: ^(logAudit|logAuditTx|logAuditGuardedTx|logAuditManyTx)$
+
   - id: crm-action-string-param-unchecked
     languages: [typescript]
     severity: ERROR
