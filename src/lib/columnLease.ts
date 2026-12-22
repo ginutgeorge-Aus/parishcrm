@@ -10,7 +10,7 @@
  */
 
 /** The slice of a Prisma model delegate these helpers need. */
-export type LeaseModel = {
+type LeaseModel = {
   updateMany(args: { where: Record<string, unknown>; data: Record<string, unknown> }): Promise<{ count: number }>
 }
 
