@@ -5,6 +5,7 @@ import { isDateLocked } from "@/lib/accountingLock"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { DeleteTransactionButton } from "@/components/accounting/DeleteTransactionButton"
+import { ReverseTransactionButton } from "@/components/accounting/ReverseTransactionButton"
 import { ReconcileToggleButton } from "@/components/accounting/ReconcileToggleButton"
 import { RiskFlagBadges } from "@/components/accounting/RiskFlagBadges"
 import { fmtAUD, formatDMY } from "@/lib/formatting"
@@ -118,6 +119,7 @@ export function TransactionTable({
                           </Button>
                         )
                       )}
+                      {userCanEdit && !locked && !tx.reconciled && tx.invoiceId == null && Number(tx.amount) > 0 && <ReverseTransactionButton id={tx.id} />}
                       {userIsAdmin && <RetentionGate date={tx.date}><DeleteTransactionButton id={tx.id} locked={locked} /></RetentionGate>}
                       {locked && !userIsAdmin && <span className="text-xs text-muted-foreground">Period locked</span>}
                     </>
