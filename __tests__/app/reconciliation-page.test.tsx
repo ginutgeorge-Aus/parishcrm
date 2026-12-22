@@ -72,7 +72,45 @@ const makeGroupByRows = (incomeAmount: string | null, expenseAmount: string | nu
   return rows
 }
 
-beforeEach(() => jest.clearAllMocks())
+beforeEach(() => {
+  jest.clearAllMocks()
+  // Reset (not just clear) so a persistent mockResolvedValue never leaks between tests.
+  for (const m of [mockObFindUnique, mockStatementFindUnique, mockTxFindMany, mockTxGroupBy, mockTxAggregate]) {
+    m.mockReset()
+  }
+})
+
+/** Extracts the markup inside the outstanding-items panel (empty string when absent). */
+const panelHtml = (html: string) => {
+  const start = html.indexOf('data-testid="outstanding-items"')
+  return start === -1 ? "" : html.slice(start)
+}
+
+/** Builds N unreconciled outstanding rows for the findMany mock. */
+const makeOutstandingRows = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({
+    id: i + 1,
+    date: new Date("2025-07-10"),
+    description: `Outstanding row ${i + 1}`,
+    amount: dec("1.00"),
+    type: "EXPENSE",
+    reconciled: false,
+    family: null,
+  }))
+
+/** Mocks a page render with an opening balance so the outstanding panel shows. */
+const setupOutstandingPage = (rows: unknown[]) => {
+  mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
+  mockObFindUnique.mockResolvedValue({ amount: dec("1000.00"), asOfDate: new Date("2025-07-01") })
+  mockStatementFindUnique.mockResolvedValue(null)
+  // Only the outstanding query (reconciled: false) returns rows, so the main
+  // transaction table cannot satisfy panel assertions.
+  mockTxFindMany.mockImplementation(async (a: { where: { reconciled?: boolean } }) =>
+    a.where.reconciled === false ? rows : []
+  )
+  mockTxGroupBy.mockResolvedValue([])
+  mockTxAggregate.mockResolvedValue({ _sum: { amount: null } })
+}
 
 describe("ReconciliationPage", () => {
   it("redirects VIEWER to /", async () => {
@@ -141,6 +179,7 @@ describe("ReconciliationPage", () => {
     mockTxAggregate
       .mockResolvedValueOnce({ _sum: { amount: dec("1001.00") } })  // income
       .mockResolvedValueOnce({ _sum: { amount: null } })             // expense
+      .mockResolvedValue({ _sum: { amount: null } })                 // pre-period sums
 
     const element = await ReconciliationPage(makeProps())
     const html = renderToStaticMarkup(element as React.ReactElement)
@@ -158,17 +197,19 @@ describe("ReconciliationPage", () => {
     })
     // Bank shows 1000.00: the 150.00 deposit and 50.00 payment are unpresented
     mockStatementFindUnique.mockResolvedValue({ closingBalance: dec("1000.00") })
-    mockTxFindMany.mockResolvedValue([
-      {
-        id: 7,
-        date: new Date("2025-07-10"),
-        description: "Unpresented cheque",
-        amount: dec("50.00"),
-        type: "EXPENSE",
-        reconciled: false,
-        family: null,
-      },
-    ])
+    const outstandingRow = {
+      id: 7,
+      date: new Date("2025-07-10"),
+      description: "Unpresented cheque",
+      amount: dec("50.00"),
+      type: "EXPENSE",
+      reconciled: false,
+      family: null,
+    }
+    // Only the outstanding query returns the row, so the main table cannot satisfy the panel assertion.
+    mockTxFindMany.mockImplementation(async (a: { where: { reconciled?: boolean } }) =>
+      a.where.reconciled === false ? [outstandingRow] : []
+    )
     mockTxGroupBy
       .mockResolvedValueOnce([]) // reconciledByType
       .mockResolvedValueOnce([]) // unreconciledByType
@@ -179,15 +220,43 @@ describe("ReconciliationPage", () => {
     mockTxAggregate
       .mockResolvedValueOnce({ _sum: { amount: dec("150.00") } })
       .mockResolvedValueOnce({ _sum: { amount: dec("50.00") } })
+      .mockResolvedValue({ _sum: { amount: null } }) // pre-period sums
 
     const element = await ReconciliationPage(makeProps({ to: "2025-07-15" }))
     const html = renderToStaticMarkup(element as React.ReactElement)
 
     expect(html).toContain("Outstanding items")
-    expect(html).toContain("Unpresented cheque")
+    // Asserted inside the panel: the main transaction table must not satisfy it.
+    expect(panelHtml(html)).toContain("Unpresented cheque")
+
+    const outstandingCall = mockTxFindMany.mock.calls.find(([a]) => a.where.reconciled === false)
+    expect(outstandingCall).toBeDefined()
+    const args = outstandingCall![0]
+    expect(args.take).toBe(201)
+    expect(args.where.reconciled).toBe(false)
+    expect(args.where.paymentAccountId).toBe(1)
+    expect(args.where.date.gte.toISOString().slice(0, 10)).toBe("2025-07-01")
+    expect(args.where.date.lte.toISOString().slice(0, 10)).toBe("2025-07-15")
     // adjusted = 1000 + 150 - 50 = 1100 = book, so the difference is zero
     expect(html).toContain("Adjusted bank balance")
     expect(html).toContain("Explained by outstanding items")
+  })
+
+  it("shows no cap notice at exactly 200 outstanding rows", async () => {
+    setupOutstandingPage(makeOutstandingRows(200))
+    const html = renderToStaticMarkup((await ReconciliationPage(makeProps())) as React.ReactElement)
+    const panel = panelHtml(html)
+    expect(panel).toContain("Outstanding row 200")
+    expect(panel).not.toContain("Showing the first 200")
+  })
+
+  it("shows the cap notice and hides the 201st row when more than 200 match", async () => {
+    setupOutstandingPage(makeOutstandingRows(201))
+    const html = renderToStaticMarkup((await ReconciliationPage(makeProps())) as React.ReactElement)
+    const panel = panelHtml(html)
+    expect(panel).toContain("Outstanding row 200")
+    expect(panel).not.toContain("Outstanding row 201")
+    expect(panel).toContain("Showing the first 200")
   })
 
   it("omits the outstanding-items panel when there is no opening balance", async () => {
