@@ -23,6 +23,7 @@ import {
   hasPeriodAnchor,
   computeBookBalance,
   shouldShowRunningBalance,
+  computeOutstandingAdjustment,
 } from "@/lib/reports/reconciliationWorkingCalcs"
 
 // Cap the rendered transaction list so a wide (e.g. all-time) date range can't
@@ -44,6 +45,149 @@ function toYMD(d: Date) {
 
 function fmtDate(d: Date) {
   return `${d.getUTCDate()} ${MONTH_ABBR_TITLE[d.getUTCMonth()]} ${d.getUTCFullYear()}`
+}
+
+// Cap on the outstanding-items list (totals come from aggregates, so they stay exact).
+const OUTSTANDING_LIST_CAP = 200
+
+type OutstandingResult = {
+  rows: Array<{
+    id: number
+    date: Date
+    description: string
+    amount: { toString(): string }
+    type: TransactionType
+    family: { name: string } | null
+  }>
+  totals: Array<{ type: TransactionType; _sum: { amount: { toString(): string } | null } }>
+}
+
+/**
+ * Loads the outstanding (not yet reconciled) items between the opening-balance
+ * date and the end of the statement day, plus exact per-type totals.
+ * @param paymentAccountId payment account being reconciled
+ * @param asOfDate opening-balance date (inclusive lower bound)
+ * @param end end-of-day upper bound (the selected statement date)
+ * @returns the capped row list and per-type sums
+ */
+async function fetchOutstanding(paymentAccountId: number, asOfDate: Date, end: Date): Promise<OutstandingResult> {
+  const where = { paymentAccountId, reconciled: false, date: { gte: asOfDate, lte: end } }
+  const [rows, totals] = await Promise.all([
+    prisma.transaction.findMany({
+      where,
+      orderBy: [{ date: "asc" }, { id: "asc" }],
+      take: OUTSTANDING_LIST_CAP,
+      select: {
+        id: true,
+        date: true,
+        description: true,
+        amount: true,
+        type: true,
+        family: { select: { name: true } },
+      },
+    }),
+    prisma.transaction.groupBy({ by: ["type"], where, _sum: { amount: true } }),
+  ])
+  return { rows, totals }
+}
+
+/**
+ * Verdict text beside the outstanding-items difference.
+ * @param difference book minus adjusted bank balance, in dollars
+ * @param hasItems whether any outstanding items exist
+ * @returns the label to show
+ */
+function differenceLabel(difference: number, hasItems: boolean): string {
+  if (difference !== 0) return "— Out of balance"
+  return hasItems ? "✓ Explained by outstanding items" : "✓ Balanced"
+}
+
+/**
+ * Outstanding-items panel: unreconciled items up to the statement date, with the
+ * bank-side adjustment (closing + unpresented deposits − unpresented payments)
+ * compared with the book balance, so a mid-month statement can be checked even
+ * while some items have not cleared the bank. Display only.
+ */
+function OutstandingItemsPanel({
+  rows,
+  depositsTotal,
+  paymentsTotal,
+  adjusted,
+  difference,
+  hasStatement,
+}: Readonly<{
+  rows: Array<{ id: number; dateLabel: string; description: string; amount: number; type: TransactionType; familyName: string | null }>
+  depositsTotal: number
+  paymentsTotal: number
+  adjusted: number | null
+  difference: number | null
+  hasStatement: boolean
+}>) {
+  return (
+    <div className="mb-4 p-4 bg-card rounded-lg border border-border" data-testid="outstanding-items">
+      <h3 className="text-xs font-semibold text-muted-foreground mb-1">Outstanding items</h3>
+      <p className="text-xs text-muted-foreground mb-3">
+        Transactions up to the statement date that are not yet reconciled (for example cheques or deposits
+        the bank has not processed). Adding unpresented deposits to, and taking unpresented payments from,
+        the statement balance lets you check a mid-month statement.
+      </p>
+      {rows.length === 0 ? (
+        <p className="text-sm text-muted-foreground italic">None — everything up to this date is reconciled.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm min-w-table-narrow">
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id} className="border-b border-border last:border-0">
+                  <td className="py-1.5 pr-3 text-muted-foreground w-28">{r.dateLabel}</td>
+                  <td className="py-1.5 pr-3 text-muted-foreground">
+                    {r.description}
+                    {r.familyName ? ` — ${r.familyName}` : ""}
+                  </td>
+                  <td className={`py-1.5 text-right tabular ${r.type === TransactionType.INCOME ? "text-income" : "text-expense"}`}>
+                    {r.type === TransactionType.INCOME ? "+ " : "− "}
+                    {fmtAUD(r.amount)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {rows.length >= OUTSTANDING_LIST_CAP && (
+        <p className="mt-2 text-xs text-warning">
+          Showing the first {OUTSTANDING_LIST_CAP} outstanding items. The totals below include all of them.
+        </p>
+      )}
+      <div className="mt-3 space-y-1 text-sm">
+        <div className="flex justify-between">
+          <span className="text-muted-foreground">Outstanding deposits</span>
+          <span className="tabular text-income">+ {fmtAUD(depositsTotal)}</span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-muted-foreground">Outstanding payments</span>
+          <span className="tabular text-expense">− {fmtAUD(paymentsTotal)}</span>
+        </div>
+        {hasStatement && adjusted !== null && difference !== null ? (
+          <>
+            <div className="flex justify-between border-t border-border pt-1.5 font-semibold">
+              <span>Adjusted bank balance</span>
+              <span className="tabular">{fmtAUD(adjusted)}</span>
+            </div>
+            <div className={`flex justify-between font-semibold ${difference === 0 ? "text-success" : "text-destructive"}`}>
+              <span>Difference from book balance</span>
+              <span className="tabular">
+                {fmtAUD(difference)}{" "}
+                {differenceLabel(difference, rows.length > 0)}
+              </span>
+            </div>
+          </>
+        ) : (
+          <p className="text-xs text-muted-foreground pt-1">Save the statement closing balance above to see the adjusted bank balance.</p>
+        )}
+      </div>
+    </div>
+  )
 }
 
 // The reconciliation-equation panel has three mutually-exclusive states
@@ -198,6 +342,7 @@ export default async function ReconciliationPage(props: Readonly<{
     runningBalanceIncome,
     runningBalanceExpense,
     savedStatement,
+    outstanding,
   ] = await Promise.all([
       prisma.transaction.findMany({
         where: { ...txWhere, ...statusWhere },
@@ -267,6 +412,11 @@ export default async function ReconciliationPage(props: Readonly<{
           },
         },
       }),
+      fetchIf(
+        periodAnchor,
+        () => fetchOutstanding(selectedAccount.id, openingBalance!.asOfDate, endOfDayUTC(toDate)),
+        { rows: [], totals: [] } as OutstandingResult
+      ),
     ])
 
   const decryptedTransactions = transactions.map((tx) => ({
@@ -286,6 +436,26 @@ export default async function ReconciliationPage(props: Readonly<{
     runningBalanceExpense._sum.amount ?? 0
   )
   const userCanEdit = canAccessAccounting(session?.user?.role)
+
+  // Outstanding items: bank-side adjustment against the book balance (display only).
+  const outstandingCentsOf = (t: TransactionType) =>
+    toCents(outstanding.totals.find((r) => r.type === t)?._sum.amount ?? 0)
+  const outstandingDepositsCents = outstandingCentsOf(TransactionType.INCOME)
+  const outstandingPaymentsCents = outstandingCentsOf(TransactionType.EXPENSE)
+  const { adjustedCents, differenceCents } = computeOutstandingAdjustment({
+    bookCents: calculated === null ? null : toCents(calculated),
+    statementClosingCents: savedStatement ? toCents(savedStatement.closingBalance) : null,
+    outstandingDepositsCents,
+    outstandingPaymentsCents,
+  })
+  const outstandingRows = outstanding.rows.map((tx) => ({
+    id: tx.id,
+    dateLabel: fmtDate(tx.date),
+    description: safeDecrypt(tx.description),
+    amount: Number(tx.amount),
+    type: tx.type,
+    familyName: tx.family?.name ?? null,
+  }))
 
   // No cast — let TS validate the real groupBy shape (_count: true → number).
   const sumOf = (rows: typeof reconciledByType, t: TransactionType) =>
@@ -379,6 +549,17 @@ export default async function ReconciliationPage(props: Readonly<{
         savedStatement={savedStatement}
         userCanEdit={userCanEdit}
       />
+
+      {periodAnchor && (
+        <OutstandingItemsPanel
+          rows={outstandingRows}
+          depositsTotal={centsToNumber(outstandingDepositsCents)}
+          paymentsTotal={centsToNumber(outstandingPaymentsCents)}
+          adjusted={adjustedCents === null ? null : centsToNumber(adjustedCents)}
+          difference={differenceCents === null ? null : centsToNumber(differenceCents)}
+          hasStatement={savedStatement !== null}
+        />
+      )}
 
       {/* Transactions table */}
       {decryptedTransactions.length === RECON_TX_CAP && (

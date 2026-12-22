@@ -4,7 +4,6 @@ import { updateMembershipSettings } from "@/lib/actions/settings"
 import type { MembershipSettings } from "@/lib/membershipSettings"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { FormFeedback } from "@/components/ui/FormFeedback"
 import { FormError } from "@/components/shared/FormError"
 import { useKeepFormValues } from "@/components/shared/useKeepFormValues"
 import { useFormDirty } from "./unsavedChanges"
@@ -78,7 +77,6 @@ export function MembershipSettingsForm({ settings }: Readonly<{ settings: Member
           />
         </SettingsRow>
         <FormError error={state?.error} errorKey={errorSeq} />
-        <FormFeedback state={{ success: state?.success }} />
       </SettingsCard>
     </form>
   )

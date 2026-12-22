@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { FormFeedback } from "@/components/ui/FormFeedback"
 import { FormError } from "@/components/shared/FormError"
 import { useKeepFormValues } from "@/components/shared/useKeepFormValues"
 import { useFormDirty } from "./unsavedChanges"
@@ -70,7 +69,6 @@ export function LetterSettingsForm({ settings }: Readonly<{ settings: LetterSett
           automatically after the first intro paragraph.
         </p>
         <FormError error={state?.error} errorKey={errorSeq} />
-        <FormFeedback state={{ success: state?.success }} />
       </SettingsCard>
     </form>
   )
