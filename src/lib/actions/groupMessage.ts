@@ -29,6 +29,8 @@ import { guardedAction, pgIdArg } from "@/lib/guardedAction"
 import type { ActionResult, ActionResultWithSuccess } from "./types"
 
 const UNAUTHORIZED = "Unauthorized"
+/** Minimum gap between retries of the same message. */
+const GROUP_MESSAGE_RETRY_WINDOW_MS = 60 * 1000
 
 /**
  * Send a plain-text email to a group's consenting members with an address.
@@ -148,6 +150,12 @@ export async function retryFailedGroupMessageRecipients(groupId: number, message
       const msg = await prisma.groupMessage.findFirst({ where: { id: messageId, groupId, group: { archivedAt: null } }, select: { id: true } })
       if (!msg) return { error: "Message not found" }
 
+      // One retry per message per minute: stops repeat clicks and double submits from hammering the mail server.
+      const retryKey = `group-message-retry:${messageId}`
+      if (!(await dbRateLimit(retryKey, 1, GROUP_MESSAGE_RETRY_WINDOW_MS))) {
+        return { error: "A retry for this message just started. Please wait a minute and try again." }
+      }
+
       const requeued = await prisma.$transaction(async (tx) => {
         const r = await tx.groupMessageRecipient.updateMany({
           where: { messageId, status: DeliveryStatus.FAILED },
@@ -156,7 +164,11 @@ export async function retryFailedGroupMessageRecipients(groupId: number, message
         if (r.count > 0) await logAuditTx(tx, userId, "GROUP_MESSAGE_RETRIED", "Group", groupId, { messageId, recipients: r.count })
         return r.count
       })
-      if (requeued === 0) return { error: "No failed recipients to retry" }
+      if (requeued === 0) {
+        // Nothing was sent: give the slot back so the next real retry is not blocked.
+        await prisma.rateLimit.deleteMany({ where: { key: retryKey } }).catch(() => {})
+        return { error: "No failed recipients to retry" }
+      }
 
       after(async () => {
         try {

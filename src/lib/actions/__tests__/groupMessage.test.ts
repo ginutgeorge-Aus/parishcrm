@@ -216,9 +216,18 @@ describe("retryFailedGroupMessageRecipients", () => {
     expect(deliverGroupMessage).toHaveBeenCalledWith(70)
   })
 
-  it("says so and does not drain when nothing is FAILED", async () => {
+  it("is throttled to one retry per message per minute and re-queues nothing when refused", async () => {
+    ;(dbRateLimit as jest.Mock).mockResolvedValue(false)
+    expect(await retryFailedGroupMessageRecipients(4, 70)).toEqual({ error: expect.stringContaining("wait a minute") })
+    expect(dbRateLimit).toHaveBeenCalledWith("group-message-retry:70", 1, 60 * 1000)
+    expect(p.groupMessageRecipient.updateMany).not.toHaveBeenCalled()
+    expect(deliverGroupMessage).not.toHaveBeenCalled()
+  })
+
+  it("says so, releases the throttle slot and does not drain when nothing is FAILED", async () => {
     p.groupMessageRecipient.updateMany.mockResolvedValue({ count: 0 })
     expect(await retryFailedGroupMessageRecipients(4, 70)).toEqual({ error: "No failed recipients to retry" })
+    expect(p.rateLimit.deleteMany).toHaveBeenCalledWith({ where: { key: "group-message-retry:70" } })
     expect(logAuditTx).not.toHaveBeenCalled()
     expect(deliverGroupMessage).not.toHaveBeenCalled()
   })
