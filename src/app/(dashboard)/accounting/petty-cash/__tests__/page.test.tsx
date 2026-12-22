@@ -12,6 +12,11 @@ jest.mock("@/lib/prisma", () => ({
 }))
 jest.mock("@/lib/actions/pettyCashSession", () => ({ ensureWeeklySession: jest.fn().mockResolvedValue({ status: "exists", provisional: false }) }))
 jest.mock("@/lib/pettyCashTransferCandidates", () => ({ listImportedTransferCandidates: jest.fn() }))
+jest.mock("@/lib/cashOnHand", () => ({
+  ...jest.requireActual("@/lib/cashOnHand"),
+  getSessionsCashCents: jest.fn().mockResolvedValue(12000),
+  getCashLedgerCents: jest.fn().mockResolvedValue(11000),
+}))
 jest.mock("@/components/petty-cash/PettyCashFilters", () => ({ PettyCashFilters: () => <i /> }))
 jest.mock("@/components/petty-cash/DeleteSessionButton", () => ({ DeleteSessionButton: () => <i /> }))
 
@@ -19,6 +24,7 @@ import PettyCashPage from "@/app/(dashboard)/accounting/petty-cash/page"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { listImportedTransferCandidates } from "@/lib/pettyCashTransferCandidates"
+import { getCashLedgerCents } from "@/lib/cashOnHand"
 
 const openSession = {
   id: 7, title: "Sunday 2026-12-13", status: "OPEN", openedAt: new Date("2026-12-13T00:00:00Z"), openingBalance: "0.00",
@@ -87,6 +93,20 @@ it("shows no warning when nothing is unadopted", async () => {
   ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
   ;(listImportedTransferCandidates as jest.Mock).mockResolvedValue({ options: [], truncated: false })
   expect(await render()).not.toContain("imported cash-out")
+})
+
+it("shows one cash-on-hand figure and flags drift against the cash ledger", async () => {
+  ;(auth as jest.Mock).mockResolvedValue({ user: { id: "4", role: "AUDITOR" } })
+  const html = await render()
+  expect(html).toContain("$120.00")
+  expect(html).toContain("Cash ledger balance is $110.00")
+  expect(html).toContain("$10.00 higher")
+})
+
+it("says the figures match when sessions equal the cash ledger", async () => {
+  ;(auth as jest.Mock).mockResolvedValue({ user: { id: "4", role: "AUDITOR" } })
+  ;(getCashLedgerCents as jest.Mock).mockResolvedValueOnce(12000)
+  expect(await render()).toContain("Matches the cash ledger balance")
 })
 
 it("does not read candidates for read-only roles", async () => {

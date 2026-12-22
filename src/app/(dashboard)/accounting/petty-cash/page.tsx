@@ -15,6 +15,8 @@ import { fmtAUD as fmt, sumCents, centsToNumber, sessionDateFromTitle, formatDMY
 import { buildSessionWhere, type PettyCashSearchParams } from "@/lib/pettyCashSessionFilters"
 import { APP_TIMEZONE } from "@/lib/appConfig"
 import { listImportedTransferCandidates } from "@/lib/pettyCashTransferCandidates"
+import { getSessionsCashCents, getCashLedgerCents, compareCashOnHand } from "@/lib/cashOnHand"
+import { sydneyToday } from "@/lib/dates"
 
 export default async function PettyCashPage(
   props: Readonly<{
@@ -68,11 +70,13 @@ export default async function PettyCashPage(
       return db - da
     })
 
-  const totalInHand = centsToNumber(
-    sumCents(
-      sessionsWithBalance.filter((s) => s.status === "OPEN").map((s) => s.balance),
-    ),
-  )
+  // One cash-on-hand figure (latest session, independent of the list filters) compared with the
+  // CASH ledger balance so drift between the two shows up.
+  const [sessionsCents, ledgerCents] = await Promise.all([
+    getSessionsCashCents(),
+    getCashLedgerCents(sydneyToday()),
+  ])
+  const comparison = sessionsCents === null ? null : compareCashOnHand(sessionsCents, ledgerCents)
 
   const userCanEdit = canAccessAccounting(session?.user?.role)
   const userIsAdmin = isAdmin(session?.user?.role)
@@ -146,8 +150,23 @@ export default async function PettyCashPage(
       </div>
 
       <div className="rounded-lg border bg-card p-4 w-fit">
-        <p className="text-xs text-muted-foreground">Total cash in hand (open sessions)</p>
-        <p className="text-2xl font-semibold">{fmt(totalInHand)}</p>
+        <p className="text-xs text-muted-foreground">Cash on hand (latest session)</p>
+        <p className="text-2xl font-semibold">{fmt(centsToNumber(comparison?.sessionsCents ?? 0))}</p>
+        {comparison?.status === "match" && (
+          <p className="mt-1 text-xs text-muted-foreground">Matches the cash ledger balance.</p>
+        )}
+        {comparison?.status === "drift" && comparison.ledgerCents !== null && comparison.differenceCents !== null && (
+          <p className="mt-1 text-xs text-warning">
+            Cash ledger balance is {fmt(centsToNumber(comparison.ledgerCents))} — sessions are{" "}
+            {fmt(centsToNumber(Math.abs(comparison.differenceCents)))}{" "}
+            {comparison.differenceCents > 0 ? "higher" : "lower"}. Check for unrecorded cash-outs or entries.
+          </p>
+        )}
+        {comparison?.status === "no-ledger" && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            Set a cash opening balance in accounting settings to compare with the ledger.
+          </p>
+        )}
       </div>
 
       <Suspense>

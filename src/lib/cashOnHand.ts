@@ -1,0 +1,114 @@
+import { prisma } from "@/lib/prisma"
+import { calcRunningBalance } from "@/lib/pettyCashLedger"
+import { type Money, toCents, sessionDateFromTitle } from "@/lib/formatting"
+import { endOfDayUTC } from "@/lib/dates"
+
+/** Result of comparing the session cash figure with the CASH ledger balance. */
+export type CashComparison = {
+  sessionsCents: number
+  ledgerCents: number | null
+  /** sessions − ledger; null when there is no ledger figure to compare against. */
+  differenceCents: number | null
+  status: "match" | "drift" | "no-ledger"
+}
+
+/**
+ * Pick the session dated latest (from its title, not openedAt — backfilled sessions share one
+ * openedAt). The latest session's figure already carries every earlier session forward, so it is
+ * the single cash-on-hand figure; summing sessions would double-count the carried float.
+ * @param sessions candidate sessions
+ * @returns the latest session, or null when none has a parseable title
+ */
+export function pickLatestSession<T extends { title: string; openedAt: Date }>(sessions: T[]): T | null {
+  let best: T | null = null
+  let bestT = -Infinity
+  for (const c of sessions) {
+    const d = sessionDateFromTitle(c.title)
+    const t = (d ?? c.openedAt).getTime()
+    if (t > bestT || (t === bestT && best !== null && c.openedAt > best.openedAt)) {
+      best = c
+      bestT = t
+    }
+  }
+  return best
+}
+
+/**
+ * Cash in a session in cents: the physical count for a closed counted session, otherwise the
+ * system running balance (opening + receipts − expenses − transfers).
+ * @param s session with its entry amounts
+ */
+export function sessionCashCents(s: {
+  status: "OPEN" | "CLOSED"
+  countedCash: Money | null
+  openingBalance: Money
+  receipts: { amount: Money }[]
+  expenses: { amount: Money }[]
+  transfers: { amount: Money }[]
+}): number {
+  if (s.status === "CLOSED" && s.countedCash !== null) return toCents(s.countedCash)
+  return toCents(calcRunningBalance(s.openingBalance, s.receipts, s.expenses, s.transfers))
+}
+
+/**
+ * Compare the sessions figure with the CASH ledger balance, in integer cents.
+ * @param sessionsCents the single session cash-on-hand figure
+ * @param ledgerCents the CASH ledger balance, or null when none can be computed
+ */
+export function compareCashOnHand(sessionsCents: number, ledgerCents: number | null): CashComparison {
+  if (ledgerCents === null) return { sessionsCents, ledgerCents, differenceCents: null, status: "no-ledger" }
+  const differenceCents = sessionsCents - ledgerCents
+  return { sessionsCents, ledgerCents, differenceCents, status: differenceCents === 0 ? "match" : "drift" }
+}
+
+/**
+ * The single cash-on-hand figure across all petty cash sessions (unaffected by list filters):
+ * the latest session's cash, see {@link pickLatestSession}.
+ * @returns cents, or null when there are no sessions
+ */
+export async function getSessionsCashCents(): Promise<number | null> {
+  const all = await prisma.pettyCashSession.findMany({ select: { id: true, title: true, openedAt: true } })
+  const latest = pickLatestSession(all)
+  if (!latest) return null
+  const full = await prisma.pettyCashSession.findUnique({
+    where: { id: latest.id },
+    select: {
+      status: true,
+      countedCash: true,
+      openingBalance: true,
+      receipts: { select: { amount: true } },
+      expenses: { select: { amount: true } },
+      transfers: { select: { amount: true } },
+    },
+  })
+  return full ? sessionCashCents(full) : null
+}
+
+/**
+ * CASH ledger balance in cents as at a date: each CASH payment account's opening balance plus
+ * income minus expense from its anchor date (same rule as the balance sheet). Accounts with no
+ * opening balance, or anchored after `asAt`, have no defined position and are skipped.
+ * @param asAt the as-at day (end of that day is included)
+ * @returns total cents, or null when no CASH account has a usable anchor
+ */
+export async function getCashLedgerCents(asAt: Date): Promise<number | null> {
+  const accounts = await prisma.paymentAccount.findMany({ where: { kind: "CASH" }, select: { id: true } })
+  if (accounts.length === 0) return null
+  const openings = await prisma.accountOpeningBalance.findMany({
+    where: { paymentAccountId: { in: accounts.map((a) => a.id) } },
+  })
+  const end = endOfDayUTC(asAt)
+  let total = 0
+  let anchored = false
+  for (const ob of openings) {
+    if (end < ob.asOfDate) continue
+    const range = { gte: ob.asOfDate, lte: end }
+    const [income, expense] = await Promise.all([
+      prisma.transaction.aggregate({ where: { paymentAccountId: ob.paymentAccountId, type: "INCOME", date: range }, _sum: { amount: true } }),
+      prisma.transaction.aggregate({ where: { paymentAccountId: ob.paymentAccountId, type: "EXPENSE", date: range }, _sum: { amount: true } }),
+    ])
+    total += toCents(ob.amount) + toCents(income._sum.amount ?? 0) - toCents(expense._sum.amount ?? 0)
+    anchored = true
+  }
+  return anchored ? total : null
+}
