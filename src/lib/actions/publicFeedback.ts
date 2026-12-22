@@ -179,7 +179,7 @@ export async function submitPublicFeedback(input: PublicFeedbackInput): Promise<
   // visible in the audit log without GitHub. Ids/flags only — never the report text or email.
   await logAudit(null, "PUBLIC_FEEDBACK_SUBMITTED", "PublicFeedback", issue.number, { type: data.type, issueNumber: issue.number }, ip ?? undefined)
 
-  const contact = data.reporterEmail &&data.reporterEmail.length > 0 ? data.reporterEmail : undefined
+  const contact = data.reporterEmail && data.reporterEmail.length > 0 ? data.reporterEmail : undefined
   // Fire-and-forget — a mail failure must never affect the visitor's success.
   void notifyChurch({ typeLabel, summary, details, contact, issueNumber: issue.number, pageUrl: safePageUrl, timestamp }).catch(() => {})
 

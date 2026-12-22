@@ -24,6 +24,7 @@ import { verifyTurnstile } from "@/lib/turnstile"
 import { dbRateLimit, dbRateLimitRefund } from "@/lib/dbRateLimit"
 import { sendEmail } from "@/lib/email"
 import { logAudit } from "@/lib/audit"
+import { headers } from "next/headers"
 import { prisma } from "@/lib/prisma"
 
 const mockAudit = logAudit as jest.Mock
@@ -84,6 +85,12 @@ it("records a local audit row (type, issue number, ip) without report text", asy
     { type: "BUG", issueNumber: 42 },
     "10.0.0.1"
   )
+})
+
+it("records the audit row with no ip when the client ip cannot be resolved", async () => {
+  ;(headers as jest.Mock).mockResolvedValueOnce({ get: () => null })
+  await submitPublicFeedback(bug)
+  expect(mockAudit).toHaveBeenCalledWith(null, "PUBLIC_FEEDBACK_SUBMITTED", "PublicFeedback", 42, { type: "BUG", issueNumber: 42 }, undefined)
 })
 
 it("records no audit row when the issue could not be filed", async () => {
