@@ -136,6 +136,7 @@ describe("ReconciliationPage", () => {
     mockTxGroupBy
       .mockResolvedValueOnce([])  // reconciledByType (empty)
       .mockResolvedValueOnce([])  // unreconciledByType (empty)
+      .mockResolvedValue([])      // outstanding totals (empty)
     // Running balance aggregates: income = $1001.00, expense = $0
     mockTxAggregate
       .mockResolvedValueOnce({ _sum: { amount: dec("1001.00") } })  // income
@@ -146,6 +147,60 @@ describe("ReconciliationPage", () => {
 
     // Calculated = 1000.00 + 1001.00 - 0 = 2001.00 (already uses toCents — verify no regression)
     expect(html).toContain("$2,001.00")
+  })
+
+  it("shows outstanding items and an adjusted bank balance that explains a mid-month gap", async () => {
+    mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
+    // Book = 1000.00 + 150.00 income - 50.00 expense = 1100.00
+    mockObFindUnique.mockResolvedValue({
+      amount: dec("1000.00"),
+      asOfDate: new Date("2025-07-01"),
+    })
+    // Bank shows 1000.00: the 150.00 deposit and 50.00 payment are unpresented
+    mockStatementFindUnique.mockResolvedValue({ closingBalance: dec("1000.00") })
+    mockTxFindMany.mockResolvedValue([
+      {
+        id: 7,
+        date: new Date("2025-07-10"),
+        description: "Unpresented cheque",
+        amount: dec("50.00"),
+        type: "EXPENSE",
+        reconciled: false,
+        family: null,
+      },
+    ])
+    mockTxGroupBy
+      .mockResolvedValueOnce([]) // reconciledByType
+      .mockResolvedValueOnce([]) // unreconciledByType
+      .mockResolvedValueOnce([
+        { type: "INCOME", _sum: { amount: dec("150.00") } },
+        { type: "EXPENSE", _sum: { amount: dec("50.00") } },
+      ]) // outstanding totals
+    mockTxAggregate
+      .mockResolvedValueOnce({ _sum: { amount: dec("150.00") } })
+      .mockResolvedValueOnce({ _sum: { amount: dec("50.00") } })
+
+    const element = await ReconciliationPage(makeProps({ to: "2025-07-15" }))
+    const html = renderToStaticMarkup(element as React.ReactElement)
+
+    expect(html).toContain("Outstanding items")
+    expect(html).toContain("Unpresented cheque")
+    // adjusted = 1000 + 150 - 50 = 1100 = book, so the difference is zero
+    expect(html).toContain("Adjusted bank balance")
+    expect(html).toContain("Explained by outstanding items")
+  })
+
+  it("omits the outstanding-items panel when there is no opening balance", async () => {
+    mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
+    mockObFindUnique.mockResolvedValue(null)
+    mockStatementFindUnique.mockResolvedValue(null)
+    mockTxFindMany.mockResolvedValue([])
+    mockTxGroupBy.mockResolvedValue([])
+    mockTxAggregate.mockResolvedValue({ _sum: { amount: null } })
+
+    const element = await ReconciliationPage(makeProps())
+    const html = renderToStaticMarkup(element as React.ReactElement)
+    expect(html).not.toContain("Outstanding items")
   })
 
   it("ignores impossible calendar dates in from/to and falls back to defaults", async () => {
