@@ -7,7 +7,7 @@ jest.mock("@/lib/prisma", () => {
   const m = {
     group: { findFirst: jest.fn() },
     groupMessage: { create: jest.fn(), findFirst: jest.fn() },
-    groupMessageRecipient: { createMany: jest.fn() },
+    groupMessageRecipient: { createMany: jest.fn(), updateMany: jest.fn() },
     groupLeaderAccess: { findUnique: jest.fn() },
     rateLimit: { deleteMany: jest.fn() },
     $transaction: jest.fn(),
@@ -39,13 +39,13 @@ import { logAuditTx } from "@/lib/audit"
 import { dbRateLimit, dbRateLimitRefund } from "@/lib/dbRateLimit"
 import { selectRecipients } from "@/lib/groupRecipients"
 import { deliverGroupMessage } from "@/lib/groupMessageDeliver"
-import { sendGroupMessage } from "@/lib/actions/groupMessage"
+import { sendGroupMessage, retryFailedGroupMessageRecipients } from "@/lib/actions/groupMessage"
 
 const as = (role: UserRole | undefined) => (auth as jest.Mock).mockResolvedValue(role ? { user: { id: "9", role } } : null)
 const p = prisma as unknown as {
   group: { findFirst: jest.Mock }
   groupMessage: { create: jest.Mock; findFirst: jest.Mock }
-  groupMessageRecipient: { createMany: jest.Mock }
+  groupMessageRecipient: { createMany: jest.Mock; updateMany: jest.Mock }
   groupLeaderAccess: { findUnique: jest.Mock }
   rateLimit: { deleteMany: jest.Mock }
   $transaction: jest.Mock
@@ -196,5 +196,61 @@ describe("sendGroupMessage", () => {
 
   it("invalid group id is refused", async () => {
     expect(await run(-1)).toEqual({ error: "Invalid group" })
+  })
+})
+
+describe("retryFailedGroupMessageRecipients", () => {
+  beforeEach(() => {
+    p.groupMessage.findFirst.mockResolvedValue({ id: 70 })
+    p.groupMessageRecipient.updateMany.mockResolvedValue({ count: 2 })
+  })
+
+  it("re-queues only FAILED rows, audits, and drains the message", async () => {
+    expect(await retryFailedGroupMessageRecipients(4, 70)).toEqual({ success: expect.stringContaining("Retrying 2 failed recipients") })
+    expect(p.groupMessage.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 70, groupId: 4, group: { archivedAt: null } } }))
+    expect(p.groupMessageRecipient.updateMany).toHaveBeenCalledWith({
+      where: { messageId: 70, status: "FAILED" },
+      data: { status: "PENDING", attempts: 0, claimedAt: null },
+    })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 9, "GROUP_MESSAGE_RETRIED", "Group", 4, { messageId: 70, recipients: 2 })
+    expect(deliverGroupMessage).toHaveBeenCalledWith(70)
+  })
+
+  it("says so and does not drain when nothing is FAILED", async () => {
+    p.groupMessageRecipient.updateMany.mockResolvedValue({ count: 0 })
+    expect(await retryFailedGroupMessageRecipients(4, 70)).toEqual({ error: "No failed recipients to retry" })
+    expect(logAuditTx).not.toHaveBeenCalled()
+    expect(deliverGroupMessage).not.toHaveBeenCalled()
+  })
+
+  it("IDOR: a message from another group (or an archived group) is refused", async () => {
+    p.groupMessage.findFirst.mockResolvedValue(null)
+    expect(await retryFailedGroupMessageRecipients(4, 99)).toEqual({ error: "Message not found" })
+    expect(p.groupMessageRecipient.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("an organiser not linked to the group is refused", async () => {
+    as(UserRole.EVENT_ORGANISER)
+    p.groupLeaderAccess.findUnique.mockResolvedValue(null)
+    expect(await retryFailedGroupMessageRecipients(4, 70)).toEqual({ error: "Unauthorized" })
+    expect(p.groupMessageRecipient.updateMany).not.toHaveBeenCalled()
+  })
+
+  it.each([UserRole.VIEWER, UserRole.AUDITOR])("%s is refused", async (role) => {
+    as(role)
+    expect(await retryFailedGroupMessageRecipients(4, 70)).toEqual({ error: "Unauthorized" })
+    expect(p.groupMessageRecipient.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("invalid ids are refused", async () => {
+    expect(await retryFailedGroupMessageRecipients(4, -1)).toEqual({ error: "Invalid ID" })
+    expect(await retryFailedGroupMessageRecipients(0, 70)).toEqual({ error: "Invalid ID" })
+    expect(await retryFailedGroupMessageRecipients(4, { id: 1 } as unknown as number)).toEqual({ error: "Invalid ID" })
+    expect(p.groupMessage.findFirst).not.toHaveBeenCalled()
+  })
+
+  it("a failing drain does not fail the action", async () => {
+    ;(deliverGroupMessage as jest.Mock).mockRejectedValue(new Error("smtp down"))
+    expect(await retryFailedGroupMessageRecipients(4, 70)).toEqual({ success: expect.any(String) })
   })
 })

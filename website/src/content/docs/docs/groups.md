@@ -39,6 +39,11 @@ sharing an address.
 - **Sent messages** shows the latest 20 messages (use *Older messages* for earlier ones), each
   with a count per status: *Queued*, *Sent*, *Failed* or *Unconfirmed*. Opening a message lists
   the people who have not been sent it yet; people who received it are counted, not listed.
+- When a message has *Failed* people, opening it shows **Retry N failed recipients**. It gives
+  each of them a fresh set of tries and sends again straight away, even after the automatic
+  retries ran out or the 7 days passed. Only *Failed* people are retried: *Unconfirmed* ones (the
+  mail may already have gone out) and people who were *Sent* are never emailed again, so a retry
+  cannot cause a duplicate. Anyone no longer eligible (left the group, opted out) simply fails again.
 - A send that fails cleanly (for example the mail server was unreachable) is retried
   automatically, up to 3 tries, for 7 days after the message was written. A person who is no
   longer eligible when the email goes out (left the group, archived, opted out, or no address) is

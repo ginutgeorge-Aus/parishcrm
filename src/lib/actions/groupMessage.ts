@@ -22,7 +22,11 @@ import { selectRecipients } from "@/lib/groupRecipients"
 import { deliverGroupMessage } from "@/lib/groupMessageDeliver"
 import { GROUP_MESSAGE_USER_LIMIT, GROUP_MESSAGE_USER_WINDOW_MS, GROUP_MESSAGE_WINDOW_MS, GroupMessageSchema } from "@/lib/groups"
 import { isValidPgId } from "@/lib/validation"
-import type { ActionResult } from "./types"
+import { z } from "zod"
+import { DeliveryStatus } from "@/lib/generated/prisma/enums"
+import { actorId } from "@/lib/actor"
+import { guardedAction, pgIdArg } from "@/lib/guardedAction"
+import type { ActionResult, ActionResultWithSuccess } from "./types"
 
 const UNAUTHORIZED = "Unauthorized"
 
@@ -121,4 +125,49 @@ export async function sendGroupMessage(groupId: number, _prev: ActionResult, for
   revalidatePath(`/groups/${groupId}/messages`)
   revalidatePath(`/my-groups/${groupId}/messages`)
   redirect(canManageGroups(role) ? `/groups/${groupId}/messages` : `/my-groups/${groupId}/messages`)
+}
+
+/**
+ * Re-queue one message's FAILED recipients (attempts used up, or the automatic retry
+ * window passed) and drain them again. Only FAILED rows are touched: that status means
+ * a clean pre-delivery failure (nothing went out), so this cannot duplicate a send.
+ * UNKNOWN (mail may be out) and SENT rows are never re-queued. Same guards as sending,
+ * plus the message must belong to the group and the group must be live.
+ * @param groupId the group the message was sent to
+ * @param messageId the message whose failed recipients to retry
+ */
+export async function retryFailedGroupMessageRecipients(groupId: number, messageId: number): Promise<ActionResultWithSuccess> {
+  return guardedAction(
+    { guard: canEditOrOrganise, blockInDemo: true, args: z.tuple([pgIdArg, pgIdArg]) },
+    [groupId, messageId],
+    async ({ session }, [groupId, messageId]): Promise<ActionResultWithSuccess> => {
+      const userId = actorId(session)
+      if (!(await canManageGroupMembers(userId, groupId, session.user.role))) return { error: UNAUTHORIZED }
+
+      // IDOR guard: the message must belong to this group, and the group must be live.
+      const msg = await prisma.groupMessage.findFirst({ where: { id: messageId, groupId, group: { archivedAt: null } }, select: { id: true } })
+      if (!msg) return { error: "Message not found" }
+
+      const requeued = await prisma.$transaction(async (tx) => {
+        const r = await tx.groupMessageRecipient.updateMany({
+          where: { messageId, status: DeliveryStatus.FAILED },
+          data: { status: DeliveryStatus.PENDING, attempts: 0, claimedAt: null },
+        })
+        if (r.count > 0) await logAuditTx(tx, userId, "GROUP_MESSAGE_RETRIED", "Group", groupId, { messageId, recipients: r.count })
+        return r.count
+      })
+      if (requeued === 0) return { error: "No failed recipients to retry" }
+
+      after(async () => {
+        try {
+          await deliverGroupMessage(messageId)
+        } catch (err) {
+          logger.error(`[groupMessage] retry drain failed for message ${messageId}: ${err instanceof Error ? err.name : "error"}`)
+        }
+      })
+      revalidatePath(`/groups/${groupId}/messages`)
+      revalidatePath(`/my-groups/${groupId}/messages`)
+      return { success: `Retrying ${requeued} failed ${requeued === 1 ? "recipient" : "recipients"}. Refresh in a minute to see the result.` }
+    },
+  )
 }
