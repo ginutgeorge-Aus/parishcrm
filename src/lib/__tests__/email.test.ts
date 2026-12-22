@@ -301,6 +301,10 @@ describe("email", () => {
     it("drops any entry containing CR/LF so it cannot inject a header line", () => {
       expect(splitRecipients("a@x.com\r\nBcc: evil@z.com, ok@x.com")).toEqual(["ok@x.com"])
     })
+
+    it("keeps an address whose only CR/LF is edge whitespace: the trimmed value is clean, so a line-per-address list still works", () => {
+      expect(splitRecipients("a@x.com,\r\nb@y.com\r\n")).toEqual(["a@x.com", "b@y.com"])
+    })
   })
 
   describe("Resend transport (RESEND_API_KEY set)", () => {
