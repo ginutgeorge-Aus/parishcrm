@@ -63,7 +63,7 @@ export const AU_STATES = ["NSW", "VIC", "QLD", "SA", "WA", "TAS", "ACT", "NT"] a
 /** Family home address: all four parts required, Australian state and 4-digit postcode. */
 export const addressSchema = z.object({
   street: text(500),
-  suburb: text(200),
+  suburb: text(100), // matches the family edit schema, so an approved address can be edited later
   state: z.enum(AU_STATES, { error: "Choose a state" }),
   postcode: z.string().trim().regex(/^\d{4}$/, "Enter a 4-digit postcode"),
 })

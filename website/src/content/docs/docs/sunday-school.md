@@ -169,7 +169,7 @@ read-only viewers); the parent's note goes on the parent. A child who is **alrea
 matched by name: the same grade, photo consent and allergy lines are **added below** their existing
 notes and pastoral notes (nothing is overwritten), a missing date of birth or emergency contact is
 filled in, and the class you pick adds or moves their enrolment as usual. If the parent is already
-in the family, their note is added below their existing notes. A **new** family gets the submitted home address (stored encrypted); a family you merge into keeps its address, and the submitted one is added only when the family has none. Two people in one request cannot share
+in the family, their note is added below their existing notes. A **new** family gets the submitted home address (stored encrypted); a family you merge into keeps its address by default (the approval screen shows both and lets you pick the submitted one), and a family with no address always gets the submitted one. Two people in one request cannot share
 a name. Approval stops with a message, and nothing is saved, when: an adult in the family has a
 child's name (or a child has the parent's name); an archived person holds a submitted name (restore
 them first); a same-named child has a different date of birth (a different child, so check the

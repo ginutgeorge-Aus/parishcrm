@@ -629,7 +629,8 @@ async function applyFamilyAddress(
   if (!a) return
   const fam = await tx.family.findUnique({ where: { id: familyId }, select: { address: true, suburb: true, state: true, postcode: true } })
   if (!fam) return
-  const hasAddress = !!(fam.address || fam.suburb || fam.state || fam.postcode)
+  // Same reading as the review screen: parts that cannot be decrypted count as blank, so the two never disagree.
+  const hasAddress = storedAddress(fam) !== null
   if (hasAddress && choice !== "registration") return
   const data: Record<string, unknown> = { address: a.street, suburb: a.suburb, state: a.state, postcode: a.postcode }
   encryptFamilyFields(data as never)
