@@ -32,6 +32,11 @@ describe("activeFilterChips", () => {
     ])
   })
 
+  it("shows no chip for an unrecognised type or reconciled value (the list ignores them)", () => {
+    expect(chipsFor("type=bogus&reconciled=maybe")).toEqual([])
+    expect(chipsFor("reconciled=all")).toEqual([])
+  })
+
   it("shows a chip for the fund filter", () => {
     expect(chipsFor("fund=none")).toEqual([{ keys: ["fund"], label: "No fund" }])
     expect(chipsFor("fund=general:3")).toEqual([{ keys: ["fund"], label: "General fund" }])

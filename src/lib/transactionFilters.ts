@@ -97,7 +97,8 @@ export function activeFilterChips(
     chips.push({ keys: ["account"], label: a ? `${a.code} ${a.name}` : `Account ${account}` })
   }
   const type = params.get("type")
-  if (type) chips.push({ keys: ["type"], label: type === "INCOME" ? "Income" : "Expense" })
+  // Only values the list actually applies get a chip; an unrecognised one is ignored by the query, so it must not claim a filter.
+  if (type === "INCOME" || type === "EXPENSE") chips.push({ keys: ["type"], label: type === "INCOME" ? "Income" : "Expense" })
   const family = params.get("family")
   if (family) {
     const f = lookups.families.find((x) => String(x.id) === family)
@@ -116,7 +117,7 @@ export function activeFilterChips(
     chips.push({ keys: ["fund"], label })
   }
   const reconciled = params.get("reconciled")
-  if (reconciled) chips.push({ keys: ["reconciled"], label: reconciled === "true" ? "Reconciled" : "Pending" })
+  if (reconciled === "true" || reconciled === "false") chips.push({ keys: ["reconciled"], label: reconciled === "true" ? "Reconciled" : "Pending" })
   return chips
 }
 
