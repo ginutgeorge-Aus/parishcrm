@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
-import { approveSundaySchoolRegistration, markSundaySchoolRegistrationPaid, rejectSundaySchoolRegistration, type RegistrationMatch } from "@/lib/actions/sundaySchoolRegistration"
+import { approveSundaySchoolRegistration, markSundaySchoolRegistrationPaid, rejectSundaySchoolRegistration, type RegistrationMatch, type ReviewAddress } from "@/lib/actions/sundaySchoolRegistration"
 import { Button } from "@/components/ui/button"
 import { FormFeedback } from "@/components/ui/FormFeedback"
 import { Textarea } from "@/components/ui/textarea"
@@ -24,12 +24,16 @@ type Reg = {
   payment: { method: "CARD" | "BANK_TRANSFER" | null; status: "UNPAID" | "PAID"; feeCents: number | null }
   photoConsent: boolean
   notes: string | null
+  /** Home address from the form; null on a registration stored before it was collected. */
+  address?: ReviewAddress | null
   children: { name: string; dateOfBirth: string; grade: string; medicalNotes: string | null; medicalWithheld?: boolean }[]
   /** null = the family-match lookup failed (distinct from "no matches"): approval waits for a reload. */
   matches: RegistrationMatch[] | null
 }
 type UnreadableReg = { id: number; submitted: string; unreadable: true }
 type ClassOpt = { id: number; name: string; location: string }
+
+const addressLine = (a: ReviewAddress) => `${a.street}, ${a.suburb} ${a.state} ${a.postcode}`
 
 const REASON: Record<RegistrationMatch["reason"], string> = { email: "same email", mobile: "same mobile", surname: "same surname" }
 
@@ -75,10 +79,14 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
   const [familyId, setFamilyId] = useState<number | null>(null) // null = create new family
+  const [addressChoice, setAddressChoice] = useState<"keep" | "registration">("keep")
   const [classFor, setClassFor] = useState<(number | null)[]>(reg.children.map(() => null))
   const [rejecting, setRejecting] = useState(false)
   const [note, setNote] = useState("")
   const { confirm, dialog } = useConfirm()
+  const matched = familyId === null ? undefined : (reg.matches ?? []).find((m) => m.familyId === familyId)
+  // The chosen family's stored address, when it has one: only then is there something to choose between.
+  const existingAddress = matched?.address ?? null
   const markPaidButton = useRef<HTMLButtonElement>(null)
   const refocusMarkPaid = useRef(false)
   // The button is disabled while the action runs and a disabled button cannot take focus, so restore it once pending ends.
@@ -136,6 +144,7 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
             <span className="text-muted-foreground"> · {x.email} · {x.mobile}</span>
           </p>
         ))}
+        {reg.address && <p className="text-sm text-muted-foreground" data-testid="registration-address">Address: {addressLine(reg.address)}</p>}
         <p className="text-sm text-muted-foreground">Submitted {reg.submitted}</p>
         <p className="text-sm text-muted-foreground">Emergency contact: {reg.emergency.name}, {reg.emergency.phone} · Photo consent: {reg.photoConsent ? "yes" : "no"}</p>
         {reg.notes && <p className="mt-1 text-sm">Note: {reg.notes}</p>}
@@ -187,8 +196,8 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
 
       <div className="space-y-2">
         <p className="text-sm font-medium">Family</p>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="radio" name={`fam-${reg.id}`} checked={familyId === null} onChange={() => setFamilyId(null)} />
+        <label htmlFor={`fam-${reg.id}-new`} className="flex items-center gap-2 text-sm">
+          <input id={`fam-${reg.id}-new`} type="radio" name={`fam-${reg.id}`} checked={familyId === null} onChange={() => { setFamilyId(null); setAddressChoice("keep") }} />
           Create a new family
         </label>
         {reg.matches === null && (
@@ -202,8 +211,8 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
           </p>
         )}
         {(reg.matches ?? []).map((m) => (
-          <label key={`${m.familyId}-${m.reason}`} className="flex items-center gap-2 text-sm">
-            <input type="radio" name={`fam-${reg.id}`} checked={familyId === m.familyId} onChange={() => setFamilyId(m.familyId)} />
+          <label key={`${m.familyId}-${m.reason}`} htmlFor={`fam-${reg.id}-${m.familyId}-${m.reason}`} className="flex items-center gap-2 text-sm">
+            <input id={`fam-${reg.id}-${m.familyId}-${m.reason}`} type="radio" name={`fam-${reg.id}`} checked={familyId === m.familyId} onChange={() => { setFamilyId(m.familyId); setAddressChoice("keep") }} />
             <span>
               Add to{" "}
               <Link href={`/families/${m.familyId}`} target="_blank" rel="noopener noreferrer" className="text-primary underline">{m.familyName}</Link>{" "}
@@ -213,13 +222,30 @@ function ReadableRegistration({ reg, classes, yearLocked, year }: Readonly<{ reg
         ))}
       </div>
 
+      {existingAddress && reg.address && (
+        <fieldset className="space-y-2 rounded-md border p-3 text-sm" data-testid="address-choice">
+          <legend className="px-1 font-medium">Home address differs: which should the family keep?</legend>
+          <label htmlFor={`addr-${reg.id}-keep`} className="flex items-start gap-2">
+            <input id={`addr-${reg.id}-keep`} type="radio" name={`addr-${reg.id}`} checked={addressChoice === "keep"} onChange={() => setAddressChoice("keep")} />
+            <span><span className="font-medium">Keep existing</span><br /><span className="text-muted-foreground">{addressLine(existingAddress)}</span></span>
+          </label>
+          <label htmlFor={`addr-${reg.id}-registration`} className="flex items-start gap-2">
+            <input id={`addr-${reg.id}-registration`} type="radio" name={`addr-${reg.id}`} checked={addressChoice === "registration"} onChange={() => setAddressChoice("registration")} />
+            <span><span className="font-medium">Use registration&apos;s</span><br /><span className="text-muted-foreground">{addressLine(reg.address)}</span></span>
+          </label>
+        </fieldset>
+      )}
+      {matched && !existingAddress && reg.address && (
+        <p className="text-sm text-muted-foreground">This family has no address yet, so the registration&apos;s address will be added.</p>
+      )}
+
       <FormFeedback state={{ error }} />
       <div className="flex flex-wrap gap-3">
         <Button
           disabled={pending || reg.matches === null || (familyId !== null && !(reg.matches ?? []).some((m) => m.familyId === familyId))}
           onClick={() => run(() => approveSundaySchoolRegistration(
             reg.id,
-            familyId === null ? { mode: "create" } : { mode: "merge", familyId },
+            familyId === null ? { mode: "create" } : { mode: "merge", familyId, ...(existingAddress && reg.address && addressChoice === "registration" ? { address: "registration" as const } : {}) },
             // A year locked after a class was picked: that placement would be rejected, so submit none.
             classFor.map((classId, childIndex) => ({ childIndex, classId: yearLocked ? null : classId })),
           ))}

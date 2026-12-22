@@ -32,7 +32,7 @@ const reg = {
     { name: "Sam Example", dateOfBirth: "2018-03-04", grade: "Year 2", medicalNotes: "Peanut allergy" },
     { name: "Kim Example", dateOfBirth: "2020-05-06", grade: "Prep", medicalNotes: null },
   ],
-  matches: [{ familyId: 42, familyName: "Example", reason: "email" as const, memberCount: 3 }],
+  matches: [{ familyId: 42, familyName: "Example", reason: "email" as const, memberCount: 3, address: null }],
 }
 const classes = [{ id: 3, name: "Year 2", location: "Hall" }]
 
@@ -71,6 +71,60 @@ it("merges into the chosen existing family", async () => {
   fireEvent.click(screen.getByLabelText(/Add to/))
   fireEvent.click(screen.getByRole("button", { name: "Approve" }))
   await waitFor(() => expect(approve).toHaveBeenCalledWith(9, { mode: "merge", familyId: 42 }, expect.any(Array)))
+})
+
+const regAddress = { street: "1 Example St", suburb: "Sampletown", state: "NSW", postcode: "2000" }
+const oldAddress = { street: "9 Old Rd", suburb: "Oldtown", state: "VIC", postcode: "3000" }
+const withAddresses = { ...reg, address: regAddress, matches: [{ ...reg.matches[0], address: oldAddress }] }
+
+it("shows the registration's address in the details", () => {
+  render(<RegistrationReview reg={withAddresses} classes={classes} year={2027} />)
+  expect(screen.getByTestId("registration-address")).toHaveTextContent("1 Example St, Sampletown NSW 2000")
+})
+
+it("offers both addresses when the chosen family already has one, keeping the existing by default", async () => {
+  approve.mockResolvedValue({ success: "Registration approved", familyId: 42 })
+  render(<RegistrationReview reg={withAddresses} classes={classes} year={2027} />)
+  expect(screen.queryByTestId("address-choice")).not.toBeInTheDocument() // new family selected: no choice
+  fireEvent.click(screen.getByLabelText(/Add to/))
+  const choice = screen.getByTestId("address-choice")
+  expect(choice).toHaveTextContent("9 Old Rd, Oldtown VIC 3000")
+  expect(choice).toHaveTextContent("1 Example St, Sampletown NSW 2000")
+  expect(within(choice).getByLabelText(/Keep existing/)).toBeChecked()
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+  await waitFor(() => expect(approve).toHaveBeenCalledWith(9, { mode: "merge", familyId: 42 }, expect.any(Array)))
+})
+
+it("sends the registration's address when the reviewer picks it", async () => {
+  approve.mockResolvedValue({ success: "Registration approved", familyId: 42 })
+  render(<RegistrationReview reg={withAddresses} classes={classes} year={2027} />)
+  fireEvent.click(screen.getByLabelText(/Add to/))
+  fireEvent.click(within(screen.getByTestId("address-choice")).getByLabelText(/Use registration/))
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+  await waitFor(() => expect(approve).toHaveBeenCalledWith(9, { mode: "merge", familyId: 42, address: "registration" }, expect.any(Array)))
+})
+
+it("does not send the choice after switching back to a new family", async () => {
+  approve.mockResolvedValue({ success: "Registration approved", familyId: 42 })
+  render(<RegistrationReview reg={withAddresses} classes={classes} year={2027} />)
+  fireEvent.click(screen.getByLabelText(/Add to/))
+  fireEvent.click(within(screen.getByTestId("address-choice")).getByLabelText(/Use registration/))
+  fireEvent.click(screen.getByLabelText("Create a new family"))
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+  await waitFor(() => expect(approve).toHaveBeenCalledWith(9, { mode: "create" }, expect.any(Array)))
+})
+
+it("says the address will be added when the chosen family has none, with no choice", () => {
+  render(<RegistrationReview reg={{ ...withAddresses, matches: [{ ...reg.matches[0], address: null }] }} classes={classes} year={2027} />)
+  fireEvent.click(screen.getByLabelText(/Add to/))
+  expect(screen.queryByTestId("address-choice")).not.toBeInTheDocument()
+  expect(screen.getByText(/has no address yet/)).toBeInTheDocument()
+})
+
+it("shows no address choice for an older registration without an address", () => {
+  render(<RegistrationReview reg={{ ...reg, matches: [{ ...reg.matches[0], address: oldAddress }] }} classes={classes} year={2027} />)
+  fireEvent.click(screen.getByLabelText(/Add to/))
+  expect(screen.queryByTestId("address-choice")).not.toBeInTheDocument()
 })
 
 it("shows the approval result, naming any existing child that was updated", async () => {
