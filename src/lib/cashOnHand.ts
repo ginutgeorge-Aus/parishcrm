@@ -79,11 +79,15 @@ const MAX_CARRY_HOPS = 200
  * `carriedFromSessionId` provenance written when a session is auto-opened (the same link the close-time
  * roll-forward uses), so both successor creation and roll-forward are covered. Manually opened sessions
  * have no provenance and break the chain: their opening is a manual figure, not an inherited count.
+ * A variance from a session closed before `baselineFrom` is skipped: the CASH opening balance is anchored
+ * after it, so the ledger baseline already reflects the counted figure.
  * @param db client or transaction client
  * @param sessionId the session whose opening balance to trace back from
- * @returns summed inherited variance in cents (negative for a shortfall)
+ * @param baselineFrom latest CASH opening-balance anchor date, or null when there is none
+ * @returns summed inherited variance in cents (negative for a shortfall), or null when the chain is longer
+ *   than the walk limit so the total would be partial
  */
-async function inheritedVarianceCents(db: Db, sessionId: number): Promise<number> {
+async function inheritedVarianceCents(db: Db, sessionId: number, baselineFrom: Date | null): Promise<number | null> {
   let total = 0
   let id = sessionId
   const seen = new Set<number>([id])
@@ -94,23 +98,46 @@ async function inheritedVarianceCents(db: Db, sessionId: number): Promise<number
       select: { metadata: true },
     })
     const from = (log?.metadata as { carriedFromSessionId?: unknown } | null | undefined)?.carriedFromSessionId
-    if (typeof from !== "number" || seen.has(from)) break
-    const prior = await db.pettyCashSession.findUnique({ where: { id: from }, select: { status: true, closingVariance: true } })
-    if (prior?.status === "CLOSED" && prior.closingVariance !== null && prior.closingVariance !== undefined) total += toCents(prior.closingVariance)
+    if (typeof from !== "number" || seen.has(from)) return total
+    const prior = await db.pettyCashSession.findUnique({
+      where: { id: from },
+      select: { status: true, closingVariance: true, closedAt: true, title: true, openedAt: true },
+    })
+    if (prior?.status === "CLOSED" && prior.closingVariance !== null && prior.closingVariance !== undefined) {
+      if (baselineFrom === null || (prior.closedAt ?? sessionDateFromTitle(prior.title) ?? prior.openedAt) >= baselineFrom) {
+        total += toCents(prior.closingVariance)
+      }
+    }
     seen.add(from)
     id = from
   }
-  return total
+  // Walk limit reached: only a link still to follow makes the total partial.
+  const next = await db.auditLog.findFirst({
+    where: { action: "PETTY_CASH_SESSION_AUTO_OPENED", resourceType: "PettyCashSession", resourceId: id },
+    orderBy: { id: "desc" },
+    select: { metadata: true },
+  })
+  const more = (next?.metadata as { carriedFromSessionId?: unknown } | null | undefined)?.carriedFromSessionId
+  return typeof more === "number" && !seen.has(more) ? null : total
+}
+
+/** The cash-on-hand figure shown, plus the basis used to compare it with the ledger. */
+export type SessionsCash = {
+  /** The latest session's running balance, exactly as shown on its page. */
+  runningCents: number
+  /** Running balance minus inherited counted variances (comparable with the ledger); null when it cannot be traced. */
+  comparableCents: number | null
 }
 
 /**
- * The single cash-on-hand figure across all petty cash sessions (unaffected by list filters):
- * the latest session's cash, see {@link pickLatestSession}, minus counted variances inherited through its
- * opening balance (see {@link inheritedVarianceCents}) so it stays comparable with the ledger.
+ * The single cash-on-hand figure across all petty cash sessions (unaffected by list filters): the latest
+ * session's running balance (see {@link pickLatestSession}), plus a comparison basis that removes counted
+ * variances inherited through its opening balance (see {@link inheritedVarianceCents}) so it stays
+ * comparable with the ledger. The displayed figure is never adjusted.
  * @param db optional transaction client, so this and the ledger read share one snapshot
- * @returns cents, or null when there are no sessions
+ * @returns the figures, or null when there are no sessions
  */
-export async function getSessionsCashCents(db: Db = prisma): Promise<number | null> {
+export async function getSessionsCash(db: Db = prisma): Promise<SessionsCash | null> {
   const all = await db.pettyCashSession.findMany({ select: { id: true, title: true, openedAt: true } })
   const latest = pickLatestSession(all)
   if (!latest) return null
@@ -123,7 +150,15 @@ export async function getSessionsCashCents(db: Db = prisma): Promise<number | nu
       transfers: { select: { amount: true } },
     },
   })
-  return full ? sessionCashCents(full) - (await inheritedVarianceCents(db, latest.id)) : null
+  if (!full) return null
+  const runningCents = sessionCashCents(full)
+  const anchors = await db.accountOpeningBalance.findMany({
+    where: { paymentAccount: { kind: "CASH" } },
+    select: { asOfDate: true },
+  })
+  const baselineFrom = anchors.reduce<Date | null>((m, a) => (m === null || a.asOfDate > m ? a.asOfDate : m), null)
+  const inherited = await inheritedVarianceCents(db, latest.id, baselineFrom)
+  return { runningCents, comparableCents: inherited === null ? null : runningCents - inherited }
 }
 
 /**

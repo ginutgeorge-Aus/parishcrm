@@ -15,7 +15,7 @@ import { fmtAUD as fmt, sumCents, centsToNumber, sessionDateFromTitle, formatDMY
 import { buildSessionWhere, type PettyCashSearchParams } from "@/lib/pettyCashSessionFilters"
 import { APP_TIMEZONE } from "@/lib/appConfig"
 import { listImportedTransferCandidates } from "@/lib/pettyCashTransferCandidates"
-import { getSessionsCashCents, getCashLedgerCents, compareCashOnHand } from "@/lib/cashOnHand"
+import { getSessionsCash, getCashLedgerCents, compareCashOnHand } from "@/lib/cashOnHand"
 import { sydneyToday } from "@/lib/dates"
 
 export default async function PettyCashPage(
@@ -74,17 +74,22 @@ export default async function PettyCashPage(
   // CASH ledger balance so drift between the two shows up.
   // A failure here must not take the whole list down: fall back to "no figure".
   // Both reads share one repeatable-read snapshot so an entry committed between them cannot show as drift.
-  const [sessionsCents, ledgerCents] = await prisma
+  const [sessionsFigure, ledgerCents] = await prisma
     .$transaction(
       async (tx) => {
-        const sessionsFigure = await getSessionsCashCents(tx).catch(() => null)
+        const figure = await getSessionsCash(tx).catch(() => null)
         const ledgerFigure = await getCashLedgerCents(sydneyToday(), tx).catch(() => null)
-        return [sessionsFigure, ledgerFigure] as const
+        return [figure, ledgerFigure] as const
       },
       { isolationLevel: "RepeatableRead" }
     )
     .catch(() => [null, null] as const)
-  const comparison = sessionsCents === null ? null : compareCashOnHand(sessionsCents, ledgerCents)
+  // The headline is the session's own running balance; only the comparison uses the variance-adjusted basis.
+  const comparison =
+    sessionsFigure === null || sessionsFigure.comparableCents === null
+      ? null
+      : compareCashOnHand(sessionsFigure.comparableCents, ledgerCents)
+  const comparisonUnavailable = sessionsFigure !== null && sessionsFigure.comparableCents === null
 
   const userCanEdit = canAccessAccounting(session?.user?.role)
   const userIsAdmin = isAdmin(session?.user?.role)
@@ -160,9 +165,14 @@ export default async function PettyCashPage(
       <div className="rounded-lg border bg-card p-4 w-fit">
         <p className="text-xs text-muted-foreground">Cash on hand (latest session)</p>
         <p className="text-2xl font-semibold">
-          {comparison ? fmt(centsToNumber(comparison.sessionsCents)) : "—"}
+          {sessionsFigure ? fmt(centsToNumber(sessionsFigure.runningCents)) : "—"}
         </p>
-        {!comparison && <p className="mt-1 text-xs text-muted-foreground">No session figure available yet.</p>}
+        {!sessionsFigure && <p className="mt-1 text-xs text-muted-foreground">No session figure available yet.</p>}
+        {comparisonUnavailable && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            Ledger comparison unavailable: the session history is too long to trace back to a known balance.
+          </p>
+        )}
         {comparison?.status === "match" && (
           <p className="mt-1 text-xs text-muted-foreground">Matches the cash ledger balance.</p>
         )}

@@ -15,7 +15,7 @@ jest.mock("@/lib/actions/pettyCashSession", () => ({ ensureWeeklySession: jest.f
 jest.mock("@/lib/pettyCashTransferCandidates", () => ({ listImportedTransferCandidates: jest.fn() }))
 jest.mock("@/lib/cashOnHand", () => ({
   ...jest.requireActual("@/lib/cashOnHand"),
-  getSessionsCashCents: jest.fn().mockResolvedValue(12000),
+  getSessionsCash: jest.fn().mockResolvedValue({ runningCents: 12000, comparableCents: 12000 }),
   getCashLedgerCents: jest.fn().mockResolvedValue(11000),
 }))
 jest.mock("@/components/petty-cash/PettyCashFilters", () => ({ PettyCashFilters: () => <i /> }))
@@ -25,7 +25,7 @@ import PettyCashPage from "@/app/(dashboard)/accounting/petty-cash/page"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { listImportedTransferCandidates } from "@/lib/pettyCashTransferCandidates"
-import { getCashLedgerCents, getSessionsCashCents } from "@/lib/cashOnHand"
+import { getCashLedgerCents, getSessionsCash } from "@/lib/cashOnHand"
 
 const openSession = {
   id: 7, title: "Sunday 2026-12-13", status: "OPEN", openedAt: new Date("2026-12-13T00:00:00Z"), openingBalance: "0.00",
@@ -120,8 +120,26 @@ it("explains when there is no cash ledger to compare with", async () => {
 
 it("shows a placeholder when there is no session figure", async () => {
   ;(auth as jest.Mock).mockResolvedValue({ user: { id: "4", role: "AUDITOR" } })
-  ;(getSessionsCashCents as jest.Mock).mockResolvedValueOnce(null)
+  ;(getSessionsCash as jest.Mock).mockResolvedValueOnce(null)
   expect(await render()).toContain("No session figure available yet")
+})
+
+it("shows the running balance and says the comparison is unavailable when the variance chain cannot be traced", async () => {
+  ;(auth as jest.Mock).mockResolvedValue({ user: { id: "4", role: "AUDITOR" } })
+  ;(getSessionsCash as jest.Mock).mockResolvedValueOnce({ runningCents: 9000, comparableCents: null })
+  const html = await render()
+  expect(html).toContain("$90.00")
+  expect(html).toContain("Ledger comparison unavailable")
+  expect(html).not.toContain("Matches the cash ledger")
+})
+
+it("shows the unadjusted running balance as the headline while comparing on the adjusted basis", async () => {
+  ;(auth as jest.Mock).mockResolvedValue({ user: { id: "4", role: "AUDITOR" } })
+  ;(getSessionsCash as jest.Mock).mockResolvedValueOnce({ runningCents: 9000, comparableCents: 10000 })
+  ;(getCashLedgerCents as jest.Mock).mockResolvedValueOnce(10000)
+  const html = await render()
+  expect(html).toContain("$90.00")
+  expect(html).toContain("Matches the cash ledger balance")
 })
 
 it("still renders the list when the ledger lookup fails", async () => {

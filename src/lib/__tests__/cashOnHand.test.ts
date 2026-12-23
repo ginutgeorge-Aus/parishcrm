@@ -1,4 +1,4 @@
-import { pickLatestSession, sessionCashCents, compareCashOnHand, getCashLedgerCents, getSessionsCashCents } from "@/lib/cashOnHand"
+import { pickLatestSession, sessionCashCents, compareCashOnHand, getCashLedgerCents, getSessionsCash } from "@/lib/cashOnHand"
 import { prisma } from "@/lib/prisma"
 
 jest.mock("@/lib/prisma", () => ({
@@ -46,14 +46,17 @@ describe("compareCashOnHand", () => {
   })
 })
 
-describe("getSessionsCashCents", () => {
+describe("getSessionsCash", () => {
+  beforeEach(() => {
+    ;(prisma.accountOpeningBalance.findMany as jest.Mock).mockResolvedValue([])
+  })
   it("reads the latest session by date, ignoring list filters", async () => {
     const m = prisma as unknown as { pettyCashSession: { findMany: jest.Mock; findUnique: jest.Mock } }
     m.pettyCashSession.findMany.mockResolvedValue([s(1, "14-DEC-2025"), s(2, "21-DEC-2025")])
     m.pettyCashSession.findUnique.mockResolvedValue({
       openingBalance: "10.00", receipts: [{ amount: "5.00" }], expenses: [], transfers: [],
     })
-    expect(await getSessionsCashCents()).toBe(1500)
+    expect(await getSessionsCash()).toEqual({ runningCents: 1500, comparableCents: 1500 })
     expect(m.pettyCashSession.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 2 } }))
   })
   it("reads through a supplied transaction client instead of the global one", async () => {
@@ -63,8 +66,9 @@ describe("getSessionsCashCents", () => {
         findUnique: jest.fn().mockResolvedValue({ openingBalance: "1.00", receipts: [], expenses: [], transfers: [] }),
       },
       auditLog: { findFirst: jest.fn().mockResolvedValue(null) },
+      accountOpeningBalance: { findMany: jest.fn().mockResolvedValue([]) },
     }
-    expect(await getSessionsCashCents(tx as never)).toBe(100)
+    expect(await getSessionsCash(tx as never)).toEqual({ runningCents: 100, comparableCents: 100 })
     expect(tx.pettyCashSession.findMany).toHaveBeenCalled()
   })
   it("excludes counted variances inherited through the auto-open chain", async () => {
@@ -85,9 +89,10 @@ describe("getSessionsCashCents", () => {
           return from === undefined ? null : { metadata: { carriedFromSessionId: from } }
         }),
       },
+      accountOpeningBalance: { findMany: jest.fn().mockResolvedValue([]) },
     }
     // 9500 running balance - (-500 + 200) = 9800: the ledger never saw either variance.
-    expect(await getSessionsCashCents(tx as never)).toBe(9800)
+    expect(await getSessionsCash(tx as never)).toEqual({ runningCents: 9500, comparableCents: 9800 })
   })
   it("ignores a still-open prior and a count-less close", async () => {
     const tx = {
@@ -99,13 +104,46 @@ describe("getSessionsCashCents", () => {
             : { status: "OPEN", closingVariance: null }),
       },
       auditLog: { findFirst: jest.fn().mockImplementation(async ({ where }: { where: { resourceId: number } }) => (where.resourceId === 2 ? { metadata: { carriedFromSessionId: 1 } } : null)) },
+      accountOpeningBalance: { findMany: jest.fn().mockResolvedValue([]) },
     }
-    expect(await getSessionsCashCents(tx as never)).toBe(1000)
+    expect(await getSessionsCash(tx as never)).toEqual({ runningCents: 1000, comparableCents: 1000 })
+  })
+  it("skips a variance closed before the CASH opening-balance anchor (baseline already counts it)", async () => {
+    // Session 2 auto-opened from 1 (counted $10 short, closed 2025-12-14); CASH opening balance anchored 2025-12-21.
+    const mk = (anchor: string) => ({
+      pettyCashSession: {
+        findMany: jest.fn().mockResolvedValue([s(1, "14-DEC-2025"), s(2, "21-DEC-2025")]),
+        findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: number } }) =>
+          where.id === 2
+            ? { openingBalance: "90.00", receipts: [], expenses: [], transfers: [] }
+            : { status: "CLOSED", closingVariance: "-10.00", closedAt: new Date("2025-12-14T05:00:00Z"), title: "14-DEC-2025", openedAt: new Date("2025-12-07T00:00:00Z") }),
+      },
+      auditLog: { findFirst: jest.fn().mockImplementation(async ({ where }: { where: { resourceId: number } }) => (where.resourceId === 2 ? { metadata: { carriedFromSessionId: 1 } } : null)) },
+      accountOpeningBalance: { findMany: jest.fn().mockResolvedValue([{ asOfDate: new Date(anchor) }]) },
+    })
+    expect(await getSessionsCash(mk("2025-12-21T00:00:00Z") as never)).toEqual({ runningCents: 9000, comparableCents: 9000 })
+    // Anchor earlier than the close: the variance happened inside the ledger period, so it is still excluded from drift.
+    expect(await getSessionsCash(mk("2025-12-01T00:00:00Z") as never)).toEqual({ runningCents: 9000, comparableCents: 10000 })
+  })
+  it("reports no comparison basis when the auto-open chain exceeds the walk limit", async () => {
+    // Every session carries from the previous one (endless chain), so the 200-hop walk is partial.
+    const tx = {
+      pettyCashSession: {
+        findMany: jest.fn().mockResolvedValue([s(1000, "21-DEC-2025")]),
+        findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: number } }) =>
+          where.id === 1000
+            ? { openingBalance: "10.00", receipts: [], expenses: [], transfers: [] }
+            : { status: "CLOSED", closingVariance: "-1.00" }),
+      },
+      auditLog: { findFirst: jest.fn().mockImplementation(async ({ where }: { where: { resourceId: number } }) => ({ metadata: { carriedFromSessionId: where.resourceId - 1 } })) },
+      accountOpeningBalance: { findMany: jest.fn().mockResolvedValue([]) },
+    }
+    expect(await getSessionsCash(tx as never)).toEqual({ runningCents: 1000, comparableCents: null })
   })
   it("returns null with no sessions", async () => {
     const m = prisma as unknown as { pettyCashSession: { findMany: jest.Mock } }
     m.pettyCashSession.findMany.mockResolvedValue([])
-    expect(await getSessionsCashCents()).toBeNull()
+    expect(await getSessionsCash()).toBeNull()
   })
 })
 
