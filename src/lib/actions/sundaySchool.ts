@@ -346,7 +346,7 @@ export async function searchEnrolCandidates(
       if (!cls) return { error: "Class not found" }
       const q = query.trim().slice(0, 100)
       if (q.length < MIN_ENROL_SEARCH) return { people: [] }
-      if (!rateLimit(`ss-enrol-search:${actorId(session)}`, ENROL_SEARCH_RATE, ENROL_SEARCH_WINDOW_MS)) {
+      if (!(await rateLimit(`ss-enrol-search:${actorId(session)}`, ENROL_SEARCH_RATE, ENROL_SEARCH_WINDOW_MS))) {
         return { error: "Too many searches. Wait a minute and try again." }
       }
       // Every word must be a real fragment: single letters would match almost everyone.
