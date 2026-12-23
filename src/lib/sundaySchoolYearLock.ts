@@ -41,28 +41,36 @@ export async function holdYear(tx: Prisma.TransactionClient, year: number, mode:
 }
 
 /**
- * Inside a transaction, take FOR SHARE (or FOR UPDATE, see `mode`) on the
- * live class row (a concurrent archive waits), then the year's shared advisory lock (see holdYear), then
- * check the year's lock row. Returns "gone" for a missing/archived class,
- * "locked" when its year is closed.
+ * Inside a transaction: read the live class's year (no row lock), take the year's shared
+ * advisory lock (see holdYear), then FOR SHARE (or FOR UPDATE, see `mode`) on the class row (a
+ * concurrent archive waits), then check the year's lock row. The year lock comes BEFORE the row
+ * lock, the order closers and undoRollover use (exclusive year lock, then delete the class rows),
+ * so neither side waits on the other while holding what it needs. A class's year never changes,
+ * so the peeked year is the row's year. Returns "gone" for a missing/archived class (including
+ * one archived while we queued for the year lock), "locked" when its year is closed.
  */
 export async function lockLiveClass(
   tx: Prisma.TransactionClient,
   classId: number,
   mode: "share" | "update" = "share",
 ): Promise<ClassLockState> {
+  // nosemgrep: crm-no-raw-sql — plain read to learn the year before locking in the closers' order
+  const peek = await tx.$queryRaw<{ year: number }[]>`
+    SELECT year FROM "SundaySchoolClass" WHERE id = ${classId} AND "archivedAt" IS NULL`
+  if (peek.length === 0) return "gone"
+  const { year } = peek[0]
+  await holdYear(tx, year, "shared")
   // "update" for callers that then update the class row itself: two such
   // callers holding FOR SHARE would each wait to upgrade it and deadlock.
   const rows = mode === "update"
     // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
-    ? await tx.$queryRaw<{ id: number; year: number }[]>`
-      SELECT id, year FROM "SundaySchoolClass" WHERE id = ${classId} AND "archivedAt" IS NULL FOR UPDATE`
+    ? await tx.$queryRaw<{ id: number }[]>`
+      SELECT id FROM "SundaySchoolClass" WHERE id = ${classId} AND "archivedAt" IS NULL FOR UPDATE`
     // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
-    : await tx.$queryRaw<{ id: number; year: number }[]>`
-      SELECT id, year FROM "SundaySchoolClass" WHERE id = ${classId} AND "archivedAt" IS NULL FOR SHARE`
+    : await tx.$queryRaw<{ id: number }[]>`
+      SELECT id FROM "SundaySchoolClass" WHERE id = ${classId} AND "archivedAt" IS NULL FOR SHARE`
   if (rows.length === 0) return "gone"
-  await holdYear(tx, rows[0].year, "shared")
-  return (await isYearLockedTx(tx, rows[0].year)) ? "locked" : "ok"
+  return (await isYearLockedTx(tx, year)) ? "locked" : "ok"
 }
 
 /**

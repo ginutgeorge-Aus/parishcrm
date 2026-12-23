@@ -32,7 +32,7 @@ const BUSY = "Another change was in progress. Please try again."
 /** A rollover source year: an integer in range with a next year (undoRollover's argument). */
 const SOURCE_YEAR_ARG = z.number({ error: "Invalid school year" }).int({ error: "Invalid school year" })
   .min(MIN_YEAR, { error: "Invalid school year" }).lt(MAX_YEAR, { error: "Invalid school year" })
-const DUPLICATE_CLASS ="A class with this name and location already exists for that year (it may be archived)"
+const DUPLICATE_CLASS = "A class with this name and location already exists for that year (it may be archived)"
 
 type Guard = { error: string } | { session: Session | null }
 type ClassGuard = { error: string } | { session: Session | null; cls: { id: number; year: number } }

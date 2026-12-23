@@ -181,9 +181,11 @@ describe("year lock (rolled-over year)", () => {
     as(UserRole.ADMIN); liveClass()
     ;(prisma.sundaySchoolClass.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
     await archiveClass(1)
-    const first = ((prisma.$queryRaw as jest.Mock).mock.calls[0][0] as TemplateStringsArray).join("?")
-    expect(first).toContain('FROM "SundaySchoolClass"')
-    expect(first).toContain("FOR UPDATE")
+    const classLock = (prisma.$queryRaw as jest.Mock).mock.calls
+      .map((c) => (c[0] as TemplateStringsArray).join("?"))
+      .find((q) => q.includes('FROM "SundaySchoolClass"') && q.includes("FOR "))
+    expect(classLock).toContain("FOR UPDATE")
+    expect(classLock).not.toContain("FOR SHARE")
   })
   it("refuses to roll over a source year locked while it waited", async () => {
     as(UserRole.ADMIN)
@@ -198,7 +200,7 @@ describe("year lock (rolled-over year)", () => {
     expect(await createClass(2026, undefined, form({ name: "Kindy", level: "0" }))).toEqual({ error: LOCKED })
     expect(prisma.sundaySchoolClass.create).not.toHaveBeenCalled()
   })
-  it("checks the lock after the class row lock and shared year lock, in the write's transaction", async () => {
+  it("takes the shared year lock before the class row lock, then checks the lock row, in the write's transaction", async () => {
     as(UserRole.ADMIN); liveClass()
     // A distinct tx client: every lock query must go through it, not the root client.
     const txRaw = jest.fn((sql: TemplateStringsArray, ...vals: unknown[]) =>
@@ -208,11 +210,14 @@ describe("year lock (rolled-over year)", () => {
     await unenrolChild(1, 2)
     expect(prisma.$queryRaw).not.toHaveBeenCalled()
     const calls = txRaw.mock.calls.map((c) => (c[0] as TemplateStringsArray).join("?"))
+    // Year lock first (the closers' order), so undoRollover's delete cannot deadlock with a row-lock holder.
     expect(calls[0]).toContain('FROM "SundaySchoolClass"')
-    expect(calls[0]).toContain("FOR SHARE")
+    expect(calls[0]).not.toContain("FOR ")
     expect(calls[1]).toContain("pg_advisory_xact_lock_shared(")
     expect(txRaw.mock.calls[1].slice(1)).toEqual([7177, 2026])
-    expect(calls[2]).toContain('FROM "SundaySchoolYearLock"')
+    expect(calls[2]).toContain('FROM "SundaySchoolClass"')
+    expect(calls[2]).toContain("FOR SHARE")
+    expect(calls[3]).toContain('FROM "SundaySchoolYearLock"')
   })
   it("closers take the exclusive year lock before their table lock", async () => {
     as(UserRole.ADMIN)

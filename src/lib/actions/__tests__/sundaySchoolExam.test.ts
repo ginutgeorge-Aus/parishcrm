@@ -212,7 +212,7 @@ describe("createExam / updateExam / archiveExam", () => {
     expect(p.sundaySchoolExam.create).not.toHaveBeenCalled()
     expect(logAuditTx).not.toHaveBeenCalled()
     const classLock = p.$queryRaw.mock.calls.map(([sql]) => (sql as TemplateStringsArray).join("?"))
-      .find((q) => q.includes('FROM "SundaySchoolClass"'))
+      .find((q) => q.includes('FROM "SundaySchoolClass"') && q.includes("FOR "))
     expect(classLock).toContain("FOR UPDATE")
   })
   it("rejects bad form, date outside year, locked year, other-class teacher", async () => {

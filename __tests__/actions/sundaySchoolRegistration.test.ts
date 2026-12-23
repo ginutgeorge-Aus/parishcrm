@@ -286,7 +286,7 @@ describe("approveSundaySchoolRegistration", () => {
     expect(parent).toMatchObject({ emailConsent: false })
     expect(lockLiveClass).toHaveBeenCalledWith(tx, 3)
     expect(tx.sundaySchoolEnrolment.create).toHaveBeenCalledTimes(1)
-    expect(tx.sundaySchoolEnrolment.create).toHaveBeenCalledWith({ data: { classId: 3, personId: 11, year: YEAR } })
+    expect(tx.sundaySchoolEnrolment.create).toHaveBeenCalledWith({ data: { classId: 3, personId: 11, year: YEAR, enrolledAt: expect.any(Date) } })
     expect(logAuditGuardedTx).toHaveBeenCalledWith(tx, 7, "SS_REGISTRATION_APPROVED", "SundaySchoolRegistration", 9, expect.objectContaining({ mode: "create", placed: 1 }))
   })
 
@@ -332,7 +332,7 @@ describe("approveSundaySchoolRegistration", () => {
     expect(tx.person.create.mock.calls.map((c) => c[0].data.firstName)).toEqual(["Maya", "Kim"])
     // The family already has a head, so Maya joins as the spouse.
     expect(tx.person.create.mock.calls[0][0].data.role).toBe("SPOUSE")
-    expect(tx.sundaySchoolEnrolment.create).toHaveBeenCalledWith({ data: { classId: 3, personId: 101, year: YEAR } })
+    expect(tx.sundaySchoolEnrolment.create).toHaveBeenCalledWith({ data: { classId: 3, personId: 101, year: YEAR, enrolledAt: expect.any(Date) } })
   })
 
   it("adds the submitted details to a matched child, keeping what is already on the record", async () => {
