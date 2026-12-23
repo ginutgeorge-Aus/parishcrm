@@ -10,12 +10,13 @@ jest.mock("@/lib/groupMessageHistory", () => ({
   loadGroupMessageHistory: jest.fn(),
   STATUS_LABELS: { PENDING: "Queued", SENT: "Sent", FAILED: "Failed", UNKNOWN: "Unconfirmed" },
 }))
-jest.mock("@/lib/actions/groupMessage", () => ({ sendGroupMessage: jest.fn() }))
+jest.mock("@/lib/actions/groupMessage", () => ({ sendGroupMessage: jest.fn(), retryFailedGroupMessageRecipients: jest.fn() }))
 
 import { GroupMessageForm } from "@/components/groups/GroupMessageForm"
 import { GroupComposeView, GroupHistoryView } from "@/components/groups/GroupMessageViews"
 import { selectRecipients } from "@/lib/groupRecipients"
 import { loadGroupMessageHistory } from "@/lib/groupMessageHistory"
+import { retryFailedGroupMessageRecipients } from "@/lib/actions/groupMessage"
 
 beforeEach(() => jest.clearAllMocks())
 
@@ -96,6 +97,23 @@ describe("GroupHistoryView", () => {
     expect(screen.getByText(/no recipients/)).toBeInTheDocument()
     expect(screen.getByText("Ann Lee")).toBeInTheDocument()
     expect(screen.getByText("WEIRD")).toBeInTheDocument()
+  })
+
+  it("offers a retry only when a recipient is FAILED, and calls the bound action", async () => {
+    const retry = retryFailedGroupMessageRecipients as jest.Mock
+    retry.mockResolvedValue({ success: "Retrying 2 failed recipients." })
+    ;(loadGroupMessageHistory as jest.Mock).mockResolvedValue({ nextBefore: null, messages: [
+      { id: 7, subject: "A", body: "x", createdAt: new Date("2026-11-13T00:00:00Z"), sentBy: "Pat", counts: { SENT: 1, FAILED: 2 }, moreRecipients: 0,
+        recipients: [{ personId: 2, name: "Bob Ng", status: "FAILED" }, { personId: 3, name: "Cy Ho", status: "FAILED" }] },
+      { id: 8, subject: "B", body: "x", createdAt: new Date("2026-11-12T00:00:00Z"), sentBy: "Pat", counts: { UNKNOWN: 1 }, moreRecipients: 0,
+        recipients: [{ personId: 4, name: "Di Wu", status: "UNKNOWN" }] },
+    ] })
+    render(await GroupHistoryView({ groupId: 4, composeHref: "/c" }))
+    const buttons = screen.getAllByRole("button", { name: /Retry/ })
+    expect(buttons).toHaveLength(1)
+    await userEvent.click(buttons[0])
+    expect(retry).toHaveBeenCalledWith(4, 7)
+    expect(await screen.findByText("Retrying 2 failed recipients.")).toBeInTheDocument()
   })
 
   it("states the recipient count when every recipient is delivered", async () => {
