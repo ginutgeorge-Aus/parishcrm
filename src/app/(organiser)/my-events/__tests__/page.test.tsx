@@ -49,3 +49,12 @@ it("lists assigned events while Events is on", async () => {
   const html = renderToStaticMarkup(await MyEventsPage())
   expect(html).toContain("My Events")
 })
+
+it("links each event card to its check-in page", async () => {
+  withFeatures({ events: true })
+  ;(prisma.eventManager.findMany as jest.Mock).mockResolvedValue([
+    { event: { id: 7, title: "Picnic", date: null, recursLabel: "Weekly", _count: { registrations: 2 } } },
+  ])
+  const html = renderToStaticMarkup(await MyEventsPage())
+  expect(html).toContain('href="/my-events/7/check-in"')
+})

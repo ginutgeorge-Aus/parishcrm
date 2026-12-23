@@ -424,6 +424,8 @@ export type MergePreview = {
   conflicts: string[]
   /** Source details NOT carried to the target (both set and different, or never moved); blanks are filled and notes appended. */
   droppedFields: string[]
+  /** Active "head" members of the source when the target already has an active head: the merged family would have two heads. Empty otherwise. */
+  duplicateHeads: string[]
 }
 
 const ARCHIVED_MERGE_ERROR = "Archived families can't be merged — unarchive first."
@@ -476,8 +478,8 @@ async function _previewMergeCore(
     // archived target member too. Filtering `archivedAt: null` here reported zero
     // conflicts for a merge that then failed on P2002 and got mislabeled as a
     // transient concurrency error, permanently stuck.
-    prisma.person.findMany({ where: { familyId: sourceId }, select: { firstName: true, lastName: true } }),
-    prisma.person.findMany({ where: { familyId: targetId }, select: { firstName: true, lastName: true } }),
+    prisma.person.findMany({ where: { familyId: sourceId }, select: { firstName: true, lastName: true, role: true, archivedAt: true } }),
+    prisma.person.findMany({ where: { familyId: targetId }, select: { firstName: true, lastName: true, role: true, archivedAt: true } }),
     prisma.transaction.count({ where: { familyId: sourceId } }),
     // Deleting the source family cascade-deletes its FamilyUpdateInvite /
     // FamilyUpdateSubmission rows. Block the merge while a self-update awaits
@@ -503,7 +505,14 @@ async function _previewMergeCore(
 
   const { dropped: droppedFields } = planFamilyMergeFill(sourceRow, targetRow)
 
-  return { source, target, peopleCount: sourcePeople.length, transactionCount, droppedFields,
+  // The merged family would have two heads when both sides have an active one.
+  /** True for a non-archived person whose family role is HEAD. */
+  const isActiveHead = (p: { role: string; archivedAt: Date | null }) => p.role === "HEAD" && !p.archivedAt
+  const duplicateHeads = targetPeople.some(isActiveHead)
+    ? sourcePeople.filter(isActiveHead).map((p) => `${p.firstName} ${p.lastName}`)
+    : []
+
+  return { source, target, peopleCount: sourcePeople.length, transactionCount, droppedFields, duplicateHeads,
     fundraiserEntryCount: fundraiserPlan.moved + fundraiserPlan.folded + fundraiserPlan.unlinked,
     fundraiserEntriesKeptSeparate: fundraiserPlan.unlinked,
     conflicts,
@@ -528,11 +537,13 @@ export async function previewMerge(
  * delete maps to a friendly error; a P2034 write conflict to a retryable one.
  * @param sourceId family to merge away
  * @param targetId surviving family
+ * @param demoteSourceHeads when true and the target already has an active head, the source's active heads become "Other" so the merged family keeps one head
  * @returns success, an error, or person-name conflicts
  */
 export async function mergeFamilies(
   sourceId: number,
-  targetId: number
+  targetId: number,
+  demoteSourceHeads = false
 ): Promise<{ success?: true; error?: string; conflicts?: string[]; fundraiser?: FundraiserReassignCounts }> {
   const gate = await requireRole(isAdmin)
   if ("error" in gate) return gate
@@ -546,6 +557,7 @@ export async function mergeFamilies(
   const actor = gate.actor
   let fundraiser: FundraiserReassignResult = { moved: 0, folded: 0, unlinked: 0, foldedEntryIds: [] }
   let sourceName = preview.source.name
+  let demotedHeads = 0
   try {
     await prisma.$transaction(async (tx) => {
       // Submission advisory locks first, before any row lock (same order as submitFamilyUpdate,
@@ -560,6 +572,14 @@ export async function mergeFamilies(
         data: { archivedAt: null },
       })
       if (live.count !== 2) throw new ArchivedDuringMerge()
+      // Optional: keep a single head. Re-check the target head inside the tx (it may have changed since preview).
+      if (demoteSourceHeads === true && (await tx.person.count({ where: { familyId: targetId, role: "HEAD", archivedAt: null } })) > 0) {
+        const demoted = await tx.person.updateMany({
+          where: { familyId: sourceId, role: "HEAD", archivedAt: null },
+          data: { role: "OTHER" },
+        })
+        demotedHeads = demoted.count
+      }
       await tx.person.updateMany({ where: { familyId: sourceId }, data: { familyId: targetId } })
       await tx.transaction.updateMany({ where: { familyId: sourceId }, data: { familyId: targetId } })
       // MembershipApplication.linkedFamilyId is SetNull on delete — deleting the
@@ -604,6 +624,7 @@ export async function mergeFamilies(
       // Audit commits with the merge (no family name: the audit log is never purged and holds no PII).
       await logAuditTx(tx, actor, "FAMILY_MERGED", "Family", targetId, {
         sourceId,
+        demotedHeads,
         // #1253: whether the source's opt-out was carried onto the surviving family.
         noGreetingsCarried: fillPatch.noGreetings === true,
         fundraiserEntries: { moved: fundraiser.moved, folded: fundraiser.folded, unlinked: fundraiser.unlinked },

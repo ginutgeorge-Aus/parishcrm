@@ -40,6 +40,7 @@ jest.setTimeout(60_000)
       father: { firstName: "Pat", lastName: surname, email: `pat-${tag}@example.com`, mobile: "0400000000" },
       mother: { firstName: "Maya", lastName: surname, email: `maya-${tag}@example.com`, mobile: "0400000009" },
       children: [{ firstName: "Sam", lastName: surname, dateOfBirth: "2018-03-04", gender: "MALE", grade: "Year 2", medicalNotes: null }],
+      address: { street: "1 Example St", suburb: "Sampletown", state: "NSW", postcode: "2000" },
       emergencyContact: { name: "Alex Example", phone: "0400000001" },
       photoConsent: true, privacyConsent: true, notes: null,
     })

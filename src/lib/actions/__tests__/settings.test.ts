@@ -94,6 +94,21 @@ describe("upsertSetting — membershipSecretaryEmail (multi-recipient)", () => {
   })
 })
 
+describe("upsertSetting — sundaySchoolBankAccountName", () => {
+  it("saves a name of exactly 60 characters", async () => {
+    const name = "x".repeat(60)
+    const res = await upsertSetting(undefined, fd("sundaySchoolBankAccountName", name))
+    expect(res).toEqual({ success: "Settings saved" })
+    expect(mockUpsert).toHaveBeenCalledWith(expect.objectContaining({ update: { value: name } }))
+  })
+
+  it("rejects a name over 60 characters", async () => {
+    const res = await upsertSetting(undefined, fd("sundaySchoolBankAccountName", "x".repeat(61)))
+    expect(res).toEqual({ error: "The account name must be 60 characters or fewer" })
+    expect(mockUpsert).not.toHaveBeenCalled()
+  })
+})
+
 describe("upsertSetting — feature-owned keys honour their feature", () => {
   const OFF = { error: "This feature is turned off in Settings → Features." }
 

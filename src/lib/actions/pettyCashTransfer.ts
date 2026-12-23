@@ -15,12 +15,12 @@ import { assertUnlocked, assertUnlockedTx, getAccountingLockDate, holdAccounting
 import { retentionFloor, retentionError } from "@/lib/retention"
 import { ADOPTION_ERRORS, adoptionProblem, legsByDepositRef } from "@/lib/pettyCashAdoption"
 import { xferOutRef, XFER_OUT_PREFIX, XFER_WINDOW_MS, WINDOW_GUARD_TAG } from "@/lib/xferRefs"
-import { MONEY_DECIMAL_RE, isOversizeMoney, isP2002, isP2034, isValidPgId, parseRouteId } from "@/lib/validation"
+import { MONEY_DECIMAL_RE, isOversizeMoney, isP2034, isValidPgId, parseRouteId } from "@/lib/validation"
 import { getXferAccountId } from "@/lib/xferAccount"
 import { getCashAccount } from "@/lib/paymentAccounts"
 import type { ActionResult } from "./types"
 import { revalidatePettyCashPaths, RECONCILED_DELETE_ERROR, RECONCILED_EDIT_ERROR, assertSessionOpenTx, assertMirrorNotReconciledTx, SessionClosedError } from "./pettyCashEntry"
-import { makeReplayDone } from "./pettyCashWriteErrors"
+import { makeReplayDone, resolveTokenRace } from "./pettyCashWriteErrors"
 import { NegativeFloatError } from "./pettyCashFloat"
 import { featureGuard } from "@/lib/featureFlags"
 import { dateOnlyFormField } from "@/lib/formFieldSchemas"
@@ -521,16 +521,10 @@ export async function createTransfer(
     // sometimes as P2002 on the unique index. If the winner committed this very
     // transfer, treat this attempt as done; a different transfer on the token
     // gets the reload prompt.
-    if (token && (isP2002(e) || isP2034(e))) {
-      let state = await tokenState(prisma, token, sub)
-      // P2034: the winner may not have committed yet when we looked — re-read once.
-      if (state === "unused" && isP2034(e)) {
-        await new Promise((r) => setTimeout(r, 50))
-        state = await tokenState(prisma, token, sub)
-      }
-      if (state === "replay") return replayDone()
-      if (state === "reused") return { error: TOKEN_REUSED_ERROR }
-    }
+    const raced = await resolveTokenRace(
+      e, token, async () => ({ state: await tokenState(prisma, token!, sub) }), replayDone, { error: TOKEN_REUSED_ERROR },
+    )
+    if (raced) return raced.result
     // P2034 = Serializable serialization failure: a concurrent transfer beat
     // this one. Surface a retry prompt rather than a 500.
     if (isP2034(e))

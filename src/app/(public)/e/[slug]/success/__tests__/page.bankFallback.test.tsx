@@ -6,7 +6,7 @@ jest.mock("@/lib/prisma", () => ({
 jest.mock("next/navigation", () => ({ notFound: () => { throw new Error("NEXT_NOT_FOUND") } }))
 jest.mock("next/headers", () => ({ headers: jest.fn().mockResolvedValue(new Map()) }))
 jest.mock("@/lib/clientIp", () => ({ rateKeyFromHeaders: () => "ip" }))
-jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn(() => true) }))
+jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn(() => Promise.resolve(true)) }))
 jest.mock("@/lib/stripe", () => ({ stripeConfigured: jest.fn(() => false) }))
 jest.mock("@/lib/churchSettings", () => ({
   getChurchSettings: jest.fn().mockResolvedValue({ name: "Test Church", email: "office@example.com" }),
@@ -16,7 +16,7 @@ jest.mock("../PayNowButton", () => ({ PayNowButton: ({ feeLabel }: { feeLabel?: 
 jest.mock("@/lib/fundraiserCheckout", () => ({ fundraiserSurchargeCents: jest.fn().mockResolvedValue(0) }))
 
 import { prisma } from "@/lib/prisma"
-import { rateLimit } from "@/lib/rateLimit"
+import { dbRateLimit } from "@/lib/dbRateLimit"
 import { stripeConfigured } from "@/lib/stripe"
 import { fundraiserSurchargeCents } from "@/lib/fundraiserCheckout"
 import SuccessPage from "../page"
@@ -99,12 +99,12 @@ it("blank church email: no dangling 'Contact us at' and no empty footer paragrap
 it("malformed ref: not-found notice before the throttle or any registration lookup", async () => {
   ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(event({ bankBsb: "123-456", bankAccount: "999" }))
   ;(prisma.registration.findFirst as jest.Mock).mockClear()
-  ;(rateLimit as jest.Mock).mockClear()
+  ;(dbRateLimit as jest.Mock).mockClear()
   for (const ref of ["tok1", "REG-0123456789AB\n", "REG-1"]) {
     const ui = await SuccessPage({ params: Promise.resolve({ slug: "feast" }), searchParams: Promise.resolve({ ref }) })
     expect(render(ui).container.textContent).not.toContain("Your reference")
   }
-  expect(rateLimit).not.toHaveBeenCalled()
+  expect(dbRateLimit).not.toHaveBeenCalled()
   expect(prisma.registration.findFirst).not.toHaveBeenCalled()
 })
 

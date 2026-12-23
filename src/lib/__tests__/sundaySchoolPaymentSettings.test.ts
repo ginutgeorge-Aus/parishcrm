@@ -43,6 +43,18 @@ describe("readSundaySchoolPaymentSettings", () => {
     expect(await readSundaySchoolPaymentSettings()).toMatchObject({ bankAvailable: true, paymentRequired: true })
   })
 
+  it("reads the optional bank account name, trimmed, defaulting to empty", async () => {
+    findMany.mockResolvedValue(rows({ sundaySchoolFeePerChild: "25", sundaySchoolBankBsb: "000-000", sundaySchoolBankAccount: "123", sundaySchoolBankAccountName: "  St Mark Church  " }))
+    expect(await readSundaySchoolPaymentSettings()).toMatchObject({ bankAccountName: "St Mark Church", bankAvailable: true })
+    findMany.mockResolvedValue(rows({ sundaySchoolFeePerChild: "25", sundaySchoolBankBsb: "000-000", sundaySchoolBankAccount: "123" }))
+    expect(await readSundaySchoolPaymentSettings()).toMatchObject({ bankAccountName: "", bankAvailable: true })
+  })
+
+  it("does not need the account name for bank transfer to be offered", async () => {
+    findMany.mockResolvedValue(rows({ sundaySchoolFeePerChild: "25", sundaySchoolBankAccountName: "Only a name" }))
+    expect(await readSundaySchoolPaymentSettings()).toMatchObject({ bankAvailable: false })
+  })
+
   it("asks for no payment when the fee is blank or zero", async () => {
     findMany.mockResolvedValue(rows({ sundaySchoolFeePerChild: "0", sundaySchoolBankBsb: "000-000", sundaySchoolBankAccount: "123" }))
     expect(await readSundaySchoolPaymentSettings()).toMatchObject({ paymentRequired: false })

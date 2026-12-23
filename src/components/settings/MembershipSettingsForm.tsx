@@ -4,8 +4,8 @@ import { updateMembershipSettings } from "@/lib/actions/settings"
 import type { MembershipSettings } from "@/lib/membershipSettings"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { FormFeedback } from "@/components/ui/FormFeedback"
 import { FormError } from "@/components/shared/FormError"
+import { FormFeedback } from "@/components/ui/FormFeedback"
 import { useKeepFormValues } from "@/components/shared/useKeepFormValues"
 import { useFormDirty } from "./unsavedChanges"
 import { SettingsCard } from "./ui/SettingsCard"
@@ -78,7 +78,8 @@ export function MembershipSettingsForm({ settings }: Readonly<{ settings: Member
           />
         </SettingsRow>
         <FormError error={state?.error} errorKey={errorSeq} />
-        <FormFeedback state={{ success: state?.success }} />
+        {/* error shows in FormError above; this keeps a warning (which suppresses the toast) and its success line visible */}
+        <FormFeedback state={{ success: state?.success, warning: state?.warning }} hideSuccess />
       </SettingsCard>
     </form>
   )

@@ -24,6 +24,7 @@ import { fmtAUD } from "@/lib/formatting"
 import { owesPayment } from "@/lib/registrationPayment"
 import { toFloat } from "@/lib/utils"
 import { logger } from "@/lib/logger"
+import { notifyWaitlistAfterCancel } from "@/lib/waitlistAutoNotify"
 
 import type { ActionResult } from "./types"
 import { assertFeature, featureGuard } from "@/lib/featureFlags"
@@ -125,7 +126,10 @@ export async function cancelRegistration(registrationId: number, eventId: number
     if (cur?.paymentStatus === "CANCELLED") return
     return { error: "Registration not found" }
   }
+  // The freed seat goes to the next waitlist entrant (best effort, never throws).
+  await notifyWaitlistAfterCancel(eventId, registrationId)
   revalidatePath(`/events/${eventId}/registrations`)
+  revalidatePath(`/events/${eventId}/waitlist`)
 }
 
 const REACTIVATE_FULL = "REACTIVATE_FULL"

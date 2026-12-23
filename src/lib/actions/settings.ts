@@ -22,7 +22,7 @@ import { getChurchSettings } from "@/lib/churchSettings"
 import { LETTER_SETTING_KEYS } from "@/lib/letterSettings"
 import { VENUE_USAGE_SETTING_KEYS } from "@/lib/venueUsage"
 import { parseMoneyInput } from "@/lib/moneyInput"
-import { BANK_BSB_PATTERN, BANK_FIELD_PATTERN, MAX_FEE_PER_CHILD, MIN_CARD_TOTAL_CENTS, SUNDAY_SCHOOL_PAYMENT_KEYS } from "@/lib/sundaySchoolPayment"
+import { BANK_BSB_PATTERN, BANK_FIELD_PATTERN, MAX_BANK_ACCOUNT_NAME, MAX_FEE_PER_CHILD, MIN_CARD_TOTAL_CENTS, SUNDAY_SCHOOL_PAYMENT_KEYS } from "@/lib/sundaySchoolPayment"
 import { AUTO_EMAIL_KEYS, readAutoEmailFlags, type AutoEmailFlags } from "@/lib/celebrationSettings"
 import { EMAIL_FOOTER_KEY, EMAIL_FOOTER_MAX } from "@/lib/emailTemplates"
 import { isHttpUrl } from "@/lib/httpUrl"
@@ -170,6 +170,9 @@ function validateSundaySchoolPaymentValue(key: string, value: string): { error: 
   if (key === "sundaySchoolBankBsb" && !BANK_BSB_PATTERN.test(value)) return { error: "Enter the 6-digit BSB, e.g. 123-456" }
   if (key === "sundaySchoolBankAccount" && !BANK_FIELD_PATTERN.test(value)) {
     return { error: "Use digits, spaces and dashes only, with at least one digit (20 characters at most)" }
+  }
+  if (key === "sundaySchoolBankAccountName" && value.length > MAX_BANK_ACCOUNT_NAME) {
+    return { error: `The account name must be ${MAX_BANK_ACCOUNT_NAME} characters or fewer` }
   }
   return null
 }

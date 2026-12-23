@@ -32,6 +32,7 @@ const payload = {
     { firstName: "Pat", lastName: "Example", email: "p@example.com", mobile: "0400" },
     { firstName: "Maya", lastName: "Example", email: "m@example.com", mobile: "0401" },
   ],
+  address: { street: "1 Example St", suburb: "Sampletown", state: "NSW", postcode: "2000" },
   emergencyContact: { name: "A", phone: "1" }, photoConsent: true, notes: null,
   children: [{ firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", grade: "Y2", medicalNotes: null }],
 }

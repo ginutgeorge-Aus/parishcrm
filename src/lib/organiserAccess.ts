@@ -12,6 +12,8 @@ export function isOrganiserAllowedPath(pathname: string): boolean {
   if (pathname === "/my-groups" || pathname.startsWith("/my-groups/")) return true
   // /my-roster pages self-gate on GroupLeaderAccess (roles of the groups they lead).
   if (pathname === "/my-roster" || pathname.startsWith("/my-roster/")) return true
+  // /help is static guidance; the page shows organisers only their Check-in section.
+  if (pathname === "/help" || pathname.startsWith("/help/")) return true
   if (isConfinedInfraPath(pathname)) return true
 
   // Membership-gated export + print entry points (self-gated downstream).
