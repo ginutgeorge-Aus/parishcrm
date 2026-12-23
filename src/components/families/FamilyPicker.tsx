@@ -65,6 +65,26 @@ export function FamilyPicker({
   const listId = useId()
   const selected = families.find((f) => f.id === value) ?? null
   const matches = useMemo(() => filterFamilies(families, query), [families, query])
+  const [active, setActive] = useState(0)
+  const optionId = (fid: number) => `${listId}-opt-${fid}`
+  const enabled = matches.filter((f) => !disabledIds.includes(f.id))
+  const activeOption = enabled[Math.min(active, Math.max(enabled.length - 1, 0))]
+
+  /**
+   * Arrow keys move the highlighted option, Enter picks it.
+   * @param e - Keydown event from the search field.
+   */
+  const onSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault()
+      if (enabled.length === 0) return
+      const delta = e.key === "ArrowDown" ? 1 : -1
+      setActive((i) => (Math.min(i, enabled.length - 1) + delta + enabled.length) % enabled.length)
+    } else if (e.key === "Enter" && activeOption) {
+      e.preventDefault()
+      pick(activeOption)
+    }
+  }
 
   /**
    * Choose a family and close the popover.
@@ -74,6 +94,7 @@ export function FamilyPicker({
     onChange(f.id)
     setOpen(false)
     setQuery("")
+    setActive(0)
   }
 
   return (
@@ -101,7 +122,10 @@ export function FamilyPicker({
           aria-label="Search families"
           placeholder="Search by name or member no…"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => { setQuery(e.target.value); setActive(0) }}
+          onKeyDown={onSearchKeyDown}
+          aria-controls={listId}
+          aria-activedescendant={activeOption ? optionId(activeOption.id) : undefined}
         />
         <ul id={listId} role="listbox" className="max-h-60 overflow-y-auto">
           {matches.length === 0 && (
@@ -113,11 +137,13 @@ export function FamilyPicker({
               <li key={f.id} role="presentation">
                 <button
                   type="button"
+                  id={optionId(f.id)}
                   role="option"
                   aria-selected={f.id === value}
+                  data-active={f.id === activeOption?.id || undefined}
                   disabled={disabled}
                   onClick={() => pick(f)}
-                  className="flex min-h-9 w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:bg-muted disabled:pointer-events-none disabled:opacity-50"
+                  className="flex min-h-9 w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:bg-muted data-[active=true]:bg-muted disabled:pointer-events-none disabled:opacity-50"
                 >
                   <Check className={cn("size-4 shrink-0", f.id === value ? "opacity-100" : "opacity-0")} aria-hidden />
                   <span className="truncate">{familyLabel(f)}</span>

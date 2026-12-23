@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
 import { MergeClient } from "@/components/families/MergeClient"
 import { previewMerge, mergeFamilies } from "@/lib/actions/family"
 
@@ -12,11 +12,11 @@ jest.mock("@/lib/actions/family", () => ({
 // picker has its own suite). The `id` is kept so getByLabelText resolves it
 // via the existing <Label htmlFor>.
 jest.mock("@/components/families/FamilyPicker", () => ({
-  FamilyPicker: ({ id, families, value, onChange }: any) => (
+  FamilyPicker: ({ id, families, value, onChange, disabledIds = [] }: any) => (
     <select id={id} value={value ?? ""} onChange={(e: any) => e.target.value && onChange(Number(e.target.value))}>
       <option value="">Select family…</option>
       {families.map((f: any) => (
-        <option key={f.id} value={f.id}>{f.name}</option>
+        <option key={f.id} value={f.id} disabled={disabledIds.includes(f.id)}>{f.name}</option>
       ))}
     </select>
   ),
@@ -63,6 +63,19 @@ describe("MergeClient", () => {
       selectTarget("1")
       expect(screen.getByText(/must be different/i)).toBeInTheDocument()
       expect(screen.getByRole("button", { name: /preview merge/i })).toBeDisabled()
+    })
+
+    it("disables the family chosen on the other side and can swap direction", () => {
+      render(<MergeClient families={families} />)
+      selectSource("1")
+      selectTarget("2")
+      const source = screen.getByLabelText(/family to remove/i)
+      const target = screen.getByLabelText(/family to keep/i)
+      expect(within(source).getByRole("option", { name: "Jones Family" })).toBeDisabled()
+      expect(within(target).getByRole("option", { name: "Smith Family" })).toBeDisabled()
+      fireEvent.click(screen.getByRole("button", { name: /swap families/i }))
+      expect(source).toHaveValue("2")
+      expect(target).toHaveValue("1")
     })
 
     it("disables Preview button when source is empty", () => {

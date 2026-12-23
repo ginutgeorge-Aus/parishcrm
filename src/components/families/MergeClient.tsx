@@ -161,6 +161,16 @@ export function MergeClient({ families }: Readonly<{ families: Family[] }>) {
           />
         </div>
       </div>
+      {sourceId && targetId && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => { setSourceId(targetId); setTargetId(sourceId) }}
+        >
+          Swap families
+        </Button>
+      )}
       {sourceId && targetId && sourceId === targetId && (
         <p role="alert" className="text-sm text-warning">The family to remove and the family to keep must be different.</p>
       )}

@@ -48,4 +48,12 @@ describe("FamilyPicker", () => {
     await userEvent.click(screen.getByRole("combobox"))
     expect(screen.getByRole("option", { name: /Alpha/ })).toBeDisabled()
   })
+
+  it("selects with arrow keys and Enter from the search field, skipping disabled ids", async () => {
+    const onChange = jest.fn()
+    render(<FamilyPicker families={families} value={null} onChange={onChange} disabledIds={[2]} />)
+    await userEvent.click(screen.getByRole("combobox"))
+    await userEvent.keyboard("{ArrowDown}{Enter}")
+    expect(onChange).toHaveBeenCalledWith(3)
+  })
 })
