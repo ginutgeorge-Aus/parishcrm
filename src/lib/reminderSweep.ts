@@ -3,6 +3,7 @@ import { safeDecrypt } from "@/lib/crypto"
 import { sendEventReminderEmail } from "@/lib/email"
 import { isReminderDue } from "@/lib/eventReminders"
 import { bearerOk } from "@/lib/cronAuth"
+import { claimColumnLease, releaseColumnLease, renewColumnLease } from "@/lib/columnLease"
 import { getChurchSettings } from "@/lib/churchSettings"
 import { APP_TIMEZONE, APP_LOCALE } from "@/lib/appConfig"
 import type { Organizer } from "@/lib/eventOrganizers"
@@ -158,20 +159,12 @@ export async function runReminderSweep(
     // schedule: an edit mid-send makes the marker/renewal match 0 rows instead of
     // stamping the OLD schedule's send onto the NEW one.
     const schedule = { date: event.date, reminderDaysBefore: event.reminderDaysBefore }
-    const claimAt = new Date(Math.max(Date.now(), now.getTime()))
-    const leaseStaleBefore = new Date(claimAt.getTime() - REMINDER_LEASE_MS)
-    const claim = await prisma.event.updateMany({
-      where: {
-        id: event.id,
-        reminderSentAt: null,
-        // Schedule fence: if the date or lead time was edited after the
-        // snapshot above, the claim matches 0 rows and this stale send is skipped.
-        ...schedule,
-        OR: [{ reminderClaimedAt: null }, { reminderClaimedAt: { lt: leaseStaleBefore } }],
-      },
-      data: { reminderClaimedAt: claimAt },
-    })
-    if (claim.count === 0) continue // another run holds an active lease, or already sent
+    // Schedule fence: if the date or lead time was edited after the snapshot
+    // above, the claim matches 0 rows and this stale send is skipped.
+    const fenced = { model: prisma.event, where: { id: event.id, reminderSentAt: null, ...schedule }, column: "reminderClaimedAt" }
+    const ownRow = { model: prisma.event, where: { id: event.id }, column: "reminderClaimedAt" }
+    const claimAt = await claimColumnLease(fenced, now, REMINDER_LEASE_MS)
+    if (!claimAt) continue // another run holds an active lease, or already sent
 
     const eventDateLabel = event.date!.toLocaleString(APP_LOCALE, {
       weekday: "short", day: "numeric", month: "short", year: "numeric",
@@ -194,12 +187,8 @@ export async function runReminderSweep(
     let leaseLost = false
     for (let i = 0; i < event.registrations.length; i += SEND_CHUNK_SIZE) {
       if (i > 0) {
-        const renewed = new Date(Math.max(Date.now(), lease.getTime() + 1))
-        const renewal = await prisma.event.updateMany({
-          where: { id: event.id, reminderSentAt: null, reminderClaimedAt: lease, ...schedule },
-          data: { reminderClaimedAt: renewed },
-        })
-        if (renewal.count === 0) {
+        const renewed = await renewColumnLease(fenced, lease)
+        if (!renewed) {
           leaseLost = true
           break
         }
@@ -246,10 +235,7 @@ export async function runReminderSweep(
     // closes below only when none remain retryable. `registrations.length > 0` (retryable recipients) is deliberately
     // not the `_count` test above: that one skips events nobody registered for, this one only fires when sends were tried.
     if (event.registrations.length > 0 && eventSent === 0) {
-      await prisma.event.updateMany({
-        where: { id: event.id, reminderClaimedAt: lease },
-        data: { reminderClaimedAt: null },
-      })
+      await releaseColumnLease(ownRow, lease)
       console.error(
         `[reminderSweep] event ${event.id} "${event.title}": all ${eventFailed} reminder send(s) failed; released claim for retry`
       )
@@ -263,10 +249,7 @@ export async function runReminderSweep(
       )
     }
     if (failedRegs.length > gaveUp) {
-      await prisma.event.updateMany({
-        where: { id: event.id, reminderClaimedAt: lease },
-        data: { reminderClaimedAt: null },
-      })
+      await releaseColumnLease(ownRow, lease)
       console.error(
         `[reminderSweep] event ${event.id} "${event.title}": partial reminder delivery — ${eventSent} sent, ${eventFailed} failed; released claim, a later sweep retries only the failed recipients`
       )

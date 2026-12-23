@@ -30,6 +30,64 @@ it("filters by ref", () => {
   expect(screen.getByText("Bob Reed")).toBeInTheDocument()
 })
 
+it("filters by registrant name", () => {
+  const list = [
+    { ...attendees[0], name: "Kid One", registrantName: "Pat Morgan" },
+    { ...attendees[1], name: "Bob Reed", registrantName: "Sam Quinn" },
+  ]
+  render(<CheckInList eventId={1} attendees={list} />)
+  fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: "morgan" } })
+  expect(screen.getByText("Kid One")).toBeInTheDocument()
+  expect(screen.queryByText("Bob Reed")).not.toBeInTheDocument()
+})
+
+it("shows an Unpaid badge only for unpaid registrations", () => {
+  const list = [{ ...attendees[0], unpaid: true }, attendees[1]]
+  render(<CheckInList eventId={1} attendees={list} />)
+  expect(screen.getAllByText("Unpaid")).toHaveLength(1)
+})
+
+it("keeps the search bar sticky", () => {
+  render(<CheckInList eventId={1} attendees={attendees} />)
+  expect(screen.getByPlaceholderText(/search/i).parentElement).toHaveClass("sticky")
+})
+
+it("checks in all remaining attendees of a single registration", () => {
+  const party = [
+    { attendeeId: 1, name: "Ann Lee", ticketName: "Adult", registrantName: "Ann Lee", ref: "REG-AAA", checkedIn: false },
+    { attendeeId: 2, name: "Bob Lee", ticketName: "Adult", registrantName: "Ann Lee", ref: "REG-AAA", checkedIn: false },
+    { attendeeId: 3, name: "Cat Day", ticketName: "Adult", registrantName: "Cat Day", ref: "REG-BBB", checkedIn: false },
+  ]
+  render(<CheckInList eventId={1} attendees={party} />)
+  expect(screen.queryByRole("button", { name: /check in all/i })).not.toBeInTheDocument()
+  fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: "REG-AAA" } })
+  fireEvent.click(screen.getByRole("button", { name: /check in all \(2\)/i }))
+  expect(toggleAttendeeCheckIn).toHaveBeenCalledWith(1, 1, true)
+  expect(toggleAttendeeCheckIn).toHaveBeenCalledWith(2, 1, true)
+  expect(toggleAttendeeCheckIn).toHaveBeenCalledTimes(2)
+})
+
+it("check in all covers the whole registration even when the search matches one attendee", () => {
+  const party = [
+    { attendeeId: 1, name: "Ann Lee", ticketName: "Adult", registrantName: "Pat", ref: "REG-AAA", checkedIn: false },
+    { attendeeId: 2, name: "Bob Lee", ticketName: "Adult", registrantName: "Pat", ref: "REG-AAA", checkedIn: false },
+  ]
+  render(<CheckInList eventId={1} attendees={party} />)
+  expect(screen.queryByRole("button", { name: /check in all/i })).not.toBeInTheDocument()
+  fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: "ann" } })
+  fireEvent.click(screen.getByRole("button", { name: /check in all \(2\)/i }))
+  expect(toggleAttendeeCheckIn).toHaveBeenCalledWith(1, 1, true)
+  expect(toggleAttendeeCheckIn).toHaveBeenCalledWith(2, 1, true)
+  expect(toggleAttendeeCheckIn).toHaveBeenCalledTimes(2)
+})
+
+it("offsets the sticky toolbar below the top bar only when asked", () => {
+  const { container, rerender } = render(<CheckInList eventId={1} attendees={attendees} />)
+  expect(container.querySelector(".sticky")).toHaveClass("top-0")
+  rerender(<CheckInList eventId={1} attendees={attendees} underTopBar />)
+  expect(container.querySelector(".sticky")).toHaveClass("top-14")
+})
+
 it("toggles check-in and calls the action", () => {
   render(<CheckInList eventId={1} attendees={attendees} />)
   fireEvent.click(screen.getByRole("button", { name: /check in ann lee/i }))

@@ -1,7 +1,8 @@
 import Link from "next/link"
 import { selectRecipients, SKIP_REASON_LABELS } from "@/lib/groupRecipients"
 import { loadGroupMessageHistory, STATUS_LABELS } from "@/lib/groupMessageHistory"
-import { sendGroupMessage } from "@/lib/actions/groupMessage"
+import { sendGroupMessage, retryFailedGroupMessageRecipients } from "@/lib/actions/groupMessage"
+import { RetryFailedButton } from "@/components/groups/RetryFailedButton"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { formatSydneyDate, formatSydneyTime } from "@/lib/dates"
@@ -99,6 +100,9 @@ export async function GroupHistoryView({
                 ))}
               </ul>
               {m.moreRecipients > 0 && <p className="mt-1 text-xs text-muted-foreground">and {m.moreRecipients} more not shown</p>}
+              {(m.counts.FAILED ?? 0) > 0 && (
+                <RetryFailedButton action={retryFailedGroupMessageRecipients.bind(null, groupId, m.id)} failedCount={m.counts.FAILED} />
+              )}
             </>
           )}
         </details>

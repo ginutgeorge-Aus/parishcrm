@@ -15,6 +15,9 @@ export type DgrLine = { date: string; amount: number; method: string }
  */
 export const DGR_STATUS = DgrReceiptStatus
 
+/** Most receipts one "send all unsent" run emails; kept small so the request stays short and the mail provider is not flooded. */
+export const DGR_BULK_SEND_CAP = 50
+
 /**
  * A SENDING claim older than this is treated as a crashed send: possibly
  * delivered, so frozen and resend-only. Same window as the giving-statement claim.

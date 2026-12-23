@@ -22,6 +22,10 @@ import { NextRequest } from "next/server"
 
 const mockAuth = auth as jest.Mock
 const mockFindMany = prisma.transaction.findMany as jest.Mock
+// The unsearched export first probes one row past the cap (a `select` query); answer it as "no
+// more rows" and serve the fixture rows to the page queries.
+mockFindMany.mockResolvedValue = ((rows: unknown[]) =>
+  mockFindMany.mockImplementation(async (args?: { select?: unknown }) => (args?.select ? [] : rows))) as never
 const mockLogAudit = logAudit as jest.Mock
 
 const adminSession = { user: { role: "ADMIN", id: "1" } }
@@ -139,7 +143,8 @@ describe("GET /api/accounting/transactions/export-csv", () => {
   it("calls logAudit with EXPORT_TRANSACTION_CSV and rowCount", async () => {
     mockAuth.mockResolvedValue(adminSession)
     mockFindMany.mockResolvedValue([makeTx(), makeTx({ id: 2 })])
-    await GET(makeRequest())
+    // The audit row is written once the streamed body has been fully read.
+    await (await GET(makeRequest())).text()
     expect(mockLogAudit).toHaveBeenCalledWith(
       1,
       "EXPORT_TRANSACTION_CSV",

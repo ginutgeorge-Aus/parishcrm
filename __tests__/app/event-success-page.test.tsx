@@ -15,7 +15,7 @@ jest.mock("next/navigation", () => ({
 jest.mock("next/headers", () => ({
   headers: jest.fn(async () => ({ get: () => "1.2.3.4" })),
 }))
-jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn(() => true) }))
+jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn(() => Promise.resolve(true)) }))
 jest.mock("@/lib/stripe", () => ({ stripeConfigured: jest.fn(() => false) }))
 // Stub the client button: exposes the churchEmail prop so the page's
 // pass-through is assertable (the button only shows it after an error).
@@ -39,19 +39,19 @@ jest.mock("@/lib/churchSettings", () => ({
 import { renderToStaticMarkup } from "react-dom/server"
 import SuccessPage from "@/app/(public)/e/[slug]/success/page"
 import { prisma } from "@/lib/prisma"
-import { rateLimit } from "@/lib/rateLimit"
+import { dbRateLimit } from "@/lib/dbRateLimit"
 import { stripeConfigured } from "@/lib/stripe"
 
 const mockEventFindUnique = prisma.event.findUnique as jest.Mock
 const mockRegFindFirst = prisma.registration.findFirst as jest.Mock
 const mockRegFindUnique = prisma.registration.findUnique as jest.Mock
 const mockCheckoutSessionFindUnique = prisma.checkoutSession.findUnique as jest.Mock
-const mockRateLimit = rateLimit as jest.Mock
+const mockRateLimit = dbRateLimit as jest.Mock
 const mockStripeConfigured = stripeConfigured as jest.Mock
 
 beforeEach(() => {
   jest.clearAllMocks()
-  mockRateLimit.mockReturnValue(true)
+  mockRateLimit.mockResolvedValue(true)
   mockStripeConfigured.mockReturnValue(false)
 })
 
@@ -140,7 +140,7 @@ it("expires the token 30 days after registration, OR-authorised by a recent SUCC
 
 it("throttles token lookups per IP and never queries when rate-limited", async () => {
   mockEventFindUnique.mockResolvedValue({ id: 10, slug: "gala", title: "Gala", isPublished: true, bankBsb: "013-999", bankAccount: "12345678" })
-  mockRateLimit.mockReturnValue(false)
+  mockRateLimit.mockResolvedValue(false)
 
   const html = renderToStaticMarkup(await render("gala", "REG-DEADBEEF1234"))
 
@@ -149,6 +149,17 @@ it("throttles token lookups per IP and never queries when rate-limited", async (
   expect(mockRegFindFirst).not.toHaveBeenCalled()
   expect(html).not.toContain("12345678")
   expect(mockRateLimit).toHaveBeenCalledWith("success:1.2.3.4", 20, 60_000)
+})
+
+it("fails open when the limiter DB query throws, so the lookup still proceeds", async () => {
+  mockEventFindUnique.mockResolvedValue({ id: 10, slug: "gala", title: "Gala", isPublished: true, bankBsb: null, bankAccount: null })
+  mockRegFindFirst.mockResolvedValue(null)
+  mockRateLimit.mockRejectedValue(new Error("db down"))
+
+  const html = renderToStaticMarkup(await render("gala", "REG-DEADBEEF1234"))
+
+  expect(html).not.toMatch(/too many requests/i)
+  expect(mockRegFindFirst).toHaveBeenCalled()
 })
 
 it("renders a check-in QR of the publicToken on a confirmed registration", async () => {

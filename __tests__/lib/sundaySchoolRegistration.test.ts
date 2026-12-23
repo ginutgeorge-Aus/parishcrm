@@ -2,13 +2,14 @@
 // Real AES-GCM on purpose: a mocked crypto would let a plaintext regression pass these security tests.
 import { encryptRegistrationPayload, readRegistrationPayload, buildChildNotes, buildChildHealthNotes } from "@/lib/sundaySchoolRegistration"
 import { firstIssueMessage } from "@/lib/membership"
-import { sundaySchoolRegistrationSchema, MAX_REGISTRATION_CHILDREN } from "@/lib/sundaySchoolRegistrationSchema"
+import { sundaySchoolRegistrationSchema, storedSundaySchoolRegistrationSchema, MAX_REGISTRATION_CHILDREN } from "@/lib/sundaySchoolRegistrationSchema"
 
 const child = { firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: "MALE" as const, grade: "Year 2", medicalNotes: null }
 const valid = {
   father: { firstName: "Pat", lastName: "Example", email: "pat@example.com", mobile: "0400 000 000" },
   mother: { firstName: "Maya", lastName: "Example", email: "maya@example.com", mobile: "0400 000 009" },
   children: [child],
+  address: { street: "1 Example St", suburb: "Sampletown", state: "NSW", postcode: "2000" },
   emergencyContact: { name: "Alex Example", phone: "0400 000 001" },
   photoConsent: true,
   privacyConsent: true,
@@ -213,5 +214,27 @@ describe("buildChildNotes / buildChildHealthNotes", () => {
   it("health notes carry the medical text, or null when none", () => {
     expect(buildChildHealthNotes({ ...child, medicalNotes: "Peanut allergy" })).toContain("Peanut allergy")
     expect(buildChildHealthNotes(child)).toBeNull()
+  })
+})
+
+describe("home address", () => {
+  it("is required on a new submission", () => {
+    const { address: _a, ...noAddress } = valid as Record<string, unknown>
+    expect(sundaySchoolRegistrationSchema.safeParse(noAddress).success).toBe(false)
+  })
+  it.each([
+    ["a blank street", { street: " " }],
+    ["a blank suburb", { suburb: "" }],
+    ["a non-AU state", { state: "CA" }],
+    ["a 3-digit postcode", { postcode: "200" }],
+    ["a lettered postcode", { postcode: "20AB" }],
+  ])("rejects %s", (_n, patch) => {
+    const address = { street: "1 Example St", suburb: "Sampletown", state: "NSW", postcode: "2000", ...patch }
+    expect(sundaySchoolRegistrationSchema.safeParse({ ...valid, address }).success).toBe(false)
+  })
+  it("reads a registration stored before the address was collected", () => {
+    const { address: _a, ...old } = valid as Record<string, unknown>
+    const r = storedSundaySchoolRegistrationSchema.safeParse(old)
+    expect(r.success).toBe(true)
   })
 })

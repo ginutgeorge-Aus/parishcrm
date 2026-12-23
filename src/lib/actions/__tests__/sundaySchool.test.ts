@@ -31,7 +31,7 @@ import { assertNotDemo } from "@/lib/demoMode"
 import { redirect } from "next/navigation"
 import { revalidatePath } from "next/cache"
 import {
-  addTeacher, enrolChildren, rolloverYear, createClass, updateClass, archiveClass, unenrolChild, removeTeacher, unlockSundaySchoolYear, lockSundaySchoolYear,
+  addTeacher, enrolChildren, rolloverYear, createClass, updateClass, archiveClass, unenrolChild, removeTeacher, unlockSundaySchoolYear, lockSundaySchoolYear, searchEnrolCandidates,
 } from "@/lib/actions/sundaySchool"
 
 const as = (role: UserRole) => (auth as jest.Mock).mockResolvedValue({ user: { id: "1", role } })
@@ -798,5 +798,99 @@ describe("rolloverYear", () => {
     expect(await rolloverYear(2026)).toEqual({
       error: "2027 already has a class with the same name and location (it may be archived) — rename or remove it first",
     })
+  })
+})
+
+describe("searchEnrolCandidates", () => {
+  const row = { id: 2, firstName: "Amy", lastName: "Brown", role: "CHILD", family: { name: "Brown" }, sundaySchoolEnrolments: [{ class: { name: "Years 3–4" } }] }
+
+  it.each([UserRole.VIEWER, UserRole.AUDITOR, UserRole.TEACHER])("%s is rejected with no query", async (role) => {
+    as(role)
+    expect(await searchEnrolCandidates(1, "amy", true)).toEqual({ error: "Unauthorized" })
+    expect(prisma.person.findMany).not.toHaveBeenCalled()
+  })
+
+  it("returns nothing for a short query without touching the DB", async () => {
+    as(UserRole.ADMIN)
+    liveClass()
+    expect(await searchEnrolCandidates(1, " a ", true)).toEqual({ people: [] })
+    expect(prisma.person.findMany).not.toHaveBeenCalled()
+  })
+
+  it("rejects an unknown or archived class", async () => {
+    as(UserRole.ADMIN)
+    ;(prisma.sundaySchoolClass.findFirst as jest.Mock).mockResolvedValue(null)
+    expect(await searchEnrolCandidates(1, "amy", true)).toEqual({ error: "Class not found" })
+  })
+
+  it("searches names and family, excludes the class's own roll, and maps names only", async () => {
+    as(UserRole.OFFICE_ADMIN)
+    liveClass()
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([row])
+    expect(await searchEnrolCandidates(1, "amy brown", true)).toEqual({
+      people: [{ id: 2, name: "Amy Brown", familyName: "Brown", isChild: true, currentClass: "Years 3–4" }],
+    })
+    const args = (prisma.person.findMany as jest.Mock).mock.calls[0][0]
+    expect(args.where).toMatchObject({ archivedAt: null, role: "CHILD", sundaySchoolEnrolments: { none: { classId: 1 } } })
+    expect(args.where.AND).toHaveLength(2)
+    expect(args.where.AND[0].OR).toHaveLength(3)
+    expect(args.take).toBe(30)
+    expect(Object.keys(args.select)).not.toContain("email")
+    expect(Object.keys(args.select)).not.toContain("mobile")
+  })
+
+  it("drops the role filter when Children only is off (staff)", async () => {
+    as(UserRole.ADMIN)
+    liveClass()
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
+    await searchEnrolCandidates(1, "amy", false)
+    expect((prisma.person.findMany as jest.Mock).mock.calls[0][0].where).not.toHaveProperty("role")
+  })
+
+  it("keeps a HEADMASTER to children even when Children only is off", async () => {
+    as(UserRole.HEADMASTER)
+    liveClass()
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
+    await searchEnrolCandidates(1, "amy", false)
+    expect((prisma.person.findMany as jest.Mock).mock.calls[0][0].where.role).toBe("CHILD")
+  })
+
+  it("uses at most three words of the query", async () => {
+    as(UserRole.ADMIN)
+    liveClass()
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
+    await searchEnrolCandidates(1, "a1 b2 c3 d4 e5", true)
+    expect((prisma.person.findMany as jest.Mock).mock.calls[0][0].where.AND).toHaveLength(3)
+  })
+
+  it("ignores one-letter words and returns nothing when none are left", async () => {
+    as(UserRole.ADMIN)
+    liveClass()
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
+    expect(await searchEnrolCandidates(1, "a e", true)).toEqual({ people: [] })
+    expect(prisma.person.findMany).not.toHaveBeenCalled()
+    await searchEnrolCandidates(1, "a amy", true)
+    expect((prisma.person.findMany as jest.Mock).mock.calls[0][0].where.AND).toHaveLength(1)
+  })
+
+  it("escapes % and _ so they match literally, not as ILIKE wildcards", async () => {
+    as(UserRole.ADMIN)
+    liveClass()
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
+    await searchEnrolCandidates(1, "a_b 50%", true)
+    const ands = (prisma.person.findMany as jest.Mock).mock.calls[0][0].where.AND
+    expect(ands[0].OR[0]).toEqual({ firstName: { contains: "a\\_b", mode: "insensitive" } })
+    expect(ands[1].OR[1]).toEqual({ lastName: { contains: "50\\%", mode: "insensitive" } })
+  })
+
+  it("rate limits per actor: 60 searches pass, the 61st fails, another actor is unaffected", async () => {
+    const limited = { error: "Too many searches. Wait a minute and try again." }
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "9001", role: UserRole.ADMIN } })
+    liveClass()
+    for (let i = 0; i < 60; i++) expect(await searchEnrolCandidates(1, "amy", true)).not.toEqual(limited)
+    expect(await searchEnrolCandidates(1, "amy", true)).toEqual(limited)
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "9002", role: UserRole.ADMIN } })
+    expect(await searchEnrolCandidates(1, "amy", true)).not.toEqual(limited)
   })
 })

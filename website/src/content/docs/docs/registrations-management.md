@@ -63,8 +63,12 @@ overwriting it.
 ### Waitlist
 
 `/events/[id]/waitlist` lists everyone waiting for a sold-out ticket type, in join order, with a
-**notified** toggle staff flip once they've reached out to offer a freed seat — this is a manual
-process; the app does not auto-email the waitlist when a seat opens up.
+**notified** toggle. When staff cancel a registration and that frees a seat on a capacity-limited ticket
+type, the app automatically emails the longest-waiting entrant (one per free seat; seats already
+offered to earlier entrants still count as held) a link to the public event page and marks them
+notified. It needs the event to have a public slug and registration to still be open. If an email fails
+to send, that entry stays un-notified and the next entrant is tried. Staff can still flip the toggle by hand to offer a
+seat another way.
 
 ### Export
 

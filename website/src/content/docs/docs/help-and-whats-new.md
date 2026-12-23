@@ -13,6 +13,8 @@ Two small, low-friction in-app reference pages: a static **Help** page explainin
 2. The page adapts to what the signed-in user can actually do:
    - Everyone sees **Login & password** (how the one-time email code works, "remember this device" for 14 days, "Forgot password", and where to manage trusted devices/sign-outs) and **Feedback & bug reports** (how to use the Feedback button and where to check status).
    - Anyone with edit access (`ADMIN`/`PASTOR`/`OFFICE_ADMIN`) additionally sees **People & Families** (adding a family/members, editing, sending a self-update link) and the "create events" line under **Events**.
+   - Anyone with edit access also sees short **Check-in**, **Fundraisers** and **Venue usage** sections explaining how to use those features.
+   - `ADMIN` additionally sees a **Settings** section describing what can be configured there.
    - Anyone who can view accounting (`ADMIN`/`PASTOR`/`AUDITOR`/`OFFICE_ADMIN`) additionally sees an **Accounting** section pointing at the Accounting area.
    - `VIEWER` and `EVENT_ORGANISER` see only the always-visible sections.
 3. There are no interactive controls on this page — it's pure reference text with no forms or actions.

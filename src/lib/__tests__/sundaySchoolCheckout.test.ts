@@ -7,13 +7,15 @@ jest.mock("@/lib/prisma", () => {
 })
 jest.mock("@/lib/notifications", () => ({ notifyStripeAlert: jest.fn() }))
 jest.mock("@/lib/audit", () => ({ logAuditTx: jest.fn() }))
+const mockCardFee = jest.fn(async () => ({ pct: 1.7, fixedCents: 30 }))
+jest.mock("@/lib/cardFeeSettings", () => ({ getCardFeeConfig: () => mockCardFee() }))
 const create = jest.fn()
 jest.mock("@/lib/stripe", () => ({ getStripe: () => ({ checkout: { sessions: { create } } }), stripeConfigured: () => true }))
 
 import { prisma } from "@/lib/prisma"
 import { notifyStripeAlert } from "@/lib/notifications"
 import { logAuditTx } from "@/lib/audit"
-import { STRIPE_CURRENCY } from "@/lib/stripeAmount"
+import { STRIPE_CURRENCY, roundCentsForCurrency, toStripeAmount } from "@/lib/stripeAmount"
 import { verifyPayToken } from "@/lib/sundaySchoolPayToken"
 import { checkoutIdempotencyKey, completeSundaySchoolPayment, failSundaySchoolPayment, createSundaySchoolCheckoutSession, isSundaySchoolSession, replacementTokenAnchor } from "@/lib/sundaySchoolCheckout"
 
@@ -54,6 +56,10 @@ describe("createSundaySchoolCheckoutSession", () => {
     expect(out).toEqual({ id: "cs_9", url: "https://checkout.stripe.com/c/pay/cs_9" })
     const args = create.mock.calls[0][0]
     expect(args.line_items[0]).toMatchObject({ quantity: 2, price_data: { unit_amount: 2500 } })
+    // Net 5000c grossed up at 1.7% + 30c: total round(5030/0.983)=5117, fee 117c (rounded to what the currency can charge), as a separate line.
+    const fee = roundCentsForCurrency(117)
+    expect(args.line_items[1]).toMatchObject({ quantity: 1, price_data: { unit_amount: toStripeAmount(fee), product_data: { name: "Card processing fee" } } })
+    expect(args.metadata.sundaySchoolSurchargeCents).toBe(String(fee))
     expect(args.success_url).toBe("https://crm.example.com/sundayschoolform/success?paid=1")
     // The cancel URL carries only a signed token naming the registration: no amount or reference a client could edit.
     const cancel = new URL(args.cancel_url)
@@ -63,9 +69,14 @@ describe("createSundaySchoolCheckoutSession", () => {
     expect(verifyPayToken(cancel.searchParams.get("t"))).toBe(41)
     expect(args.allowed_payment_method_types).toEqual(["card"])
     expect(args.expires_at).toBeUndefined()
-    expect(create.mock.calls[0][1]).toEqual({ idempotencyKey: "key-1" })
-    expect(args.metadata).toEqual({ sundaySchoolRegistrationId: "41" })
-    expect(args.payment_intent_data.metadata).toEqual({ sundaySchoolRegistrationId: "41" })
+    expect(create.mock.calls[0][1]).toEqual({ idempotencyKey: `key-1-fee${fee}` }) // surcharge is part of the key
+    expect(args.metadata).toEqual({ sundaySchoolRegistrationId: "41", sundaySchoolSurchargeCents: String(fee) })
+    expect(args.payment_intent_data.metadata).toEqual(args.metadata)
+  })
+
+  it("refuses to open card checkout when the fee is below the card minimum", async () => {
+    await expect(createSundaySchoolCheckoutSession({ id: 41, perChildCents: 49, childCount: 3 }, "https://crm.example.com", "k")).rejects.toThrow("below the card minimum")
+    expect(create).not.toHaveBeenCalled()
   })
 
   it("keeps the cancel_url identical on a later call for a registration created a day ago", async () => {
@@ -86,9 +97,44 @@ describe("createSundaySchoolCheckoutSession", () => {
     expect(create.mock.calls[1][0].cancel_url).toBe(create.mock.calls[0][0].cancel_url)
   })
 
+  it("uses a different idempotency key when the card-fee rate changes, so Stripe never sees one key with two param sets", async () => {
+    create.mockResolvedValue({ id: "cs_1", url: "https://checkout.stripe.com/c/pay/cs_1" })
+    const reg = { id: 41, perChildCents: 2500, childCount: 2 }
+    await createSundaySchoolCheckoutSession(reg, "https://crm.example.com", "key-1")
+    // 5% moves the rounded surcharge even for whole-unit currencies (295c -> 300c vs 117c -> 100c).
+    mockCardFee.mockResolvedValueOnce({ pct: 5, fixedCents: 30 })
+    await createSundaySchoolCheckoutSession(reg, "https://crm.example.com", "key-1")
+    const [a, b] = create.mock.calls.map((c) => c[1].idempotencyKey)
+    expect(a).toBe(`key-1-fee${roundCentsForCurrency(117)}`)
+    expect(b).toBe(`key-1-fee${roundCentsForCurrency(295)}`)
+    expect(b).not.toBe(a)
+  })
+
+  it("leaves the key untouched when there is no surcharge", async () => {
+    create.mockResolvedValue({ id: "cs_1", url: "https://checkout.stripe.com/c/pay/cs_1" })
+    mockCardFee.mockResolvedValueOnce({ pct: 0, fixedCents: 0 })
+    await createSundaySchoolCheckoutSession({ id: 41, perChildCents: 2500, childCount: 2 }, "https://crm.example.com", "key-1")
+    expect(create.mock.calls[0][1]).toEqual({ idempotencyKey: "key-1" })
+  })
+
   it("throws when Stripe returns no URL", async () => {
     create.mockResolvedValue({ id: "cs_9", url: null })
     await expect(createSundaySchoolCheckoutSession({ id: 1, perChildCents: 100, childCount: 1 }, "https://x.example", "key-2")).rejects.toThrow("no checkout URL")
+  })
+})
+
+describe("completeSundaySchoolPayment with card fee", () => {
+  it("marks paid when the charge is the stored fee plus the metadata surcharge, and rejects the bare fee", async () => {
+    reg.findUnique.mockResolvedValue({ id: 41, status: "PENDING", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: "cs_1" })
+    txReg.updateMany.mockResolvedValue({ count: 1 })
+    const surcharge = roundCentsForCurrency(117)
+    const meta = { sundaySchoolRegistrationId: "41", sundaySchoolSurchargeCents: String(surcharge) }
+    await completeSundaySchoolPayment(session({ amount_total: toStripeAmount(5000 + surcharge), metadata: meta }))
+    expect(txReg.updateMany).toHaveBeenCalledTimes(1)
+    txReg.updateMany.mockClear()
+    await completeSundaySchoolPayment(session({ amount_total: toStripeAmount(5000), metadata: meta }))
+    expect(txReg.updateMany).not.toHaveBeenCalled()
+    expect(notifyStripeAlert).toHaveBeenCalled()
   })
 })
 
@@ -103,7 +149,7 @@ describe("completeSundaySchoolPayment", () => {
       where: { id: 41, paymentStatus: "UNPAID", status: { not: "REJECTED" } }, data: { paymentStatus: "PAID", paymentMethod: "CARD", paymentRef: "pi_1" },
     })
     expect(reg.updateMany).not.toHaveBeenCalled() // the write went through the transaction client, not the root one
-    expect(logAuditTx).toHaveBeenCalledWith({ sundaySchoolRegistration: txReg }, null, "SS_REGISTRATION_PAID_CARD", "SundaySchoolRegistration", 41, { feeCents: 5000 })
+    expect(logAuditTx).toHaveBeenCalledWith({ sundaySchoolRegistration: txReg }, null, "SS_REGISTRATION_PAID_CARD", "SundaySchoolRegistration", 41, { feeCents: 5000, surchargeCents: 0 })
   })
 
   it("rolls the PAID flip back with its audit row when the audit write fails, so a retry re-runs both", async () => {
