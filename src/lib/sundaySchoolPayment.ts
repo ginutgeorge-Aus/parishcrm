@@ -1,7 +1,10 @@
 // Client-safe: pure helpers + constants shared by the form, the settings action and the submit action.
 
 /** AppSetting keys for the Sunday School registration fee. Allowlisted in `upsertSetting`. */
-export const SUNDAY_SCHOOL_PAYMENT_KEYS = ["sundaySchoolFeePerChild", "sundaySchoolBankBsb", "sundaySchoolBankAccount"] as const
+export const SUNDAY_SCHOOL_PAYMENT_KEYS = ["sundaySchoolFeePerChild", "sundaySchoolBankBsb", "sundaySchoolBankAccount", "sundaySchoolBankAccountName"] as const
+
+/** Longest bank account name an admin may set (the name on the account, shown to payers). */
+export const MAX_BANK_ACCOUNT_NAME = 60
 
 /** Highest per-child fee an admin may set (dollars): bounds a typo like 2500 for 25. */
 export const MAX_FEE_PER_CHILD = 1000

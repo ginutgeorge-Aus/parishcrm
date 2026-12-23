@@ -4,6 +4,7 @@ import {
   updateDgrReceipt,
   deleteDgrReceipt,
   sendDgrReceipt,
+  sendDgrReceiptsForYear,
   listDgrReceipts,
   getDonorEmail,
 } from "@/lib/actions/dgrReceipt"
@@ -1045,6 +1046,89 @@ describe("sendDgrReceipt", () => {
     expect(mockSendEmail).not.toHaveBeenCalled()
     expect(prisma.dgrReceipt.update).not.toHaveBeenCalled()
     expect(mockLogAudit).not.toHaveBeenCalled()
+  })
+})
+
+describe("sendDgrReceiptsForYear", () => {
+  const draft = (id: number, status = "DRAFT") => ({
+    id,
+    receiptNo: `DGR-2025-00${id}`,
+    fyEndYear: 2025,
+    seq: id,
+    personId: 7,
+    donorName: "Alex Sample",
+    donorEmail: "enc:g@x.com",
+    lines: [{ date: "2024-07-24", amount: 100, method: "Bank Transfer" }],
+    totalAmount: "100.00",
+    status,
+    createdAt: new Date("2025-07-08T00:00:00Z"),
+    createdById: 1,
+  })
+
+  it.each(["VIEWER", "AUDITOR", "OFFICE_ADMIN"])("rejects %s", async (role) => {
+    mockAuth.mockResolvedValue({ user: { id: "1", role } })
+    const res = await sendDgrReceiptsForYear(2025)
+    expect(res).toEqual({ error: "Unauthorized" })
+    expect(prisma.dgrReceipt.findMany).not.toHaveBeenCalled()
+  })
+
+  it("rejects an invalid year", async () => {
+    expect(await sendDgrReceiptsForYear(Number.NaN)).toEqual({ error: "Choose a financial year." })
+    expect(prisma.dgrReceipt.findMany).not.toHaveBeenCalled()
+  })
+
+  it("errors when nothing is unsent", async () => {
+    ;(prisma.dgrReceipt.findMany as jest.Mock).mockResolvedValue([])
+    const res = await sendDgrReceiptsForYear(2025)
+    expect(res).toEqual({ error: expect.stringContaining("no unsent receipts") })
+  })
+
+  it("only selects DRAFT and FAILED receipts of the year", async () => {
+    ;(prisma.dgrReceipt.findMany as jest.Mock).mockResolvedValue([])
+    await sendDgrReceiptsForYear(2025)
+    expect(prisma.dgrReceipt.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { fyEndYear: 2025, status: { in: ["DRAFT", "FAILED"] } } })
+    )
+  })
+
+  it("sends each receipt and reports the count", async () => {
+    ;(prisma.dgrReceipt.findMany as jest.Mock).mockResolvedValue([
+      { id: 1, receiptNo: "DGR-2025-001" },
+      { id: 2, receiptNo: "DGR-2025-002" },
+    ])
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockImplementation(async ({ where }: { where: { id: number } }) => draft(where.id))
+    mockRenderPdf.mockResolvedValue(Buffer.from("pdf"))
+    mockSendEmail.mockResolvedValue(undefined)
+    const res = await sendDgrReceiptsForYear(2025)
+    expect(res).toEqual({ success: "Sent 2 of 2 receipts." })
+    expect(mockSendEmail).toHaveBeenCalledTimes(2)
+  })
+
+  it("stops at the first ambiguous delivery and tells the user to check it", async () => {
+    ;(prisma.dgrReceipt.findMany as jest.Mock).mockResolvedValue([
+      { id: 1, receiptNo: "DGR-2025-001" },
+      { id: 2, receiptNo: "DGR-2025-002" },
+    ])
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockImplementation(async ({ where }: { where: { id: number } }) => draft(where.id))
+    mockRenderPdf.mockResolvedValue(Buffer.from("pdf"))
+    mockSendEmail.mockRejectedValue(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }))
+    const res = await sendDgrReceiptsForYear(2025)
+    expect(res).toEqual({ error: expect.stringContaining("check before resending: DGR-2025-001") })
+    expect(res).toEqual({ error: expect.stringContaining("1 receipts were not attempted") })
+    expect(mockSendEmail).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps going after a failure and names the receipt that was not sent", async () => {
+    ;(prisma.dgrReceipt.findMany as jest.Mock).mockResolvedValue([
+      { id: 1, receiptNo: "DGR-2025-001" },
+      { id: 2, receiptNo: "DGR-2025-002" },
+    ])
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockImplementation(async ({ where }: { where: { id: number } }) => draft(where.id))
+    mockRenderPdf.mockResolvedValue(Buffer.from("pdf"))
+    mockSendEmail.mockRejectedValueOnce(new Error("550 mailbox rejected")).mockResolvedValue(undefined)
+    const res = await sendDgrReceiptsForYear(2025)
+    expect(res).toEqual({ error: expect.stringContaining("Sent 1 of 2 receipts. Not sent: DGR-2025-001") })
+    expect(mockSendEmail).toHaveBeenCalledTimes(2)
   })
 })
 

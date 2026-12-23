@@ -349,8 +349,9 @@ async function insertMissingMembers(
   const rows = await tx.person.findMany({ where: { familyId }, select: { firstName: true, lastName: true, role: true, archivedAt: true } })
   const existing = rows.filter((e) => !e.archivedAt)
   const archived = rows.filter((e) => e.archivedAt)
-  const key = (f: string, l: string) => JSON.stringify([f.toLowerCase(), l.toLowerCase()])
   const exact = (f: string, l: string) => JSON.stringify([f, l]) // names may contain "|"
+  // Exact, like the DB unique constraint: a case-only variant is a different Person row.
+  const key = exact
   const have = new Set(existing.map((e) => key(e.firstName, e.lastName)))
   const archivedExact = new Set(archived.map((e) => exact(e.firstName, e.lastName)))
   const activeRoles = existing.map((e) => e.role)
@@ -523,9 +524,10 @@ export async function approveMembershipApplication(
   const seeds = personSeeds(p)
   // AUD-5-11: Person is unique on (family, first, last name), so two people with the
   // same name could never be inserted; say so instead of blaming another approval.
+  // Exact match, like the DB constraint: a lowercased key would reject names the DB accepts.
   const seen = new Set<string>()
   for (const s of seeds) {
-    const k = JSON.stringify([s.firstName.toLowerCase(), s.lastName.toLowerCase()])
+    const k = JSON.stringify([s.firstName, s.lastName])
     if (seen.has(k)) return { error: `Duplicate member name "${s.firstName} ${s.lastName}" in this application. Two people in one family cannot share a name; reject it and ask the applicant to resubmit.` }
     seen.add(k)
   }

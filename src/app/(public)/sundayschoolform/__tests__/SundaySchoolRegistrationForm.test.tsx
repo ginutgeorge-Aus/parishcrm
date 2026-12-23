@@ -22,6 +22,10 @@ function fillRequired() {
   set("m-last", "Example")
   set("m-email", "maya@example.com")
   set("m-mobile", "0400000009")
+  set("a-street", "1 Example St")
+  set("a-suburb", "Sampletown")
+  set("a-state", "NSW")
+  set("a-postcode", "2000")
   fireEvent.change(document.getElementById("c0-first")!, { target: { value: "Sam" } })
   fireEvent.change(document.getElementById("c0-last")!, { target: { value: "Example" } })
   fireEvent.change(document.getElementById("c0-dob")!, { target: { value: "2018-03-04" } })
@@ -46,6 +50,7 @@ it("submits the typed details and goes to the thank-you page", async () => {
     father: { firstName: "Pat", lastName: "Example", email: "pat@example.com", mobile: "0400000000" },
     mother: { firstName: "Maya", lastName: "Example", email: "maya@example.com", mobile: "0400000009" },
     children: [{ firstName: "Sam", lastName: "Example", dateOfBirth: "2018-03-04", gender: "MALE", grade: "Year 2", medicalNotes: null }],
+    address: { street: "1 Example St", suburb: "Sampletown", state: "NSW", postcode: "2000" },
     emergencyContact: { name: "Alex Example", phone: "0400000001" },
     photoConsent: false,
     privacyConsent: true,

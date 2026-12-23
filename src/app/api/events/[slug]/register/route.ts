@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { rateLimit } from "@/lib/rateLimit"
+import { eventPostThrottle } from "@/lib/eventRateLimit"
 import { rateKeyFromRequest, auditIpFromRequest } from "@/lib/clientIp"
 import { exceedsBodyLimit } from "@/lib/bodyLimit"
 import { createEventRegistration } from "@/lib/eventRegistration"
@@ -29,10 +29,9 @@ const MAX_BODY_BYTES = 100 * 1024
 export async function POST(req: NextRequest, props: { params: Promise<{ slug: string }> }) {
   const params = await props.params
   const ip = rateKeyFromRequest(req)
-  // 10 requests per IP per minute via the shared in-memory limiter.
-  if (!rateLimit(`register:${ip}`, 10, 60_000)) {
-    return NextResponse.json({ error: "Too many requests" }, { status: 429 })
-  }
+  // 10 requests per IP per minute via the Postgres-backed limiter (survives restarts).
+  const throttled = await eventPostThrottle("register", ip)
+  if (throttled) return throttled
   const off = await featureNotFound("events")
   if (off) return off
 

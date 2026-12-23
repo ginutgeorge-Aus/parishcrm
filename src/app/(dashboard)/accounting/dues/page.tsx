@@ -13,6 +13,7 @@ import { currentFYYear, fyDateRange, fyRangeLabel } from "@/lib/fiscalYear"
 import { TransactionType } from "@/lib/generated/prisma/enums"
 import { computeFamilyDues } from "@/lib/reports/duesHelpers"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { PrintReportHeader, getChurchName } from "@/components/shared/PrintReportHeader"
 
 // The income account that subscription payments are booked against (seeded as
 // "Church Subscription Fees"). Resolved by code so a renamed account still works.
@@ -123,9 +124,7 @@ export default async function DuesReportPage(props: Readonly<Props>) {
           </>
         }
       />
-      <h2 className="hidden print:block text-xl font-semibold mb-4">
-        Subscription Dues: FY {fyRangeLabel(year)}
-      </h2>
+      <PrintReportHeader churchName={await getChurchName()} title="Subscription Dues" period={`FY ${fyRangeLabel(year)}`} />
 
       {!subAccount && (
         <div className="mb-4 p-3 bg-warning/10 border border-warning/40 rounded text-sm text-warning">

@@ -7,6 +7,7 @@ import { FEATURE_OFF_SKIP } from "@/lib/features"
 import { UserRole } from "@/lib/generated/prisma/enums"
 import { isP2002 } from "@/lib/validation"
 import { logger } from "@/lib/logger"
+import { claimColumnLease, releaseColumnLease } from "@/lib/columnLease"
 import { readVenueUsageSettings } from "@/lib/venueUsageSettings"
 import { deliverInvoiceRequest, prepareInvoiceRequest, MAX_ROWS_PER_MONTH, warnIfMonthCapped } from "@/lib/venueInvoice"
 import { buildAutoSentEmail, buildReminderEmail, venuePageUrl } from "@/lib/venueNotices"
@@ -131,7 +132,7 @@ async function ensureRequestRow(month: string): Promise<void> {
  */
 async function releaseClaim(month: string, claimAt: Date): Promise<void> {
   try {
-    await prisma.venueUsageRequest.updateMany({ where: { month, reminderClaimedAt: claimAt }, data: { reminderClaimedAt: null } })
+    await releaseColumnLease({ model: prisma.venueUsageRequest, where: { month }, column: "reminderClaimedAt" }, claimAt)
   } catch (e) {
     logger.error(`[venueInvoiceJob] releasing the claim failed: ${e instanceof Error ? e.message : String(e)}`)
   }
@@ -353,13 +354,12 @@ export async function runVenueInvoiceJob(now: Date = new Date()): Promise<VenueJ
   const month = venueInvoiceMonth(now)
   await ensureRequestRow(month)
 
-  const claimAt = new Date(Math.max(Date.now(), now.getTime()))
-  const staleBefore = new Date(claimAt.getTime() - VENUE_JOB_LEASE_MS)
-  const claim = await prisma.venueUsageRequest.updateMany({
-    where: { month, reminderSentAt: null, OR: [{ reminderClaimedAt: null }, { reminderClaimedAt: { lt: staleBefore } }] },
-    data: { reminderClaimedAt: claimAt },
-  })
-  if (claim.count === 0) {
+  const claimAt = await claimColumnLease(
+    { model: prisma.venueUsageRequest, where: { month, reminderSentAt: null }, column: "reminderClaimedAt" },
+    now,
+    VENUE_JOB_LEASE_MS,
+  )
+  if (!claimAt) {
     const row = await prisma.venueUsageRequest.findUnique({ where: { month }, select: { reminderSentAt: true } })
     return row?.reminderSentAt ? ZERO : { ...ZERO, inFlight: 1 }
   }
