@@ -1,6 +1,6 @@
 /** @jest-environment node */
 // Replay and retry paths of the Sunday School card payment: a rejected registration must never reopen payment.
-jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
+jest.mock("next/cache", () => ({ revalidatePath: jest.fn(), unstable_cache: (fn: () => unknown) => fn }))
 jest.mock("next/headers", () => ({ headers: jest.fn(async () => new Headers()) }))
 jest.mock("@/lib/prisma", () => ({ prisma: { sundaySchoolRegistration: { findUnique: jest.fn(), update: jest.fn() } } }))
 jest.mock("@/lib/guardedAction", () => ({
@@ -21,7 +21,9 @@ const retrieve = jest.fn()
 const stripeCreate = jest.fn()
 jest.mock("@/lib/stripe", () => ({ stripeConfigured: () => true, getStripe: () => ({ checkout: { sessions: { retrieve, create: stripeCreate } } }) }))
 jest.mock("@/lib/trustedBaseUrl", () => ({ trustedBaseUrl: () => "https://crm.example.com" }))
+jest.mock("@/lib/cardFeeSettings", () => ({ getCardFeeConfig: jest.fn(async () => ({ pct: 1.7, fixedCents: 30 })) }))
 
+import { roundCentsForCurrency } from "@/lib/stripeAmount"
 import { prisma } from "@/lib/prisma"
 import { issuePayToken, verifyPayToken } from "@/lib/sundaySchoolPayToken"
 import { retrySundaySchoolCardPayment, submitSundaySchoolRegistration } from "@/lib/actions/sundaySchoolRegistration"
@@ -66,7 +68,7 @@ describe("retrySundaySchoolCardPayment", () => {
     stripeCreate.mockResolvedValue({ id: "cs_new", url: "https://checkout.stripe.com/c/pay/cs_new" })
     const res = await retrySundaySchoolCardPayment(issuePayToken(41))
     expect(res).toMatchObject({ next: "https://checkout.stripe.com/c/pay/cs_new" })
-    expect(stripeCreate.mock.calls[0][1]).toEqual({ idempotencyKey: ["ss-reg", 41, "after", "cs_old"].join("-") })
+    expect(stripeCreate.mock.calls[0][1]).toEqual({ idempotencyKey: ["ss-reg", 41, "after", "cs_old"].join("-") + `-fee${roundCentsForCurrency(117)}` })
     const t = new URL(stripeCreate.mock.calls[0][0].cancel_url).searchParams.get("t")
     expect(verifyPayToken(t)).toBe(41)
   })

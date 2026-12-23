@@ -11,6 +11,7 @@ jest.mock("@/lib/dbRateLimit", () => {
   }
   return { dbRateLimit, dbRateLimitCharge, dbRateLimitRefund: jest.fn(() => undefined), }
 })
+jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(true) }))
 jest.mock("@/lib/email", () => ({ sendEmail: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/prisma", () => ({ prisma: { appSetting: { findUnique: jest.fn() } } }))
 jest.mock("next/headers", () => ({
@@ -22,8 +23,11 @@ import { createIssue } from "@/lib/github"
 import { verifyTurnstile } from "@/lib/turnstile"
 import { dbRateLimit, dbRateLimitRefund } from "@/lib/dbRateLimit"
 import { sendEmail } from "@/lib/email"
+import { logAudit } from "@/lib/audit"
+import { headers } from "next/headers"
 import { prisma } from "@/lib/prisma"
 
+const mockAudit = logAudit as jest.Mock
 const mockCreateIssue = createIssue as jest.Mock
 const mockVerify = verifyTurnstile as jest.Mock
 const mockRateLimit = dbRateLimit as jest.Mock
@@ -69,6 +73,36 @@ it("files a BUG labeled public + bug and returns success", async () => {
   expect(call.labels).toEqual(["bug", "public"])
   expect(call.title).toBe("Bug: An error appeared")
   expect(call.body).toContain("- Reporter: Public visitor")
+})
+
+it("records a local audit row (type, issue number, ip) without report text", async () => {
+  await submitPublicFeedback(bug)
+  expect(mockAudit).toHaveBeenCalledWith(
+    null,
+    "PUBLIC_FEEDBACK_SUBMITTED",
+    "PublicFeedback",
+    42,
+    { type: "BUG", issueNumber: 42 },
+    "10.0.0.1"
+  )
+})
+
+it("records the audit row with no ip when the client ip cannot be resolved", async () => {
+  ;(headers as jest.Mock).mockResolvedValueOnce({ get: () => null })
+  await submitPublicFeedback(bug)
+  expect(mockAudit).toHaveBeenCalledWith(null, "PUBLIC_FEEDBACK_SUBMITTED", "PublicFeedback", 42, { type: "BUG", issueNumber: 42 }, undefined)
+})
+
+it("still returns success when the audit write fails after the issue is filed", async () => {
+  mockAudit.mockResolvedValueOnce(false)
+  const res = await submitPublicFeedback(bug)
+  expect(res).toHaveProperty("success")
+})
+
+it("records no audit row when the issue could not be filed", async () => {
+  mockCreateIssue.mockRejectedValue(new Error("gh boom"))
+  await submitPublicFeedback(feedback)
+  expect(mockAudit).not.toHaveBeenCalled()
 })
 
 it("files FEEDBACK labeled public + enhancement", async () => {
