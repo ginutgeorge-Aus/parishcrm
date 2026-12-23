@@ -702,6 +702,7 @@ settings.updatePettyCashCustodian:isAdmin
 settings.updateLetterSettings:isAdmin
 settings.updateMembershipSettings:isAdmin
 sundaySchool.lockSundaySchoolYear:isAdmin
+sundaySchool.searchEnrolCandidates:canManageSundaySchool
 sundaySchool.unlockSundaySchoolYear:isAdmin
 sundaySchoolAttendance.removeRollMarker:canManageSundaySchool
 sundaySchoolAttendance.scanBadge:canMarkSomeSundaySchool
