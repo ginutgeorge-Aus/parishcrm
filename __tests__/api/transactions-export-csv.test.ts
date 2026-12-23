@@ -23,6 +23,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { NextRequest } from "next/server"
 import { logAudit } from "@/lib/audit"
+import { rateLimit } from "@/lib/rateLimit"
 
 const mockAuth = auth as jest.Mock
 const mockFindMany = prisma.transaction.findMany as jest.Mock
@@ -133,6 +134,47 @@ it("audits a partial export when a later page fails", async () => {
   const res = await GET(new NextRequest("http://localhost/api/accounting/transactions/export-csv"))
   await expect(res.text()).rejects.toThrow("db down")
   expect(logAudit).toHaveBeenCalledWith(1, "EXPORT_TRANSACTION_CSV", "Transaction", undefined, { rowCount: 1000, truncated: false, error: true }, undefined)
+})
+
+it("audits an aborted export when the client cancels mid-download", async () => {
+  mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
+  const row = { id: 5, date: new Date("2026-03-15"), description: "enc:x", notes: null, reference: null, paymentAccountRel: null }
+  mockFindMany.mockImplementation(async (args: { select?: unknown; take: number }) =>
+    args.select ? [] : Array.from({ length: args.take }, () => row))
+  const res = await GET(new NextRequest("http://localhost/api/accounting/transactions/export-csv"))
+  const reader = res.body!.getReader()
+  await reader.read() // BOM
+  await reader.read() // header
+  await reader.read() // first page
+  await reader.cancel()
+  expect(logAudit).toHaveBeenCalledWith(1, "EXPORT_TRANSACTION_CSV", "Transaction", undefined, expect.objectContaining({ truncated: false, aborted: true, rowCount: expect.any(Number) }), undefined)
+})
+
+it("does not audit twice when the final audit write itself fails", async () => {
+  mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
+  mockFindMany.mockResolvedValue([])
+  ;(logAudit as jest.Mock).mockRejectedValueOnce(new Error("audit down"))
+  const res = await GET(new NextRequest("http://localhost/api/accounting/transactions/export-csv"))
+  await expect(res.text()).rejects.toThrow("audit down")
+  expect(logAudit).toHaveBeenCalledTimes(1)
+})
+
+it("429s when the per-user export rate limit is exceeded", async () => {
+  mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
+  ;(rateLimit as jest.Mock).mockReturnValueOnce(false)
+  const res = await GET(new NextRequest("http://localhost/api/accounting/transactions/export-csv"))
+  expect(res.status).toBe(429)
+  expect(mockFindMany).not.toHaveBeenCalled()
+})
+
+it("search flags truncation once matches exceed the 10,000-row export cap", async () => {
+  mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
+  let n = 0
+  mockFindMany.mockImplementation(async (args: { take: number }) =>
+    Array.from({ length: args.take }, () => ({ id: ++n, description: "enc:offering", notes: null, reference: null, paymentAccountRel: null })))
+  const res = await GET(new NextRequest("http://localhost/api/accounting/transactions/export-csv?q=offering"))
+  expect(res.headers.get("x-export-truncated")).toBe("true")
+  expect((generateTransactionCsv as jest.Mock).mock.calls[0][0]).toHaveLength(10000)
 })
 
 it("does not flag an export under the cap", async () => {

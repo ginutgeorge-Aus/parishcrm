@@ -220,17 +220,15 @@ export async function GET(req: NextRequest) {
           const take = Math.min(EXPORT_PAGE_SIZE, EXPORT_ROW_CAP - sent)
           // Keyset (date, id) paging, not a record cursor: deleting the last row of a page mid-download
           // must not make the next page come back empty and end the file early.
-          const page =
-            take > 0
-              ? await prisma.transaction.findMany({
-                  where: last
-                    ? { AND: [where, { OR: [{ date: { lt: last.date } }, { date: last.date, id: { lt: last.id } }] }] }
-                    : where,
-                  orderBy: [{ date: "desc" }, { id: "desc" }],
-                  take,
-                  include,
-                })
-              : []
+          // take is always > 0 here: reaching the cap sets finished below.
+          const page = await prisma.transaction.findMany({
+            where: last
+              ? { AND: [where, { OR: [{ date: { lt: last.date } }, { date: last.date, id: { lt: last.id } }] }] }
+              : where,
+            orderBy: [{ date: "desc" }, { id: "desc" }],
+            take,
+            include,
+          })
           if (page.length > 0) {
             controller.enqueue(encoder.encode(page.map((tx) => `\n${transactionCsvLine(decryptRow(tx))}`).join("")))
             sent += page.length

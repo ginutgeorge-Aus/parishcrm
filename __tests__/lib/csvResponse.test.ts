@@ -44,6 +44,15 @@ describe("csvStreamResponse", () => {
     expect(Buffer.from(await res.arrayBuffer()).toString("utf8")).toBe("﻿a,b\n1,2")
   })
 
+  it("cancels the source stream when the client cancels", async () => {
+    const cancel = jest.fn()
+    const src = new ReadableStream<Uint8Array>({ pull: () => undefined, cancel })
+    const reader = csvStreamResponse(src, "r.csv").body!.getReader()
+    await reader.read() // BOM
+    await reader.cancel("gone")
+    expect(cancel).toHaveBeenCalledWith("gone")
+  })
+
   it("propagates a source error to the reader", async () => {
     const bad = new ReadableStream<Uint8Array>({ start: (c) => c.error(new Error("boom")) })
     await expect(csvStreamResponse(bad, "r.csv").text()).rejects.toThrow("boom")
