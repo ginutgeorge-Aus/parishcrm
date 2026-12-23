@@ -16,6 +16,13 @@ describe("activeFilterChips", () => {
   }
   const chipsFor = (qs: string) => activeFilterChips(new URLSearchParams(qs), lookups)
 
+  it("shows the applied default for a missing date side when defaults are given", () => {
+    const defaults = { from: "2025-07-01", to: "2026-06-30" }
+    const withDefaults = (qs: string) => activeFilterChips(new URLSearchParams(qs), lookups, defaults)
+    expect(withDefaults("from=2026-01-01")).toEqual([{ keys: ["from", "to"], label: "2026-01-01 → 2026-06-30" }])
+    expect(withDefaults("from=nope&to=2026-01-31")).toEqual([{ keys: ["from", "to"], label: "2025-07-01 → 2026-01-31" }])
+  })
+
   it("returns nothing when no filters (page ignored)", () => {
     expect(chipsFor("page=3")).toEqual([])
   })

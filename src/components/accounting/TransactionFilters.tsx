@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
 import type { PaymentAccountLite } from "@/lib/paymentAccounts"
-import { activeFilterChips, monthFromRange, monthRange, type MonthOption } from "@/lib/transactionFilters"
+import { activeFilterChips, monthFromRange, monthRange, type MonthOption, type DateDefaults } from "@/lib/transactionFilters"
 
 type Account = { id: number; code: string; name: string }
 type Family = { id: number; name: string }
@@ -106,12 +106,15 @@ export function TransactionFilters({
   families,
   paymentAccounts,
   months = [],
+  dateDefaults,
 }: Readonly<{
   accounts: Account[]
   families: Family[]
   paymentAccounts: PaymentAccountLite[]
   /** Every month with transactions (newest first) for the Month filter. */
   months?: MonthOption[]
+  /** Inclusive date bounds the list applies when from/to is absent, so a one-sided date chip shows the real range. */
+  dateDefaults?: DateDefaults
 }>) {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -226,7 +229,7 @@ export function TransactionFilters({
 
   // Phone: the controls start collapsed behind a toggle; active filters show as chips.
   const [open, setOpen] = useState(false)
-  const chips = activeFilterChips(searchParams, { accounts, families, paymentAccounts })
+  const chips = activeFilterChips(searchParams, { accounts, families, paymentAccounts }, dateDefaults)
 
   /** Remove one chip's params from the URL (page reset). */
   const removeChip = (keys: string[]) => {

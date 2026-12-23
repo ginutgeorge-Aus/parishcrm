@@ -74,6 +74,9 @@ export type ChipLookups = {
   paymentAccounts: { id: number; name: string }[]
 }
 
+/** Inclusive bounds the list applies when `from`/`to` is missing or invalid (fiscal-year start, last day of the fiscal year). */
+export type DateDefaults = { from: string; to: string }
+
 /** `YYYY-MM-DD` that is a real calendar date (mirrors the list query's date parsing). */
 function isRealDate(s: string): boolean {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s)
@@ -92,12 +95,14 @@ function isId(s: string | null): s is string {
  * `from`/`to` collapse into a single date chip. A chip appears only for a value the
  * list actually applies: malformed ids, bad dates, blank search, a bad `fund`, and
  * an `account`/`paymentAccount` id that doesn't exist are all dropped by the query,
- * so they get no chip. A `family` id that doesn't exist still filters (to nothing),
+ * so they get no chip. A missing date side shows `dateDefaults` (the bound the list
+ * applies) when given, else "…". A `family` id that doesn't exist still filters (to nothing),
  * so it keeps a raw-id chip. `page` and unrecognised params never produce a chip.
  */
 export function activeFilterChips(
   params: { get(key: string): string | null },
-  lookups: ChipLookups
+  lookups: ChipLookups,
+  dateDefaults?: DateDefaults
 ): FilterChip[] {
   const chips: FilterChip[] = []
   const q = params.get("q")?.trim()
@@ -107,7 +112,7 @@ export function activeFilterChips(
   const fromOk = from !== null && isRealDate(from)
   const toOk = to !== null && isRealDate(to)
   if (fromOk || toOk) {
-    chips.push({ keys: ["from", "to"], label: `${fromOk ? from : "…"} → ${toOk ? to : "…"}` })
+    chips.push({ keys: ["from", "to"], label: `${fromOk ? from : (dateDefaults?.from ?? "…")} → ${toOk ? to : (dateDefaults?.to ?? "…")}` })
   }
   const account = params.get("account")
   const a = isId(account) ? lookups.accounts.find((x) => String(x.id) === String(Number(account))) : undefined
