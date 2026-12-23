@@ -58,6 +58,20 @@ describe("createResendTransport", () => {
     expect(body.cc).toEqual(["c@x.com"])
   })
 
+  it("omits cc when it normalizes to nothing and drops control-character entries", async () => {
+    fetchMock.mockResolvedValue(json(200, { id: "msg_1" }))
+    await createResendTransport("k", { sleep: noSleep }).sendMail({ ...baseOpts, to: ["a@x.com", "b@y.com\r\nBcc: evil@z.com"], cc: [""] })
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(body.to).toEqual(["a@x.com"])
+    expect(body).not.toHaveProperty("cc")
+  })
+
+  it("keeps commas inside quoted display names in a string list", async () => {
+    fetchMock.mockResolvedValue(json(200, { id: "msg_1" }))
+    await createResendTransport("k", { sleep: noSleep }).sendMail({ ...baseOpts, to: '"Doe, Jane" <j@x.com>, b@y.com' })
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).to).toEqual(['"Doe, Jane" <j@x.com>', "b@y.com"])
+  })
+
   it("passes cc and reply_to only when set", async () => {
     fetchMock.mockResolvedValue(json(200, { id: "msg_1" }))
     const t = createResendTransport("k", { sleep: noSleep })

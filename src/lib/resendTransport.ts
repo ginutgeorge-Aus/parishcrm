@@ -68,8 +68,9 @@ function formatFrom(from: ResendMailOptions["from"]): string {
  * @param v array or comma-separated string
  */
 function toList(v: string | string[]): string[] {
-  const parts = Array.isArray(v) ? v : v.split(",")
-  return parts.map((s) => s.trim()).filter(Boolean)
+  // commas inside "quoted display names" do not split (same rule as splitRecipients in email.ts)
+  const parts = Array.isArray(v) ? v : v.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/)
+  return parts.map((s) => s.trim()).filter((s) => s && !/[\u0000-\u001f\u007f]/.test(s))
 }
 
 /**
@@ -78,10 +79,11 @@ function toList(v: string | string[]): string[] {
  * @returns the request body object
  */
 function toBody(opts: ResendMailOptions) {
+  const cc = opts.cc === undefined ? [] : toList(opts.cc)
   return {
     from: formatFrom(opts.from),
     to: toList(opts.to),
-    ...(opts.cc?.length ? { cc: toList(opts.cc) } : {}),
+    ...(cc.length ? { cc } : {}),
     ...(opts.replyTo ? { reply_to: opts.replyTo } : {}),
     subject: opts.subject,
     ...(opts.html === undefined ? {} : { html: opts.html }),

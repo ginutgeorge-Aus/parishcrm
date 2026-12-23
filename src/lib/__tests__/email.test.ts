@@ -426,6 +426,11 @@ describe("email footer", () => {
     expect(call.html).toBe("<body>x</body>")
     expect(call.text).toBe("x")
   })
+
+  it("sendEmail fails fast without calling the transport when no valid recipient remains", async () => {
+    await expect(sendEmail("a@x.com\r\nBcc: evil@z.com", "Subj", "<body>x</body>", "x")).rejects.toThrow("No valid recipient")
+    expect(sendMailMock).not.toHaveBeenCalled()
+  })
 })
 
 describe("mailFrom (AUD-5-44)", () => {

@@ -271,7 +271,10 @@ export function splitRecipients(list: string): string[] {
  */
 function toTransportOptions(options: MailOptions): TransportMailOptions {
   const { to, cc, ...rest } = options
-  return { ...rest, to: splitRecipients(to), ...(cc ? { cc: splitRecipients(cc) } : {}) }
+  const toList = splitRecipients(to)
+  if (toList.length === 0) throw new Error("No valid recipient address in `to`")
+  const ccList = cc ? splitRecipients(cc) : []
+  return { ...rest, to: toList, ...(ccList.length ? { cc: ccList } : {}) }
 }
 
 /**
