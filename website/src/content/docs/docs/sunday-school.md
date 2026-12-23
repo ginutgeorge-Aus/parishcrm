@@ -16,8 +16,10 @@ VIEWER can look but not change anything. **Teacher** logins only see the classes
 - **Teachers** — on a class, *Add teacher* lists people tagged **Sunday school teacher** on their
   profile ([People and Families](/parishcrm/docs/people-and-families/)). Each teacher shows their WWCC status, so gaps are visible
   where the class is managed.
-- **Children** — *Add children* lists people not in this class; *Children only* (on by default)
-  shows people whose family role is Child. A child can be in one class per year: enrolling a child
+- **Children** — *Add children* searches people not in this class: type at least two letters of a
+  name or family name and press *Search* (up to 30 matches, names only). *Children only* (on by
+  default) limits the search to people whose family role is Child. Ticked people stay ticked across
+  searches until you enrol them. A child can be in one class per year: enrolling a child
   who is already in another class moves them. The child's class also shows on their profile.
 - **Import enrolments (CSV)** — on the class list, *Import enrolments (CSV)* enrols many children at once
   into the classes of the year you are viewing. Columns: `family_name`, `first_name`, `last_name`,
