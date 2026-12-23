@@ -8,6 +8,7 @@ jest.mock("@/lib/prisma", () => ({
   prisma: {
     pettyCashSession: { findMany: jest.fn(), findFirst: jest.fn() },
     person: { findMany: jest.fn().mockResolvedValue([]) },
+    $transaction: jest.fn(async (fn: (tx: unknown) => unknown) => fn({})),
   },
 }))
 jest.mock("@/lib/actions/pettyCashSession", () => ({ ensureWeeklySession: jest.fn().mockResolvedValue({ status: "exists", provisional: false }) }))

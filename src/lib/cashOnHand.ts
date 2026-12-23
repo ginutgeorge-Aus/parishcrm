@@ -1,7 +1,11 @@
 import { prisma } from "@/lib/prisma"
+import type { Prisma } from "@/lib/generated/prisma/client"
 import { calcRunningBalance } from "@/lib/pettyCashLedger"
 import { type Money, toCents, sessionDateFromTitle } from "@/lib/formatting"
 import { endOfDayUTC } from "@/lib/dates"
+
+/** A Prisma client or interactive-transaction client, so both readers can share one snapshot. */
+type Db = Prisma.TransactionClient
 
 /** Result of comparing the session cash figure with the CASH ledger balance. */
 export type CashComparison = {
@@ -68,13 +72,14 @@ export function compareCashOnHand(sessionsCents: number, ledgerCents: number | n
 /**
  * The single cash-on-hand figure across all petty cash sessions (unaffected by list filters):
  * the latest session's cash, see {@link pickLatestSession}.
+ * @param db optional transaction client, so this and the ledger read share one snapshot
  * @returns cents, or null when there are no sessions
  */
-export async function getSessionsCashCents(): Promise<number | null> {
-  const all = await prisma.pettyCashSession.findMany({ select: { id: true, title: true, openedAt: true } })
+export async function getSessionsCashCents(db: Db = prisma): Promise<number | null> {
+  const all = await db.pettyCashSession.findMany({ select: { id: true, title: true, openedAt: true } })
   const latest = pickLatestSession(all)
   if (!latest) return null
-  const full = await prisma.pettyCashSession.findUnique({
+  const full = await db.pettyCashSession.findUnique({
     where: { id: latest.id },
     select: {
       openingBalance: true,
@@ -90,12 +95,13 @@ export async function getSessionsCashCents(): Promise<number | null> {
  * CASH ledger balance in cents as at a date: each CASH payment account's opening balance plus
  * income minus expense from its anchor date (same rule as the balance sheet).
  * @param asAt the as-at day (end of that day is included)
+ * @param db optional transaction client, so this and the sessions read share one snapshot
  * @returns total cents, or null when any CASH account has no opening balance or is anchored after `asAt`
  */
-export async function getCashLedgerCents(asAt: Date): Promise<number | null> {
-  const accounts = await prisma.paymentAccount.findMany({ where: { kind: "CASH" }, select: { id: true } })
+export async function getCashLedgerCents(asAt: Date, db: Db = prisma): Promise<number | null> {
+  const accounts = await db.paymentAccount.findMany({ where: { kind: "CASH" }, select: { id: true } })
   if (accounts.length === 0) return null
-  const openings = await prisma.accountOpeningBalance.findMany({
+  const openings = await db.accountOpeningBalance.findMany({
     where: { paymentAccountId: { in: accounts.map((a) => a.id) } },
   })
   const end = endOfDayUTC(asAt)
@@ -105,8 +111,8 @@ export async function getCashLedgerCents(asAt: Date): Promise<number | null> {
   for (const ob of openings) {
     const range = { gte: ob.asOfDate, lte: end }
     const [income, expense] = await Promise.all([
-      prisma.transaction.aggregate({ where: { paymentAccountId: ob.paymentAccountId, type: "INCOME", date: range }, _sum: { amount: true } }),
-      prisma.transaction.aggregate({ where: { paymentAccountId: ob.paymentAccountId, type: "EXPENSE", date: range }, _sum: { amount: true } }),
+      db.transaction.aggregate({ where: { paymentAccountId: ob.paymentAccountId, type: "INCOME", date: range }, _sum: { amount: true } }),
+      db.transaction.aggregate({ where: { paymentAccountId: ob.paymentAccountId, type: "EXPENSE", date: range }, _sum: { amount: true } }),
     ])
     total += toCents(ob.amount) + toCents(income._sum.amount ?? 0) - toCents(expense._sum.amount ?? 0)
   }

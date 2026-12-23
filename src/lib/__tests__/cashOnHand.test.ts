@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma"
 
 jest.mock("@/lib/prisma", () => ({
   prisma: {
+    pettyCashSession: { findMany: jest.fn(), findUnique: jest.fn() },
     paymentAccount: { findMany: jest.fn() },
     accountOpeningBalance: { findMany: jest.fn() },
     transaction: { aggregate: jest.fn() },
@@ -47,13 +48,22 @@ describe("compareCashOnHand", () => {
 describe("getSessionsCashCents", () => {
   it("reads the latest session by date, ignoring list filters", async () => {
     const m = prisma as unknown as { pettyCashSession: { findMany: jest.Mock; findUnique: jest.Mock } }
-    m.pettyCashSession = { findMany: jest.fn(), findUnique: jest.fn() }
     m.pettyCashSession.findMany.mockResolvedValue([s(1, "14-DEC-2025"), s(2, "21-DEC-2025")])
     m.pettyCashSession.findUnique.mockResolvedValue({
       openingBalance: "10.00", receipts: [{ amount: "5.00" }], expenses: [], transfers: [],
     })
     expect(await getSessionsCashCents()).toBe(1500)
     expect(m.pettyCashSession.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 2 } }))
+  })
+  it("reads through a supplied transaction client instead of the global one", async () => {
+    const tx = {
+      pettyCashSession: {
+        findMany: jest.fn().mockResolvedValue([s(1, "14-DEC-2025")]),
+        findUnique: jest.fn().mockResolvedValue({ openingBalance: "1.00", receipts: [], expenses: [], transfers: [] }),
+      },
+    }
+    expect(await getSessionsCashCents(tx as never)).toBe(100)
+    expect(tx.pettyCashSession.findMany).toHaveBeenCalled()
   })
   it("returns null with no sessions", async () => {
     const m = prisma as unknown as { pettyCashSession: { findMany: jest.Mock } }

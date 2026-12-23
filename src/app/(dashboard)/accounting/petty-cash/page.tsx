@@ -73,10 +73,17 @@ export default async function PettyCashPage(
   // One cash-on-hand figure (latest session's running balance, independent of the list filters) compared with the
   // CASH ledger balance so drift between the two shows up.
   // A failure here must not take the whole list down: fall back to "no figure".
-  const [sessionsCents, ledgerCents] = await Promise.all([
-    getSessionsCashCents().catch(() => null),
-    getCashLedgerCents(sydneyToday()).catch(() => null),
-  ])
+  // Both reads share one repeatable-read snapshot so an entry committed between them cannot show as drift.
+  const [sessionsCents, ledgerCents] = await prisma
+    .$transaction(
+      async (tx) => {
+        const sessionsFigure = await getSessionsCashCents(tx).catch(() => null)
+        const ledgerFigure = await getCashLedgerCents(sydneyToday(), tx).catch(() => null)
+        return [sessionsFigure, ledgerFigure] as const
+      },
+      { isolationLevel: "RepeatableRead" }
+    )
+    .catch(() => [null, null] as const)
   const comparison = sessionsCents === null ? null : compareCashOnHand(sessionsCents, ledgerCents)
 
   const userCanEdit = canAccessAccounting(session?.user?.role)
