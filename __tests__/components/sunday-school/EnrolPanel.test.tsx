@@ -55,6 +55,20 @@ describe("EnrolPanel", () => {
     await waitFor(() => expect(searchEnrolCandidates).toHaveBeenLastCalledWith(9, "brown", false))
   })
 
+  it("clears unticked old-filter results at once when Children only changes, keeping ticks", async () => {
+    render(<EnrolPanel classId={9} enrolled={enrolled} readOnly={false} />)
+    await search("brown")
+    fireEvent.click(await screen.findByLabelText(/Amy Brown/))
+    let release: (v: unknown) => void = () => {}
+    ;(searchEnrolCandidates as jest.Mock).mockImplementationOnce(() => new Promise((r) => { release = r }))
+    fireEvent.click(screen.getByLabelText("Children only"))
+    await waitFor(() => expect(searchEnrolCandidates).toHaveBeenCalledTimes(2))
+    expect(screen.queryByLabelText(/Ben Brown/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText(/Amy Brown/)).toBeChecked()
+    await act(async () => { release({ people: [people[1]] }) })
+    expect(await screen.findByLabelText(/Ben Brown/)).toBeInTheDocument()
+  })
+
   it("flags a candidate already in another class", async () => {
     render(<EnrolPanel classId={9} enrolled={enrolled} readOnly={false} />)
     await search("brown")

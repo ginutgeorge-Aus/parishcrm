@@ -152,10 +152,10 @@ export function EnrolPanel({
                 checked={childrenOnly}
                 onChange={(e) => {
                   setChildrenOnly(e.target.checked)
-                  // Whatever is on screen or in flight used the old filter: drop it, then re-run if there is a query.
+                  // Whatever is on screen or in flight used the old filter: drop it now (ticks stay), then re-run if there is a query.
                   latestSearch.current++
+                  setResults(null)
                   if ((results !== null || searching) && query.trim().length >= 2) search(e.target.checked)
-                  else setResults(null)
                 }}
                 className="size-4"
               />
