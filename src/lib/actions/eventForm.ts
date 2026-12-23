@@ -36,6 +36,7 @@ const EventBase = z.object({
   location: z.string().max(200, "Location must be 200 characters or fewer").optional(),
   bankBsb: z.string().max(20, "BSB must be 20 characters or fewer").optional(),
   bankAccount: z.string().max(20, "Account number must be 20 characters or fewer").optional(),
+  bankAccountName: z.string().max(60, "Account name must be 60 characters or fewer").optional(),
   onlinePaymentEnabled: z.string().optional().transform((v) => v === "on"),
   passCardFee: z.string().optional().transform((v) => v === "on"),
   familyWaiverEnabled: z.string().optional().transform((v) => v === "on"),
@@ -102,9 +103,9 @@ export class StaleEventError extends Error {
 // writes inside one request.
 const MAX_TICKET_TYPES = 20
 
-// bankBsb/bankAccount are CRM-internal: they are excluded from SYNC_SELECT and
+// bankBsb/bankAccount/bankAccountName are CRM-internal: they are excluded from SYNC_SELECT and
 // must never appear in WebsiteEventPayload (website-sync.ts).
-const EVENT_FIELDS: Array<keyof z.input<typeof EventSchema>> = ["title", "slug", "description", "kind", "category", "date", "endDate", "registrationDeadline", "recurs", "recursLabel", "startTime", "location", "bankBsb", "bankAccount", "onlinePaymentEnabled", "passCardFee", "familyWaiverEnabled", "familyWaiverThreshold", "tieredPricingEnabled", "imageUrl", "reminderDaysBefore"]
+const EVENT_FIELDS: Array<keyof z.input<typeof EventSchema>> = ["title", "slug", "description", "kind", "category", "date", "endDate", "registrationDeadline", "recurs", "recursLabel", "startTime", "location", "bankBsb", "bankAccount", "bankAccountName", "onlinePaymentEnabled", "passCardFee", "familyWaiverEnabled", "familyWaiverThreshold", "tieredPricingEnabled", "imageUrl", "reminderDaysBefore"]
 
 // Build the shared Event column payload from validated form data. `tiers`
 // comes from parseTiers(formData) — EventSchema can't see it (it's not a
@@ -126,6 +127,7 @@ export function eventData(d: z.infer<typeof EventSchema>, tiers: number[]) {
     location: d.location || null,
     bankBsb: d.bankBsb || null,
     bankAccount: d.bankAccount || null,
+    bankAccountName: d.bankAccountName?.trim() || null,
     onlinePaymentEnabled: d.onlinePaymentEnabled,
     // Surcharge is meaningless without online card payment. Force it off when
     // online pay is off so a form-bypassing request can't persist dead data

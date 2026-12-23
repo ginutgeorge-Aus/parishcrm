@@ -30,7 +30,7 @@ const PLAIN_ON_PURPOSE: Record<string, string[]> = {
   dgrReceipt: ["donorName", "errorMessage"],
   emailTemplate: ["subject", "intro", "body", "signoff"],
   errorLog: ["fingerprint", "errorType", "message", "route", "method", "correlationId"],
-  event: ["title", "description", "category", "kind", "recurs", "recursLabel", "startTime", "location", "bankBsb", "bankAccount", "imageUrl"],
+  event: ["title", "description", "category", "kind", "recurs", "recursLabel", "startTime", "location", "bankBsb", "bankAccount", "bankAccountName", "imageUrl"],
   eventImage: ["mimeType"],
   family: ["name", "suburbHash"],
   fundraiser: ["name", "unitLabel", "refPrefix"],

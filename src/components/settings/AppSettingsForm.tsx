@@ -14,6 +14,7 @@ import {
 import { FormFeedback } from "@/components/ui/FormFeedback"
 import { APP_CURRENCY } from "@/lib/appConfig"
 import { CARD_FEE_COST } from "@/lib/cardFeeCost"
+import { MAX_BANK_ACCOUNT_NAME } from "@/lib/sundaySchoolPayment"
 import { useKeepFormValues } from "@/components/shared/useKeepFormValues"
 import { useFormDirty } from "./unsavedChanges"
 import { SettingsCard } from "./ui/SettingsCard"
@@ -29,6 +30,7 @@ type Props = {
   sundaySchoolFeePerChild?: string
   sundaySchoolBankBsb?: string
   sundaySchoolBankAccount?: string
+  sundaySchoolBankAccountName?: string
   /** Sunday School fee rows (Sunday School parent registration on). Default false. */
   showSundaySchoolFee?: boolean
   /** Membership Applications row (Membership forms on). Default true. */
@@ -105,7 +107,7 @@ function SettingRow({
  */
 export function AppSettingsForm({
   ownerNotificationEmail, membershipSecretaryEmail, idleTimeoutMinutes, cardFeePercent, cardFeeFixed,
-  sundaySchoolFeePerChild = "", sundaySchoolBankBsb = "", sundaySchoolBankAccount = "", showSundaySchoolFee = false,
+  sundaySchoolFeePerChild = "", sundaySchoolBankBsb = "", sundaySchoolBankAccount = "", sundaySchoolBankAccountName = "", showSundaySchoolFee = false,
   showMembership = true, showCardFee = true,
 }: Readonly<Props>) {
   return (
@@ -241,6 +243,15 @@ export function AppSettingsForm({
             description="The account parents transfer the fee to."
             control={(keep, describedBy) => (
               <Input id="ss-account" aria-describedby={describedBy} name="value" maxLength={20} defaultValue={keep("value", sundaySchoolBankAccount)} placeholder="12345678" className="md:w-48" />
+            )}
+          />
+          <SettingRow
+            settingKey="sundaySchoolBankAccountName"
+            label="Sunday School bank account name"
+            htmlFor="ss-account-name"
+            description="Optional. The name on the account, shown to parents so the transfer matches."
+            control={(keep, describedBy) => (
+              <Input id="ss-account-name" aria-describedby={describedBy} name="value" maxLength={MAX_BANK_ACCOUNT_NAME} defaultValue={keep("value", sundaySchoolBankAccountName)} className="md:w-72" />
             )}
           />
         </>

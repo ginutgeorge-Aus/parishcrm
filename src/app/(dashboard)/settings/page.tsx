@@ -41,6 +41,7 @@ export default async function GeneralSettingsPage() {
         sundaySchoolFeePerChild={get("sundaySchoolFeePerChild")}
         sundaySchoolBankBsb={get("sundaySchoolBankBsb")}
         sundaySchoolBankAccount={get("sundaySchoolBankAccount")}
+        sundaySchoolBankAccountName={get("sundaySchoolBankAccountName")}
         showSundaySchoolFee={features.has("sundaySchoolRegistration")}
         showMembership={features.has("memberships")}
         showCardFee={features.has("events")}
