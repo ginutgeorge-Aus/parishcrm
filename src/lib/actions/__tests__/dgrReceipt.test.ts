@@ -1127,8 +1127,24 @@ describe("sendDgrReceiptsForYear", () => {
     mockRenderPdf.mockResolvedValue(Buffer.from("pdf"))
     mockSendEmail.mockRejectedValueOnce(new Error("550 mailbox rejected")).mockResolvedValue(undefined)
     const res = await sendDgrReceiptsForYear(2025)
-    expect(res).toEqual({ error: expect.stringContaining("Sent 1 of 2 receipts. Not sent: DGR-2025-001") })
+    expect(res).toEqual({ error: expect.stringContaining("Sent 1 of 2 receipts. Not sent: DGR-2025-001 (") })
     expect(mockSendEmail).toHaveBeenCalledTimes(2)
+  })
+
+  it("never resends a receipt that became UNKNOWN after the batch was selected", async () => {
+    ;(prisma.dgrReceipt.findMany as jest.Mock).mockResolvedValue([
+      { id: 1, receiptNo: "DGR-2025-001" },
+      { id: 2, receiptNo: "DGR-2025-002" },
+    ])
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockImplementation(async ({ where }: { where: { id: number } }) =>
+      draft(where.id, where.id === 1 ? "UNKNOWN" : "DRAFT")
+    )
+    mockRenderPdf.mockResolvedValue(Buffer.from("pdf"))
+    mockSendEmail.mockResolvedValue(undefined)
+    const res = await sendDgrReceiptsForYear(2025)
+    expect(res).toEqual({ error: expect.stringContaining("Sent 1 of 2 receipts.") })
+    expect(res).toEqual({ error: expect.stringContaining("check before resending: DGR-2025-001") })
+    expect(mockSendEmail).toHaveBeenCalledTimes(1)
   })
 })
 
