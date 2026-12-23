@@ -29,28 +29,36 @@ export async function rateLimit(key: string, limit: number, windowMs: number, no
   }
 }
 
-/** Upper bound on keys held by the in-process audit fallback, so a flood cannot grow it without limit. */
+/** Upper bound on keys held by the in-process audit window, so a flood cannot grow it without limit. */
 const AUDIT_FALLBACK_MAX_KEYS = 500
 const auditFallback = new Map<string, number>()
+
+function rememberAudit(key: string, until: number): void {
+  if (auditFallback.size < AUDIT_FALLBACK_MAX_KEYS) auditFallback.set(key, until)
+}
 
 /**
  * Once-per-window gate for writing a denial audit row (a flood of denied requests writes one row, not
  * thousands). Unlike `rateLimit` it does NOT treat a limiter-store failure as "already audited": on a store
  * error it falls back to a bounded in-process window (max 500 keys per process), so denials stay auditable
- * during an outage.
+ * during an outage. The local window is shared by both paths: an admission from either store (DB or fallback)
+ * is remembered locally, so a store transition inside the window cannot admit the same key twice.
  * @param key audit-gate key
  * @param windowMs window length in ms
  * @param now current time in ms (injectable for tests)
  * @returns true when this denial should be audited
  */
 export async function auditGate(key: string, windowMs: number, now: number = Date.now()): Promise<boolean> {
+  for (const [k, resetAt] of Array.from(auditFallback.entries())) if (now >= resetAt) auditFallback.delete(k)
+  if (auditFallback.has(key)) return false
   try {
-    return await dbRateLimit(key, 1, windowMs, now)
+    const admitted = await dbRateLimit(key, 1, windowMs, now)
+    if (admitted) rememberAudit(key, now + windowMs)
+    return admitted
   } catch (e) {
     logger.error("[rateLimit] audit gate store failed; using bounded in-process fallback", { key, error: e instanceof Error ? e.message : String(e) })
-    for (const [k, resetAt] of Array.from(auditFallback.entries())) if (now >= resetAt) auditFallback.delete(k)
-    if (auditFallback.has(key) || auditFallback.size >= AUDIT_FALLBACK_MAX_KEYS) return false
-    auditFallback.set(key, now + windowMs)
+    if (auditFallback.size >= AUDIT_FALLBACK_MAX_KEYS) return false
+    rememberAudit(key, now + windowMs)
     return true
   }
 }

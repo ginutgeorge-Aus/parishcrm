@@ -98,6 +98,21 @@ describe("auditGate", () => {
     await expect(auditGate("a", 60_000, 61_000)).resolves.toBe(true)
   })
 
+  it("does not re-admit a key the DB admitted when the store then fails inside the window", async () => {
+    dbMock.mockResolvedValueOnce(true)
+    await expect(auditGate("a", 60_000, 1000)).resolves.toBe(true)
+    dbMock.mockRejectedValue(new Error("db down"))
+    await expect(auditGate("a", 60_000, 2000)).resolves.toBe(false)
+  })
+
+  it("does not re-admit a fallback-admitted key once the store recovers inside the window", async () => {
+    dbMock.mockRejectedValueOnce(new Error("db down"))
+    await expect(auditGate("a", 60_000, 1000)).resolves.toBe(true)
+    dbMock.mockResolvedValue(true)
+    await expect(auditGate("a", 60_000, 2000)).resolves.toBe(false)
+    await expect(auditGate("a", 60_000, 61_000)).resolves.toBe(true)
+  })
+
   it("bounds the fallback to 500 keys", async () => {
     dbMock.mockRejectedValue(new Error("db down"))
     for (let i = 0; i < 500; i++) await expect(auditGate(`k${i}`, 60_000, 1000)).resolves.toBe(true)

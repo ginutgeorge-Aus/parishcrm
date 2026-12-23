@@ -96,8 +96,9 @@ Turnstile is configured; it's inert otherwise.
 
 **Rate limiting.** The app's limiter (`src/lib/rateLimit.ts`, backed by `src/lib/dbRateLimit.ts`) is
 database-backed for routes, pages and Server Actions, so limits survive restarts and stay correct
-regardless of how many app instances are running. It fails closed: if the limiter store errors, the
-request is denied. One exception: the public venue calendar throttle runs in middleware and is
+regardless of how many app instances are running. Callers of `rateLimit()` fail closed: if the limiter
+store errors, the request is denied. A few callers use the database limiter directly and handle a store
+error their own way (the event success page, the public event throttle and password reset). One exception: the public venue calendar throttle runs in middleware and is
 in-memory per instance (`src/lib/venueCalendarThrottle.ts`), so with several instances each one
 allows its own 60 requests per minute per IP; the app warns on boot when more than one replica is
 detected.

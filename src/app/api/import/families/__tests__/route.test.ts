@@ -17,7 +17,7 @@ jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/logger", () => ({ logger: { warn: jest.fn(), error: jest.fn() } }))
 jest.mock("@/lib/csv", () => ({ parseCsv: jest.fn() }))
-jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn(() => true), auditGate: jest.fn(() => true) }))
+jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn(async () => true), auditGate: jest.fn(async () => true) }))
 jest.mock("@/lib/bodyLimit", () => ({ exceedsBodyLimit: jest.fn(() => false) }))
 jest.mock("@/lib/crypto", () => ({
   encrypt: jest.fn((v: string) => `enc:${v}`),
@@ -65,7 +65,7 @@ function req() {
 beforeEach(() => {
   jest.clearAllMocks()
   mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
-  ;(rateLimit as jest.Mock).mockReturnValue(true)
+  ;(rateLimit as jest.Mock).mockResolvedValue(true)
   ;(exceedsBodyLimit as jest.Mock).mockReturnValue(false)
   mockParse.mockReturnValue({ rows: [], errors: [] })
   ;(prisma.family.upsert as jest.Mock).mockResolvedValue({ id: 10 })
@@ -86,7 +86,7 @@ it("403 when the session is not ADMIN", async () => {
 
 it("two 403s write one audit row", async () => {
   mockAuth.mockResolvedValue({ user: { id: "1", role: "OFFICE_ADMIN" } })
-  ;(auditGate as jest.Mock).mockReturnValueOnce(true).mockReturnValueOnce(false)
+  ;(auditGate as jest.Mock).mockResolvedValueOnce(true).mockResolvedValueOnce(false)
   expect((await POST(req())).status).toBe(403)
   expect((await POST(req())).status).toBe(403)
   expect(auditGate).toHaveBeenCalledWith("import:families:forbidden-audit:1", 60_000)
@@ -94,14 +94,14 @@ it("two 403s write one audit row", async () => {
 })
 
 it("429 when rate-limited", async () => {
-  ;(rateLimit as jest.Mock).mockReturnValue(false)
+  ;(rateLimit as jest.Mock).mockResolvedValue(false)
   expect((await POST(req())).status).toBe(429)
 })
 
 it("audits only the first 429 per window", async () => {
   // main bucket denies; audit bucket allows once, then denies
-  ;(rateLimit as jest.Mock).mockReturnValue(false)
-  ;(auditGate as jest.Mock).mockReturnValueOnce(true).mockReturnValueOnce(false)
+  ;(rateLimit as jest.Mock).mockResolvedValue(false)
+  ;(auditGate as jest.Mock).mockResolvedValueOnce(true).mockResolvedValueOnce(false)
   expect((await POST(req())).status).toBe(429)
   expect((await POST(req())).status).toBe(429)
   expect(auditGate).toHaveBeenCalledWith("import:families:throttle-audit:1", 60_000)
@@ -182,7 +182,7 @@ it("audits a row-cap rejection", async () => {
 })
 
 it("audits a rate-limit rejection", async () => {
-  ;(rateLimit as jest.Mock).mockReturnValueOnce(false)
+  ;(rateLimit as jest.Mock).mockResolvedValueOnce(false)
   expect((await POST(req())).status).toBe(429)
   expect(logger.warn).toHaveBeenCalledWith("CSV import rejected: rate limited", { actor: 1 })
   expect(logAudit).toHaveBeenCalledWith(
