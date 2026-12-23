@@ -37,6 +37,11 @@ describe("activeFilterChips", () => {
     expect(chipsFor("reconciled=all")).toEqual([])
   })
 
+  it("shows no chip for an unsafe-integer family id (the list ignores it)", () => {
+    expect(chipsFor("family=9007199254740993")).toEqual([])
+    expect(chipsFor("family=99999999999999999999999")).toEqual([])
+  })
+
   it("shows a chip for the fund filter", () => {
     expect(chipsFor("fund=none")).toEqual([{ keys: ["fund"], label: "No fund" }])
     expect(chipsFor("fund=general:3")).toEqual([{ keys: ["fund"], label: "General fund" }])

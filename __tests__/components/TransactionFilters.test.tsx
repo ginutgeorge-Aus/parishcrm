@@ -111,6 +111,8 @@ test("the Filters toggle shows the active-chip count and opens/closes the contro
   expect(toggle).toHaveAttribute("aria-expanded", "false")
   fireEvent.click(toggle)
   expect(screen.getByRole("button", { name: "Hide filters" })).toHaveAttribute("aria-expanded", "true")
+  fireEvent.click(screen.getByRole("button", { name: "Hide filters" }))
+  expect(screen.getByRole("button", { name: "Filters (2)" })).toHaveAttribute("aria-expanded", "false")
 })
 
 test("removing a chip drops only its params and resets the page", () => {

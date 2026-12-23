@@ -82,9 +82,9 @@ function isRealDate(s: string): boolean {
   return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3])
 }
 
-/** A positive all-digits id, as the list query requires (anything else is dropped there). */
+/** A positive safe-integer all-digits id, as the list query requires (anything else is dropped there). */
 function isId(s: string | null): s is string {
-  return s !== null && /^\d+$/.test(s) && Number(s) > 0
+  return s !== null && /^\d+$/.test(s) && Number.isSafeInteger(Number(s)) && Number(s) > 0
 }
 
 /**
