@@ -32,6 +32,11 @@ describe("FamilyPicker", () => {
     expect(onChange).toHaveBeenCalledWith(3)
   })
 
+  it("does not match the parentheses of the label, but an exact pasted label still matches", () => {
+    expect(filterFamilies(families, "(")).toEqual([])
+    expect(filterFamilies(families, "alpha (m001)")).toEqual([families[0]])
+  })
+
   it("shows an empty message when nothing matches", async () => {
     render(<FamilyPicker families={families} value={null} onChange={jest.fn()} />)
     await userEvent.click(screen.getByRole("combobox"))

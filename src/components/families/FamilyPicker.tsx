@@ -28,7 +28,11 @@ export function familyLabel(f: FamilyOption): string {
 export function filterFamilies(families: FamilyOption[], query: string): FamilyOption[] {
   const q = query.trim().toLowerCase()
   if (!q) return families
-  return families.filter((f) => familyLabel(f).toLowerCase().includes(q))
+  return families.filter((f) =>
+    f.name.toLowerCase().includes(q) ||
+    (f.memberNo ?? "").toLowerCase().includes(q) ||
+    familyLabel(f).toLowerCase() === q,
+  )
 }
 
 type Props = Readonly<{
