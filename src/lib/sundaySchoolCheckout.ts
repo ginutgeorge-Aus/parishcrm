@@ -1,13 +1,18 @@
 import type Stripe from "stripe"
 import { prisma } from "@/lib/prisma"
 import { getStripe } from "@/lib/stripe"
-import { sessionChargeMatches, toStripeAmount, STRIPE_CURRENCY } from "@/lib/stripeAmount"
+import { sessionChargeMatches, toStripeAmount, roundCentsForCurrency, STRIPE_CURRENCY } from "@/lib/stripeAmount"
+import { grossUpTotal } from "@/lib/cardFee"
+import { getCardFeeConfig } from "@/lib/cardFeeSettings"
 import { notifyStripeAlert } from "@/lib/notifications"
 import { logAuditTx } from "@/lib/audit"
 import { issuePayToken } from "@/lib/sundaySchoolPayToken"
+import { MIN_CARD_TOTAL_CENTS } from "@/lib/sundaySchoolPayment"
 
 /** Stripe session/PaymentIntent metadata key that marks a Sunday School registration fee payment. */
 export const SS_METADATA_KEY = "sundaySchoolRegistrationId"
+/** Session metadata key holding the card-fee surcharge (cents) added on top of the stored fee; absent means none. */
+export const SS_SURCHARGE_KEY = "sundaySchoolSurchargeCents"
 
 /**
  * Stripe idempotency key for a registration's checkout. The first session and any retry of it share one key, so
@@ -40,11 +45,11 @@ export function replacementTokenAnchor(expiredAt: Date, now: Date = new Date()):
 }
 
 /**
- * Create the Stripe Checkout Session for a registration's fee: one line, per-child price x child count.
+ * Create the Stripe Checkout Session for a registration's fee: per-child price x child count, plus a separate "Card processing fee" line when a surcharge applies.
  * @param reg the stored registration id, its server-computed per-child fee and child count, and its creation time (the
  *   cancel-link token is minted from it, so the params are byte-identical on every retry under one idempotency key)
  * @param origin trusted return-URL origin (never from a request header)
- * @param idempotencyKey Stripe idempotency key (see {@link checkoutIdempotencyKey}); the params are deterministic so a repeat call returns the same session
+ * @param idempotencyKey Stripe idempotency key (see {@link checkoutIdempotencyKey}); the card-fee surcharge is appended before it is sent, because the params are deterministic only for a given surcharge
  * @returns session id and hosted checkout URL
  */
 export async function createSundaySchoolCheckoutSession(
@@ -52,7 +57,22 @@ export async function createSundaySchoolCheckoutSession(
   origin: string,
   idempotencyKey: string,
 ): Promise<{ id: string; url: string }> {
-  const meta = { [SS_METADATA_KEY]: String(reg.id) }
+  // Same card minimum the submit action and settings enforce: a legacy CARD registration stored with a smaller fee must not reopen card checkout.
+  if (reg.perChildCents < MIN_CARD_TOTAL_CENTS || reg.perChildCents * reg.childCount < MIN_CARD_TOTAL_CENTS) {
+    throw new Error("Sunday School fee is below the card minimum")
+  }
+  // Card fee passed to the parent: exact gross-up so the church nets the registration fee (same rule as events).
+  const netCents = reg.perChildCents * reg.childCount
+  const cfg = await getCardFeeConfig()
+  const surchargeCents = netCents > 0 ? roundCentsForCurrency(grossUpTotal(netCents, cfg.pct, cfg.fixedCents).feeCents) : 0
+  // The surcharge rides in the metadata so the webhook checks the exact amount charged, immune to a later rate change.
+  const meta: Record<string, string> = { [SS_METADATA_KEY]: String(reg.id), ...(surchargeCents > 0 ? { [SS_SURCHARGE_KEY]: String(surchargeCents) } : {}) }
+  // Stripe rejects a reused key whose params differ. The surcharge changes the line items, so it joins the key: a rate
+  // change (or this feature's first deploy) between a call and its retry starts a fresh key instead of an idempotency error.
+  // Trade-off: if the first create succeeded but its session id was never stored and the fee then changed, the retry opens a
+  // second session. The webhook only credits the session whose id is stored on the registration (completeSundaySchoolPayment),
+  // so paying the orphan alerts ops and keeps the money for a manual refund; it can never mark the registration paid twice.
+  const stripeKey = surchargeCents > 0 ? `${idempotencyKey}-fee${surchargeCents}` : idempotencyKey
   const session = await getStripe().checkout.sessions.create({
     mode: "payment",
     // Card only: a delayed method (bank debit) can leave a "complete" session whose payment later fails, with no path to retry.
@@ -64,13 +84,16 @@ export async function createSundaySchoolCheckoutSession(
         unit_amount: toStripeAmount(reg.perChildCents),
         product_data: { name: "Sunday School registration fee (per child)" },
       },
-    }],
+    }, ...(surchargeCents > 0 ? [{
+      quantity: 1,
+      price_data: { currency: STRIPE_CURRENCY, unit_amount: toStripeAmount(surchargeCents), product_data: { name: "Card processing fee" } },
+    }] : [])],
     success_url: `${origin}/sundayschoolform/success?paid=1`,
     // Only a signed token: the return page reads the fee and reference from the stored row, never from the URL.
     cancel_url: `${origin}/sundayschoolform/success?paid=0&t=${encodeURIComponent(issuePayToken(reg.id, reg.createdAt?.getTime()))}`,
     metadata: meta,
     payment_intent_data: { metadata: meta },
-  }, { idempotencyKey })
+  }, { idempotencyKey: stripeKey })
   if (!session.url) throw new Error("Stripe returned no checkout URL")
   return { id: session.id, url: session.url }
 }
@@ -107,11 +130,13 @@ export async function completeSundaySchoolPayment(session: Stripe.Checkout.Sessi
     )
     return { status: 200 }
   }
-  if (!sessionChargeMatches(session, reg.feeCents)) {
+  const rawSurcharge = Number(session.metadata?.[SS_SURCHARGE_KEY] ?? 0)
+  const surchargeCents = Number.isSafeInteger(rawSurcharge) && rawSurcharge >= 0 ? rawSurcharge : 0
+  if (!sessionChargeMatches(session, reg.feeCents + surchargeCents)) {
     console.error(`Stripe webhook: Sunday School session ${session.id} amount/currency does not match registration ${reg.id}; not marked paid`)
     await notifyStripeAlert(
       "Sunday School payment: amount mismatch",
-      `Session ${session.id}: charged ${session.amount_total} ${session.currency} but registration ${reg.id} expects ${reg.feeCents} cents. Not marked paid; resolve manually.`,
+      `Session ${session.id}: charged ${session.amount_total} ${session.currency} but registration ${reg.id} expects ${reg.feeCents + surchargeCents} cents. Not marked paid; resolve manually.`,
     )
     return { status: 200 }
   }
@@ -123,7 +148,7 @@ export async function completeSundaySchoolPayment(session: Stripe.Checkout.Sessi
       where: { id: reg.id, paymentStatus: "UNPAID", status: { not: "REJECTED" } },
       data: { paymentStatus: "PAID", paymentMethod: "CARD", paymentRef: pi },
     })
-    if (res.count > 0) await logAuditTx(tx, null, "SS_REGISTRATION_PAID_CARD", "SundaySchoolRegistration", reg.id, { feeCents: reg.feeCents })
+    if (res.count > 0) await logAuditTx(tx, null, "SS_REGISTRATION_PAID_CARD", "SundaySchoolRegistration", reg.id, { feeCents: reg.feeCents, surchargeCents })
     return res.count
   })
   if (flipped === 0) {
