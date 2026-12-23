@@ -385,6 +385,11 @@ async function claimLostError(id: number, readStatus: DgrReceiptStatus): Promise
  *   so the receipt can only go to the address that was confirmed.
  */
 export async function sendDgrReceipt(id: number, confirmedEmail?: string | null): Promise<{ error: string } | { success: string }> {
+  // Gate here too (the impl repeats it for the bulk path) so the role guard stays visible on the exported action.
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
+  const off = await featureGuard("dgrReceipts")
+  if (off) return off
   return sendDgrReceiptImpl(id, confirmedEmail, false)
 }
 
@@ -633,7 +638,9 @@ export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error
     async (_ctx, [year]) => {
       const rows = await prisma.dgrReceipt.findMany({
         where: { fyEndYear: year, status: { in: [DGR_STATUS.DRAFT, DGR_STATUS.FAILED] } },
-        orderBy: { seq: "asc" },
+        // DRAFT sorts before FAILED (enum order), so receipts never attempted go first: a definite failure
+        // becomes FAILED and drops behind them, so repeated runs advance past receipts that keep failing.
+        orderBy: [{ status: "asc" }, { seq: "asc" }],
         take: BULK_SEND_CAP + 1,
         select: { id: true, receiptNo: true },
       })

@@ -26,6 +26,8 @@ export function DgrBulkSendButton({
     setShownCount(unsentCount)
     const res = await sendDgrReceiptsForYear(fyEndYear)
     if ("error" in res) return { error: res.error }
+    // Success closes the dialog without onClose, so release the retained count here.
+    setShownCount(null)
   }
 
   if (unsentCount === 0 && shownCount === null) return null

@@ -1131,6 +1131,14 @@ describe("sendDgrReceiptsForYear", () => {
     expect(mockSendEmail).toHaveBeenCalledTimes(2)
   })
 
+  it("selects never-attempted DRAFT receipts before FAILED retries so runs advance past persistent failures", async () => {
+    ;(prisma.dgrReceipt.findMany as jest.Mock).mockResolvedValue([])
+    await sendDgrReceiptsForYear(2025)
+    expect(prisma.dgrReceipt.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ orderBy: [{ status: "asc" }, { seq: "asc" }] })
+    )
+  })
+
   it("never resends a receipt that became UNKNOWN after the batch was selected", async () => {
     ;(prisma.dgrReceipt.findMany as jest.Mock).mockResolvedValue([
       { id: 1, receiptNo: "DGR-2025-001" },
