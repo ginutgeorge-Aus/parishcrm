@@ -15,14 +15,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { TeachersPanel } from "@/components/sunday-school/TeachersPanel"
 import { EnrolPanel } from "@/components/sunday-school/EnrolPanel"
 import { RollMarkersPanel } from "@/components/sunday-school/RollMarkersPanel"
-import { enrolCandidateWhere } from "@/lib/sundaySchoolAccess"
 import { ExportPanel } from "@/components/sunday-school/ExportPanel"
 import { rollCounts } from "@/lib/sundaySchoolRollView"
 import { lockedYears } from "@/lib/sundaySchoolYearLock"
 import { ParentMessageHistory } from "@/components/sunday-school/parentMessageView"
 import { loadSsMessageHistory } from "@/lib/sundaySchoolMessageHistory"
 
-const CANDIDATE_CAP = 2000
 const byName = [{ lastName: "asc" as const }, { firstName: "asc" as const }]
 
 /**
@@ -71,33 +69,15 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
   const editor = markerViewer && !locked && !cls.archivedAt
   // HEADMASTER has no people access, so names are plain text, not /people links.
   const linkPeople = canViewPeople(session.user.role)
-  // Children and everyone else are capped separately so a large adult roll can
-  // never crowd children out of the picker (the usual "Children only" view).
-  // Same rule as the enrol action (enrolCandidateWhere): a restricted role
-  // (HEADMASTER, no people access) is only ever sent children.
-  const scope = enrolCandidateWhere(session.user.role, cls.year)
-  const adultsAllowed = Object.keys(scope).length === 0
-  const enrolQuery = (role: { equals: "CHILD" } | { not: "CHILD" }) => prisma.person.findMany({
-    where: { archivedAt: null, ...scope, role, sundaySchoolEnrolments: { none: { classId: id } } },
-    select: {
-      id: true, firstName: true, lastName: true, role: true, family: { select: { name: true } },
-      sundaySchoolEnrolments: { where: { year: cls.year, class: { archivedAt: null } }, select: { class: { select: { name: true } } } },
-    },
-    orderBy: byName,
-    take: CANDIDATE_CAP,
-  })
-  const [teacherCandidates, childCandidates, otherCandidates] = editor
-    ? await Promise.all([
-      prisma.person.findMany({
-        where: { archivedAt: null, ministryRoles: { has: "SUNDAY_SCHOOL_TEACHER" }, sundaySchoolTeaching: { none: { classId: id } } },
-        select: { id: true, firstName: true, lastName: true },
-        orderBy: byName,
-      }),
-      enrolQuery({ equals: "CHILD" }),
-      // Restricted roles never get adults' names.
-      adultsAllowed ? enrolQuery({ not: "CHILD" }) : Promise.resolve([]),
-    ])
-    : [[], [], []]
+  // Enrol candidates are searched on demand (searchEnrolCandidates, same role
+  // scope as the enrol action), so no roll of names is sent with the page.
+  const teacherCandidates = editor
+    ? await prisma.person.findMany({
+      where: { archivedAt: null, ministryRoles: { has: "SUNDAY_SCHOOL_TEACHER" }, sundaySchoolTeaching: { none: { classId: id } } },
+      select: { id: true, firstName: true, lastName: true },
+      orderBy: byName,
+    })
+    : []
   // Parent-email history (OSS-14): staff who can send see it; VIEWER does not.
   const showMessages = canManageSundaySchool(session.user.role)
   const [rollMarkers, assignableMarkers, sessions, linkablePeople, parentHistory] = await Promise.all([
@@ -139,9 +119,6 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
       : [],
     showMessages ? loadSsMessageHistory(id) : Promise.resolve({ messages: [], nextBefore: null }),
   ])
-  const enrolCandidates = [...childCandidates, ...otherCandidates]
-    .sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName))
-
   // Shared list stays tagged-only (linkLoginToPerson rejects untagged people). A marker's current person is
   // added when untagged or archived so its Select is not blank.
   const linkableOptions = linkablePeople.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}` }))
@@ -159,10 +136,6 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
     id: p.id, name: `${p.firstName} ${p.lastName}`, wwcc: showWwcc ? clearanceStatus(p.clearances[0] ?? null, today) : null,
   }))
   const enrolled = cls.enrolments.map(({ person: p }) => ({ id: p.id, name: `${p.firstName} ${p.lastName}`, familyName: p.family.name }))
-  const candidates = enrolCandidates.map((p) => ({
-    id: p.id, name: `${p.firstName} ${p.lastName}`, familyName: p.family.name, isChild: p.role === "CHILD",
-    currentClass: p.sundaySchoolEnrolments[0]?.class.name ?? null,
-  }))
   const meta = [`Level ${cls.level}`, cls.location, String(cls.year)].filter(Boolean).join(" · ")
 
   return (
@@ -229,7 +202,7 @@ export default async function ClassPage(props: Readonly<{ params: Promise<{ id: 
       <Card>
         <CardHeader><CardTitle>Children ({enrolled.length})</CardTitle></CardHeader>
         <CardContent>
-          <EnrolPanel classId={cls.id} enrolled={enrolled} candidates={candidates} readOnly={!editor} linkPeople={linkPeople} />
+          <EnrolPanel classId={cls.id} enrolled={enrolled} readOnly={!editor} linkPeople={linkPeople} />
         </CardContent>
       </Card>
 
