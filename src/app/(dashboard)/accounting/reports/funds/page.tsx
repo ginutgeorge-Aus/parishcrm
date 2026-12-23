@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma"
 import { canViewAccounting } from "@/lib/roleGuard"
 import { logAudit } from "@/lib/audit"
 import { YearSelector } from "@/components/accounting/YearSelector"
+import { PrintReportHeader, getChurchName } from "@/components/shared/PrintReportHeader"
 import { currentFYYear, parseFyYearParam, fyDateRange, fyRangeLabel } from "@/lib/fiscalYear"
 import { centsToNumber, fmtAUDAccounting } from "@/lib/formatting"
 import { aggregateByFund, fundDrilldownHref } from "@/lib/reports/fundHelpers"
@@ -62,9 +63,7 @@ export default async function FundReportPage(props: Readonly<Props>) {
         </h2>
         <YearSelector currentYear={year} />
       </div>
-      <h2 className="hidden print:block text-xl font-semibold mb-4">
-        Fund Report — FY {fyRangeLabel(year)}
-      </h2>
+      <PrintReportHeader churchName={await getChurchName()} title="Fund Report" period={`FY ${fyRangeLabel(year)}`} />
 
       {fundRows.length === 0 ? (
         <p className="text-sm text-muted-foreground">

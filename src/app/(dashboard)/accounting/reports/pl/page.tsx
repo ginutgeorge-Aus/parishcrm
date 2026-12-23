@@ -6,6 +6,7 @@ import { canViewAccounting } from "@/lib/roleGuard"
 import { logAudit } from "@/lib/audit"
 import Link from "next/link"
 import { YearSelector } from "@/components/accounting/YearSelector"
+import { PrintReportHeader, getChurchName } from "@/components/shared/PrintReportHeader"
 import { ViewToggle } from "@/components/accounting/ViewToggle"
 import { PrintButton } from "@/components/ui/PrintButton"
 import { Button } from "@/components/ui/button"
@@ -58,9 +59,7 @@ export default async function PLReportPage(props: Readonly<Props>) {
           <PrintButton />
         </div>
       </div>
-      <h2 className="hidden print:block text-xl font-semibold mb-4">
-        P&amp;L Report — FY {fyRangeLabel(year)}{isMonthly ? " (Monthly)" : ""}
-      </h2>
+      <PrintReportHeader churchName={await getChurchName()} title={`P&L Report${isMonthly ? " (Monthly)" : ""}`} period={`FY ${fyRangeLabel(year)}`} />
 
       {isMonthly ? (
         <PLMonthlyTable

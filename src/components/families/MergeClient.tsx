@@ -15,6 +15,8 @@ export function MergeClient({ families }: Readonly<{ families: Family[] }>) {
   const [preview, setPreview] = useState<MergePreview | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
+  // Opt-in: demote the source's head(s) so the merged family keeps a single head.
+  const [demoteHeads, setDemoteHeads] = useState(false)
   // Set after a merge that kept some fundraiser entries as separate rows, so
   // the admin sees that before leaving the page.
   const [keptSeparate, setKeptSeparate] = useState<number | null>(null)
@@ -28,6 +30,7 @@ export function MergeClient({ families }: Readonly<{ families: Family[] }>) {
     startTransition(async () => {
       const result = await previewMerge(src, tgt)
       if ("error" in result) { setError(result.error); return }
+      setDemoteHeads(false)
       setPreview(result)
     })
   }
@@ -39,7 +42,7 @@ export function MergeClient({ families }: Readonly<{ families: Family[] }>) {
   function handleConfirm() {
     if (!preview) return
     startTransition(async () => {
-      const result = await mergeFamilies(preview.source.id, preview.target.id)
+      const result = await mergeFamilies(preview.source.id, preview.target.id, demoteHeads)
       if (result?.error) { setError(result.error); return }
       if (result?.conflicts) {
         setError(`Conflicts: ${result.conflicts.join(", ")}. Resolve manually first.`)
@@ -102,6 +105,20 @@ export function MergeClient({ families }: Readonly<{ families: Family[] }>) {
               {preview.conflicts.map((name) => <li key={name}>{name}</li>)}
             </ul>
             <p className="mt-2">Rename or delete duplicates in one family before merging.</p>
+          </div>
+        )}
+        {preview.duplicateHeads.length > 0 && (
+          <div className="rounded-md border border-border bg-muted p-4 text-sm">
+            <p className="font-medium">The merged family would have two heads.</p>
+            <label className="mt-2 flex items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={demoteHeads}
+                onChange={(e) => setDemoteHeads(e.target.checked)}
+              />
+              <span>Change {preview.duplicateHeads.join(", ")} from Head to Other when merging</span>
+            </label>
           </div>
         )}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
