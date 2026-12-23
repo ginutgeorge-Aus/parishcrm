@@ -31,6 +31,12 @@ describe("isOrganiserAllowedPath — /api/auth prefix", () => {
     expect(isOrganiserAllowedPath("/sunday-school/4/roll")).toBe(false)
   })
 
+  it("allows /help (organisers see the Check-in guide) but not a lookalike", () => {
+    expect(isOrganiserAllowedPath("/help")).toBe(true)
+    expect(isOrganiserAllowedPath("/help/")).toBe(true)
+    expect(isOrganiserAllowedPath("/helpdesk")).toBe(false)
+  })
+
   it("blocks an arbitrary dashboard path", () => {
     expect(isOrganiserAllowedPath("/families")).toBe(false)
   })
