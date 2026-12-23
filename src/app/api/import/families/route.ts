@@ -13,6 +13,7 @@ import { encrypt, hmacSuburb } from "@/lib/crypto"
 import { encryptPersonFields } from "@/lib/personFields"
 import { actorId } from "@/lib/actor"
 import { rateLimit } from "@/lib/rateLimit"
+import { lockFamilyImportName } from "@/lib/familyImportLock"
 import { exceedsBodyLimit } from "@/lib/bodyLimit"
 import { isDemoMode, DEMO_ERROR } from "@/lib/demoMode"
 
@@ -37,6 +38,8 @@ async function importFamilyGroup(
 ): Promise<{ imported: number; skipped: number; familyId: number; createdFamily: boolean }> {
   const { family } = rows[rowIdxs[0]]
   return prisma.$transaction(async (tx) => {
+    // Serialise imports of this name first, so the lookup below sees any concurrent import's commit.
+    await lockFamilyImportName(tx, family.name)
     // upsert cannot say whether it created the row, so look first (same
     // archived-excluded match as the upsert, inside the same transaction).
     const preExisting = await tx.family.findFirst({ where: { name: family.name, archivedAt: null }, select: { id: true } })

@@ -29,6 +29,7 @@ jest.mock("@/lib/prisma", () => {
   const client: Record<string, unknown> = {
     family: { upsert: jest.fn(), findFirst: jest.fn() },
     person: { findMany: jest.fn(), createMany: jest.fn() },
+    $queryRaw: jest.fn(),
   }
   // The transaction client is the same mocked client: callbacks run inline.
   client.$transaction = jest.fn((fn: (tx: unknown) => unknown) => fn(client))
@@ -166,6 +167,16 @@ it("runs the family upsert and member insert in one transaction per family", asy
   ;(prisma.person.createMany as jest.Mock).mockResolvedValue({ count: 1 })
   await POST(req())
   expect(prisma.$transaction).toHaveBeenCalledTimes(2)
+})
+
+it("takes the family-name advisory lock before the created-or-existing lookup", async () => {
+  mockParse.mockReturnValue({ rows: [row("Smith", "A")], errors: [] })
+  ;(prisma.family.findFirst as jest.Mock).mockResolvedValue(null)
+  ;(prisma.family.upsert as jest.Mock).mockResolvedValue({ id: 10 })
+  ;(prisma.person.createMany as jest.Mock).mockResolvedValue({ count: 1 })
+  await POST(req())
+  const lockOrder = (prisma as unknown as { $queryRaw: jest.Mock }).$queryRaw.mock.invocationCallOrder[0]
+  expect(lockOrder).toBeLessThan((prisma.family.findFirst as jest.Mock).mock.invocationCallOrder[0])
 })
 
 it("records only newly created family ids in the IMPORT_CSV audit row", async () => {

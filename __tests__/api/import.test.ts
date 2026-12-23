@@ -7,6 +7,7 @@ jest.mock("@/lib/prisma", () => {
     family: { upsert: jest.fn(), findFirst: jest.fn() },
     person: { findMany: jest.fn(), createMany: jest.fn() },
     auditLog: { create: jest.fn() },
+    $queryRaw: jest.fn(),
   }
   // Import is per-family atomic: the transaction client is the same mocked client, callbacks run inline.
   client.$transaction = jest.fn((fn: (tx: unknown) => unknown) => fn(client))
