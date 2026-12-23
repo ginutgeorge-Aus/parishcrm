@@ -16,8 +16,10 @@ VIEWER can look but not change anything. **Teacher** logins only see the classes
 - **Teachers** — on a class, *Add teacher* lists people tagged **Sunday school teacher** on their
   profile ([People and Families](/parishcrm/docs/people-and-families/)). Each teacher shows their WWCC status, so gaps are visible
   where the class is managed.
-- **Children** — *Add children* lists people not in this class; *Children only* (on by default)
-  shows people whose family role is Child. A child can be in one class per year: enrolling a child
+- **Children** — *Add children* searches people not in this class: type at least two letters of a
+  name or family name and press *Search* (up to 30 matches, names only). *Children only* (on by
+  default) limits the search to people whose family role is Child. Ticked people stay ticked across
+  searches until you enrol them. A child can be in one class per year: enrolling a child
   who is already in another class moves them. The child's class also shows on their profile.
 - **Import enrolments (CSV)** — on the class list, *Import enrolments (CSV)* enrols many children at once
   into the classes of the year you are viewing. Columns: `family_name`, `first_name`, `last_name`,
@@ -137,7 +139,9 @@ the browser never sends an amount. The smallest fee is 0.50 per child (Stripe's 
   **Not yet paid**.
 - **Pay by bank transfer**: offered when **Sunday School bank BSB** and **Sunday School bank account
   number** are both set (the BSB must be 6 digits, e.g. `123-456`). After submitting, the parent sees the
-  BSB, account number, amount and a reference such as `SS-42`. The amount and reference come from the
+  BSB, account number, amount and a reference such as `SS-42`. You can also fill in the optional
+  **Sunday School bank account name** (up to 60 characters); when set, it is shown to the parent as
+  the name on the account. The amount and reference come from the
   stored request through a signed link, never from the web address. When the money arrives, press
   **Mark paid** on the request and confirm the prompt. Approving a
   request does not require payment first: once approved it leaves the review queue and appears under

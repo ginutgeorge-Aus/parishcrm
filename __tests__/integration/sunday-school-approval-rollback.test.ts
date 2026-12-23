@@ -12,7 +12,7 @@ export {}
 jest.mock("server-only", () => ({}))
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/featureFlags", () => ({ featureGuard: jest.fn().mockResolvedValue(null) }))
-jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
+jest.mock("next/cache", () => ({ revalidatePath: jest.fn(), unstable_cache: (fn: () => unknown) => fn }))
 jest.mock("next/navigation", () => ({ redirect: jest.fn() }))
 
 const RUN = process.env.INTEGRATION_DB === "1"

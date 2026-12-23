@@ -649,6 +649,8 @@ model Event {
   registrationDeadline  DateTime?
   bankBsb               String?
   bankAccount           String?
+  // Optional name on the account for bank-transfer instructions; blank falls back to the church name.
+  bankAccountName       String?
   onlinePaymentEnabled  Boolean           @default(false)
   // When true AND onlinePaymentEnabled, the Stripe card fee is grossed-up onto
   // the registrant's total (exact recovery). Ignored on the bank-transfer path.

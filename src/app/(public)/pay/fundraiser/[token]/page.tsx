@@ -43,7 +43,7 @@ export default async function FundraiserPayPage(props: Readonly<Props>) {
   if (!isPublicToken("fundraiser", token)) notFound()
   if (!(await isFeatureOn("events"))) notFound()
 
-  const { email: churchEmail } = await getChurchSettings()
+  const { name: churchName, email: churchEmail } = await getChurchSettings()
   if (!rateLimit(`fundraiser-page:${rateKeyFromHeaders(await headers())}`, LOOKUP_LIMIT, LOOKUP_WINDOW_MS)) {
     return (
       <div className="max-w-lg mx-auto py-12 px-4">
@@ -63,7 +63,7 @@ export default async function FundraiserPayPage(props: Readonly<Props>) {
       fundraiser: {
         select: {
           name: true, unitLabel: true, deliveryPrice: true,
-          event: { select: { title: true, onlinePaymentEnabled: true, passCardFee: true, bankBsb: true, bankAccount: true } },
+          event: { select: { title: true, onlinePaymentEnabled: true, passCardFee: true, bankBsb: true, bankAccount: true, bankAccountName: true } },
         },
       },
     },
@@ -108,6 +108,7 @@ export default async function FundraiserPayPage(props: Readonly<Props>) {
             {hasBankDetails(event.bankBsb, event.bankAccount) ? (
               <>
                 <p>Paying by bank transfer?</p>
+                <p>Account name <span className="font-semibold text-foreground">{event.bankAccountName?.trim() || churchName}</span></p>
                 <p>BSB <span className="font-mono font-semibold text-foreground">{event.bankBsb}</span></p>
                 <p>Account number <span className="font-mono font-semibold text-foreground">{event.bankAccount}</span></p>
                 <p>Use reference <span className="font-mono font-semibold text-foreground">{entry.bankRef}</span>.</p>
