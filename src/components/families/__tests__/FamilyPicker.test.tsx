@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { FamilyPicker, familyLabel, filterFamilies } from "@/components/families/FamilyPicker"
 
@@ -55,5 +55,29 @@ describe("FamilyPicker", () => {
     await userEvent.click(screen.getByRole("combobox"))
     await userEvent.keyboard("{ArrowDown}{Enter}")
     expect(onChange).toHaveBeenCalledWith(3)
+  })
+
+  it("ignores Enter that confirms IME composition", async () => {
+    const onChange = jest.fn()
+    render(<FamilyPicker families={families} value={null} onChange={onChange} />)
+    await userEvent.click(screen.getByRole("combobox"))
+    fireEvent.keyDown(screen.getByLabelText("Search families"), { key: "Enter", isComposing: true })
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it("scrolls the highlighted option into view as arrows move it", async () => {
+    const scroll = jest.fn()
+    window.HTMLElement.prototype.scrollIntoView = scroll
+    render(<FamilyPicker families={families} value={null} onChange={jest.fn()} />)
+    await userEvent.click(screen.getByRole("combobox"))
+    scroll.mockClear()
+    await userEvent.keyboard("{ArrowUp}")
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" })
+    expect(scroll.mock.contexts.at(-1)).toBe(screen.getByRole("option", { name: /Gamma/ }))
+  })
+
+  it("disables the trigger when disabled", () => {
+    render(<FamilyPicker families={families} value={null} onChange={jest.fn()} disabled />)
+    expect(screen.getByRole("combobox")).toBeDisabled()
   })
 })

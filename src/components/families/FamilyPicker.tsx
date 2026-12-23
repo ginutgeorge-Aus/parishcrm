@@ -1,6 +1,6 @@
 "use client"
 
-import { useId, useMemo, useState } from "react"
+import { useEffect, useId, useMemo, useState } from "react"
 import { Check, ChevronsUpDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -43,6 +43,8 @@ type Props = Readonly<{
   name?: string
   /** Family ids that cannot be chosen (e.g. the other side of a merge). */
   disabledIds?: number[]
+  /** Disable the trigger (e.g. while a dependent request is pending). */
+  disabled?: boolean
 }>
 
 /**
@@ -59,6 +61,7 @@ export function FamilyPicker({
   placeholder = "Select a family…",
   name,
   disabledIds = [],
+  disabled: triggerDisabled = false,
 }: Props) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
@@ -70,6 +73,13 @@ export function FamilyPicker({
   const enabled = matches.filter((f) => !disabledIds.includes(f.id))
   const activeOption = enabled[Math.min(active, Math.max(enabled.length - 1, 0))]
 
+  const activeId = activeOption?.id
+  useEffect(() => {
+    if (open && activeId !== undefined) {
+      document.getElementById(`${listId}-opt-${activeId}`)?.scrollIntoView?.({ block: "nearest" })
+    }
+  }, [open, activeId, listId])
+
   /**
    * Arrow keys move the highlighted option, Enter picks it.
    * @param e - Keydown event from the search field.
@@ -80,7 +90,7 @@ export function FamilyPicker({
       if (enabled.length === 0) return
       const delta = e.key === "ArrowDown" ? 1 : -1
       setActive((i) => (Math.min(i, enabled.length - 1) + delta + enabled.length) % enabled.length)
-    } else if (e.key === "Enter" && activeOption) {
+    } else if (e.key === "Enter" && activeOption && !e.nativeEvent.isComposing) {
       e.preventDefault()
       pick(activeOption)
     }
@@ -108,6 +118,7 @@ export function FamilyPicker({
           role="combobox"
           aria-expanded={open}
           aria-controls={listId}
+          disabled={triggerDisabled}
           className="w-full justify-between font-normal"
         >
           <span className={cn("truncate", !selected && "text-muted-foreground")}>

@@ -148,6 +148,7 @@ export function MergeClient({ families }: Readonly<{ families: Family[] }>) {
             value={sourceId ? Number(sourceId) : null}
             onChange={(id) => setSourceId(String(id))}
             disabledIds={targetId ? [Number(targetId)] : []}
+            disabled={isPending}
           />
         </div>
         <div className="space-y-1">
@@ -158,6 +159,7 @@ export function MergeClient({ families }: Readonly<{ families: Family[] }>) {
             value={targetId ? Number(targetId) : null}
             onChange={(id) => setTargetId(String(id))}
             disabledIds={sourceId ? [Number(sourceId)] : []}
+            disabled={isPending}
           />
         </div>
       </div>
@@ -166,6 +168,7 @@ export function MergeClient({ families }: Readonly<{ families: Family[] }>) {
           type="button"
           variant="outline"
           size="sm"
+          disabled={isPending}
           onClick={() => { setSourceId(targetId); setTargetId(sourceId) }}
         >
           Swap families

@@ -12,8 +12,8 @@ jest.mock("@/lib/actions/family", () => ({
 // picker has its own suite). The `id` is kept so getByLabelText resolves it
 // via the existing <Label htmlFor>.
 jest.mock("@/components/families/FamilyPicker", () => ({
-  FamilyPicker: ({ id, families, value, onChange, disabledIds = [] }: any) => (
-    <select id={id} value={value ?? ""} onChange={(e: any) => e.target.value && onChange(Number(e.target.value))}>
+  FamilyPicker: ({ id, families, value, onChange, disabledIds = [], disabled }: any) => (
+    <select id={id} disabled={disabled} value={value ?? ""} onChange={(e: any) => e.target.value && onChange(Number(e.target.value))}>
       <option value="">Select family…</option>
       {families.map((f: any) => (
         <option key={f.id} value={f.id} disabled={disabledIds.includes(f.id)}>{f.name}</option>
@@ -184,6 +184,20 @@ describe("MergeClient", () => {
       expect(screen.getByText("Alice Smith")).toBeInTheDocument()
       expect(screen.getByText("Bob Smith")).toBeInTheDocument()
       expect(screen.getByRole("button", { name: /confirm merge/i })).toBeDisabled()
+    })
+
+    it("locks both pickers and Swap while a preview is loading", async () => {
+      let resolve!: (v: unknown) => void
+      mockPreview.mockReturnValue(new Promise((r) => { resolve = r }))
+      render(<MergeClient families={families} />)
+      selectSource("1")
+      selectTarget("2")
+      fireEvent.click(screen.getByRole("button", { name: /preview merge/i }))
+      await waitFor(() => expect(screen.getByRole("button", { name: /swap families/i })).toBeDisabled())
+      expect(screen.getByLabelText(/family to remove/i)).toBeDisabled()
+      expect(screen.getByLabelText(/family to keep/i)).toBeDisabled()
+      resolve({ error: "x" })
+      await waitFor(() => expect(screen.getByRole("button", { name: /swap families/i })).toBeEnabled())
     })
 
     it("shows error message when previewMerge returns an error", async () => {
