@@ -18,12 +18,14 @@ jest.mock("@/lib/prisma", () => {
     typeof arg === "function" ? (arg as (tx: typeof m) => unknown)(m) : Promise.all(arg as unknown[]))
   return { prisma: m }
 })
+jest.mock("@/lib/rateLimit", () => jest.requireActual("@/test-utils/memoryRateLimit"))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/demoMode", () => ({ assertNotDemo: jest.fn(() => null) }))
 jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }))
 jest.mock("next/navigation", () => ({ redirect: jest.fn(() => { throw new Error("NEXT_REDIRECT") }) }))
 
 import { auth } from "@/auth"
+import { __resetRateLimit } from "@/test-utils/memoryRateLimit"
 import { prisma } from "@/lib/prisma"
 import { logAuditTx } from "@/lib/audit"
 import { AUDIT_FAILED_ERROR } from "@/lib/auditGuard"
@@ -48,6 +50,7 @@ const LOCKED = "This school year is locked — it can no longer be changed"
 
 beforeEach(() => {
   jest.clearAllMocks()
+  __resetRateLimit()
   raw.cls = [{ id: 1, year: 2026 }]
   raw.people = undefined
   raw.person = undefined
