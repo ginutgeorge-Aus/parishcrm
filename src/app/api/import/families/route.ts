@@ -12,7 +12,7 @@ import { auditIpFromRequest } from "@/lib/clientIp"
 import { encrypt, hmacSuburb } from "@/lib/crypto"
 import { encryptPersonFields } from "@/lib/personFields"
 import { actorId } from "@/lib/actor"
-import { rateLimit } from "@/lib/rateLimit"
+import { rateLimit, auditGate } from "@/lib/rateLimit"
 import { exceedsBodyLimit } from "@/lib/bodyLimit"
 import { isDemoMode, DEMO_ERROR } from "@/lib/demoMode"
 
@@ -127,7 +127,7 @@ async function rejectImport(
   extra: Record<string, unknown> = {},
   writeAudit = true
 ): Promise<NextResponse> {
-  logger.warn(`CSV import rejected: ${reason}`, extra)
+  logger.warn(`CSV import rejected: ${reason}`, { actor: actorId(session), ...extra })
   if (writeAudit) await logAudit(actorId(session), "IMPORT_CSV_REJECTED", "Family", undefined, { reason, ...extra }, ip)
   return NextResponse.json({ error }, { status })
 }
@@ -156,14 +156,14 @@ export async function POST(req: NextRequest) {
   const ip = auditIpFromRequest(req)
   if (!isAdmin(session.user?.role)) {
     // Same once-per-window gate as the 429 below: any signed-in user can hit this.
-    const firstDenial = await rateLimit(`import:families:forbidden-audit:${actorId(session)}`, 1, 60_000)
+    const firstDenial = await auditGate(`import:families:forbidden-audit:${actorId(session)}`, 60_000)
     return rejectImport(session, ip, 403, "Forbidden", "not an admin", {}, firstDenial)
   }
 
   if (!await rateLimit(`import:families:${actorId(session)}`, 10, 60_000)) {
     // Audit only the first throttled request per window: a second 1-per-window (60s, same as the main window)
     // bucket is true once, then false, so a flood writes one row not thousands.
-    const firstThrottle = await rateLimit(`import:families:throttle-audit:${actorId(session)}`, 1, 60_000)
+    const firstThrottle = await auditGate(`import:families:throttle-audit:${actorId(session)}`, 60_000)
     return rejectImport(session, ip, 429, "Too many requests", "rate limited", {}, firstThrottle)
   }
 

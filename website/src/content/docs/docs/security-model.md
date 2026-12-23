@@ -119,7 +119,7 @@ session auth: `/api/stripe/webhook`, `/api/cron/send-reminders` and `/api/cron/s
 |---|---|
 | `AUTH_SECRET` | Signs session tokens; see [Login-and-Two-Step-Verification](/parishcrm/docs/login-and-two-step-verification/). |
 | `AUTH_URL` | Must be the real `https://` origin in production — session cookies are only marked `Secure` when the app detects a production environment, and NextAuth uses this URL to reason about the deployment origin. |
-| `CONTAINER_APP_REPLICA_COUNT` | Set by the hosting platform, not by hand. If greater than 1 while the in-app scheduler is on, a boot warning fires because the scheduler runs on every instance. |
+| `CONTAINER_APP_REPLICA_COUNT` | Set by the hosting platform, not by hand. If greater than 1, a boot warning always fires about the public venue calendar throttle (it is per instance), and a second one fires when the in-app scheduler is also on, because the scheduler runs on every instance. |
 
 No CSP or security-header values are environment-configurable — they're fixed in code so a
 misconfiguration can't accidentally weaken them.

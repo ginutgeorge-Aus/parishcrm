@@ -1,7 +1,7 @@
 jest.mock("server-only", () => ({}))
 jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn() }))
 
-import { rateLimit } from "@/lib/rateLimit"
+import { rateLimit, auditGate, __resetAuditFallback } from "@/lib/rateLimit"
 import { dbRateLimit } from "@/lib/dbRateLimit"
 import { rateLimit as memoryRateLimit, __resetRateLimit } from "@/test-utils/memoryRateLimit"
 
@@ -73,5 +73,35 @@ describe("rateLimit (database-backed)", () => {
   it("fails closed (denies) when the limiter store errors, instead of throwing", async () => {
     dbMock.mockRejectedValue(new Error("db down"))
     await expect(rateLimit("user:1", 1, 60_000)).resolves.toBe(false)
+  })
+})
+
+describe("auditGate", () => {
+  beforeEach(() => {
+    dbMock.mockReset()
+    __resetAuditFallback()
+  })
+
+  it("passes through the DB limiter result (limit 1 per window)", async () => {
+    dbMock.mockResolvedValue(true)
+    await expect(auditGate("a", 60_000, 5)).resolves.toBe(true)
+    expect(dbMock).toHaveBeenCalledWith("a", 1, 60_000, 5)
+    dbMock.mockResolvedValue(false)
+    await expect(auditGate("a", 60_000, 6)).resolves.toBe(false)
+  })
+
+  it("on store failure still audits once per window per key", async () => {
+    dbMock.mockRejectedValue(new Error("db down"))
+    await expect(auditGate("a", 60_000, 1000)).resolves.toBe(true)
+    await expect(auditGate("a", 60_000, 2000)).resolves.toBe(false)
+    await expect(auditGate("b", 60_000, 2000)).resolves.toBe(true)
+    await expect(auditGate("a", 60_000, 61_000)).resolves.toBe(true)
+  })
+
+  it("bounds the fallback to 500 keys", async () => {
+    dbMock.mockRejectedValue(new Error("db down"))
+    for (let i = 0; i < 500; i++) await expect(auditGate(`k${i}`, 60_000, 1000)).resolves.toBe(true)
+    await expect(auditGate("extra", 60_000, 1000)).resolves.toBe(false)
+    await expect(auditGate("extra", 60_000, 62_000)).resolves.toBe(true)
   })
 })

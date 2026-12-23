@@ -113,7 +113,7 @@ docker run -d --restart unless-stopped --name parishcrm --env-file .env.docker -
   `HEALTHCHECK` against it — see [Operations Scripts](/parishcrm/docs/operations-scripts/) /
   the health endpoint section below.
 - **Rate limits live in the database**, so they survive restarts and are shared across
-  instances. The in-app scheduler still runs on every instance; if you run more than one
+  instances, except the public venue calendar throttle, which is in-memory (resets on restart, separate allowance per instance). The in-app scheduler still runs on every instance; if you run more than one
   and the platform sets `CONTAINER_APP_REPLICA_COUNT` above 1, the app logs a warning
   to turn `IN_APP_CRON` off on all but one.
 

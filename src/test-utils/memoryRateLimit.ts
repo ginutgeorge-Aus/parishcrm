@@ -25,6 +25,17 @@ export async function rateLimit(key: string, limit: number, windowMs: number, no
   return true
 }
 
+/**
+ * In-memory stand-in for `auditGate`: true once per key per window.
+ * @param key audit-gate key
+ * @param windowMs window length in ms
+ * @param now current time in ms
+ * @returns true when this denial should be audited
+ */
+export async function auditGate(key: string, windowMs: number, now: number = Date.now()): Promise<boolean> {
+  return rateLimit(key, 1, windowMs, now)
+}
+
 /** Clears every bucket so cases start from a clean slate. */
 export function __resetRateLimit(): void {
   buckets.clear()
