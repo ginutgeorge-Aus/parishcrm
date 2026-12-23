@@ -38,8 +38,8 @@ jest.mock("@/components/sunday-school/TeachersPanel", () => ({
     <div data-testid="teachers" data-readonly={String(p.readOnly)} data-link={String(p.linkPeople)}>{p.teachers.map((t) => `${t.name}:${t.wwcc}`).join(",")}</div>,
 }))
 jest.mock("@/components/sunday-school/EnrolPanel", () => ({
-  EnrolPanel: (p: { readOnly: boolean; linkPeople?: boolean; candidates: { name: string; isChild: boolean; currentClass: string | null }[] }) =>
-    <div data-testid="enrol" data-readonly={String(p.readOnly)} data-link={String(p.linkPeople)}>{p.candidates.map((c) => `${c.name}:${c.isChild}:${c.currentClass}`).join(",")}</div>,
+  EnrolPanel: (p: { readOnly: boolean; linkPeople?: boolean; candidates?: unknown }) =>
+    <div data-testid="enrol" data-readonly={String(p.readOnly)} data-link={String(p.linkPeople)} data-has-candidates={String(p.candidates !== undefined)} />,
 }))
 jest.mock("@/components/sunday-school/RollMarkersPanel", () => ({
   RollMarkersPanel: (p: { markers: { name: string; active: boolean }[] }) =>
@@ -283,19 +283,15 @@ describe("/sunday-school/[id]", () => {
     expect(html).toContain('href="/sunday-school/1/message?before=21"')
   })
 
-  it("loads candidates for an editor, flagging children and current class", async () => {
+  it("sends no enrol candidates with the page (they are searched on demand)", async () => {
     as("OFFICE_ADMIN")
     ;(prisma.sundaySchoolClass.findUnique as jest.Mock).mockResolvedValue(cls())
-    ;(prisma.person.findMany as jest.Mock)
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ id: 4, firstName: "Amy", lastName: "Brown", role: "CHILD", family: { name: "Brown" }, sundaySchoolEnrolments: [{ class: { name: "Years 3–4" } }] }])
-      .mockResolvedValueOnce([{ id: 5, firstName: "Ann", lastName: "Adams", role: "HEAD", family: { name: "Adams" }, sundaySchoolEnrolments: [] }])
+    ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
     const html = await renderClass()
-    // Children and adults are fetched (and capped) separately, then merged by name.
-    expect(html).toContain("Ann Adams:false:null,Amy Brown:true:Years 3–4")
-    expect((prisma.person.findMany as jest.Mock).mock.calls[1][0].where.role).toEqual({ equals: "CHILD" })
-    expect((prisma.person.findMany as jest.Mock).mock.calls[2][0].where.role).toEqual({ not: "CHILD" })
-    expect(html).toContain("Amy Brown:true:Years 3–4")
+    expect(html).toContain('data-has-candidates="false"')
+    // Only the teacher-candidate and linkable-teacher people reads remain.
+    const roles = (prisma.person.findMany as jest.Mock).mock.calls.map(([a]) => a.where.role)
+    expect(roles.every((r) => r === undefined)).toBe(true)
     expect(html).toContain(">Edit<")
     expect((prisma.person.findMany as jest.Mock).mock.calls[0][0].where).toEqual({
       archivedAt: null, ministryRoles: { has: "SUNDAY_SCHOOL_TEACHER" }, sundaySchoolTeaching: { none: { classId: 1 } },
@@ -324,10 +320,6 @@ describe("/sunday-school/[id]", () => {
     expect((prisma.user.findMany as jest.Mock).mock.calls[0][0].where).toEqual({
       role: { in: ["TEACHER", "EVENT_ORGANISER"] }, archivedAt: null,
     })
-    // Adults' names are never queried for a HEADMASTER (children only).
-    const roles = (prisma.person.findMany as jest.Mock).mock.calls.map(([a]) => a.where.role)
-    expect(roles).toContainEqual({ equals: "CHILD" })
-    expect(roles).not.toContainEqual({ not: "CHILD" })
   })
 
   it("links people pages for staff who can view people", async () => {

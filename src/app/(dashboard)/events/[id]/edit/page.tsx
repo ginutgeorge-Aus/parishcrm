@@ -121,6 +121,7 @@ export default async function EditEventPage(props: Readonly<Props>) {
           location: event.location ?? "",
           bankBsb: event.bankBsb ?? "",
           bankAccount: event.bankAccount ?? "",
+          bankAccountName: event.bankAccountName ?? "",
           onlinePaymentEnabled: event.onlinePaymentEnabled,
           passCardFee: event.passCardFee,
           familyWaiverEnabled: event.familyWaiverEnabled,

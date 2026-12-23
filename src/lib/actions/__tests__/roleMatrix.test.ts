@@ -614,6 +614,7 @@ givingStatement.sendGivingStatements:canAccessAccounting
 givingStatement.listStatementSendLog:canViewAccounting
 group.approveGroupMemberRequest:canManageGroups
 group.rejectGroupMemberRequest:canManageGroups
+groupMessage.retryFailedGroupMessageRecipients:canEditOrOrganise
 groupMessage.sendGroupMessage:canEditOrOrganise
 invoice.createInvoice:canAccessAccounting
 invoice.updateInvoice:canAccessAccounting
@@ -702,6 +703,7 @@ settings.updateLetterSettings:isAdmin
 settings.updateMembershipSettings:isAdmin
 sundaySchool.lockSundaySchoolYear:isAdmin
 sundaySchool.restoreClass:canManageSundaySchool
+sundaySchool.searchEnrolCandidates:canManageSundaySchool
 sundaySchool.undoRollover:isAdmin
 sundaySchool.unlockSundaySchoolYear:isAdmin
 sundaySchoolAttendance.removeRollMarker:canManageSundaySchool
@@ -720,6 +722,7 @@ transaction.validateAccount:canAccessAccounting
 transaction.createTransaction:canAccessAccounting
 transaction.updateTransaction:canAccessAccounting
 transaction.deleteTransaction:isAdmin
+transaction.reverseTransaction:canAccessAccounting
 transactionAttachment.attachTransactionReceipt:canAccessAccounting
 transactionAttachment.removeTransactionReceipt:canAccessAccounting
 transactionReconcile.toggleReconciled:canAccessAccounting

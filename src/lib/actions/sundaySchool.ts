@@ -14,6 +14,7 @@ import { actorId } from "@/lib/actor"
 import { auditTxErrorResult, logAuditGuardedTx, runAuditedValue } from "@/lib/auditGuard"
 import { assertNotDemo } from "@/lib/demoMode"
 import { prisma } from "@/lib/prisma"
+import { rateLimit } from "@/lib/rateLimit"
 import type { Prisma } from "@/lib/generated/prisma/client"
 import { canManageSundaySchool, isAdmin } from "@/lib/roleGuard"
 import { isP2002, isP2034, isValidPgId, MIN_YEAR, MAX_YEAR } from "@/lib/validation"
@@ -25,6 +26,13 @@ import type { ActionResult, ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
 
 const MAX_BATCH = 200
+const MIN_ENROL_SEARCH = 2
+const ENROL_SEARCH_LIMIT = 30
+const ENROL_SEARCH_RATE = 60
+const ENROL_SEARCH_WINDOW_MS = 60_000
+
+/** One enrol-search hit: names only, plus the class they would be moved out of. */
+export type EnrolCandidate = { id: number; name: string; familyName: string; isChild: boolean; currentClass: string | null }
 const PERSON_GONE = "Person not found"
 const NOT_TEACHER = "Tag this person as a Sunday school teacher first"
 const ENTITY = "SundaySchoolClass"
@@ -338,6 +346,75 @@ export async function enrolChildren(classId: number, personIds: number[]): Promi
   revalidatePath("/sunday-school")
   const movedNote = movedFrom.length ? ` (${movedFrom.length} moved from another class)` : ""
   return { success: `Enrolled ${ids.length}${movedNote}` }
+}
+
+/**
+ * Search live people to enrol in a class (not already in it), by name or family name.
+ * Replaces sending the whole roll to the browser. Returns names only, never contact
+ * details. Same gate and role scope as `enrolChildren` (`enrolCandidateWhere`): a
+ * restricted role (HEADMASTER) only ever finds children, whatever `childrenOnly` says.
+ * Short queries return nothing; results are capped at `ENROL_SEARCH_LIMIT`; rate limited per actor.
+ * @param classId the class being enrolled into
+ * @param query free text, at most 3 words are used
+ * @param childrenOnly true to restrict to people whose family role is Child
+ */
+export async function searchEnrolCandidates(
+  classId: number,
+  query: string,
+  childrenOnly: boolean,
+): Promise<{ error: string } | { people: EnrolCandidate[] }> {
+  return guardedAction(
+    {
+      guard: canManageSundaySchool,
+      feature: "sundaySchool",
+      blockInDemo: true,
+      args: z.tuple([pgIdArg, z.string().max(200), z.boolean()]),
+    },
+    [classId, query, childrenOnly],
+    async ({ session }, [classId, query, childrenOnly]) => {
+      const cls = await prisma.sundaySchoolClass.findFirst({
+        where: { id: classId, archivedAt: null },
+        select: { id: true, year: true },
+      })
+      if (!cls) return { error: "Class not found" }
+      const q = query.trim().slice(0, 100)
+      if (q.length < MIN_ENROL_SEARCH) return { people: [] }
+      if (!rateLimit(`ss-enrol-search:${actorId(session)}`, ENROL_SEARCH_RATE, ENROL_SEARCH_WINDOW_MS)) {
+        return { error: "Too many searches. Wait a minute and try again." }
+      }
+      // Every word must be a real fragment: single letters would match almost everyone.
+      // Escape LIKE wildcards: Prisma's insensitive `contains` is ILIKE and would treat a typed % or _ as a pattern.
+      const terms = q.split(/\s+/).filter((t) => t.length >= MIN_ENROL_SEARCH).slice(0, 3).map((t) => t.replace(/[\\%_]/g, String.raw`\$&`))
+      if (terms.length === 0) return { people: [] }
+      const people = await prisma.person.findMany({
+        where: {
+          archivedAt: null,
+          ...enrolCandidateWhere(session.user.role, cls.year),
+          ...(childrenOnly ? { role: "CHILD" as const } : {}),
+          sundaySchoolEnrolments: { none: { classId } },
+          AND: terms.map((t) => ({
+            OR: [
+              { firstName: { contains: t, mode: "insensitive" as const } },
+              { lastName: { contains: t, mode: "insensitive" as const } },
+              { family: { name: { contains: t, mode: "insensitive" as const } } },
+            ],
+          })),
+        },
+        select: {
+          id: true, firstName: true, lastName: true, role: true, family: { select: { name: true } },
+          sundaySchoolEnrolments: { where: { year: cls.year, class: { archivedAt: null } }, select: { class: { select: { name: true } } } },
+        },
+        orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+        take: ENROL_SEARCH_LIMIT,
+      })
+      return {
+        people: people.map((p) => ({
+          id: p.id, name: `${p.firstName} ${p.lastName}`, familyName: p.family.name, isChild: p.role === "CHILD",
+          currentClass: p.sundaySchoolEnrolments[0]?.class.name ?? null,
+        })),
+      }
+    },
+  )
 }
 
 /** Remove a child from a class (missing enrolment = success). canManageSundaySchool-gated. */

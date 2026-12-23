@@ -140,6 +140,8 @@ async function confirmRemoveFirst() {
   await userEvent.click(screen.getAllByRole("button", { name: "Remove" })[0])
   const dialog = await screen.findByRole("alertdialog")
   await userEvent.click(within(dialog).getByRole("button", { name: "Remove" }))
+  // Wait for the dialog to unmount so a following call cannot click through a closing overlay.
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument())
 }
 
 describe("MembersPanel", () => {

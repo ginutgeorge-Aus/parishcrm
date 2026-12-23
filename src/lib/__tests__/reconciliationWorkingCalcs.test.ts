@@ -5,7 +5,52 @@ import {
   hasPeriodAnchor,
   computeBookBalance,
   shouldShowRunningBalance,
+  computeOutstandingAdjustment,
 } from "@/lib/reports/reconciliationWorkingCalcs"
+
+describe("computeOutstandingAdjustment", () => {
+  it("balances mid-month when outstanding items explain the gap", () => {
+    // book 1000.00; bank shows 900.00 because a 150.00 deposit and a 50.00 payment are unpresented
+    expect(
+      computeOutstandingAdjustment({
+        bookCents: 100000,
+        statementClosingCents: 90000,
+        outstandingDepositsCents: 15000,
+        outstandingPaymentsCents: 5000,
+      })
+    ).toEqual({ adjustedCents: 100000, differenceCents: 0 })
+  })
+
+  it("reports the remaining difference when items do not explain the gap", () => {
+    expect(
+      computeOutstandingAdjustment({
+        bookCents: 100000,
+        statementClosingCents: 90000,
+        outstandingDepositsCents: 5000,
+        outstandingPaymentsCents: 0,
+      })
+    ).toEqual({ adjustedCents: 95000, differenceCents: 5000 })
+  })
+
+  it("returns nulls when there is no saved statement or no book balance", () => {
+    expect(
+      computeOutstandingAdjustment({
+        bookCents: 100,
+        statementClosingCents: null,
+        outstandingDepositsCents: 0,
+        outstandingPaymentsCents: 0,
+      })
+    ).toEqual({ adjustedCents: null, differenceCents: null })
+    expect(
+      computeOutstandingAdjustment({
+        bookCents: null,
+        statementClosingCents: 100,
+        outstandingDepositsCents: 0,
+        outstandingPaymentsCents: 0,
+      })
+    ).toEqual({ adjustedCents: null, differenceCents: null })
+  })
+})
 
 test("resolveStatusFilter accepts pending/reconciled, defaults to all", () => {
   expect(resolveStatusFilter("pending")).toBe("pending")
