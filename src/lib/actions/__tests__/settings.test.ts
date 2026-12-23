@@ -95,10 +95,11 @@ describe("upsertSetting — membershipSecretaryEmail (multi-recipient)", () => {
 })
 
 describe("upsertSetting — sundaySchoolBankAccountName", () => {
-  it("saves a name of 60 characters or fewer", async () => {
-    const res = await upsertSetting(undefined, fd("sundaySchoolBankAccountName", "St Mark Church"))
+  it("saves a name of exactly 60 characters", async () => {
+    const name = "x".repeat(60)
+    const res = await upsertSetting(undefined, fd("sundaySchoolBankAccountName", name))
     expect(res).toEqual({ success: "Settings saved" })
-    expect(mockUpsert).toHaveBeenCalledWith(expect.objectContaining({ update: { value: "St Mark Church" } }))
+    expect(mockUpsert).toHaveBeenCalledWith(expect.objectContaining({ update: { value: name } }))
   })
 
   it("rejects a name over 60 characters", async () => {
