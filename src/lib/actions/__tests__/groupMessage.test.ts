@@ -210,7 +210,7 @@ describe("retryFailedGroupMessageRecipients", () => {
     expect(p.groupMessage.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 70, groupId: 4, group: { archivedAt: null } } }))
     expect(p.groupMessageRecipient.updateMany).toHaveBeenCalledWith({
       where: { messageId: 70, status: "FAILED" },
-      data: { status: "PENDING", attempts: 0, claimedAt: null },
+      data: { attempts: 0, claimedAt: null },
     })
     expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 9, "GROUP_MESSAGE_RETRIED", "Group", 4, { messageId: 70, recipients: 2 })
     expect(deliverGroupMessage).toHaveBeenCalledWith(70)
@@ -224,10 +224,17 @@ describe("retryFailedGroupMessageRecipients", () => {
     expect(deliverGroupMessage).not.toHaveBeenCalled()
   })
 
+  it("releases only its own throttle window and rethrows when the re-queue transaction fails", async () => {
+    p.$transaction.mockRejectedValueOnce(new Error("db down"))
+    await expect(retryFailedGroupMessageRecipients(4, 70)).rejects.toThrow("db down")
+    expect(dbRateLimitRefund).toHaveBeenCalledWith("group-message-retry:70", new Date(5000))
+    expect(deliverGroupMessage).not.toHaveBeenCalled()
+  })
+
   it("says so, releases the throttle slot and does not drain when nothing is FAILED", async () => {
     p.groupMessageRecipient.updateMany.mockResolvedValue({ count: 0 })
     expect(await retryFailedGroupMessageRecipients(4, 70)).toEqual({ error: "No failed recipients to retry" })
-    expect(p.rateLimit.deleteMany).toHaveBeenCalledWith({ where: { key: "group-message-retry:70" } })
+    expect(dbRateLimitRefund).toHaveBeenCalledWith("group-message-retry:70", new Date(5000))
     expect(logAuditTx).not.toHaveBeenCalled()
     expect(deliverGroupMessage).not.toHaveBeenCalled()
   })

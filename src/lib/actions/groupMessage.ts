@@ -152,21 +152,33 @@ export async function retryFailedGroupMessageRecipients(groupId: number, message
 
       // One retry per message per minute: stops repeat clicks and double submits from hammering the mail server.
       const retryKey = `group-message-retry:${messageId}`
-      if (!(await dbRateLimit(retryKey, 1, GROUP_MESSAGE_RETRY_WINDOW_MS))) {
+      const charge = await dbRateLimitCharge(retryKey, 1, GROUP_MESSAGE_RETRY_WINDOW_MS)
+      if (!charge.allowed) {
         return { error: "A retry for this message just started. Please wait a minute and try again." }
       }
+      // Give back only THIS request's slot (fenced on its window), never a newer window another request opened.
+      const releaseSlot = () => dbRateLimitRefund(retryKey, charge.windowResetAt).catch(() => {})
 
-      const requeued = await prisma.$transaction(async (tx) => {
-        const r = await tx.groupMessageRecipient.updateMany({
-          where: { messageId, status: DeliveryStatus.FAILED },
-          data: { status: DeliveryStatus.PENDING, attempts: 0, claimedAt: null },
+      // Rows stay FAILED with attempts reset (not PENDING): the drain claims FAILED rows with attempts left, and
+      // the scheduler sweep only closes never-claimed PENDING rows, so it cannot close them before the drain runs.
+      let requeued: number
+      try {
+        requeued = await prisma.$transaction(async (tx) => {
+          const r = await tx.groupMessageRecipient.updateMany({
+            where: { messageId, status: DeliveryStatus.FAILED },
+            data: { attempts: 0, claimedAt: null },
+          })
+          if (r.count > 0) await logAuditTx(tx, userId, "GROUP_MESSAGE_RETRIED", "Group", groupId, { messageId, recipients: r.count })
+          return r.count
         })
-        if (r.count > 0) await logAuditTx(tx, userId, "GROUP_MESSAGE_RETRIED", "Group", groupId, { messageId, recipients: r.count })
-        return r.count
-      })
+      } catch (err) {
+        // The transaction failed, so nothing was queued: do not burn the retry slot.
+        await releaseSlot()
+        throw err
+      }
       if (requeued === 0) {
         // Nothing was sent: give the slot back so the next real retry is not blocked.
-        await prisma.rateLimit.deleteMany({ where: { key: retryKey } }).catch(() => {})
+        await releaseSlot()
         return { error: "No failed recipients to retry" }
       }
 

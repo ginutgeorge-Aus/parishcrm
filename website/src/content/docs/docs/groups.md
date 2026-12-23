@@ -47,7 +47,7 @@ sharing an address.
 - A send that fails cleanly (for example the mail server was unreachable) is retried
   automatically, up to 3 tries, for 7 days after the message was written. A person who is no
   longer eligible when the email goes out (left the group, archived, opted out, or no address) is
-  marked *Failed* and is not retried. If 3 sends in a row fail because the mail server is
+  marked *Failed* and is not retried automatically. If 3 sends in a row fail because the mail server is
   unreachable, the pass stops early and the app gives those 3 tries back (best effort: if the
   database is also failing at that moment, the tries stay used), so an outage does not normally
   use up anyone's retries. An address the mail server rejects (for example "no such user") counts as
