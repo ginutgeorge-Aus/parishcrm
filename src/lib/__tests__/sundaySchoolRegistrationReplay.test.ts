@@ -23,6 +23,7 @@ jest.mock("@/lib/stripe", () => ({ stripeConfigured: () => true, getStripe: () =
 jest.mock("@/lib/trustedBaseUrl", () => ({ trustedBaseUrl: () => "https://crm.example.com" }))
 jest.mock("@/lib/cardFeeSettings", () => ({ getCardFeeConfig: jest.fn(async () => ({ pct: 1.7, fixedCents: 30 })) }))
 
+import { roundCentsForCurrency } from "@/lib/stripeAmount"
 import { prisma } from "@/lib/prisma"
 import { issuePayToken, verifyPayToken } from "@/lib/sundaySchoolPayToken"
 import { retrySundaySchoolCardPayment, submitSundaySchoolRegistration } from "@/lib/actions/sundaySchoolRegistration"
@@ -67,7 +68,7 @@ describe("retrySundaySchoolCardPayment", () => {
     stripeCreate.mockResolvedValue({ id: "cs_new", url: "https://checkout.stripe.com/c/pay/cs_new" })
     const res = await retrySundaySchoolCardPayment(issuePayToken(41))
     expect(res).toMatchObject({ next: "https://checkout.stripe.com/c/pay/cs_new" })
-    expect(stripeCreate.mock.calls[0][1]).toEqual({ idempotencyKey: ["ss-reg", 41, "after", "cs_old"].join("-") + "-fee117" })
+    expect(stripeCreate.mock.calls[0][1]).toEqual({ idempotencyKey: ["ss-reg", 41, "after", "cs_old"].join("-") + `-fee${roundCentsForCurrency(117)}` })
     const t = new URL(stripeCreate.mock.calls[0][0].cancel_url).searchParams.get("t")
     expect(verifyPayToken(t)).toBe(41)
   })

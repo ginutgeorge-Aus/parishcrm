@@ -101,10 +101,12 @@ describe("createSundaySchoolCheckoutSession", () => {
     create.mockResolvedValue({ id: "cs_1", url: "https://checkout.stripe.com/c/pay/cs_1" })
     const reg = { id: 41, perChildCents: 2500, childCount: 2 }
     await createSundaySchoolCheckoutSession(reg, "https://crm.example.com", "key-1")
-    mockCardFee.mockResolvedValueOnce({ pct: 2, fixedCents: 30 })
+    // 5% moves the rounded surcharge even for whole-unit currencies (295c -> 300c vs 117c -> 100c).
+    mockCardFee.mockResolvedValueOnce({ pct: 5, fixedCents: 30 })
     await createSundaySchoolCheckoutSession(reg, "https://crm.example.com", "key-1")
     const [a, b] = create.mock.calls.map((c) => c[1].idempotencyKey)
-    expect(a).toBe("key-1-fee117")
+    expect(a).toBe(`key-1-fee${roundCentsForCurrency(117)}`)
+    expect(b).toBe(`key-1-fee${roundCentsForCurrency(295)}`)
     expect(b).not.toBe(a)
   })
 
@@ -125,11 +127,12 @@ describe("completeSundaySchoolPayment with card fee", () => {
   it("marks paid when the charge is the stored fee plus the metadata surcharge, and rejects the bare fee", async () => {
     reg.findUnique.mockResolvedValue({ id: 41, status: "PENDING", paymentStatus: "UNPAID", feeCents: 5000, stripeSessionId: "cs_1" })
     txReg.updateMany.mockResolvedValue({ count: 1 })
-    const meta = { sundaySchoolRegistrationId: "41", sundaySchoolSurchargeCents: "117" }
-    await completeSundaySchoolPayment(session({ amount_total: 5117, metadata: meta }))
+    const surcharge = roundCentsForCurrency(117)
+    const meta = { sundaySchoolRegistrationId: "41", sundaySchoolSurchargeCents: String(surcharge) }
+    await completeSundaySchoolPayment(session({ amount_total: toStripeAmount(5000 + surcharge), metadata: meta }))
     expect(txReg.updateMany).toHaveBeenCalledTimes(1)
     txReg.updateMany.mockClear()
-    await completeSundaySchoolPayment(session({ amount_total: 5000, metadata: meta }))
+    await completeSundaySchoolPayment(session({ amount_total: toStripeAmount(5000), metadata: meta }))
     expect(txReg.updateMany).not.toHaveBeenCalled()
     expect(notifyStripeAlert).toHaveBeenCalled()
   })
