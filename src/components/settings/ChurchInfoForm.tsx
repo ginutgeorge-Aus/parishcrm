@@ -3,8 +3,9 @@
 import { updateChurchInfo } from "@/lib/actions/settings"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { FormError } from "@/components/shared/FormError"
 import { FormFeedback } from "@/components/ui/FormFeedback"
-import { useKeepFormValues } from "./useKeepFormValues"
+import { useKeepFormValues } from "@/components/shared/useKeepFormValues"
 import { useFormDirty } from "./unsavedChanges"
 import { SettingsCard } from "./ui/SettingsCard"
 import { SettingsRow } from "./ui/SettingsRow"
@@ -23,7 +24,7 @@ type Props = {
  * @param props the current saved values
  */
 export function ChurchInfoForm({ churchName, churchAddress, churchABN, churchEmail, churchWebsite }: Readonly<Props>) {
-  const [state, formAction, isPending, keep] = useKeepFormValues(updateChurchInfo)
+  const [state, formAction, isPending, keep, , errorSeq] = useKeepFormValues(updateChurchInfo)
   const { ref } = useFormDirty(state)
 
   return (
@@ -101,7 +102,9 @@ export function ChurchInfoForm({ churchName, churchAddress, churchABN, churchEma
           />
           )}
         </SettingsRow>
-        <FormFeedback state={state} />
+        <FormError error={state?.error} errorKey={errorSeq} />
+        {/* error shows in FormError above; this keeps a warning (which suppresses the toast) and its success line visible */}
+        <FormFeedback state={{ success: state?.success, warning: state?.warning }} hideSuccess />
       </SettingsCard>
     </form>
   )

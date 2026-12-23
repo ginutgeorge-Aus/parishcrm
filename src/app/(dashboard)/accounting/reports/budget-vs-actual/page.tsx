@@ -13,6 +13,7 @@ import { BudgetVsActualTable } from "@/components/accounting/BudgetVsActualTable
 import { BudgetVsActualMobileCards } from "@/components/accounting/BudgetVsActualMobileCards"
 import { fyRangeLabel } from "@/lib/fiscalYear"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { PrintReportHeader, getChurchName } from "@/components/shared/PrintReportHeader"
 
 type Props = {
   searchParams: Promise<{ year?: string; threshold?: string }>
@@ -50,9 +51,7 @@ export default async function BudgetVsActualPage(props: Readonly<Props>) {
           </>
         }
       />
-      <h2 className="hidden print:block text-xl font-semibold mb-4">
-        Budget vs Actual — FY {fyRangeLabel(year)}
-      </h2>
+      <PrintReportHeader churchName={await getChurchName()} title="Budget vs Actual" period={`FY ${fyRangeLabel(year)}`} />
 
       <p className="mb-3 text-xs text-muted-foreground">
         <span aria-hidden="true" className="text-gold-foreground">⚠</span> flags lines varying more than {varianceThresholdPct}% from budget.

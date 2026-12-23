@@ -47,6 +47,7 @@ type Props = {
     location?: string
     bankBsb?: string
     bankAccount?: string
+    bankAccountName?: string
     onlinePaymentEnabled?: boolean
     passCardFee?: boolean
     familyWaiverEnabled?: boolean
@@ -85,6 +86,7 @@ export function EventForm({ action, defaultValues = {} }: Readonly<Props>) {
   const [tierPrices, setTierPrices] = useState<string[]>((defaultValues.familyPricingTiers ?? []).map(String))
   const [bankBsb, setBankBsb] = useState(defaultValues.bankBsb ?? "")
   const [bankAccount, setBankAccount] = useState(defaultValues.bankAccount ?? "")
+  const [bankAccountName, setBankAccountName] = useState(defaultValues.bankAccountName ?? "")
   const recurring = kind === "recurring"
   // Link name follows the title until someone edits it by hand; a saved link never changes on its own.
   // Create passes no slug key; edit passes the saved value (null for a legacy event with none).
@@ -366,6 +368,10 @@ export function EventForm({ action, defaultValues = {} }: Readonly<Props>) {
           <div className="grid gap-1.5">
             <Label htmlFor="bankAccount">Account number</Label>
             <Input id="bankAccount" name="bankAccount" value={bankAccount} onChange={(e) => setBankAccount(e.target.value)} maxLength={20} />
+          </div>
+          <div className="grid gap-1.5 md:col-span-2">
+            <Label htmlFor="bankAccountName">Account name (optional)</Label>
+            <Input id="bankAccountName" name="bankAccountName" value={bankAccountName} onChange={(e) => setBankAccountName(e.target.value)} maxLength={60} placeholder="Leave blank to show the church name" />
           </div>
         </div>
         {paidWithoutPayment && (

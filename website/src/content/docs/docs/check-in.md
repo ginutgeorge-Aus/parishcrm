@@ -16,7 +16,13 @@ Staff open **Check-in** from an event's registrations page (`/events/[id]/check-
 show one flat list of every named attendee across every non-cancelled registration for the
 event — ticket type and who booked them, with a running "N / total checked in" count.
 
-- **Search** — type a name, or a registrant's reference code, to filter the list.
+- **Search** — type an attendee name, the registrant's name, or a registration reference code to
+  filter the list. The search bar stays pinned to the top while you scroll.
+- **Unpaid badge** — attendees on a registration whose payment is still pending show an
+  "Unpaid" badge so door staff can collect payment. It is informational; check-in still works.
+- **Check in all** — when the search narrows the list to a single registration, a
+  "Check in all (N)" button checks in every remaining attendee of that registration in one tap.
+  The button needs at least two attendees still to check in; with only one left, tap that attendee instead.
 - **Scan** — the scan button opens the device camera to read a registrant's QR code (from their
   success page or a printed pass); a successful scan fills the search box with the decoded
   reference so the matching attendee(s) surface immediately.

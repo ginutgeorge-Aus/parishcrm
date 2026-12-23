@@ -105,6 +105,7 @@ export default async function SundaySchoolRegistrationsPage({ searchParams }: Re
         emergency: p.emergencyContact,
         photoConsent: p.photoConsent,
         notes: p.notes,
+        address: p.address ?? null,
         children: p.children.map((c) => ({
           name: `${c.firstName} ${c.lastName}`, dateOfBirth: c.dateOfBirth, grade: c.grade,
           medicalNotes: showHealth ? c.medicalNotes : null,

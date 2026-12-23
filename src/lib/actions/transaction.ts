@@ -2,7 +2,10 @@
 
 import { isReversalPairRow } from "@/lib/reversalPair"
 import { auth } from "@/auth"
+import { z } from "zod"
 import { requireRole } from "@/lib/requireRole"
+import { actorId } from "@/lib/actor"
+import { guardedAction, pgIdArg } from "@/lib/guardedAction"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { prisma } from "@/lib/prisma"
@@ -13,7 +16,7 @@ import { AuditWriteError, auditWriteFailedResult, logAuditGuardedTx } from "@/li
 import { assertUnlocked, assertUnlockedTx } from "@/lib/accountingLock"
 import { toCents } from "@/lib/formatting"
 import { xferOutRef } from "@/lib/xferRefs"
-import { utcYmd } from "@/lib/dates"
+import { utcYmd, sydneyToday } from "@/lib/dates"
 import { parseOptimisticUpdatedAt, hasEncryptedFieldMatch, isValidPgId } from "@/lib/validation"
 import { retentionFloor, retentionError } from "@/lib/retention"
 import { validateFund } from "./fund"
@@ -218,6 +221,7 @@ function adoptionFieldsChanged(
 const PETTY_CASH_EDIT_ERROR = "Petty cash transactions cannot be edited here — edit via the petty cash session"
 const RECONCILED_EDIT_ERROR = "This transaction is reconciled. Un-reconcile it on the Reconciliation page before editing."
 const RECONCILED_DELETE_ERROR = "This transaction is reconciled. Un-reconcile it on the Reconciliation page before deleting."
+// Covers both invoice-unmark and manual reversal pairs; the "invoice reversal" wording is pinned by existing tests.
 const REVERSAL_PAIR_ERROR = "This transaction is part of an invoice reversal and cannot be edited or deleted."
 const DEPOSIT_LINKED_ERROR = "This imported deposit is linked to a petty cash transfer. Delete the transfer first."
 
@@ -485,6 +489,97 @@ export async function deleteTransaction(id: number): Promise<ActionResult> {
   if (removed.count === 0) {
     return { error: "This transaction was changed by someone else since you opened it. Reload the page and try again." }
   }
+  revalidatePath("/accounting")
+  revalidatePath("/accounting/transactions")
+  revalidateReports()
+}
+
+const REVERSE_BUSY = { error: "Couldn't reverse the transaction because it was being changed at the same time. Try again." }
+const ALREADY_REVERSED_ERROR = "This transaction has already been reversed."
+const REVERSE_UNSUPPORTED_ERROR = "Only a plain ledger entry can be reversed here. Petty cash and invoice payments are reversed from their own screens."
+
+/**
+ * Reverse a ledger entry. ADMIN/PASTOR only. Entries inside the retention window cannot be deleted, so a
+ * mis-keyed one is corrected by posting an offsetting negative entry (same type, category, payment account,
+ * fund and party) dated today, linked to the original through its audit trail. Both rows are then flagged
+ * reconciled and frozen (see `isReversalPairRow`), and the correct entry is re-keyed as a new transaction.
+ * No schema change: the link lives in the `TRANSACTION_CREATED` audit metadata, like an invoice-unmark reversal.
+ * @param id transaction to reverse
+ */
+export async function reverseTransaction(id: number): Promise<ActionResult> {
+  return guardedAction(
+    { guard: canAccessAccounting, feature: "accounting", args: z.tuple([pgIdArg]) },
+    [id],
+    ({ session }, [id]) => reverseTransactionHandler(actorId(session), id),
+  )
+}
+
+/**
+ * Body of `reverseTransaction`, run after its role, feature and argument checks.
+ * @param actor validated numeric id of the signed-in user, for the audit row
+ * @param id transaction to reverse
+ */
+async function reverseTransactionHandler(actor: number, id: number): Promise<ActionResult> {
+  const reversalDate = sydneyToday()
+  const existing = await prisma.transaction.findUnique({
+    where: { id },
+    select: { id: true, date: true, reconciled: true, amount: true, pettyCashReceiptId: true, pettyCashExpenseId: true, pettyCashTransferId: true, invoiceId: true },
+  })
+  if (!existing) return { error: "Not found" }
+  if (existing.pettyCashReceiptId != null || existing.pettyCashExpenseId != null || existing.pettyCashTransferId != null || existing.invoiceId != null)
+    return { error: REVERSE_UNSUPPORTED_ERROR }
+  if (existing.reconciled) return { error: "This transaction is reconciled. Un-reconcile it on the Reconciliation page before reversing it." }
+  if (Number(existing.amount) <= 0) return { error: "Only entries with a positive amount can be reversed." }
+  if (await isReversalPairRow(prisma, id)) return { error: ALREADY_REVERSED_ERROR }
+  const lockError = (await assertUnlocked(existing.date)) ?? (await assertUnlocked(reversalDate))
+  if (lockError) return { error: lockError }
+
+  let result: { error: string } | { reversalId: number }
+  try {
+    result = await serializableWrite<{ error: string } | { reversalId: number }>(async (tx) => {
+      // Everything is re-read in this tx: a reconcile, lock change, link or second reversal after the pre-checks must still block it.
+      const row = await tx.transaction.findUnique({
+        where: { id },
+        select: {
+          amount: true, type: true, accountId: true, paymentAccountId: true, fundId: true, familyId: true, personId: true, isGiving: true,
+          date: true, reconciled: true, pettyCashReceiptId: true, pettyCashExpenseId: true, pettyCashTransferId: true, invoiceId: true,
+          bankRef: true, account: { select: { code: true } },
+        },
+      })
+      if (!row) return { error: "Not found" }
+      // An imported deposit adopted by a petty cash transfer must be handled from the transfer, as with delete.
+      if (row.bankRef && row.type === "INCOME" && row.account?.code === "XFER" && (await depositLinkedToTransfer(tx, row.bankRef)))
+        return { error: DEPOSIT_LINKED_ERROR }
+      if (row.pettyCashReceiptId != null || row.pettyCashExpenseId != null || row.pettyCashTransferId != null || row.invoiceId != null)
+        return { error: REVERSE_UNSUPPORTED_ERROR }
+      if (row.reconciled) return { error: "This transaction is reconciled. Un-reconcile it on the Reconciliation page before reversing it." }
+      if (await isReversalPairRow(tx, id)) return { error: ALREADY_REVERSED_ERROR }
+      const txLockError = (await assertUnlockedTx(tx, row.date)) ?? (await assertUnlockedTx(tx, reversalDate))
+      if (txLockError) return { error: txLockError }
+      // The offset posts to the original's own category; it may have been deactivated since, which is fine for a correction.
+      if (!(await accountMatches(tx, row.accountId, row.type, { allowInactive: true }))) return { error: "Invalid category" }
+      // Freeze the original (reconciled predicate guards a concurrent flip) so it can't be edited or deleted alone.
+      const frozen = await tx.transaction.updateMany({ where: { id, reconciled: false, invoiceId: null }, data: { reconciled: true } })
+      if (frozen.count === 0) return { error: REVERSE_BUSY.error }
+      const reversal = await tx.transaction.create({
+        data: {
+          date: reversalDate, type: row.type, amount: `-${row.amount.toString()}`, accountId: row.accountId,
+          paymentAccountId: row.paymentAccountId, fundId: row.fundId, familyId: row.familyId, personId: row.personId,
+          isGiving: row.isGiving, reconciled: true,
+          description: encrypt(`Reversal of transaction #${id}`), notes: encrypt(`Reverses transaction #${id}`),
+        },
+        select: { id: true },
+      })
+      await logAuditGuardedTx(tx, actor, "TRANSACTION_CREATED", "Transaction", reversal.id, {
+        amount: `-${row.amount.toString()}`, type: row.type, accountId: row.accountId, source: "manual-reversal", reversesTransactionId: id,
+      })
+      return { reversalId: reversal.id }
+    }, REVERSE_BUSY, GONE)
+  } catch (e) {
+    if (e instanceof AuditWriteError) return auditWriteFailedResult(e, "reverseTransaction")
+    throw e
+  }
+  if ("error" in result) return result
   revalidatePath("/accounting")
   revalidatePath("/accounting/transactions")
   revalidateReports()
