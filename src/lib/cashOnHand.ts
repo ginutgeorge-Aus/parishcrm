@@ -69,9 +69,44 @@ export function compareCashOnHand(sessionsCents: number, ledgerCents: number | n
   return { sessionsCents, ledgerCents, differenceCents, status: differenceCents === 0 ? "match" : "drift" }
 }
 
+/** Longest auto-open chain walked when summing inherited counted variances (a weekly chain, so ~4 years). */
+const MAX_CARRY_HOPS = 200
+
+/**
+ * Counted variances (counted cash minus system balance) already baked into a session's opening balance
+ * through the auto-open chain. A closed session opens its successor from the physical count, and that
+ * variance is never posted to the ledger, so it must not read as ledger drift. Follows the
+ * `carriedFromSessionId` provenance written when a session is auto-opened (the same link the close-time
+ * roll-forward uses), so both successor creation and roll-forward are covered. Manually opened sessions
+ * have no provenance and break the chain: their opening is a manual figure, not an inherited count.
+ * @param db client or transaction client
+ * @param sessionId the session whose opening balance to trace back from
+ * @returns summed inherited variance in cents (negative for a shortfall)
+ */
+async function inheritedVarianceCents(db: Db, sessionId: number): Promise<number> {
+  let total = 0
+  let id = sessionId
+  const seen = new Set<number>([id])
+  for (let hops = 0; hops < MAX_CARRY_HOPS; hops++) {
+    const log = await db.auditLog.findFirst({
+      where: { action: "PETTY_CASH_SESSION_AUTO_OPENED", resourceType: "PettyCashSession", resourceId: id },
+      orderBy: { id: "desc" },
+      select: { metadata: true },
+    })
+    const from = (log?.metadata as { carriedFromSessionId?: unknown } | null | undefined)?.carriedFromSessionId
+    if (typeof from !== "number" || seen.has(from)) break
+    const prior = await db.pettyCashSession.findUnique({ where: { id: from }, select: { status: true, closingVariance: true } })
+    if (prior?.status === "CLOSED" && prior.closingVariance !== null && prior.closingVariance !== undefined) total += toCents(prior.closingVariance)
+    seen.add(from)
+    id = from
+  }
+  return total
+}
+
 /**
  * The single cash-on-hand figure across all petty cash sessions (unaffected by list filters):
- * the latest session's cash, see {@link pickLatestSession}.
+ * the latest session's cash, see {@link pickLatestSession}, minus counted variances inherited through its
+ * opening balance (see {@link inheritedVarianceCents}) so it stays comparable with the ledger.
  * @param db optional transaction client, so this and the ledger read share one snapshot
  * @returns cents, or null when there are no sessions
  */
@@ -88,7 +123,7 @@ export async function getSessionsCashCents(db: Db = prisma): Promise<number | nu
       transfers: { select: { amount: true } },
     },
   })
-  return full ? sessionCashCents(full) : null
+  return full ? sessionCashCents(full) - (await inheritedVarianceCents(db, latest.id)) : null
 }
 
 /**
