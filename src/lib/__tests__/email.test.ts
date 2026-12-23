@@ -294,6 +294,10 @@ describe("email", () => {
   })
 
   describe("splitRecipients", () => {
+    it("keeps commas inside quoted display names", () => {
+      expect(splitRecipients('"Doe, Jane" <jane@x.com>, b@y.com')).toEqual(['"Doe, Jane" <jane@x.com>', "b@y.com"])
+    })
+
     it("splits a comma list into trimmed single addresses", () => {
       expect(splitRecipients("a@x.com, b@y.com ,, ")).toEqual(["a@x.com", "b@y.com"])
     })

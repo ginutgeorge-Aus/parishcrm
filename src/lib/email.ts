@@ -258,7 +258,7 @@ type TransportMailOptions = Omit<MailOptions, "to" | "cc" | "html"> & { to: stri
  */
 export function splitRecipients(list: string): string[] {
   return list
-    .split(",")
+    .split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/) // commas inside "quoted display names" do not split
     .map((s) => s.trim())
     .filter((s) => s && !/[\u0000-\u001f\u007f]/.test(s))
 }
