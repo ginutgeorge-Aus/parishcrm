@@ -31,7 +31,7 @@ showing its date and current registration count. From there:
 - **Registrations** (`/my-events/[id]/registrations`) — the same registration list, stats, and
   payment-reminder tooling an editor sees for that one event (see [Registrations Management](/parishcrm/docs/registrations-management/)),
   scoped to that event only.
-- **Check-in** (`/my-events/[id]/check-in`) — the same search/scan check-in screen an editor
+- **Check-in** (`/my-events/[id]/check-in`, also linked from each card on My Events) — the same search/scan check-in screen an editor
   uses (see [Check In](/parishcrm/docs/check-in/)).
 
 An organiser cannot see, edit, or export data for any event they are not assigned to, cannot

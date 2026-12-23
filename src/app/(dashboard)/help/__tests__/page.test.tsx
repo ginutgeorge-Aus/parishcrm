@@ -29,6 +29,27 @@ const CASES: Array<{ role: string; people: boolean; accounting: boolean }> = [
   { role: "VIEWER", people: false, accounting: false },
 ]
 
+// Fundraisers / Venue usage guidance is gated on canEdit; Check-in on canEditOrOrganise (event organisers check in
+// attendees for their own events); Settings on isAdmin.
+it.each([
+  { role: "ADMIN", checkIn: true, ops: true, settings: true },
+  { role: "PASTOR", checkIn: true, ops: true, settings: false },
+  { role: "OFFICE_ADMIN", checkIn: true, ops: true, settings: false },
+  { role: "EVENT_ORGANISER", checkIn: true, ops: false, settings: false },
+  { role: "AUDITOR", checkIn: false, ops: false, settings: false },
+  { role: "VIEWER", checkIn: false, ops: false, settings: false },
+])("$role: checkIn=$checkIn ops=$ops settings=$settings", async ({ role, checkIn, ops, settings }) => {
+  const text = await renderFor(role)
+  if (checkIn) expect(text).toContain("Check-in")
+  else expect(text).not.toContain("Check-in")
+  for (const s of ["Fundraisers", "Venue usage"]) {
+    if (ops) expect(text).toContain(s)
+    else expect(text).not.toContain(s)
+  }
+  if (settings) expect(text).toContain("Settings")
+  else expect(text).not.toContain("Settings")
+})
+
 it.each(CASES)(
   "$role: people=$people accounting=$accounting; always shows Login/Feedback/Events",
   async ({ role, people, accounting }) => {
