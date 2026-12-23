@@ -134,4 +134,21 @@ describe("email", () => {
       log.mockRestore()
     })
   })
+
+  describe("E2E_MOCK_EMAIL", () => {
+    afterEach(() => { delete process.env.E2E_MOCK_EMAIL })
+
+    it("short-circuits to the in-memory stub and logs only the recipient list", async () => {
+      process.env.E2E_MOCK_EMAIL = "true"
+      jest.resetModules()
+      const log = jest.spyOn(console, "log").mockImplementation(() => {})
+      const { sendEmail: send } = await import("@/lib/email")
+      await expect(send("a@example.com, b@example.com", "Secret subject", "<p>body</p>", "body")).resolves.toBeUndefined()
+      expect(mockSendMail).not.toHaveBeenCalled()
+      const logged = log.mock.calls.flat().map((c) => (Array.isArray(c) ? c.join(",") : String(c))).join(" ")
+      expect(logged).toContain("a@example.com")
+      expect(logged).not.toContain("Secret subject")
+      log.mockRestore()
+    })
+  })
 })

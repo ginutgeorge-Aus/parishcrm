@@ -78,12 +78,12 @@ function makeTransporter(): { transporter: MailTransport; user: string } {
   if (process.env.E2E_MOCK_EMAIL === "true") {
     if (!cachedTransporter) {
       cachedTransporter = {
-        sendMail: async (opts: { to: string | string[]; subject?: string }) => {
+        sendMail: (opts: { to: string | string[]; subject?: string }) => {
           // Log the recipient only — never echo the subject or body, even in
           // e2e. OTP codes live in the email body, not the
           // subject, so keeping logs to the recipient avoids leaking them.
           console.log("[E2E_MOCK_EMAIL] sendMail", opts.to)
-          return { messageId: "e2e-mock", accepted: [opts.to].flat(), rejected: [] }
+          return Promise.resolve({ messageId: "e2e-mock", accepted: [opts.to].flat(), rejected: [] })
         },
       } as unknown as MailTransport
     }
