@@ -42,7 +42,7 @@ export default async function CheckInPage(props: Readonly<Props>) {
         ← Registrations
       </Link>
       <PageHeader className="mb-4" title={`Check-in · ${event.title}`} />
-      <CheckInList eventId={eventId} attendees={attendees} />
+      <CheckInList eventId={eventId} attendees={attendees} underTopBar />
     </div>
   )
 }

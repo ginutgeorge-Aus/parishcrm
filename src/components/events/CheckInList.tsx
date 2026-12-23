@@ -18,7 +18,12 @@ type Attendee = {
   unpaid?: boolean
 }
 
-export function CheckInList({ eventId, attendees }: Readonly<{ eventId: number; attendees: Attendee[] }>) {
+/**
+ * Door check-in list with search, per-attendee toggle and bulk check-in.
+ * `underTopBar` offsets the sticky toolbar below the dashboard's 56px top bar;
+ * the organiser shell has no sticky bar, so it pins to the top there.
+ */
+export function CheckInList({ eventId, attendees, underTopBar = false }: Readonly<{ eventId: number; attendees: Attendee[]; underTopBar?: boolean }>) {
   // One map of all check-in states so the header count derives from local state
   // and each row toggles optimistically (mirrors ReconcileToggleButton).
   const [state, setState] = useState<Record<number, boolean>>(
@@ -110,7 +115,7 @@ export function CheckInList({ eventId, attendees }: Readonly<{ eventId: number; 
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 bg-background py-2">
+      <div className={`sticky ${underTopBar ? "top-14" : "top-0"} z-10 flex flex-wrap items-center justify-between gap-3 bg-background py-2`}>
         <Input
           value={query}
           onChange={e => setQuery(e.target.value)}

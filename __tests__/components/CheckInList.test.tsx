@@ -76,7 +76,16 @@ it("check in all covers the whole registration even when the search matches one 
   expect(screen.queryByRole("button", { name: /check in all/i })).not.toBeInTheDocument()
   fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: "ann" } })
   fireEvent.click(screen.getByRole("button", { name: /check in all \(2\)/i }))
+  expect(toggleAttendeeCheckIn).toHaveBeenCalledWith(1, 1, true)
+  expect(toggleAttendeeCheckIn).toHaveBeenCalledWith(2, 1, true)
   expect(toggleAttendeeCheckIn).toHaveBeenCalledTimes(2)
+})
+
+it("offsets the sticky toolbar below the top bar only when asked", () => {
+  const { container, rerender } = render(<CheckInList eventId={1} attendees={attendees} />)
+  expect(container.querySelector(".sticky")).toHaveClass("top-0")
+  rerender(<CheckInList eventId={1} attendees={attendees} underTopBar />)
+  expect(container.querySelector(".sticky")).toHaveClass("top-14")
 })
 
 it("toggles check-in and calls the action", () => {
