@@ -316,7 +316,7 @@ export async function enrolChildren(classId: number, personIds: number[]): Promi
       for (const personId of ids) {
         await tx.sundaySchoolEnrolment.upsert({
           where: { personId_year: { personId, year } },
-          create: { classId, personId, year },
+          create: { classId, personId, year, enrolledAt: new Date() },
           update: { classId },
         })
       }

@@ -25,7 +25,7 @@ export function RolloverButton({ fromYear, preview }: Readonly<{ fromYear: numbe
         return r
       }}
       title={`Roll over to ${toYear}?`}
-      description={`Preview: copy ${preview.classes} classes and ${preview.teachers} teacher assignments into ${toYear}, move ${preview.moved} children up one level at the same location, and leave ${preview.needPlacing} for you to place by hand (top class, or more than one next-level class). ${fromYear} is then locked. An admin can undo this until ${toYear} has rolls, exams or messages.`}
+      description={`Preview: copy ${preview.classes} classes and ${preview.teachers} teacher assignments into ${toYear}, move ${preview.moved} children up one level at the same location, and leave ${preview.needPlacing} for you to place by hand (top class, or more than one next-level class). ${fromYear} is then locked. An admin can undo this until ${toYear} has rolls, exams or messages, or has had classes or enrolments added to it since.`}
       triggerLabel={`Roll over to ${toYear}`}
       triggerVariant="outline"
       triggerClassName="min-h-11 sm:min-h-0"

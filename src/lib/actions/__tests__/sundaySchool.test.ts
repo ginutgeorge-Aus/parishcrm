@@ -410,7 +410,7 @@ describe("enrolChildren", () => {
     expect(prisma.sundaySchoolEnrolment.upsert).toHaveBeenCalledTimes(2)
     expect((prisma.sundaySchoolEnrolment.upsert as jest.Mock).mock.calls[1][0]).toEqual({
       where: { personId_year: { personId: 3, year: 2026 } },
-      create: { classId: 1, personId: 3, year: 2026 },
+      create: { classId: 1, personId: 3, year: 2026, enrolledAt: expect.any(Date) },
       update: { classId: 1 },
     })
     expect(r).toEqual({ success: "Enrolled 2 (1 moved from another class)" })
