@@ -4,7 +4,7 @@ import { hasBankDetails, OFFICE_WILL_SEND_PAYMENT_DETAILS } from "@/lib/eventPay
 import { isLateClaimable } from "@/lib/checkoutSweep"
 import { notFound } from "next/navigation"
 import { headers } from "next/headers"
-import { rateLimit } from "@/lib/rateLimit"
+import { dbRateLimit } from "@/lib/dbRateLimit"
 import { rateKeyFromHeaders } from "@/lib/clientIp"
 import { fmtAUD, toCents, centsToNumber, contactUsSentence } from "@/lib/formatting"
 import { buildIcs, googleCalendarUrl } from "@/lib/ics"
@@ -30,7 +30,7 @@ type Props = { params: Promise<{ slug: string }>; searchParams: Promise<{ ref?: 
 // Throttle lookups per IP so brute-forcing tokens is not viable, and
 // expire the token 30 days after registration so an intercepted/screenshotted
 // link is not a permanent key — well past the 7-day payment window.
-// Single replica → the in-memory limiter is authoritative (see rateLimit.ts).
+// Postgres-backed limiter (see dbRateLimit.ts) so the budget survives restarts.
 const SUCCESS_LOOKUP_LIMIT = 20
 const SUCCESS_LOOKUP_WINDOW_MS = 60_000
 
@@ -63,7 +63,12 @@ async function checkSuccessPageRateLimit(
 ): Promise<ReactNode | null> {
   if (!ref && !cardToken) return null
   const ip = rateKeyFromHeaders(await headers())
-  if (rateLimit(`success:${ip}`, SUCCESS_LOOKUP_LIMIT, SUCCESS_LOOKUP_WINDOW_MS)) return null
+  try {
+    if (await dbRateLimit(`success:${ip}`, SUCCESS_LOOKUP_LIMIT, SUCCESS_LOOKUP_WINDOW_MS)) return null
+  } catch {
+    // Fail open: a limiter DB hiccup must not hide a payer's confirmation page.
+    return null
+  }
   return <RateLimitedNotice churchEmail={churchEmail} />
 }
 
