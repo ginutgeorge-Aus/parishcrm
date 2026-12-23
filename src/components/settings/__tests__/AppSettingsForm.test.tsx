@@ -2,10 +2,12 @@
  * @jest-environment jsdom
  */
 import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import { toast } from "sonner"
 import { AppSettingsForm } from "../AppSettingsForm"
 import { upsertSetting } from "@/lib/actions/settings"
 
 jest.mock("@/lib/actions/settings", () => ({ upsertSetting: jest.fn() }))
+jest.mock("sonner", () => ({ toast: { success: jest.fn(), error: jest.fn() } }))
 
 const props = {
   ownerNotificationEmail: "",
@@ -65,7 +67,7 @@ describe("AppSettingsForm card-fee confirm checkbox", () => {
     render(<AppSettingsForm {...feeProps} />)
     fireEvent.click(box())
     fireEvent.submit(box().closest("form")!)
-    await screen.findByText("Saved")
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Saved"))
     await waitFor(() => expect(box().checked).toBe(false))
   })
 })

@@ -13,7 +13,7 @@ export type RegistrationConfirmationData = {
   items: { quantity: number; ticketName: string; attendeeNames: string[] }[]
   totalLabel: string
   waivedCount?: number
-  payment?: { bankBsb?: string | null; bankAccount?: string | null; reference: string }
+  payment?: { bankBsb?: string | null; bankAccount?: string | null; bankAccountName?: string | null; reference: string }
   googleCalendarUrl?: string
   organizers?: Organizer[]
 }
@@ -46,7 +46,7 @@ function PaymentDetails({
         Bank transfer details
       </Text>
       <Text style={label}>Account name</Text>
-      <Text style={value}>{churchName}</Text>
+      <Text style={value}>{payment.bankAccountName?.trim() || churchName}</Text>
       {payment.bankBsb ? (
         <>
           <Text style={label}>BSB</Text>

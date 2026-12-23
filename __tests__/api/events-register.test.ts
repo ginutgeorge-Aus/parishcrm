@@ -3,6 +3,7 @@ jest.mock("@/lib/rateLimit", () => jest.requireActual("@/test-utils/memoryRateLi
 jest.mock("@/lib/featureFlags")
 import { POST } from "@/app/api/events/[slug]/register/route"
 import { prisma } from "@/lib/prisma"
+import { dbRateLimit } from "@/lib/dbRateLimit"
 import { NextRequest } from "next/server"
 import { featureNotFound } from "@/lib/featureFlags"
 import { issueFormToken, issueNoncedFormToken } from "@/lib/formToken"
@@ -41,15 +42,14 @@ jest.mock("@/lib/crypto", () => ({
   hmacEmail: jest.fn((v: string) => `hash:${v.trim().toLowerCase()}`),
 }))
 // Mock the confirmation email so tests assert it was (or wasn't) sent without
-// touching SMTP. rateLimit is intentionally NOT mocked — the real in-memory
-// limiter backs both the per-IP 429 test and the recipient-throttle test below.
+// touching SMTP. The per-IP limiter (dbRateLimit) is mocked above; the in-memory
+// rateLimit is intentionally NOT mocked — it backs the recipient-throttle test below.
 jest.mock("@/lib/email", () => ({
   sendRegistrationConfirmationEmail: jest.fn(async () => {}),
 }))
 
-// Unique IP per request — the module-level rate limiter (10 req/min/IP)
-// persists across tests in this file and would 429 later tests otherwise.
-// Pass an explicit ip to exercise the rate limiter itself.
+// Unique IP per request (keeps recipient/IP keys independent across tests).
+// Pass an explicit ip to assert the limiter key.
 let ipCounter = 0
 const makeRequest = (body: object, ip?: string) => {
   const full = { formToken: validToken(), ...body } as {
@@ -314,15 +314,13 @@ describe("POST /api/events/[slug]/register", () => {
     )
   })
 
-  it("returns 429 after 10 requests from the same IP within a minute", async () => {
+  it("returns 429 when the DB-backed per-IP limiter denies, keyed register:<ip> at 10/min", async () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent)
+    ;(dbRateLimit as jest.Mock).mockResolvedValueOnce(false)
     const body = { firstName: "A", lastName: "B", email: "a@b.com", tickets: {} }
-    for (let i = 0; i < 10; i++) {
-      const res = await POST(makeRequest(body, "10.99.99.99"), { params: Promise.resolve({ slug: "harvest" }) })
-      expect(res.status).not.toBe(429)
-    }
     const res = await POST(makeRequest(body, "10.99.99.99"), { params: Promise.resolve({ slug: "harvest" }) })
     expect(res.status).toBe(429)
+    expect(dbRateLimit).toHaveBeenCalledWith("register:10.99.99.99", 10, 60_000)
   })
 
   // ---: bounded maps + answer-key validation ---
@@ -1145,11 +1143,11 @@ describe("POST /api/events/[slug]/register — confirmation email", () => {
     expect(prisma.event.findUnique).not.toHaveBeenCalled()
   })
 
-  it("throttles before the feature check: the 11th request skips the feature lookup", async () => {
+  it("throttles before the feature check: a denied request skips the feature lookup", async () => {
     ;(prisma.event.findUnique as jest.Mock).mockResolvedValue(mockEvent)
     const body = { firstName: "A", lastName: "B", email: "a@b.com", tickets: {} }
-    for (let i = 0; i < 10; i++) await POST(makeRequest(body, "10.66.66.66"), { params: Promise.resolve({ slug: "harvest" }) })
     ;(featureNotFound as jest.Mock).mockClear()
+    ;(dbRateLimit as jest.Mock).mockResolvedValueOnce(false)
     const res = await POST(makeRequest(body, "10.66.66.66"), { params: Promise.resolve({ slug: "harvest" }) })
     expect(res.status).toBe(429)
     expect(featureNotFound).not.toHaveBeenCalled()

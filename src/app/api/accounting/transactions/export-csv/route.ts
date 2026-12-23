@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { csvResponse } from "@/lib/csvResponse"
+import { csvResponse, csvStreamResponse } from "@/lib/csvResponse"
 import { auth } from "@/auth"
 import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
@@ -8,7 +8,7 @@ import { safeDecrypt } from "@/lib/crypto"
 import { logAudit } from "@/lib/audit"
 import { auditIpFromRequest } from "@/lib/clientIp"
 import { rateLimit } from "@/lib/rateLimit"
-import { generateTransactionCsv } from "@/lib/transactionExport"
+import { generateTransactionCsv, transactionCsvHeader, transactionCsvLine } from "@/lib/transactionExport"
 import { parseISODate } from "@/lib/formatting"
 import { endOfDayUTC, sydneyTodayYMD } from "@/lib/dates"
 import { currentFYYear, fyDateRange } from "@/lib/fiscalYear"
@@ -25,6 +25,10 @@ const EXPORT_ROW_CAP = 10000
 const SEARCH_PAGE_SIZE = 2000
 /** Max rows a search decrypts in one request (5x the export cap); bounds CPU per call. */
 const SEARCH_SCAN_CAP = EXPORT_ROW_CAP * 5
+/** Rows per database page when streaming an unsearched export. */
+const EXPORT_PAGE_SIZE = 1000
+/** Visible last line of a capped file (a browser download hides the truncation header). */
+const TRUNCATED_NOTICE = `\nExport truncated at ${EXPORT_ROW_CAP} rows (newest first). Narrow the date range or search to export the rest.\n`
 
 // Tri-state: the parsed id, `null` when the param is present but malformed
 // (caller 400s), or `undefined` when absent (filter omitted). Rejecting a
@@ -182,6 +186,79 @@ export async function GET(req: NextRequest) {
     })
   }
 
+  const userId = actorId(session)
+  const ip = auditIpFromRequest(req)
+  const today = sydneyTodayYMD()
+  const filename = `transactions-${today}.csv`
+
+  if (!q) {
+    // Probe one row past the cap so the truncation header is known before the body starts streaming.
+    const probe = await prisma.transaction.findMany({
+      where,
+      orderBy: [{ date: "desc" }, { id: "desc" }],
+      skip: EXPORT_ROW_CAP,
+      take: 1,
+      select: { id: true },
+    })
+    const cut = probe.length > 0
+    const encoder = new TextEncoder()
+    let sent = 0
+    let last: { date: Date; id: number } | undefined
+    let started = false
+    let finished = false
+    const stream = new ReadableStream<Uint8Array>({
+      // One DB page per pull: only a single page of rows is in memory, and the client's read pace
+      // (backpressure) drives the next fetch.
+      async pull(controller) {
+        try {
+          if (!started) {
+            started = true
+            controller.enqueue(encoder.encode(transactionCsvHeader()))
+            return
+          }
+          if (finished) return
+          const take = Math.min(EXPORT_PAGE_SIZE, EXPORT_ROW_CAP - sent)
+          // Keyset (date, id) paging, not a record cursor: deleting the last row of a page mid-download
+          // must not make the next page come back empty and end the file early.
+          // take is always > 0 here: reaching the cap sets finished below.
+          const page = await prisma.transaction.findMany({
+            where: last
+              ? { AND: [where, { OR: [{ date: { lt: last.date } }, { date: last.date, id: { lt: last.id } }] }] }
+              : where,
+            orderBy: [{ date: "desc" }, { id: "desc" }],
+            take,
+            include,
+          })
+          if (page.length > 0) {
+            controller.enqueue(encoder.encode(page.map((tx) => `\n${transactionCsvLine(decryptRow(tx))}`).join("")))
+            sent += page.length
+            last = page[page.length - 1]
+          }
+          if (page.length < take || sent >= EXPORT_ROW_CAP) {
+            finished = true
+            if (cut) controller.enqueue(encoder.encode(TRUNCATED_NOTICE))
+            await logAudit(userId, "EXPORT_TRANSACTION_CSV", "Transaction", undefined, { rowCount: sent, truncated: cut }, ip)
+            controller.close()
+          }
+        } catch (err) {
+          // Rows may already have reached the client: audit the partial export before failing the stream.
+          if (!finished) {
+            finished = true
+            await logAudit(userId, "EXPORT_TRANSACTION_CSV", "Transaction", undefined, { rowCount: sent, truncated: cut, error: true }, ip)
+          }
+          controller.error(err)
+        }
+      },
+      // Client aborted mid-download: still record what was actually sent.
+      async cancel() {
+        if (finished) return
+        finished = true
+        await logAudit(userId, "EXPORT_TRANSACTION_CSV", "Transaction", undefined, { rowCount: sent, truncated: cut, aborted: true }, ip)
+      },
+    })
+    return csvStreamResponse(stream, filename, { truncated: cut })
+  }
+
   let rows: ReturnType<typeof decryptRow>[] = []
   let truncated = false
   if (q) {
@@ -209,25 +286,14 @@ export async function GET(req: NextRequest) {
       }
       cursorId = page[page.length - 1].id
     }
-  } else {
-    // One extra row tells us whether the cap cut the result short.
-    const fetched = await fetchPage(EXPORT_ROW_CAP + 1)
-    truncated = fetched.length > EXPORT_ROW_CAP
-    rows = fetched.slice(0, EXPORT_ROW_CAP).map(decryptRow)
   }
 
   // A browser download hides response headers, so a truncated file also ends with a visible note
   // (the x-export-truncated header is for scripts).
   let csv = generateTransactionCsv(rows)
-  if (truncated) {
-    csv += `\nExport truncated at ${EXPORT_ROW_CAP} rows (newest first). Narrow the date range or search to export the rest.\n`
-  }
+  if (truncated) csv += TRUNCATED_NOTICE
 
-  const userId = actorId(session)
-  const ip = auditIpFromRequest(req)
   await logAudit(userId, "EXPORT_TRANSACTION_CSV", "Transaction", undefined, { rowCount: rows.length, truncated }, ip)
 
-  const today = sydneyTodayYMD()
-
-  return csvResponse(csv, `transactions-${today}.csv`, { truncated })
+  return csvResponse(csv, filename, { truncated })
 }

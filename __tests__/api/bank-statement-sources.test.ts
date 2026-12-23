@@ -14,6 +14,11 @@ jest.mock("@/lib/prisma", () => ({
     paymentAccount: { findFirst: jest.fn() },
   },
 }))
+jest.mock("@/lib/pdfTextWorker", () => ({
+  PDF_EXTRACT_TIMEOUT_MS: 20000,
+  PdfExtractTimeoutError: class extends Error {},
+  extractPdfTextBudgeted: async () => "MOCK",
+}))
 jest.mock("unpdf", () => ({ extractText: jest.fn().mockResolvedValue({ text: ["MOCK"] }) }))
 
 const OFX = `OFXHEADER:100

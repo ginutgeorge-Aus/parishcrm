@@ -60,6 +60,7 @@ export default async function SundaySchoolFormSuccessPage({ searchParams }: Read
           <h2 className="font-semibold text-foreground">Pay by bank transfer</h2>
           {bankOk ? (
             <dl className="mt-2 space-y-1">
+              {pay?.bankAccountName && <div><dt className="inline text-muted-foreground">Account name: </dt><dd className="inline font-medium">{pay.bankAccountName}</dd></div>}
               <div><dt className="inline text-muted-foreground">BSB: </dt><dd className="inline font-medium">{pay?.bankBsb}</dd></div>
               <div><dt className="inline text-muted-foreground">Account number: </dt><dd className="inline font-medium">{pay?.bankAccount}</dd></div>
               {amountCents !== undefined && amountCents > 0 && (

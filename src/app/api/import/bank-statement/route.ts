@@ -14,7 +14,7 @@ import { fingerprintAccountNumber, sealAccountNumber } from "@/lib/bankAccountTo
 import { BANKREF_HASH_ERROR, BankRefHashError, createBankRefHasher, dedupForms } from "@/lib/bankRefHash"
 import { IMPORT_SOURCES, isImportSource, type ImportSource } from "@/lib/importSources"
 import { canAccessAccounting } from "@/lib/roleGuard"
-import { extractText } from "unpdf"
+import { extractPdfTextBudgeted, PdfExtractTimeoutError, PDF_EXTRACT_TIMEOUT_MS } from "@/lib/pdfTextWorker"
 import { actorId } from "@/lib/actor"
 import { rateLimit } from "@/lib/rateLimit"
 import { exceedsBodyLimit } from "@/lib/bodyLimit"
@@ -101,11 +101,18 @@ function sniffTextSource(text: string): ImportSource | null {
   return null
 }
 
+/**
+ * Extract the PDF's text in a worker thread under a time budget, so a malformed
+ * or pathological file cannot stall the server.
+ */
 async function extractPdfText(buffer: Buffer): Promise<RouteFailure | { ok: true; text: string }> {
   try {
-    const { text: pages } = await extractText(new Uint8Array(buffer), { mergePages: false })
-    return { ok: true, text: pages.join("\n") }
+    return { ok: true, text: await extractPdfTextBudgeted(buffer) }
   } catch (e) {
+    if (e instanceof PdfExtractTimeoutError) {
+      logger.warn("PDF parse timed out", { timeoutMs: PDF_EXTRACT_TIMEOUT_MS })
+      return { ok: false, error: "This PDF took too long to read. Try a smaller or re-exported statement.", status: 422 }
+    }
     logger.error("PDF parse failed", { error: e instanceof Error ? e.message : String(e) })
     return { ok: false, error: "Failed to read PDF", status: 400 }
   }

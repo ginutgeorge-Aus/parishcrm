@@ -226,6 +226,11 @@ export function collectEnvWarnings(): string[] {
   // The rate limiter (src/lib/rateLimit.ts) is Postgres-backed and replica-safe, so scaling out
   // no longer degrades it. The in-app scheduler still runs on every replica.
   const replicas = Number(process.env.CONTAINER_APP_REPLICA_COUNT)
+  if (Number.isFinite(replicas) && replicas > 1) {
+    // The public venue calendar throttle (src/lib/venueCalendarThrottle.ts) is still process-local
+    // (middleware cannot import the DB limiter), so each replica grants its own allowance.
+    warnings.push(`RATE_LIMIT: the public venue calendar throttle is per-process — with ${replicas} replicas each one allows its own 60 requests/min per IP`)
+  }
   if (Number.isFinite(replicas) && replicas > 1 && schedulerEnabled()) {
     warnings.push(`IN_APP_CRON: the in-app scheduler runs on each of the ${replicas} replicas — jobs are idempotent but run ${replicas}× per slot; set IN_APP_CRON=false on all but one replica`)
   }

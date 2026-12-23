@@ -23,6 +23,7 @@ const VARS = [
   "CHURCH_NAME",
   "CONTAINER_APP_REPLICA_COUNT",
   "CRON_SECRET",
+  "IN_APP_CRON",
   "DEMO_MODE",
   "STRIPE_SECRET_KEY",
   "APPLICATIONINSIGHTS_CONNECTION_STRING",
@@ -268,10 +269,14 @@ describe("env-check", () => {
       expect(collectEnvWarnings().join()).not.toMatch(/CHURCH_NAME/)
     })
 
-    it("no longer warns about the rate limiter when CONTAINER_APP_REPLICA_COUNT > 1 (limiter is DB-backed)", () => {
+    it("warns only about the process-local venue calendar throttle when CONTAINER_APP_REPLICA_COUNT > 1 and IN_APP_CRON=false (app limiter is DB-backed)", () => {
       process.env.CHURCH_NAME = "Example Church"
       process.env.CONTAINER_APP_REPLICA_COUNT = "3"
-      expect(collectEnvWarnings().join()).not.toMatch(/rate limiter/)
+      process.env.IN_APP_CRON = "false"
+      process.env.CRON_SECRET = "secret"
+      const w = collectEnvWarnings()
+      expect(w).toHaveLength(1)
+      expect(w[0]).toMatch(/venue calendar throttle is per-process/)
     })
 
     it("does not warn on a single replica", () => {

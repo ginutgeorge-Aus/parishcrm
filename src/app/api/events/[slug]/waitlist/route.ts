@@ -6,7 +6,7 @@ import { formTokenNonce, verifyFormToken } from "@/lib/formToken"
 import { spendFormNonce, purgeExpiredFormNonces } from "@/lib/formNonce"
 import { FORM_ALREADY_SUBMITTED_MESSAGE } from "@/lib/formNonceMessages"
 import { verifyTurnstile } from "@/lib/turnstile"
-import { rateLimit } from "@/lib/rateLimit"
+import { eventPostThrottle } from "@/lib/eventRateLimit"
 import { rateKeyFromRequest, auditIpFromRequest } from "@/lib/clientIp"
 import { exceedsBodyLimit } from "@/lib/bodyLimit"
 import { isRegistrationClosed } from "@/lib/eventClose"
@@ -152,9 +152,8 @@ async function createWaitlistEntry(
 export async function POST(req: NextRequest, props: { params: Promise<{ slug: string }> }) {
   const params = await props.params
   const ip = rateKeyFromRequest(req)
-  if (!await rateLimit(`waitlist:${ip}`, 10, 60_000)) {
-    return NextResponse.json({ error: "Too many requests" }, { status: 429 })
-  }
+  const throttled = await eventPostThrottle("waitlist", ip)
+  if (throttled) return throttled
   const off = await featureNotFound("events")
   if (off) return off
   if (exceedsBodyLimit(req, MAX_BODY_BYTES)) {

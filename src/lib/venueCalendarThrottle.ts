@@ -1,7 +1,7 @@
 // Per-IP throttle for the public venue calendar (/venue/<token>), applied in src/middleware.ts so an
 // over-limit request gets a real HTTP 429 (a page component cannot set a status code).
 // Deliberately NOT built on `rateLimit` (it imports "server-only", which the middleware bundle must not).
-// Same single-replica caveat as `rateLimit`: in-memory fixed window, see src/lib/rateLimit.ts.
+// In-memory fixed window, so per replica (the app-wide `rateLimit` is database-backed); envCheck warns when replicas > 1.
 
 /** Requests allowed per IP per window. */
 export const VENUE_CALENDAR_LIMIT = 60

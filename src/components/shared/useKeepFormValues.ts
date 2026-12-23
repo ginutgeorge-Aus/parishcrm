@@ -1,8 +1,10 @@
 "use client"
 
 import { useActionState } from "react"
+import { toastResult } from "@/lib/toastResult"
+import type { ActionResultWithSuccess } from "@/lib/actions/types"
 
-type Feedback = { error?: string | null; success?: string | null } | undefined
+type Feedback = { error?: string | null; success?: string | null; warning?: string | null } | undefined
 
 type Wrapped<R> = { result: R; values?: Record<string, string>; errorSeq: number }
 
@@ -32,7 +34,11 @@ export function useKeepFormValues<R extends Feedback>(
   const [state, formAction, isPending] = useActionState<Wrapped<R> | undefined, FormData>(
     async (prev, formData) => {
       const result = await action(prev?.result as R, formData)
-      if (!result?.error) return { result, errorSeq: prev?.errorSeq ?? 0 }
+      if (!result?.error) {
+        // Confirm a successful save with a toast; forms drop the inline success line.
+        if (result) toastResult(result as ActionResultWithSuccess)
+        return { result, errorSeq: prev?.errorSeq ?? 0 }
+      }
       const values: Record<string, string> = {}
       formData.forEach((v, k) => {
         if (typeof v === "string") values[k] = v

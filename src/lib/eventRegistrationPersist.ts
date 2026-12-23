@@ -318,7 +318,7 @@ async function sendRegistrationConfirmation(
       totalLabel: fmtAUD(totalAmount),
       waivedCount: priced.waivedCount,
       payment: payment.paymentStatus === "PENDING" && totalAmount > 0
-        ? { bankBsb: event.bankBsb, bankAccount: event.bankAccount, reference: publicToken }
+        ? { bankBsb: event.bankBsb, bankAccount: event.bankAccount, bankAccountName: event.bankAccountName, reference: publicToken }
         : undefined,
       googleCalendarUrl: gcalUrl,
       organizers: Array.isArray(event.organizers)
