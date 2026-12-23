@@ -4,7 +4,7 @@ import { hasBankDetails, OFFICE_WILL_SEND_PAYMENT_DETAILS } from "@/lib/eventPay
 import { isLateClaimable } from "@/lib/checkoutSweep"
 import { notFound } from "next/navigation"
 import { headers } from "next/headers"
-import { rateLimit } from "@/lib/rateLimit"
+import { dbRateLimit } from "@/lib/dbRateLimit"
 import { rateKeyFromHeaders } from "@/lib/clientIp"
 import { fmtAUD, toCents, centsToNumber, contactUsSentence } from "@/lib/formatting"
 import { buildIcs, googleCalendarUrl } from "@/lib/ics"
@@ -30,7 +30,7 @@ type Props = { params: Promise<{ slug: string }>; searchParams: Promise<{ ref?: 
 // Throttle lookups per IP so brute-forcing tokens is not viable, and
 // expire the token 30 days after registration so an intercepted/screenshotted
 // link is not a permanent key — well past the 7-day payment window.
-// Single replica → the in-memory limiter is authoritative (see rateLimit.ts).
+// Postgres-backed limiter (see dbRateLimit.ts) so the budget survives restarts.
 const SUCCESS_LOOKUP_LIMIT = 20
 const SUCCESS_LOOKUP_WINDOW_MS = 60_000
 
@@ -63,7 +63,12 @@ async function checkSuccessPageRateLimit(
 ): Promise<ReactNode | null> {
   if (!ref && !cardToken) return null
   const ip = rateKeyFromHeaders(await headers())
-  if (rateLimit(`success:${ip}`, SUCCESS_LOOKUP_LIMIT, SUCCESS_LOOKUP_WINDOW_MS)) return null
+  try {
+    if (await dbRateLimit(`success:${ip}`, SUCCESS_LOOKUP_LIMIT, SUCCESS_LOOKUP_WINDOW_MS)) return null
+  } catch {
+    // Fail open: a limiter DB hiccup must not hide a payer's confirmation page.
+    return null
+  }
   return <RateLimitedNotice churchEmail={churchEmail} />
 }
 
@@ -274,7 +279,7 @@ type PaymentStatusBlockProps = Readonly<{
     publicToken: string
     totalAmount: import("@/lib/generated/prisma/client").Prisma.Decimal | string | number
   }
-  event: { bankBsb: string | null; bankAccount: string | null; onlinePaymentEnabled: boolean; passCardFee: boolean }
+  event: { bankBsb: string | null; bankAccount: string | null; bankAccountName: string | null; onlinePaymentEnabled: boolean; passCardFee: boolean }
   resolvedRef: string
   isFree: boolean
   /** Exact card fee in cents shown on the pay-now button, or 0 when none/unknown. */
@@ -350,7 +355,7 @@ function PaymentStatusBlock({ registration, event, resolvedRef, isFree, feeCents
       <div className="flex flex-col gap-2 text-sm">
         <div className="flex justify-between">
           <span className="text-muted-foreground">Account name</span>
-          <span className="font-semibold text-foreground">{churchName}</span>
+          <span className="font-semibold text-foreground">{event.bankAccountName?.trim() || churchName}</span>
         </div>
         {event.bankBsb && (
           <div className="flex justify-between">
@@ -435,7 +440,7 @@ export default async function SuccessPage(props: Readonly<Props>) {
   const event = await prisma.event.findUnique({
     where: { slug: params.slug },
     select: {
-      id: true, title: true, isPublished: true, bankBsb: true, bankAccount: true,
+      id: true, title: true, isPublished: true, bankBsb: true, bankAccount: true, bankAccountName: true,
       date: true, endDate: true, description: true, location: true,
       familyWaiverEnabled: true, familyWaiverThreshold: true, organizers: true,
       onlinePaymentEnabled: true, passCardFee: true,

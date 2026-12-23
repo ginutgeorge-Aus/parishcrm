@@ -124,6 +124,16 @@ it("shows the BSB and account next to the reference when set", async () => {
   expect(text).toContain("FR0001")
 })
 
+it("shows the event account name, falling back to the church name when blank", async () => {
+  const e = entry("10.00") as ReturnType<typeof entry> & { fundraiser: { event: Record<string, unknown> } }
+  e.fundraiser.event.bankAccountName = "Feast Fund"
+  mFind.mockResolvedValue(e)
+  expect(await renderPage()).toContain("Account name Feast Fund")
+  e.fundraiser.event.bankAccountName = "  "
+  mFind.mockResolvedValue(e)
+  expect(await renderPage()).toContain("Account name Test Church")
+})
+
 it("blank bank details, card unavailable: office-will-send sentence plus reference, no account lines", async () => {
   const e = entry("10.00", false)
   e.fundraiser.event.bankBsb = ""

@@ -4,8 +4,9 @@ import { updateMembershipSettings } from "@/lib/actions/settings"
 import type { MembershipSettings } from "@/lib/membershipSettings"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { FormError } from "@/components/shared/FormError"
 import { FormFeedback } from "@/components/ui/FormFeedback"
-import { useKeepFormValues } from "./useKeepFormValues"
+import { useKeepFormValues } from "@/components/shared/useKeepFormValues"
 import { useFormDirty } from "./unsavedChanges"
 import { SettingsCard } from "./ui/SettingsCard"
 import { SettingsRow } from "./ui/SettingsRow"
@@ -15,7 +16,7 @@ import { SettingsRow } from "./ui/SettingsRow"
  * @param props.settings the stored membership settings
  */
 export function MembershipSettingsForm({ settings }: Readonly<{ settings: MembershipSettings }>) {
-  const [state, formAction, isPending, keep, keepChecked] = useKeepFormValues(updateMembershipSettings)
+  const [state, formAction, isPending, keep, keepChecked, errorSeq] = useKeepFormValues(updateMembershipSettings)
   const { ref } = useFormDirty(state)
 
   return (
@@ -76,7 +77,9 @@ export function MembershipSettingsForm({ settings }: Readonly<{ settings: Member
             className="md:w-80"
           />
         </SettingsRow>
-        <FormFeedback state={state} />
+        <FormError error={state?.error} errorKey={errorSeq} />
+        {/* error shows in FormError above; this keeps a warning (which suppresses the toast) and its success line visible */}
+        <FormFeedback state={{ success: state?.success, warning: state?.warning }} hideSuccess />
       </SettingsCard>
     </form>
   )

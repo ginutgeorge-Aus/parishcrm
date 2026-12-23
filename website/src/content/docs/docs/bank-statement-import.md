@@ -31,7 +31,7 @@ Your in-progress review (category choices, matched members, skipped rows) is kep
 
 `src/lib/bankParsers/` defines a small `BankStatementParser` interface (`{ id, detect(text), parse(text) }`); a registry tries each adapter in a fixed order and uses the first one whose `detect()` matches. The OFX/QFX and QIF parsers (`ofx.ts`, `qif.ts`) are also pure text parsers; the upload route picks the parser from the source chosen in step 1 and rejects a file that looks like a different format. The ANZ-specific parsing logic (`src/lib/anzParser.ts`) is pure — it takes extracted PDF text and returns rows, no I/O — which is what makes it independently unit-testable and lets a second bank's parser be added later as another adapter.
 
-PDF text extraction uses `unpdf`; the ANZ format handles both a plain statement layout and a "Business Extra"/transaction-report layout with an inline `blank` placeholder marking which of the two amount columns (deposit vs. withdrawal) a figure belongs to.
+PDF text extraction uses `unpdf`, run in a worker thread with a 20-second time budget: a malformed or pathological PDF is stopped (the upload returns an "took too long to read" error) instead of stalling the app. The ANZ format handles both a plain statement layout and a "Business Extra"/transaction-report layout with an inline `blank` placeholder marking which of the two amount columns (deposit vs. withdrawal) a figure belongs to.
 
 ### Two-step API (`src/app/api/import/bank-statement/`)
 

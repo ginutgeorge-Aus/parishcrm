@@ -15,6 +15,7 @@ import { toCents, centsToNumber, fmtAUD as fmt } from "@/lib/formatting"
 import { TransactionType } from "@/lib/generated/prisma/enums"
 import { getPaymentAccounts, type PaymentAccountLite } from "@/lib/paymentAccounts"
 import { PageHeader } from "@/components/shared/PageHeader"
+import { PrintReportHeader, getChurchName } from "@/components/shared/PrintReportHeader"
 
 type Props = { searchParams: Promise<{ year?: string }> }
 
@@ -119,7 +120,7 @@ export default async function CashFlowPage(props: Readonly<Props>) {
           </>
         }
       />
-      <h2 className="hidden print:block text-xl font-semibold mb-4">Cash Flow — FY {fyRangeLabel(year)}</h2>
+      <PrintReportHeader churchName={await getChurchName()} title="Cash Flow" period={`FY ${fyRangeLabel(year)}`} />
 
       {/* Section 1: Operating activities */}
       <div className="overflow-x-auto">
