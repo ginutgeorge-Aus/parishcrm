@@ -151,6 +151,17 @@ it("throttles token lookups per IP and never queries when rate-limited", async (
   expect(mockRateLimit).toHaveBeenCalledWith("success:1.2.3.4", 20, 60_000)
 })
 
+it("fails open when the limiter DB query throws, so the lookup still proceeds", async () => {
+  mockEventFindUnique.mockResolvedValue({ id: 10, slug: "gala", title: "Gala", isPublished: true, bankBsb: null, bankAccount: null })
+  mockRegFindFirst.mockResolvedValue(null)
+  mockRateLimit.mockRejectedValue(new Error("db down"))
+
+  const html = renderToStaticMarkup(await render("gala", "REG-DEADBEEF1234"))
+
+  expect(html).not.toMatch(/too many requests/i)
+  expect(mockRegFindFirst).toHaveBeenCalled()
+})
+
 it("renders a check-in QR of the publicToken on a confirmed registration", async () => {
   mockEventFindUnique.mockResolvedValue({ id: 10, slug: "gala", title: "Gala", isPublished: true, bankBsb: null, bankAccount: null })
   mockRegFindFirst.mockResolvedValue({
