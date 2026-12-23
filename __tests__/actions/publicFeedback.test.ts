@@ -12,7 +12,7 @@ jest.mock("@/lib/dbRateLimit", () => {
   return { dbRateLimit, dbRateLimitCharge, dbRateLimitRefund: jest.fn(() => undefined), }
 })
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(true) }))
-jest.mock("@/lib/email",() => ({ sendEmail: jest.fn().mockResolvedValue(undefined) }))
+jest.mock("@/lib/email", () => ({ sendEmail: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/prisma", () => ({ prisma: { appSetting: { findUnique: jest.fn() } } }))
 jest.mock("next/headers", () => ({
   headers: jest.fn().mockResolvedValue({ get: () => "9.9.9.9, 10.0.0.1" }),
@@ -28,7 +28,7 @@ import { headers } from "next/headers"
 import { prisma } from "@/lib/prisma"
 
 const mockAudit = logAudit as jest.Mock
-const mockCreateIssue =createIssue as jest.Mock
+const mockCreateIssue = createIssue as jest.Mock
 const mockVerify = verifyTurnstile as jest.Mock
 const mockRateLimit = dbRateLimit as jest.Mock
 const mockRefund = dbRateLimitRefund as jest.Mock
@@ -91,6 +91,12 @@ it("records the audit row with no ip when the client ip cannot be resolved", asy
   ;(headers as jest.Mock).mockResolvedValueOnce({ get: () => null })
   await submitPublicFeedback(bug)
   expect(mockAudit).toHaveBeenCalledWith(null, "PUBLIC_FEEDBACK_SUBMITTED", "PublicFeedback", 42, { type: "BUG", issueNumber: 42 }, undefined)
+})
+
+it("still returns success when the audit write fails after the issue is filed", async () => {
+  mockAudit.mockResolvedValueOnce(false)
+  const res = await submitPublicFeedback(bug)
+  expect(res).toHaveProperty("success")
 })
 
 it("records no audit row when the issue could not be filed", async () => {

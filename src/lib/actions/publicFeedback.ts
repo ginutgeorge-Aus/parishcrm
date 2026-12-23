@@ -176,7 +176,8 @@ export async function submitPublicFeedback(input: PublicFeedbackInput): Promise<
   }
 
   // Local record (type, issue number, client IP; the time is the row's createdAt) so abuse is
-  // visible in the audit log without GitHub. Ids/flags only — never the report text or email.
+  // visible in the audit log without GitHub. Best-effort: logAudit never throws (returns false and
+  // logs on failure) so the visitor still succeeds once the issue is filed. Ids/flags only — never the report text or email.
   await logAudit(null, "PUBLIC_FEEDBACK_SUBMITTED", "PublicFeedback", issue.number, { type: data.type, issueNumber: issue.number }, ip ?? undefined)
 
   const contact = data.reporterEmail && data.reporterEmail.length > 0 ? data.reporterEmail : undefined
