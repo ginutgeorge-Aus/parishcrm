@@ -14,9 +14,16 @@ type Attendee = {
   registrantName: string
   ref: string
   checkedIn: boolean
+  /** Registration payment still outstanding — shows an "Unpaid" badge. */
+  unpaid?: boolean
 }
 
-export function CheckInList({ eventId, attendees }: Readonly<{ eventId: number; attendees: Attendee[] }>) {
+/**
+ * Door check-in list with search, per-attendee toggle and bulk check-in.
+ * `underTopBar` offsets the sticky toolbar below the dashboard's 56px top bar;
+ * the organiser shell has no sticky bar, so it pins to the top there.
+ */
+export function CheckInList({ eventId, attendees, underTopBar = false }: Readonly<{ eventId: number; attendees: Attendee[]; underTopBar?: boolean }>) {
   // One map of all check-in states so the header count derives from local state
   // and each row toggles optimistically (mirrors ReconcileToggleButton).
   const [state, setState] = useState<Record<number, boolean>>(
@@ -49,9 +56,34 @@ export function CheckInList({ eventId, attendees }: Readonly<{ eventId: number; 
 
   const q = query.trim().toLowerCase()
   const visible = q
-    ? attendees.filter(a => a.name.toLowerCase().includes(q) || a.ref.toLowerCase().includes(q))
+    ? attendees.filter(
+        a =>
+          a.name.toLowerCase().includes(q) ||
+          a.registrantName.toLowerCase().includes(q) ||
+          a.ref.toLowerCase().includes(q),
+      )
     : attendees
 
+  // When the search narrows the list to a single registration, offer a
+  // one-tap "check in all" for that party's attendees not yet present.
+  // Only while searching, and over the whole registration (not just matched rows).
+  const singleRef = q && visible.length > 0 && visible.every(a => a.ref === visible[0].ref) ? visible[0].ref : null
+  const pendingInRegistration = singleRef
+    ? attendees.filter(a => a.ref === singleRef && !state[a.attendeeId] && !pendingIds.has(a.attendeeId))
+    : []
+
+  /**
+   * Checks in every not-yet-present attendee of the single visible registration,
+   * reusing the per-attendee toggle (same guards, optimistic revert on error).
+   */
+  function checkInAll() {
+    for (const a of pendingInRegistration) toggle(a)
+  }
+
+  /**
+   * Optimistically flips one attendee's check-in state and persists it.
+   * @param a The attendee row to toggle.
+   */
   function toggle(a: Attendee) {
     if (pendingIds.has(a.attendeeId)) return // request already in flight — ignore a double-click
     const next = !state[a.attendeeId]
@@ -83,12 +115,12 @@ export function CheckInList({ eventId, attendees }: Readonly<{ eventId: number; 
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className={`sticky ${underTopBar ? "top-14" : "top-0"} z-10 flex flex-wrap items-center justify-between gap-3 bg-background py-2`}>
         <Input
           value={query}
           onChange={e => setQuery(e.target.value)}
-          placeholder="Search name or ref…"
-          aria-label="Search by name or check-in code"
+          placeholder="Search attendee, registrant or ref…"
+          aria-label="Search by attendee, registrant or check-in code"
           className="flex-1"
         />
         <QrScanButton onScan={token => { setError(null); setQuery(token) }} />
@@ -96,6 +128,11 @@ export function CheckInList({ eventId, attendees }: Readonly<{ eventId: number; 
           {checkedInCount} / {attendees.length} checked in
         </span>
       </div>
+      {pendingInRegistration.length > 1 && (
+        <Button type="button" onClick={checkInAll} className="min-h-11 self-start">
+          Check in all ({pendingInRegistration.length})
+        </Button>
+      )}
       <FormFeedback state={{ error }} />
       <ul className="flex flex-col gap-2">
         {visible.map(a => {
@@ -103,7 +140,12 @@ export function CheckInList({ eventId, attendees }: Readonly<{ eventId: number; 
           return (
             <li key={a.attendeeId} className="flex items-center justify-between gap-3 border border-border rounded-lg p-3">
               <div>
-                <p className="text-sm font-semibold text-foreground">{a.name}</p>
+                <p className="text-sm font-semibold text-foreground">
+                  {a.name}
+                  {a.unpaid && (
+                    <span className="ml-2 rounded bg-expense/10 px-1.5 py-0.5 text-xs font-medium text-expense">Unpaid</span>
+                  )}
+                </p>
                 <p className="text-xs text-muted-foreground">{a.ticketName} · {a.registrantName} · {a.ref}</p>
               </div>
               <Button
