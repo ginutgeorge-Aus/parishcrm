@@ -71,9 +71,12 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
       select: { id: true, name: true, location: true },
     })
     : []
-  // Undo is offered to an admin on the year a rollover created, while the source year is still locked.
-  const canUndoRollover = isAdmin(session.user.role) && !locked && classes.length > 0 && year > MIN_YEAR
-    && isRolloverSource(year - 1) && (await lockedYears([year - 1])).has(year - 1)
+  // Undo is offered to an admin on the year a rollover created (a SS_ROLLOVER audit row from the
+  // previous year, classes of any state in this year), while the source year is still locked.
+  const canUndoRollover = isAdmin(session.user.role) && !locked && year > MIN_YEAR && isRolloverSource(year - 1)
+    && (await lockedYears([year - 1])).has(year - 1)
+    && (await prisma.sundaySchoolClass.count({ where: { year } })) > 0
+    && (await prisma.auditLog.count({ where: { action: "SS_ROLLOVER", resourceType: "SundaySchoolClass", metadata: { path: ["fromYear"], equals: year - 1 } } })) > 0
 
   const groups = new Map<string, typeof classes>()
   for (const c of classes) groups.set(c.location, [...(groups.get(c.location) ?? []), c])

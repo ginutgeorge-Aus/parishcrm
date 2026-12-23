@@ -286,7 +286,7 @@ describe("createClass", () => {
     ;(prisma.sundaySchoolClass.create as jest.Mock).mockResolvedValue({ id: 5 })
     await expect(createClass(2026, undefined, form({ name: " Kindy ", level: "0", location: "Hall" }))).rejects.toThrow("NEXT_REDIRECT")
     expect(prisma.sundaySchoolClass.create).toHaveBeenCalledWith({
-      data: { year: 2026, name: "Kindy", level: 0, location: "Hall" }, select: { id: true },
+      data: { year: 2026, name: "Kindy", level: 0, location: "Hall", createdAt: expect.any(Date) }, select: { id: true },
     })
     expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_CLASS_CREATED", "SundaySchoolClass", 5, expect.any(Object))
     expect(redirect).toHaveBeenCalledWith("/sunday-school/5")
@@ -919,6 +919,12 @@ describe("undoRollover", () => {
     expect(await undoRollover(from)).toEqual({ error: `${to} has been changed since the roll over — it can no longer be undone` })
     expect(classDelete()).not.toHaveBeenCalled()
     expect(logAuditTx).not.toHaveBeenCalled()
+  })
+  it("is refused when only an enrolment was added after the rollover", async () => {
+    setup()
+    ;(prisma.sundaySchoolEnrolment.count as jest.Mock).mockResolvedValue(1)
+    expect(await undoRollover(from)).toEqual({ error: `${to} has been changed since the roll over — it can no longer be undone` })
+    expect(classDelete()).not.toHaveBeenCalled()
   })
   it("is refused when the source year was not locked, or the new year is locked or empty", async () => {
     setup()

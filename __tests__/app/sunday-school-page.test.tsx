@@ -7,6 +7,7 @@ jest.mock("@/lib/prisma", () => ({
   prisma: {
     sundaySchoolClass: { findMany: jest.fn(), count: jest.fn(), findUnique: jest.fn() },
     person: { findMany: jest.fn() },
+    auditLog: { count: jest.fn().mockResolvedValue(1) },
     user: { findMany: jest.fn().mockResolvedValue([]) },
     sundaySchoolRollMarker: { findMany: jest.fn().mockResolvedValue([]) },
     sundaySchoolSession: { findMany: jest.fn().mockResolvedValue([]) },
@@ -138,7 +139,12 @@ describe("/sunday-school", () => {
     as("ADMIN")
     expect(await render(String(year))).not.toContain("Undo roll over")
     ;(prisma.sundaySchoolYearLock.findMany as jest.Mock).mockResolvedValue([{ year: year - 1 }])
+    ;(prisma.sundaySchoolClass.count as jest.Mock).mockResolvedValue(2)
     expect(await render(String(year))).toContain(`Undo roll over from ${year - 1}`)
+    // Counts every class in the year (archived too), and needs a rollover audit row (not a manual lock).
+    expect(prisma.sundaySchoolClass.count).toHaveBeenCalledWith({ where: { year } })
+    ;(prisma.auditLog.count as jest.Mock).mockResolvedValueOnce(0)
+    expect(await render(String(year))).not.toContain("Undo roll over")
     as("HEADMASTER")
     expect(await render(String(year))).not.toContain("Undo roll over")
   })

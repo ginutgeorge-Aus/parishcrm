@@ -39,7 +39,7 @@ export function UndoRolloverButton({ fromYear }: Readonly<{ fromYear: number }>)
         return r
       }}
       title={`Undo the roll over from ${fromYear}?`}
-      description={`This deletes every class in ${fromYear + 1} (with their teachers and enrolments) and re-opens ${fromYear}. It is refused once ${fromYear + 1} has rolls, exams or messages.`}
+      description={`This deletes every class in ${fromYear + 1} (with their teachers and enrolments) and re-opens ${fromYear}. It also removes roll marker logins assigned to those classes (assign them again after redoing the roll over). It is refused once ${fromYear + 1} has rolls, exams or messages, or once classes or children were added to it after the roll over.`}
       triggerLabel={`Undo roll over from ${fromYear}`}
       triggerVariant="outline"
       triggerClassName="text-destructive hover:text-destructive min-h-11 sm:min-h-0"

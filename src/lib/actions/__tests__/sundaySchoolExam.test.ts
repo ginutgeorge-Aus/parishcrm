@@ -321,6 +321,16 @@ describe("restoreExam", () => {
     expect(await restoreExam(9)).toEqual({ error: "This class already has an exam with that name on that date" })
     expect(p.sundaySchoolExam.updateMany).not.toHaveBeenCalled()
   })
+  it("checks duplicates against the exam as re-read under the class lock", async () => {
+    as(UserRole.HEADMASTER)
+    p.sundaySchoolExam.findFirst
+      .mockResolvedValueOnce({ classId: 4, year: 2026, name: "Old", date: new Date("2026-03-01") })
+      .mockResolvedValueOnce({ year: 2026, name: "Renamed", date: new Date("2026-04-01") })
+    expect(await restoreExam(9)).toBeUndefined()
+    expect(p.sundaySchoolExam.count).toHaveBeenCalledWith({
+      where: expect.objectContaining({ name: { equals: "Renamed", mode: "insensitive" }, date: new Date("2026-04-01") }),
+    })
+  })
   it("refuses a locked year and an archived class", async () => {
     locks([3], true)
     expect(await restoreExam(9)).toEqual({ error: LOCKED })

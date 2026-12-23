@@ -248,8 +248,14 @@ export async function restoreExam(id: number): Promise<ActionResult> {
       if ("error" in g) return g
       // "update" lock on the class serialises this with createExam/updateExam duplicate checks.
       const r = await orDup(withAuditedLiveClass("restoreExam", g.classId, async (tx) => {
+        // Re-read under the class lock: another manager may have renamed or restored it since the guard.
+        const cur = await tx.sundaySchoolExam.findFirst({
+          where: { id: examId, classId: g.classId, archivedAt: { not: null } },
+          select: { year: true, name: true, date: true },
+        })
+        if (!cur) return "gone" as const
         const dup = await tx.sundaySchoolExam.count({
-          where: { id: { not: examId }, classId: g.classId, year: exam.year, name: { equals: exam.name, mode: "insensitive" }, date: exam.date, archivedAt: null },
+          where: { id: { not: examId }, classId: g.classId, year: cur.year, name: { equals: cur.name, mode: "insensitive" }, date: cur.date, archivedAt: null },
         })
         if (dup > 0) return "dup" as const
         const { count } = await tx.sundaySchoolExam.updateMany({ where: { id: examId, archivedAt: { not: null } }, data: { archivedAt: null } })
