@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { splitOutsideQuotes } from "@/lib/recipientList"
 
 // Resend HTTPS API transport. Exists because some hosts (Railway Free/Trial/
 // Hobby) block outbound SMTP entirely, so Gmail SMTP times out and OTP login
@@ -69,7 +70,7 @@ function formatFrom(from: ResendMailOptions["from"]): string {
  */
 function toList(v: string | string[]): string[] {
   // commas inside "quoted display names" do not split (same rule as splitRecipients in email.ts)
-  const parts = Array.isArray(v) ? v : v.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/)
+  const parts = Array.isArray(v) ? v : splitOutsideQuotes(v)
   return parts.map((s) => s.trim()).filter((s) => s && !/[\u0000-\u001f\u007f]/.test(s))
 }
 

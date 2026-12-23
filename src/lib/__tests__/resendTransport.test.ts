@@ -72,6 +72,15 @@ describe("createResendTransport", () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).to).toEqual(['"Doe, Jane" <j@x.com>', "b@y.com"])
   })
 
+  it("keeps earlier recipients when a later entry has an unmatched quote, and honours escaped quotes", async () => {
+    fetchMock.mockResolvedValue(json(200, { id: "msg_1" }))
+    const t = createResendTransport("k", { sleep: noSleep })
+    await t.sendMail({ ...baseOpts, to: 'a@x.com, bad\r\n"bad@z.com' })
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).to).toEqual(["a@x.com"])
+    await t.sendMail({ ...baseOpts, to: '"billing@example.net, Jane \\"J" <j@x.com>, b@y.com' })
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).to).toEqual(['"billing@example.net, Jane \\"J" <j@x.com>', "b@y.com"])
+  })
+
   it("passes cc and reply_to only when set", async () => {
     fetchMock.mockResolvedValue(json(200, { id: "msg_1" }))
     const t = createResendTransport("k", { sleep: noSleep })

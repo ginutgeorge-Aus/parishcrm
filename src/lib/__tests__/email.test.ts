@@ -298,6 +298,14 @@ describe("email", () => {
       expect(splitRecipients('"Doe, Jane" <jane@x.com>, b@y.com')).toEqual(['"Doe, Jane" <jane@x.com>', "b@y.com"])
     })
 
+    it("keeps earlier recipients when a later entry has an unmatched quote", () => {
+      expect(splitRecipients('a@x.com, bad\r\n"bad@z.com')).toEqual(["a@x.com"])
+    })
+
+    it("does not split inside a quoted display name containing an escaped quote", () => {
+      expect(splitRecipients('"billing@example.net, Jane \\"J" <j@x.com>, b@y.com')).toEqual(['"billing@example.net, Jane \\"J" <j@x.com>', "b@y.com"])
+    })
+
     it("splits a comma list into trimmed single addresses", () => {
       expect(splitRecipients("a@x.com, b@y.com ,, ")).toEqual(["a@x.com", "b@y.com"])
     })

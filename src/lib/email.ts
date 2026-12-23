@@ -35,6 +35,7 @@ import { zoneLabel } from "@/lib/dates"
 import { isResendConfigured, senderAddress } from "@/lib/mailConfig"
 import { createResendTransport, isResendAmbiguous } from "@/lib/resendTransport"
 import { isDemoMode } from "@/lib/demoMode"
+import { splitOutsideQuotes } from "@/lib/recipientList"
 
 // Lazily-initialized module-level singleton. nodemailer.createTransport pools
 // SMTP connections internally and is designed to be called once, not per send —
@@ -259,8 +260,7 @@ type TransportMailOptions = Omit<MailOptions, "to" | "cc" | "html"> & { to: stri
  * @returns trimmed, non-empty, control-character-free addresses
  */
 export function splitRecipients(list: string): string[] {
-  return list
-    .split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/) // commas inside "quoted display names" do not split
+  return splitOutsideQuotes(list) // commas inside "quoted display names" do not split
     .map((s) => s.trim())
     .filter((s) => s && !/[\u0000-\u001f\u007f]/.test(s))
 }
