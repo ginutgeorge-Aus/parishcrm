@@ -37,6 +37,12 @@ describe("FamilyPicker", () => {
     expect(filterFamilies(families, "alpha (m001)")).toEqual([families[0]])
   })
 
+  it("matches an exact label despite padded input or a padded stored name", () => {
+    expect(filterFamilies(families, "  alpha (m001)  ")).toEqual([families[0]])
+    const padded = [{ id: 9, name: "  Delta", memberNo: "M009" }]
+    expect(filterFamilies(padded, "delta (m009)")).toEqual(padded)
+  })
+
   it("shows an empty message when nothing matches", async () => {
     render(<FamilyPicker families={families} value={null} onChange={jest.fn()} />)
     await userEvent.click(screen.getByRole("combobox"))

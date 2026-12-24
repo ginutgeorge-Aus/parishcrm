@@ -31,7 +31,7 @@ export function filterFamilies(families: FamilyOption[], query: string): FamilyO
   return families.filter((f) =>
     f.name.toLowerCase().includes(q) ||
     (f.memberNo ?? "").toLowerCase().includes(q) ||
-    familyLabel(f).toLowerCase() === q,
+    familyLabel(f).trim().toLowerCase() === q,
   )
 }
 
