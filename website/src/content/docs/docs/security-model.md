@@ -100,7 +100,7 @@ regardless of how many app instances are running. Callers of `rateLimit()` fail 
 store errors, the request is denied. A few callers use the database limiter directly and handle a store
 error their own way (the event success page, the public event throttle and password reset). One exception: the public venue calendar throttle runs in middleware and is
 in-memory per instance (`src/lib/venueCalendarThrottle.ts`), so with several instances each one
-allows its own 60 requests per minute per IP; the app warns on boot when more than one replica is
+allows its own 60 requests per minute per client bucket. The bucket is the IPv4 address, or the /64 prefix for IPv6 (so IPv6 clients in the same /64 share one allowance), and requests without a usable client IP share a single `unknown` bucket; keep this in mind when diagnosing unexpected 429 responses. The app warns on boot when more than one replica is
 detected.
 
 Both limiters use a fixed time window rather than a sliding one, which allows a modest burst

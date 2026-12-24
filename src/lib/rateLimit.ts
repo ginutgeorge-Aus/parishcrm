@@ -53,11 +53,14 @@ export async function auditGate(key: string, windowMs: number, now: number = Dat
   if (auditFallback.has(key)) return false
   try {
     const admitted = await dbRateLimit(key, 1, windowMs, now)
-    if (admitted) rememberAudit(key, now + windowMs)
-    return admitted
+    if (!admitted) return false
+    // A concurrent call may have been admitted locally while this DB call was in flight.
+    if (auditFallback.has(key)) return false
+    rememberAudit(key, now + windowMs)
+    return true
   } catch (e) {
     logger.error("[rateLimit] audit gate store failed; using bounded in-process fallback", { key, error: e instanceof Error ? e.message : String(e) })
-    if (auditFallback.size >= AUDIT_FALLBACK_MAX_KEYS) return false
+    if (auditFallback.has(key) || auditFallback.size >= AUDIT_FALLBACK_MAX_KEYS) return false
     rememberAudit(key, now + windowMs)
     return true
   }

@@ -87,7 +87,23 @@ describe("auditGate", () => {
     await expect(auditGate("a", 60_000, 5)).resolves.toBe(true)
     expect(dbMock).toHaveBeenCalledWith("a", 1, 60_000, 5)
     dbMock.mockResolvedValue(false)
-    await expect(auditGate("a", 60_000, 6)).resolves.toBe(false)
+    await expect(auditGate("b", 60_000, 6)).resolves.toBe(false)
+    expect(dbMock).toHaveBeenLastCalledWith("b", 1, 60_000, 6)
+  })
+
+  it("admits once when two same-key calls race and both store calls reject", async () => {
+    dbMock.mockRejectedValue(new Error("db down"))
+    const results = await Promise.all([auditGate("a", 60_000, 1000), auditGate("a", 60_000, 1000)])
+    expect(results.filter(Boolean)).toHaveLength(1)
+  })
+
+  it("admits once when a fallback admission lands before a racing DB admission settles", async () => {
+    dbMock.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error("db down"))
+    const results = await Promise.all([auditGate("a", 60_000, 1000), auditGate("a", 60_000, 1000)])
+    expect(results.filter(Boolean)).toHaveLength(1)
+    dbMock.mockResolvedValueOnce(true).mockResolvedValueOnce(true)
+    const both = await Promise.all([auditGate("c", 60_000, 1000), auditGate("c", 60_000, 1000)])
+    expect(both.filter(Boolean)).toHaveLength(1)
   })
 
   it("on store failure still audits once per window per key", async () => {
