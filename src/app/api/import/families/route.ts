@@ -13,7 +13,6 @@ import { encrypt, hmacSuburb } from "@/lib/crypto"
 import { encryptPersonFields } from "@/lib/personFields"
 import { actorId } from "@/lib/actor"
 import { rateLimit } from "@/lib/rateLimit"
-import { lockFamilyImportName } from "@/lib/familyImportLock"
 import { exceedsBodyLimit } from "@/lib/bodyLimit"
 import { isDemoMode, DEMO_ERROR } from "@/lib/demoMode"
 
@@ -38,32 +37,38 @@ async function importFamilyGroup(
 ): Promise<{ imported: number; skipped: number; familyId: number; createdFamily: boolean }> {
   const { family } = rows[rowIdxs[0]]
   return prisma.$transaction(async (tx) => {
-    // Serialise imports of this name first, so the lookup below sees any concurrent import's commit.
-    await lockFamilyImportName(tx, family.name)
-    // upsert cannot say whether it created the row, so look first (same
-    // archived-excluded match as the upsert, inside the same transaction).
-    const preExisting = await tx.family.findFirst({ where: { name: family.name, archivedAt: null }, select: { id: true } })
-    const upserted = await tx.family.upsert({
-      // exclude archived families from the match — Family.name is
-      // globally unique, so scoping the lookup to archivedAt: null means an
-      // archived "Smith" no longer matches. If an archived family already
-      // holds the name, the create() below hits the unique constraint and
-      // falls into the existing "duplicate record" row-error path instead
-      // of silently resurrecting new members under a frozen, invisible family.
-      where: { name: family.name, archivedAt: null },
-      create: {
-        name: family.name,
-        memberNo: family.memberNo,
-        address: family.address ? encrypt(family.address) : undefined,
-        // Whitespace-only suburb counts as absent, so value and index agree.
-        suburb: family.suburb?.trim() ? encrypt(family.suburb) : undefined,
-        suburbHash: family.suburb?.trim() ? hmacSuburb(family.suburb) : undefined,
-        state: family.state ? encrypt(family.state) : undefined,
-        postcode: family.postcode ? encrypt(family.postcode) : undefined,
-      },
-      update: {},
+    // createMany + skipDuplicates is INSERT ... ON CONFLICT DO NOTHING: count 1 proves this
+    // statement inserted the family, so `createdFamily` is exact even when two imports race
+    // (the loser gets count 0). A lookup before the write could not prove that.
+    // Family.name is globally unique and the match excludes archived rows, so an archived
+    // family holding the name conflicts here and is not found below -> "duplicate record" row error
+    // instead of silently resurrecting new members under a frozen, invisible family.
+    const inserted = await tx.family.createMany({
+      data: [
+        {
+          name: family.name,
+          memberNo: family.memberNo,
+          address: family.address ? encrypt(family.address) : undefined,
+          // Whitespace-only suburb counts as absent, so value and index agree.
+          suburb: family.suburb?.trim() ? encrypt(family.suburb) : undefined,
+          suburbHash: family.suburb?.trim() ? hmacSuburb(family.suburb) : undefined,
+          state: family.state ? encrypt(family.state) : undefined,
+          postcode: family.postcode ? encrypt(family.postcode) : undefined,
+        },
+      ],
+      skipDuplicates: true,
     })
-    const familyId = upserted.id
+    const createdFamily = inserted.count === 1
+    const match = await tx.family.findFirst({ where: { name: family.name, archivedAt: null }, select: { id: true } })
+    if (!match) {
+      // Nothing inserted and no active family of that name: a unique clash with an archived
+      // family (name) or another family's member number. Same messages the row-error path keys on.
+      const memberNoTaken = family.memberNo
+        ? await tx.family.findFirst({ where: { memberNo: family.memberNo }, select: { id: true } })
+        : null
+      throw new Error(`Unique constraint failed on the fields: (\`${memberNoTaken ? "memberNo" : "name"}\`)`)
+    }
+    const familyId = match.id
 
     const existing = await tx.person.findMany({
       where: {
@@ -112,7 +117,7 @@ async function importFamilyGroup(
       // constraint (e.g. a concurrent import) — count those as skipped too.
       skipped += createData.length - result.count
     }
-    return { imported, skipped, familyId, createdFamily: !preExisting }
+    return { imported, skipped, familyId, createdFamily }
   })
 }
 
