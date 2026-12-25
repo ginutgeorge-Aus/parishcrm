@@ -137,8 +137,8 @@ it("scopes the family match to non-archived families", async () => {
 it("surfaces a row error instead of resurrecting members when the name collides with an archived family", async () => {
   mockParse.mockReturnValue({ rows: [row("Smith", "A")], errors: [] })
   // Name is globally unique — scoping the upsert match to archivedAt: null
-  // means an archived "Smith" no longer matches, so the create() attempt
-  // hits the unique constraint instead of silently resurrecting a member
+  // means an archived "Smith" no longer matches, so the createMany insert
+  // is skipped (count 0) and no active family matches, so it errors instead of silently resurrecting a member
   // under the frozen archived family.
   ;(prisma.family.createMany as jest.Mock).mockResolvedValue({ count: 0 })
   ;(prisma.family.findFirst as jest.Mock).mockResolvedValue(null)
