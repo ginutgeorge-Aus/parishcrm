@@ -652,6 +652,7 @@ export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error
       let processed = 0
       const failed: string[] = []
       const check: string[] = []
+      const skipped: string[] = []
       for (const r of batch) {
         processed++
         const res = await sendDgrReceiptImpl(r.id, undefined, true)
@@ -664,7 +665,10 @@ export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error
           check.push(r.receiptNo)
           // The mail provider may be down or dropping connections: stop rather than freeze more receipts as UNKNOWN.
           if (!res.error.includes("email was sent")) break
-        } else if (!alreadyHandled(res.error)) {
+        } else if (alreadyHandled(res.error)) {
+          // Claimed or sent by another send after the batch was selected: not our failure, but not our send either.
+          skipped.push(r.receiptNo)
+        } else {
           failed.push(`${r.receiptNo} (${res.error})`)
         }
       }
@@ -673,10 +677,11 @@ export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error
       let message = `Sent ${sent} of ${batch.length} receipts.`
       if (failed.length > 0) message += ` Not sent: ${failed.join("; ")}.`
       if (check.length > 0) message += ` May already have been delivered, check before resending: ${check.join(", ")}.`
+      if (skipped.length > 0) message += ` Skipped, already being sent or sent by another send: ${skipped.join(", ")}.`
       if (processed < batch.length) message += ` Stopped early after a delivery problem; ${batch.length - processed} receipts were not attempted.`
       if (more) message += ` More unsent receipts remain; run it again.`
       // Anything other than a complete run is returned as an error so the confirm dialog stays open and shows it.
-      const complete = failed.length === 0 && check.length === 0 && processed === batch.length && !more
+      const complete = failed.length === 0 && check.length === 0 && skipped.length === 0 && processed === batch.length && !more
       return complete ? { success: message } : { error: message }
     }
   )

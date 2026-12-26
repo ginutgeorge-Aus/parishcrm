@@ -1154,6 +1154,22 @@ describe("sendDgrReceiptsForYear", () => {
     expect(res).toEqual({ error: expect.stringContaining("check before resending: DGR-2025-001") })
     expect(mockSendEmail).toHaveBeenCalledTimes(1)
   })
+
+  it("reports a receipt another send already claimed instead of silently dropping it", async () => {
+    ;(prisma.dgrReceipt.findMany as jest.Mock).mockResolvedValue([
+      { id: 1, receiptNo: "DGR-2025-001" },
+      { id: 2, receiptNo: "DGR-2025-002" },
+    ])
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockImplementation(async ({ where }: { where: { id: number } }) =>
+      where.id === 1 ? { ...draft(1, "SENDING"), sentAt: new Date() } : draft(where.id)
+    )
+    mockRenderPdf.mockResolvedValue(Buffer.from("pdf"))
+    mockSendEmail.mockResolvedValue(undefined)
+    const res = await sendDgrReceiptsForYear(2025)
+    expect(res).toEqual({ error: expect.stringContaining("Sent 1 of 2 receipts.") })
+    expect(res).toEqual({ error: expect.stringContaining("Skipped, already being sent or sent by another send: DGR-2025-001.") })
+    expect(mockSendEmail).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe("getDonorEmail", () => {
