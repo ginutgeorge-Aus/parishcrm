@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react"
 
 jest.mock("next/navigation", () => ({ useRouter: () => ({ refresh: jest.fn() }) }))
-jest.mock("@/lib/actions/sundaySchoolExam", () => ({ createExam: jest.fn(), updateExam: jest.fn(), archiveExam: jest.fn() }))
+jest.mock("@/lib/actions/sundaySchoolExam", () => ({ createExam: jest.fn(), updateExam: jest.fn(), archiveExam: jest.fn(), restoreExam: jest.fn() }))
+jest.mock("@/lib/actions/sundaySchool", () => ({ restoreClass: jest.fn() }))
 
 import { ExamPanel } from "@/components/sunday-school/ExamPanel"
 
@@ -80,5 +81,30 @@ describe("ExamPanel archive button (AUD-5-33)", () => {
     render(<ExamPanel classId={1} year={2026} exams={exams} enrolledCount={3} hrefBase="/my-classes/1/exams" readOnly={false} canArchive={false} />)
     expect(screen.queryByRole("button", { name: "Archive" })).toBeNull()
     expect(screen.getAllByRole("button", { name: "Edit" }).length).toBeGreaterThan(0)
+  })
+})
+
+describe("ExamPanel archived exams (AUD-5-33)", () => {
+  const archived = [{ id: 8, name: "Term 1 Bible", date: "2026-03-01" }]
+  it("lists archived exams with Restore for managers and calls restoreExam", async () => {
+    const { restoreExam } = jest.requireMock("@/lib/actions/sundaySchoolExam")
+    ;(restoreExam as jest.Mock).mockResolvedValue(undefined)
+    render(<ExamPanel classId={1} year={2026} exams={exams} enrolledCount={3} hrefBase="/sunday-school/1/exams" readOnly={false} canArchive archived={archived} />)
+    expect(screen.getByText(/Term 1 Bible/)).toBeInTheDocument()
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Restore" })) })
+    expect(restoreExam).toHaveBeenCalledWith(8)
+  })
+  it("shows a refused restore inline", async () => {
+    const { restoreExam } = jest.requireMock("@/lib/actions/sundaySchoolExam")
+    ;(restoreExam as jest.Mock).mockResolvedValue({ error: "This class already has an exam with that name on that date" })
+    render(<ExamPanel classId={1} year={2026} exams={exams} enrolledCount={3} hrefBase="/sunday-school/1/exams" readOnly={false} canArchive archived={archived} />)
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Restore" })) })
+    expect(await screen.findByText(/already has an exam/)).toBeInTheDocument()
+  })
+  it("hides the archived list without canArchive or when read-only", () => {
+    const { rerender } = render(<ExamPanel classId={1} year={2026} exams={exams} enrolledCount={3} hrefBase="/x" readOnly={false} archived={archived} />)
+    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull()
+    rerender(<ExamPanel classId={1} year={2026} exams={exams} enrolledCount={3} hrefBase="/x" readOnly canArchive archived={archived} />)
+    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull()
   })
 })

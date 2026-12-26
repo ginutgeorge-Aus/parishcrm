@@ -7,6 +7,8 @@
 
 import { revalidatePath } from "next/cache"
 import type { Session } from "next-auth"
+import { z } from "zod"
+import { guardedAction, pgIdArg } from "@/lib/guardedAction"
 import { requireRole } from "@/lib/requireRole"
 import { actorId } from "@/lib/actor"
 import { logAuditGuardedTx } from "@/lib/auditGuard"
@@ -209,7 +211,7 @@ export async function updateExam(id: number, _prev: ActionResult, formData: Form
 
 /**
  * Archive (never delete) an exam so its results survive. Managers only
- * (canManageSundaySchool): there is no restore, so a teacher must not hide a whole exam (AUD-5-33).
+ * (canManageSundaySchool): a teacher must not hide a whole exam (AUD-5-33). Undo with restoreExam.
  */
 export async function archiveExam(id: number): Promise<ActionResult> {
   const pre = await examPreamble()
@@ -225,6 +227,38 @@ export async function archiveExam(id: number): Promise<ActionResult> {
   if ("error" in r) return { error: r.error }
   if (r.value === 0) return { error: EXAM_GONE }
   revalidateExams(g.classId)
+}
+
+/**
+ * Restore an archived exam (undo of archiveExam; AUD-5-33). Managers only. The class must be live
+ * and its year open; refused when a live exam with the same name and date already exists (the
+ * partial unique index would reject it).
+ */
+export async function restoreExam(id: number): Promise<ActionResult> {
+  return guardedAction({ guard: canManageSundaySchool, feature: "sundaySchool", blockInDemo: true, args: z.tuple([pgIdArg]) }, [id], async ({ session }, [id]): Promise<ActionResult> => {
+    const exam = await prisma.sundaySchoolExam.findFirst({
+      where: { id, archivedAt: { not: null } },
+      select: { classId: true, year: true, name: true, date: true },
+    })
+    if (!exam) return { error: EXAM_GONE }
+    const actor = actorId(session)
+    const r = await orDup(withAuditedLiveClass("restoreExam", exam.classId, async (tx) => {
+      const dup = await tx.sundaySchoolExam.count({
+        where: { id: { not: id }, classId: exam.classId, year: exam.year, name: { equals: exam.name, mode: "insensitive" }, date: exam.date, archivedAt: null },
+      })
+      if (dup > 0) return "dup" as const
+      const { count } = await tx.sundaySchoolExam.updateMany({ where: { id, archivedAt: { not: null } }, data: { archivedAt: null } })
+      if (count === 0) return "gone" as const
+      await logAuditGuardedTx(tx, actor, "SS_EXAM_RESTORED", ENTITY, id, { classId: exam.classId })
+      return "ok" as const
+    }, "update"))
+    if (r === "dup") return { error: DUPLICATE_EXAM }
+    if ("error" in r) return { error: r.error }
+    if (r.value === "dup") return { error: DUPLICATE_EXAM }
+    if (r.value === "gone") return { error: EXAM_GONE }
+    revalidateExams(exam.classId)
+    return undefined
+  })
 }
 
 /**

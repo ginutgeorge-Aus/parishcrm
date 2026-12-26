@@ -21,7 +21,7 @@ import { isP2002, isP2034, isValidPgId, MIN_YEAR, MAX_YEAR } from "@/lib/validat
 import { ClassFormSchema, ROLLOVER_SOURCE_ERROR, currentSchoolYear, isRolloverSource, planRollover } from "@/lib/sundaySchool"
 import { enrolCandidateWhere } from "@/lib/sundaySchoolAccess"
 import { enrolmentLockKey } from "@/lib/sundaySchoolEnrolmentLock"
-import { holdYear, isYearLockedTx, lockLiveClass, lockStateError, withAuditedLiveClass, YEAR_LOCKED } from "@/lib/sundaySchoolYearLock"
+import { holdYear, isYearLockedTx, lockedYears, lockLiveClass, lockStateError, withAuditedLiveClass, YEAR_LOCKED } from "@/lib/sundaySchoolYearLock"
 import type { ActionResult, ActionResultWithSuccess } from "./types"
 import { featureGuard } from "@/lib/featureFlags"
 
@@ -160,6 +160,33 @@ export async function archiveClass(id: number): Promise<ActionResult> {
   if ("error" in r) return { error: r.error }
   revalidatePath("/sunday-school")
   revalidatePath(`/sunday-school/${id}`)
+}
+
+/**
+ * Restore an archived class (undo of archiveClass; AUD-5-32). Managers only. Refused when the
+ * class's year is locked. The (year, name, location) unique covers archived rows too, so a restore
+ * can never collide with a live class. Restoring an already-live class returns an error, no audit.
+ */
+export async function restoreClass(id: number): Promise<ActionResult> {
+  return guardedAction({ guard: canManageSundaySchool, feature: "sundaySchool", blockInDemo: true, args: z.tuple([pgIdArg]) }, [id], async ({ session }, [id]): Promise<ActionResult> => {
+    const out = await runAuditedValue("restoreClass", () => prisma.$transaction(async (tx) => {
+      // nosemgrep: crm-no-raw-sql — row lock; Prisma has no locking API
+      const rows = await tx.$queryRaw<{ id: number; year: number }[]>`
+        SELECT id, year FROM "SundaySchoolClass" WHERE id = ${id} AND "archivedAt" IS NOT NULL FOR UPDATE`
+      if (rows.length === 0) return "gone" as const
+      await holdYear(tx, rows[0].year, "shared")
+      if (await isYearLockedTx(tx, rows[0].year)) return "locked" as const
+      await tx.sundaySchoolClass.updateMany({ where: { id, archivedAt: { not: null } }, data: { archivedAt: null } })
+      await logAuditGuardedTx(tx, actorId(session), "SS_CLASS_RESTORED", ENTITY, id, { year: rows[0].year })
+      return "ok" as const
+    }, { timeout: 90_000 }), BUSY)
+    if ("error" in out) return { error: out.error }
+    if (out.value === "gone") return { error: "Archived class not found" }
+    if (out.value === "locked") return { error: YEAR_LOCKED }
+    revalidatePath("/sunday-school")
+    revalidatePath(`/sunday-school/${id}`)
+    return undefined
+  })
 }
 
 /**
@@ -400,6 +427,31 @@ export async function unenrolChild(classId: number, personId: number): Promise<A
 }
 
 /**
+ * The live classes of `fromYear` with their carry-over teachers and children, in planRollover's
+ * input shape. Shared by rolloverYear and previewRollover so the preview can't drift from the run.
+ * Same teacher rule as addTeacher: only people still tagged as teachers carry over.
+ */
+async function loadRolloverSource(db: Pick<Prisma.TransactionClient, "sundaySchoolClass">, fromYear: number) {
+  const rows = await db.sundaySchoolClass.findMany({
+    where: { year: fromYear, archivedAt: null },
+    orderBy: [{ location: "asc" }, { level: "asc" }, { name: "asc" }],
+    select: {
+      id: true, name: true, level: true, location: true,
+      teachers: {
+        where: { person: { archivedAt: null, ministryRoles: { has: "SUNDAY_SCHOOL_TEACHER" } } },
+        select: { personId: true },
+      },
+      enrolments: { where: { person: { archivedAt: null } }, select: { personId: true } },
+    },
+  })
+  return rows.map((c) => ({
+    id: c.id, name: c.name, level: c.level, location: c.location,
+    teacherPersonIds: c.teachers.map((t) => t.personId),
+    childPersonIds: c.enrolments.map((e) => e.personId),
+  }))
+}
+
+/**
  * Roll `fromYear` over to the next year in one transaction: copy every live
  * class and its teachers, then move each child up one level at the same
  * location (see planRollover). One-time: refused once next year has any class,
@@ -443,26 +495,10 @@ export async function rolloverYear(fromYear: number): Promise<ActionResultWithSu
       if (await isYearLockedTx(tx, toYear)) throw new Error(TARGET_LOCKED)
       // Authoritative one-time guard.
       if ((await tx.sundaySchoolClass.count({ where: { year: toYear } })) > 0) throw new Error(ALREADY_ROLLED)
-      const source = await tx.sundaySchoolClass.findMany({
-        where: { year: fromYear, archivedAt: null },
-        orderBy: [{ location: "asc" }, { level: "asc" }, { name: "asc" }],
-        select: {
-          id: true, name: true, level: true, location: true,
-          // Same rule as addTeacher: only people still tagged as teachers carry over.
-          teachers: {
-            where: { person: { archivedAt: null, ministryRoles: { has: "SUNDAY_SCHOOL_TEACHER" } } },
-            select: { personId: true },
-          },
-          enrolments: { where: { person: { archivedAt: null } }, select: { personId: true } },
-        },
-      })
+      const source = await loadRolloverSource(tx, fromYear)
       if (source.length === 0) throw new Error(NO_SOURCE)
 
-      plan = planRollover(source.map((c) => ({
-        id: c.id, name: c.name, level: c.level, location: c.location,
-        teacherPersonIds: c.teachers.map((t) => t.personId),
-        childPersonIds: c.enrolments.map((e) => e.personId),
-      })))
+      plan = planRollover(source)
       // One insert; rows are matched back by (name, location) — unique within a
       // year — so correctness never depends on createManyAndReturn's row order.
       const created = await tx.sundaySchoolClass.createManyAndReturn({
@@ -507,6 +543,55 @@ export async function rolloverYear(fromYear: number): Promise<ActionResultWithSu
   return {
     success: `Created ${plan.classes.length} classes for ${toYear}; moved ${children(placed)}; ${needPlacing} need placing by hand`,
   }
+}
+
+/** One class line of the rollover preview: counts only, no child names. */
+export type RolloverPreviewClass = { name: string; level: number; location: string; teachers: number; children: number }
+
+/** Read-only result of previewRollover: what rolloverYear would do right now. */
+export type RolloverPreview = {
+  fromYear: number
+  toYear: number
+  /** Why rolloverYear would refuse right now (null = it would run). */
+  blocked: string | null
+  classes: RolloverPreviewClass[]
+  /** Children moved up a level. */
+  placed: number
+  /** Children left unenrolled for staff to place by hand. */
+  unplaced: number
+}
+
+/**
+ * Dry-run of rolloverYear (AUD-5-32/5-33): same source query and planRollover, so the numbers match,
+ * but nothing is written, locked or audited. Managers only. Counts only (no child names). The refusal
+ * checks mirror rolloverYear's outside-the-transaction guards.
+ */
+export async function previewRollover(fromYear: number): Promise<{ error: string } | { preview: RolloverPreview }> {
+  return guardedAction({ guard: canManageSundaySchool, feature: "sundaySchool", blockInDemo: true, args: z.tuple([z.number().int({ error: "Invalid school year" })]) }, [fromYear], async (_ctx, [fromYear]): Promise<{ error: string } | { preview: RolloverPreview }> => {
+    if (fromYear < MIN_YEAR || fromYear >= MAX_YEAR) return { error: "Invalid school year" }
+    const toYear = fromYear + 1
+    const empty = { fromYear, toYear, classes: [], placed: 0, unplaced: 0 }
+    if (!isRolloverSource(fromYear)) return { preview: { ...empty, blocked: ROLLOVER_SOURCE_ERROR } }
+    // lockedYears is a plain read (isYearLockedTx takes FOR SHARE row locks, which a preview must not).
+    const locks = await lockedYears([fromYear, toYear])
+    if (locks.has(fromYear)) return { preview: { ...empty, blocked: YEAR_LOCKED } }
+    if ((await prisma.sundaySchoolClass.count({ where: { year: toYear } })) > 0) {
+      return { preview: { ...empty, blocked: `${toYear} already has classes — roll over is one-time` } }
+    }
+    if (locks.has(toYear)) return { preview: { ...empty, blocked: `${toYear} is locked — unlock it before rolling over into it` } }
+    const source = await loadRolloverSource(prisma, fromYear)
+    if (source.length === 0) return { preview: { ...empty, blocked: `No classes in ${fromYear} to roll over` } }
+    const plan = planRollover(source)
+    const counts = new Map(source.map((c) => [c.id, { teachers: c.teacherPersonIds.length, children: c.childPersonIds.length }]))
+    return {
+      preview: {
+        fromYear, toYear, blocked: null,
+        classes: plan.classes.map((c) => ({ name: c.name, level: c.level, location: c.location, ...counts.get(c.sourceId)! })),
+        placed: plan.placements.length,
+        unplaced: plan.unplaced.length,
+      },
+    }
+  })
 }
 
 /**

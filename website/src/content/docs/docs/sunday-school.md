@@ -34,7 +34,8 @@ VIEWER can look but not change anything. **Teacher** logins only see the classes
 - **Export roster (CSV)** — on a class, *Export roster (CSV)* downloads the class's children (student,
   family, class, level, location, year), the same names the class page shows. Anyone who can open the
   class page can export it.
-- **Archive** — removing a class archives it; enrolments and attendance history are kept.
+- **Archive** — removing a class archives it; enrolments and attendance history are kept. Archived classes are listed under **Archived classes** on that year's class list (managers only), each with a **Restore** button that brings it back. Restore is refused when the year is locked.
+- **Preview roll over** — the button beside *Roll over* shows, without changing anything, how many classes would be created, how many children would move up a level and how many would need placing by hand, with the teacher and child count of each class. It also says why a roll over would be refused (next year already has classes, a locked year, nothing to roll over). Counts only, no child names.
 - **Roll over to next year** — on the class list, once per year: copies every active class and its
   still-tagged teachers into next year and moves each child up one level at the same location. Children in the
   top class, or where two next-level classes exist at the same location, are left for you to place.
@@ -65,7 +66,7 @@ year, are refused. **Mark unmarked present** on a past date skips children who j
 Open a class and press **Exams** (`/sunday-school/[id]/exams`). *Add an exam* takes a name ("Term 2
 Bible"), a date and **total marks**. A class can have any number of exams in its year; use a
 separate exam for each subject. Press **Edit** beside an exam to change its name, date or total
-marks, or **Archive** to remove it from the list (its scores are kept). Headmasters, editors
+marks, or **Archive** to remove it from the list (its scores are kept). Managers see archived exams under **Archived exams** with a **Restore** button (refused if a live exam with the same name and date exists, or the year is locked). Headmasters, editors
 (ADMIN, PASTOR, OFFICE_ADMIN) see Edit and Archive; teachers assigned to the class see Edit only (there
 is no restore, so archiving is for managers); read-only roles such as VIEWER see neither.
 

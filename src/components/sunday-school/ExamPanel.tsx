@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { createExam, updateExam, archiveExam } from "@/lib/actions/sundaySchoolExam"
+import { RestoreButton } from "@/components/sunday-school/RestoreButton"
 import { DeleteConfirmButton } from "@/components/shared/DeleteConfirmButton"
 import { FormFeedback } from "@/components/ui/FormFeedback"
 import { FormError } from "@/components/shared/FormError"
@@ -79,8 +80,8 @@ function ExamEditForm({ exam, year, onDone }: Readonly<{ exam: ExamListItem; yea
  * (`/sunday-school/1/exams` or `/my-classes/1/exams`).
  */
 export function ExamPanel({
-  classId, year, exams, enrolledCount, hrefBase, readOnly, canArchive = false,
-}: Readonly<{ classId: number; year: number; exams: ExamListItem[]; enrolledCount: number; hrefBase: string; readOnly: boolean; canArchive?: boolean }>) {
+  classId, year, exams, enrolledCount, hrefBase, readOnly, canArchive = false, archived = [],
+}: Readonly<{ classId: number; year: number; exams: ExamListItem[]; enrolledCount: number; hrefBase: string; readOnly: boolean; canArchive?: boolean; archived?: { id: number; name: string; date: string }[] }>) {
   const router = useRouter()
   const [editingId, setEditingId] = useState<number | null>(null)
   const closeEdit = useCallback(() => setEditingId(null), [])
@@ -131,6 +132,20 @@ export function ExamPanel({
             </li>
           ))}
         </ul>
+      )}
+
+      {!readOnly && canArchive && archived.length > 0 && (
+        <section className="space-y-2 border-t border-border pt-4" aria-label="Archived exams">
+          <h3 className="text-sm font-semibold text-foreground">Archived exams</h3>
+          <ul className="flex flex-col gap-2">
+            {archived.map(e => (
+              <li key={e.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
+                <span className="text-sm text-foreground">{e.name} · {formatYmd(e.date)}</span>
+                <RestoreButton kind="exam" id={e.id} />
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {!readOnly && (

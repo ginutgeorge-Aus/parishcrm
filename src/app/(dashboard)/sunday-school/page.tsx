@@ -9,6 +9,7 @@ import { lockedYears } from "@/lib/sundaySchoolYearLock"
 import { MIN_YEAR, MAX_YEAR } from "@/lib/validation"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
+import { RestoreButton } from "@/components/sunday-school/RestoreButton"
 import { RolloverButton } from "@/components/sunday-school/RolloverButton"
 import { FormFeedback } from "@/components/ui/FormFeedback"
 import { EmptyState } from "@/components/shared/EmptyState"
@@ -56,6 +57,14 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
       _count: { select: { enrolments: { where: { person: { archivedAt: null } } } } },
     },
   })
+  // Archived classes, for managers to restore (not in a locked year: restoreClass refuses it).
+  const archived = editor
+    ? await prisma.sundaySchoolClass.findMany({
+      where: { year, archivedAt: { not: null } },
+      orderBy: [{ location: "asc" }, { level: "asc" }, { name: "asc" }],
+      select: { id: true, name: true, location: true },
+    })
+    : []
   // Rollover is one-time: only offered while next year has no classes at all
   // (archived included), matching rolloverYear's guard.
   const canRollover = editor && classes.length > 0 && year < MAX_YEAR && isRolloverSource(year)
@@ -122,6 +131,22 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
             <LockYearButton year={year} />
           )}
         </div>
+      )}
+
+      {archived.length > 0 && (
+        <section className="space-y-2" aria-label="Archived classes">
+          <h3 className="text-sm font-semibold text-muted-foreground">Archived classes</h3>
+          <ul className="flex flex-col gap-2">
+            {archived.map((c) => (
+              <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
+                <Link href={`/sunday-school/${c.id}`} className="text-sm text-foreground hover:underline">
+                  {c.name}{c.location ? ` · ${c.location}` : ""}
+                </Link>
+                <RestoreButton kind="class" id={c.id} />
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {classes.length === 0 ? (
