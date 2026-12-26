@@ -1,3 +1,4 @@
+import { COUPLE_NOT_DECEASED } from "@/lib/deceased"
 import { redirect } from "next/navigation"
 import Link from "next/link"
 import { Suspense } from "react"
@@ -114,7 +115,7 @@ export default async function DashboardPage() {
     // People queries (incl. the DOB fetch + decrypt) only for roles that see
     // the people side — AUDITOR never renders them.
     showCelebrations ? prisma.person.findMany({
-      where: { dateOfBirth: { not: null }, archivedAt: null },
+      where: { dateOfBirth: { not: null }, archivedAt: null, deceasedAt: null },
       // Safety net: cap fetch + decryption cost so this query doesn't
       // grow unbounded with membership. The widget only shows a 7-day window;
       // the proper fix is a dobMonthDay DB-level filter (out of scope here).
@@ -132,7 +133,7 @@ export default async function DashboardPage() {
       },
     }) : Promise.resolve([]),
     showCelebrations ? prisma.family.findMany({
-      where: { marriageDate: { not: null }, archivedAt: null },
+      where: { marriageDate: { not: null }, archivedAt: null, ...COUPLE_NOT_DECEASED },
       // Safety net: cap fetch so this query doesn't grow unbounded with
       // the family count. The widget only shows the current month; a DB-level
       // month filter is the longer-term fix (out of scope here).

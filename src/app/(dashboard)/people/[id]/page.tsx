@@ -17,6 +17,7 @@ import { FollowUpCard } from "@/components/pastoral/FollowUpCard"
 import { PersonRosterSection } from "@/components/roster/PersonRosterSection"
 import { Badge } from "@/components/ui/badge"
 import { CLASSIFICATION_BADGE, CLASSIFICATION_LABELS, FAMILY_ROLE_LABELS } from "@/lib/personLabels"
+import { DeceasedButton } from "@/components/people/DeceasedButton"
 import { DeletePersonButton } from "@/components/people/DeletePersonButton"
 import { MinistryRoleBadges } from "@/components/people/MinistryRoleBadges"
 import type { MinistryRole } from "@/lib/generated/prisma/enums"
@@ -57,15 +58,18 @@ function PersonHeaderActions({
   personId,
   familyId,
   fullName,
+  deceased,
 }: Readonly<{
   userCanEdit: boolean
   userIsAdmin: boolean
   personId: number
   familyId: number
   fullName: string
+  deceased: boolean
 }>) {
   return (
     <div className="flex flex-wrap gap-2">
+      {userCanEdit && <DeceasedButton personId={personId} familyId={familyId} deceased={deceased} />}
       {userCanEdit && (
         <Button variant="outline" size="sm" asChild>
           <Link href={`/people/${personId}/edit`}>Edit</Link>
@@ -408,6 +412,7 @@ export default async function PersonDetailPage(props: Readonly<{ params: Promise
           <div className="flex flex-wrap gap-2 mt-1">
             <Badge variant="outline">{FAMILY_ROLE_LABELS[person.role]}</Badge>
             <Badge {...CLASSIFICATION_BADGE[person.classification]}>{CLASSIFICATION_LABELS[person.classification]}</Badge>
+            {person.deceasedAt && <Badge variant="secondary">Deceased</Badge>}
           </div>
         }
         actions={
@@ -418,6 +423,7 @@ export default async function PersonDetailPage(props: Readonly<{ params: Promise
               personId={person.id}
               familyId={person.family.id}
               fullName={fullName}
+              deceased={person.deceasedAt !== null}
             />
           ) : undefined
         }

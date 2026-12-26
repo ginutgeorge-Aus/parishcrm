@@ -17,6 +17,7 @@ type Person = {
   dateOfBirth: Date | null
   email: string | null
   mobile: string | null
+  deceasedAt?: Date | null
 }
 
 export function PersonCard({ person }: Readonly<{ person: Person }>) {
@@ -28,6 +29,7 @@ export function PersonCard({ person }: Readonly<{ person: Person }>) {
     <TableRow>
       <TableCell className="font-medium">
         {person.firstName} {person.lastName}
+        {person.deceasedAt && <span className="ml-2 text-xs font-normal text-muted-foreground">(deceased)</span>}
       </TableCell>
       <TableCell>{FAMILY_ROLE_LABELS[person.role]}</TableCell>
       <TableCell>{CLASSIFICATION_LABELS[person.classification]}</TableCell>

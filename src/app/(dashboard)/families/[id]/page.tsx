@@ -48,7 +48,7 @@ async function getFamilyForDisplay(id: number, includeIntake: boolean) {
         orderBy: [{ role: "asc" }, { firstName: "asc" }],
         select: {
           id: true, firstName: true, lastName: true, role: true,
-          classification: true, dateOfBirth: true, email: true, mobile: true,
+          classification: true, dateOfBirth: true, email: true, mobile: true, deceasedAt: true,
         },
       },
     },

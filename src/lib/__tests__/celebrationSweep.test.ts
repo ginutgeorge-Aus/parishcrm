@@ -413,3 +413,14 @@ test("#1253: the sweep never loads members or couples of a no-greetings family",
   for (const c of personCalls) expect(c[0].where).toMatchObject({ family: { noGreetings: false } })
   for (const c of familyCalls) expect(c[0].where).toMatchObject({ noGreetings: false })
 })
+
+test("#3475: the sweep never loads deceased members or couples with a deceased spouse", async () => {
+  flags.mockResolvedValue({ birthday: true, anniversary: true })
+  await sendDueCelebrations("Bearer s3cret", NOW)
+  const personCalls = (prisma.person.findMany as jest.Mock).mock.calls
+  const familyCalls = (prisma.family.findMany as jest.Mock).mock.calls
+  expect(personCalls.length).toBeGreaterThan(0)
+  expect(familyCalls.length).toBeGreaterThan(0)
+  for (const c of personCalls) expect(c[0].where).toMatchObject({ deceasedAt: null })
+  for (const c of familyCalls) expect(c[0].where).toMatchObject({ NOT: { people: { some: { deceasedAt: { not: null } } } } })
+})

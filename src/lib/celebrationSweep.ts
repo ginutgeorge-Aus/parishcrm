@@ -1,3 +1,4 @@
+import { COUPLE_NOT_DECEASED } from "@/lib/deceased"
 import { decrypt } from "@/lib/crypto"
 import { logAudit } from "@/lib/audit"
 import { logger } from "@/lib/logger"
@@ -202,7 +203,7 @@ async function sendCelebrationBirthday(
  */
 async function sendDueBirthdays(pass: Pass): Promise<Counts> {
   const rows = await prisma.person.findMany({
-    where: { dateOfBirth: { not: null }, archivedAt: null, family: { noGreetings: false } },
+    where: { dateOfBirth: { not: null }, archivedAt: null, deceasedAt: null, family: { noGreetings: false } },
     select: {
       id: true, firstName: true, lastName: true, dateOfBirth: true,
       email: true, emailConsent: true, gender: true, family: { select: { name: true } },
@@ -246,7 +247,7 @@ async function sendDueBirthdays(pass: Pass): Promise<Counts> {
 async function sendDueAnniversaries(pass: Pass): Promise<Counts> {
   const { sendDate } = pass
   const rows = await prisma.family.findMany({
-    where: { marriageDate: { not: null }, archivedAt: null, noGreetings: false },
+    where: { marriageDate: { not: null }, archivedAt: null, noGreetings: false, ...COUPLE_NOT_DECEASED },
     select: {
       id: true, name: true, marriageDate: true,
       people: {
