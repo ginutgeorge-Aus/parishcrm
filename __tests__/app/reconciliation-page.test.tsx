@@ -86,6 +86,16 @@ const panelHtml = (html: string) => {
   return start === -1 ? "" : html.slice(start)
 }
 
+type FindManyArgs = { where: { reconciled?: boolean }; take?: number }
+
+/**
+ * The page default-filters the main table to pending (reconciled: false), so
+ * `reconciled === false` alone no longer isolates the outstanding-items query.
+ * That query is the one capped at OUTSTANDING_LIST_CAP + 1 rows; the main table uses 1000.
+ */
+const OUTSTANDING_TAKE = 201
+const isOutstandingQuery = (a: FindManyArgs) => a.where.reconciled === false && a.take === OUTSTANDING_TAKE
+
 /** Builds N unreconciled outstanding rows for the findMany mock. */
 const makeOutstandingRows = (n: number) =>
   Array.from({ length: n }, (_, i) => ({
@@ -103,11 +113,9 @@ const setupOutstandingPage = (rows: unknown[]) => {
   mockAuth.mockResolvedValue({ user: { role: "ADMIN", id: "1" } })
   mockObFindUnique.mockResolvedValue({ amount: dec("1000.00"), asOfDate: new Date("2025-07-01") })
   mockStatementFindUnique.mockResolvedValue(null)
-  // Only the outstanding query (reconciled: false) returns rows, so the main
-  // transaction table cannot satisfy panel assertions.
-  mockTxFindMany.mockImplementation(async (a: { where: { reconciled?: boolean } }) =>
-    a.where.reconciled === false ? rows : []
-  )
+  // Only the outstanding query returns rows, so the main transaction table
+  // cannot satisfy panel assertions.
+  mockTxFindMany.mockImplementation(async (a: FindManyArgs) => (isOutstandingQuery(a) ? rows : []))
   mockTxGroupBy.mockResolvedValue([])
   mockTxAggregate.mockResolvedValue({ _sum: { amount: null } })
 }
@@ -207,9 +215,7 @@ describe("ReconciliationPage", () => {
       family: null,
     }
     // Only the outstanding query returns the row, so the main table cannot satisfy the panel assertion.
-    mockTxFindMany.mockImplementation(async (a: { where: { reconciled?: boolean } }) =>
-      a.where.reconciled === false ? [outstandingRow] : []
-    )
+    mockTxFindMany.mockImplementation(async (a: FindManyArgs) => (isOutstandingQuery(a) ? [outstandingRow] : []))
     mockTxGroupBy
       .mockResolvedValueOnce([]) // reconciledByType
       .mockResolvedValueOnce([]) // unreconciledByType
@@ -229,10 +235,10 @@ describe("ReconciliationPage", () => {
     // Asserted inside the panel: the main transaction table must not satisfy it.
     expect(panelHtml(html)).toContain("Unpresented cheque")
 
-    const outstandingCall = mockTxFindMany.mock.calls.find(([a]) => a.where.reconciled === false)
+    const outstandingCall = mockTxFindMany.mock.calls.find(([a]) => isOutstandingQuery(a))
     expect(outstandingCall).toBeDefined()
     const args = outstandingCall![0]
-    expect(args.take).toBe(201)
+    expect(args.take).toBe(OUTSTANDING_TAKE)
     expect(args.where.reconciled).toBe(false)
     expect(args.where.paymentAccountId).toBe(1)
     expect(args.where.date.gte.toISOString().slice(0, 10)).toBe("2025-07-01")

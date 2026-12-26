@@ -1,4 +1,4 @@
-import { buildReenterPrefill } from "@/lib/transactionReenter"
+import { buildReenterPrefill, hasUnreadableText } from "@/lib/transactionReenter"
 
 const source = {
   amount: { toString: () => "42.50" },
@@ -16,7 +16,7 @@ const options = {
   accounts: [{ id: 5 }],
   families: [{ id: 7, people: [{ id: 70 }] }],
   funds: [{ id: 3 }],
-  paymentAccounts: [{ id: 2 }],
+  paymentAccounts: [{ id: 2, kind: "BANK" as const }],
 }
 
 describe("buildReenterPrefill", () => {
@@ -38,5 +38,15 @@ describe("buildReenterPrefill", () => {
   it("drops a person who is no longer in the family", () => {
     const out = buildReenterPrefill(source, { ...options, families: [{ id: 7, people: [] }] })
     expect(out).toMatchObject({ familyId: 7, personId: null })
+  })
+  it("drops a CASH payment account the new-entry form cannot post to", () => {
+    const out = buildReenterPrefill(source, { ...options, paymentAccounts: [{ id: 2, kind: "CASH" as const }] })
+    expect(out.paymentAccountId).toBeNull()
+  })
+  it("blanks text that could not be decrypted instead of copying the marker", () => {
+    const bad = { ...source, description: "[decryption error]", reference: "[decryption error]", notes: "[decryption error]" }
+    expect(buildReenterPrefill(bad, options)).toMatchObject({ description: "", reference: "", notes: "" })
+    expect(hasUnreadableText(bad)).toBe(true)
+    expect(hasUnreadableText(source)).toBe(false)
   })
 })

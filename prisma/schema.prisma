@@ -282,6 +282,9 @@ model StripeEvent {
   processedAt DateTime  @default(now())
   // Null while the handler is in flight (a lease: processedAt is the claim time); set on a 2xx result.
   completedAt DateTime?
+  // Unique nonce of the delivery that owns the claim; complete/release are keyed on it. Null on rows written
+  // before it existed (those are completed or past their lease, so nothing needs to own them).
+  claimToken  String?
 
   @@index([processedAt])
 }

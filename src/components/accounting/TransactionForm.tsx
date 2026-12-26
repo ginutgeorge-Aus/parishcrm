@@ -101,7 +101,8 @@ export function TransactionForm({
   // the "Default" flag never actually preselects a posting account.
   const defaultBankAccountId = findDefaultBankAccountId(paymentAccounts)
   const [paymentAccountId, setPaymentAccountId] = useState<string>(
-    initialPaymentAccountId(seed?.paymentAccountId, defaultBankAccountId)
+    // A re-entry keeps a dropped payment account blank (the user picks again); plain new entries get the default bank.
+    transaction || !prefill ? initialPaymentAccountId(transaction?.paymentAccountId, defaultBankAccountId) : idToStringOrEmpty(prefill.paymentAccountId)
   )
   // The caller passes ALL accounts (active + inactive, both kinds) so a
   // deactivated-but-still-referenced BANK account keeps rendering here — same

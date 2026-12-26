@@ -130,7 +130,8 @@ export async function applyEnrolmentPlan(
       data: { classId, enrolledAt: new Date() },
     })
     const c = await tx.sundaySchoolEnrolment.createMany({
-      data: personIds.map((personId) => ({ classId, personId, year })),
+      // enrolledAt set here (after the year locks), not the DB default (transaction start), so undoRollover sees it as later than the rollover.
+      data: personIds.map((personId) => ({ classId, personId, year, enrolledAt: new Date() })),
       skipDuplicates: true,
     })
     moved += m.count

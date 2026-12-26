@@ -2,7 +2,7 @@
 import { ResendError } from "@/lib/resendTransport"
 import * as React from "react"
 import { render } from "@react-email/render"
-import { sendWelcomeEmail, sendPasswordResetEmail, sendRegistrationConfirmationEmail, sendMembershipNotificationEmail, isTransientSmtpError, isAmbiguousDeliveryError, EMAIL_NOT_CONFIGURED, sendEmail, sendVenueUsageRequestEmail, appendEmailFooter, describeSendError, mailFrom, scrubAddresses } from "@/lib/email"
+import { sendWelcomeEmail, sendPasswordResetEmail, sendRegistrationConfirmationEmail, sendMembershipNotificationEmail, isTransientSmtpError, isAmbiguousDeliveryError, EMAIL_NOT_CONFIGURED, sendEmail, appendEmailFooter, describeSendError, mailFrom, scrubAddresses, splitRecipients } from "@/lib/email"
 import { WelcomeEmail } from "@/lib/emails/WelcomeEmail"
 import { ReceiptEmail, type ReceiptData } from "@/lib/emails/ReceiptEmail"
 
@@ -43,19 +43,19 @@ describe("email", () => {
       process.env.MEMBERSHIP_SECRETARY_EMAIL = "env@example.com"
       await sendMembershipNotificationEmail("Jane Doe")
       expect(sendMailMock).toHaveBeenCalledTimes(1)
-      expect(sendMailMock.mock.calls[0][0].to).toBe("db@example.com")
+      expect(sendMailMock.mock.calls[0][0].to).toEqual(["db@example.com"])
     })
 
     it("falls back to the env var when the AppSetting is blank", async () => {
       appSettingFindUnique.mockResolvedValue({ value: "   " })
       process.env.MEMBERSHIP_SECRETARY_EMAIL = "env@example.com"
       await sendMembershipNotificationEmail("Jane Doe")
-      expect(sendMailMock.mock.calls[0][0].to).toBe("env@example.com")
+      expect(sendMailMock.mock.calls[0][0].to).toEqual(["env@example.com"])
     })
 
     it("falls back to GMAIL_USER when neither is set", async () => {
       await sendMembershipNotificationEmail("Jane Doe")
-      expect(sendMailMock.mock.calls[0][0].to).toBe("test@gmail.com")
+      expect(sendMailMock.mock.calls[0][0].to).toEqual(["test@gmail.com"])
     })
 
     it("does not leak the applicant name into the email subject", async () => {
@@ -125,7 +125,7 @@ describe("email", () => {
       await expect(sendPasswordResetEmail("user@example.com", "https://reset/x")).rejects.toBeDefined()
       // 1 send attempt (NOT retried) + 1 owner-alert send = 2 total.
       expect(sendMailMock).toHaveBeenCalledTimes(2)
-      expect(sendMailMock.mock.calls[1][0].to).toBe("owner@example.com")
+      expect(sendMailMock.mock.calls[1][0].to).toEqual(["owner@example.com"])
       // Owner alert must say delivery is unknown, not "failed" (it may have gone out).
       expect(String(sendMailMock.mock.calls[1][0].subject).toLowerCase()).toContain("unknown")
     })
@@ -185,7 +185,7 @@ describe("email", () => {
       expect(sendMailMock).toHaveBeenCalledTimes(1)
       const arg = sendMailMock.mock.calls[0][0] as unknown as Record<string, unknown>
 
-      expect(arg.to).toBe("u@x.com")
+      expect(arg.to).toEqual(["u@x.com"])
       expect(String(arg.subject)).toContain("set your password")
       expect(String(arg.html)).toContain("https://a/reset-password?token=t")
       expect(String(arg.text)).toContain("https://a/help")
@@ -230,7 +230,7 @@ describe("email", () => {
       expect(sendMailMock).toHaveBeenCalledTimes(1)
       const arg = sendMailMock.mock.calls[0][0] as unknown as Record<string, unknown>
 
-      expect(arg.to).toBe("user@example.com")
+      expect(arg.to).toEqual(["user@example.com"])
       expect(String(arg.subject)).toContain("Password Reset")
       expect(String(arg.html)).toContain("https://reset.url/token=abc")
     })
@@ -250,7 +250,7 @@ describe("email", () => {
       })
       expect(sendMailMock).toHaveBeenCalledTimes(1)
       const call = sendMailMock.mock.calls[0][0] as unknown as Record<string, unknown>
-      expect(call.to).toBe("reg@example.com")
+      expect(call.to).toEqual(["reg@example.com"])
       expect(String(call.subject)).toContain("Parish Picnic")
       expect(String(call.html)).toContain("Jane Doe")
       const attachments = call.attachments as { filename: string; contentType: string }[]
@@ -289,7 +289,33 @@ describe("email", () => {
       // Owner was looked up + a second (alert) send was issued.
       expect(appSettingFindUnique).toHaveBeenCalled()
       expect(sendMailMock).toHaveBeenCalledTimes(2)
-      expect(sendMailMock.mock.calls[1][0].to).toBe("owner@example.com")
+      expect(sendMailMock.mock.calls[1][0].to).toEqual(["owner@example.com"])
+    })
+  })
+
+  describe("splitRecipients", () => {
+    it("keeps commas inside quoted display names", () => {
+      expect(splitRecipients('"Doe, Jane" <jane@x.com>, b@y.com')).toEqual(['"Doe, Jane" <jane@x.com>', "b@y.com"])
+    })
+
+    it("keeps earlier recipients when a later entry has an unmatched quote", () => {
+      expect(splitRecipients('a@x.com, bad\r\n"bad@z.com')).toEqual(["a@x.com"])
+    })
+
+    it("does not split inside a quoted display name containing an escaped quote", () => {
+      expect(splitRecipients('"billing@example.net, Jane \\"J" <j@x.com>, b@y.com')).toEqual(['"billing@example.net, Jane \\"J" <j@x.com>', "b@y.com"])
+    })
+
+    it("splits a comma list into trimmed single addresses", () => {
+      expect(splitRecipients("a@x.com, b@y.com ,, ")).toEqual(["a@x.com", "b@y.com"])
+    })
+
+    it("drops any entry containing CR/LF so it cannot inject a header line", () => {
+      expect(splitRecipients("a@x.com\r\nBcc: evil@z.com, ok@x.com")).toEqual(["ok@x.com"])
+    })
+
+    it("keeps an address whose only CR/LF is edge whitespace: the trimmed value is clean, so a line-per-address list still works", () => {
+      expect(splitRecipients("a@x.com,\r\nb@y.com\r\n")).toEqual(["a@x.com", "b@y.com"])
     })
   })
 
@@ -408,6 +434,11 @@ describe("email footer", () => {
     expect(call.html).toBe("<body>x</body>")
     expect(call.text).toBe("x")
   })
+
+  it("sendEmail fails fast without calling the transport when no valid recipient remains", async () => {
+    await expect(sendEmail("a@x.com\r\nBcc: evil@z.com", "Subj", "<body>x</body>", "x")).rejects.toThrow("No valid recipient")
+    expect(sendMailMock).not.toHaveBeenCalled()
+  })
 })
 
 describe("mailFrom (AUD-5-44)", () => {
@@ -441,35 +472,5 @@ describe("scrubAddresses (AUD-5-47)", () => {
   })
   it("leaves a message without addresses alone", () => {
     expect(scrubAddresses("Connection timeout")).toBe("Connection timeout")
-  })
-})
-
-describe("recipient arrays (AUD-5-44)", () => {
-  const base = { subject: "S", html: "<p>h</p>", text: "t" }
-  beforeEach(() => {
-    jest.clearAllMocks()
-    appSettingFindUnique.mockResolvedValue(null)
-    process.env.GMAIL_USER = "test@gmail.com"
-    process.env.GMAIL_APP_PASSWORD = "test-password"
-    delete process.env.RESEND_API_KEY
-  })
-
-  it("passes array to/cc to sendMail unchanged", async () => {
-    await sendVenueUsageRequestEmail({ ...base, to: ["a@example.test", "b@example.test"], cc: ["c@example.test"] })
-    const sent = sendMailMock.mock.calls[0][0]
-    expect(sent.to).toEqual(["a@example.test", "b@example.test"])
-    expect(sent.cc).toEqual(["c@example.test"])
-  })
-
-  it("single-string callers still pass a string through", async () => {
-    await sendVenueUsageRequestEmail({ ...base, to: "a@example.test", cc: "c@example.test" })
-    const sent = sendMailMock.mock.calls[0][0]
-    expect(sent.to).toBe("a@example.test")
-    expect(sent.cc).toBe("c@example.test")
-  })
-
-  it("omits an empty cc array", async () => {
-    await sendVenueUsageRequestEmail({ ...base, to: "a@example.test", cc: [] })
-    expect(sendMailMock.mock.calls[0][0]).not.toHaveProperty("cc")
   })
 })

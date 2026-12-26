@@ -1,4 +1,4 @@
-// __tests__/lib/bankParsers/ofx.test.ts
+// src/lib/bankParsers/__tests__/ofx.test.ts
 import { detectOfx, parseOfx } from "@/lib/bankParsers/ofx"
 import { bankRefContentKey } from "@/lib/anzParser"
 

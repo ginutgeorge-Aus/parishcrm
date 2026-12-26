@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { splitOutsideQuotes } from "@/lib/recipientList"
 
 // Resend HTTPS API transport. Exists because some hosts (Railway Free/Trial/
 // Hobby) block outbound SMTP entirely, so Gmail SMTP times out and OTP login
@@ -19,9 +20,9 @@ type Attachment = { filename: string; content: Buffer | string; contentType: str
 
 export type ResendMailOptions = {
   from: string | { name: string; address: string }
-  /** Comma-separated string, or an array of addresses. */
+  /** Recipient addresses: an array, or a comma-separated string. */
   to: string | string[]
-  /** Comma-separated CC list or an array of addresses (optional). */
+  /** CC addresses: an array, or a comma-separated string (optional). */
   cc?: string | string[]
   /** Reply-To address (optional). */
   replyTo?: string
@@ -62,16 +63,28 @@ function formatFrom(from: ResendMailOptions["from"]): string {
   return `"${from.name.replace(/[\\"]/g, "\\$&")}" <${from.address}>`
 }
 
-function toAddressList(v: string | string[]): string[] {
-  return (Array.isArray(v) ? v : v.split(",")).map((s) => s.trim()).filter(Boolean)
+/**
+ * Normalise a recipient value to a clean address array. Settings store multi-recipient
+ * values as "a@x.com, b@y.com", so a string is split on commas.
+ * @param v array or comma-separated string
+ */
+function toList(v: string | string[]): string[] {
+  // commas inside "quoted display names" do not split (same rule as splitRecipients in email.ts)
+  const parts = Array.isArray(v) ? v : splitOutsideQuotes(v)
+  return parts.map((s) => s.trim()).filter((s) => s && !/[\u0000-\u001f\u007f]/.test(s))
 }
 
+/**
+ * Build the Resend API JSON body: formatted From, array recipients, optional cc/reply_to/html/attachments.
+ * @param opts mail options
+ * @returns the request body object
+ */
 function toBody(opts: ResendMailOptions) {
+  const cc = opts.cc === undefined ? [] : toList(opts.cc)
   return {
     from: formatFrom(opts.from),
-    // Settings store multi-recipient values as "a@x.com, b@y.com".
-    to: toAddressList(opts.to),
-    ...(opts.cc ? { cc: toAddressList(opts.cc) } : {}),
+    to: toList(opts.to),
+    ...(cc.length ? { cc } : {}),
     ...(opts.replyTo ? { reply_to: opts.replyTo } : {}),
     subject: opts.subject,
     ...(opts.html === undefined ? {} : { html: opts.html }),

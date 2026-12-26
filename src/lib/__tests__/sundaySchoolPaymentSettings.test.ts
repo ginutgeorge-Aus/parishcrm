@@ -50,7 +50,7 @@ describe("readSundaySchoolPaymentSettings", () => {
     expect(await readSundaySchoolPaymentSettings()).toMatchObject({ bankAccountName: "", bankAvailable: true })
   })
 
-  it("does not need the account name for bank transfer to be offered", async () => {
+  it("requires both BSB and account number for bank transfer to be offered (name alone is not enough)", async () => {
     findMany.mockResolvedValue(rows({ sundaySchoolFeePerChild: "25", sundaySchoolBankAccountName: "Only a name" }))
     expect(await readSundaySchoolPaymentSettings()).toMatchObject({ bankAvailable: false })
   })

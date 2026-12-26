@@ -41,7 +41,7 @@ describe("sendGivingStatementEmail", () => {
     expect(outcome).toBe("sent")
     expect(sendMailMock).toHaveBeenCalledTimes(1)
     const call = sendMailMock.mock.calls[0][0]
-    expect(call.to).toBe("donor@example.com")
+    expect(call.to).toEqual(["donor@example.com"])
     expect(String(call.subject)).toBe("Your giving statement — FY 2024–25")
     expect(String(call.html)).toContain("$1,250.00")
     expect(String(call.text)).toContain("$1,250.00")

@@ -7,7 +7,9 @@ import { getActiveFunds } from "@/lib/actions/fund"
 import { getPaymentAccounts } from "@/lib/paymentAccounts"
 import { safeDecrypt } from "@/lib/crypto"
 import { parseRouteId } from "@/lib/validation"
-import { buildReenterPrefill } from "@/lib/transactionReenter"
+import { actorId } from "@/lib/actor"
+import { logAudit } from "@/lib/audit"
+import { buildReenterPrefill, hasUnreadableText } from "@/lib/transactionReenter"
 import { TransactionForm } from "@/components/accounting/TransactionForm"
 
 export default async function NewTransactionPage(props: Readonly<{ searchParams: Promise<{ from?: string | string[] }> }>) {
@@ -41,17 +43,17 @@ export default async function NewTransactionPage(props: Readonly<{ searchParams:
         }),
   ])
 
-  const prefill = source
-    ? buildReenterPrefill(
-        {
-          ...source,
-          description: safeDecrypt(source.description),
-          notes: source.notes ? safeDecrypt(source.notes) : null,
-          reference: source.reference ? safeDecrypt(source.reference) : null,
-        },
-        { accounts, families, funds, paymentAccounts },
-      )
-    : undefined
+  const decrypted = source
+    ? {
+        ...source,
+        description: safeDecrypt(source.description),
+        notes: source.notes ? safeDecrypt(source.notes) : null,
+        reference: source.reference ? safeDecrypt(source.reference) : null,
+      }
+    : null
+  // Decrypted notes/reference are copied into the form, so record the read like the detail page does.
+  if (decrypted && fromId !== null) void logAudit(actorId(session), "VIEW_TRANSACTION", "Transaction", fromId)
+  const prefill = decrypted ? buildReenterPrefill(decrypted, { accounts, families, funds, paymentAccounts }) : undefined
 
   return (
     <div>
@@ -59,6 +61,11 @@ export default async function NewTransactionPage(props: Readonly<{ searchParams:
       {prefill && (
         <p role="status" className="mb-4 rounded-md border border-border bg-muted px-3 py-2 text-sm text-muted-foreground">
           Pre-filled from the reversed entry. Check the details and the date, then save. Nothing is saved until you do.
+        </p>
+      )}
+      {decrypted && hasUnreadableText(decrypted) && (
+        <p role="alert" className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          Some text on the reversed entry could not be read, so those fields are blank. Enter a description before saving.
         </p>
       )}
       <TransactionForm action={createTransaction} prefill={prefill} accounts={accounts} families={families} funds={funds} paymentAccounts={paymentAccounts} />
