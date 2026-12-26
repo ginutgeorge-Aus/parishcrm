@@ -5,7 +5,7 @@ jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     sundaySchoolClass: { findUnique: jest.fn() },
-    sundaySchoolExam: { findFirst: jest.fn() },
+    sundaySchoolExam: { findFirst: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     sundaySchoolEnrolment: { findMany: jest.fn() },
   },
 }))

@@ -37,6 +37,9 @@ const PERSON_GONE = "Person not found"
 const NOT_TEACHER = "Tag this person as a Sunday school teacher first"
 const ENTITY = "SundaySchoolClass"
 const BUSY = "Another change was in progress. Please try again."
+/** A rollover source year: an integer in range with a next year (undoRollover's argument). */
+const SOURCE_YEAR_ARG = z.number({ error: "Invalid school year" }).int({ error: "Invalid school year" })
+  .min(MIN_YEAR, { error: "Invalid school year" }).lt(MAX_YEAR, { error: "Invalid school year" })
 const DUPLICATE_CLASS = "A class with this name and location already exists for that year (it may be archived)"
 
 type Guard = { error: string } | { session: Session | null }
@@ -108,7 +111,10 @@ export async function createClass(year: number, _prev: ActionResult, formData: F
       await tx.$executeRaw`LOCK TABLE "SundaySchoolClass" IN SHARE ROW EXCLUSIVE MODE`
       // A rollover that committed first has locked the year; refuse the add.
       if (await isYearLockedTx(tx, year)) throw new Error(YEAR_LOCKED)
-      const created = await tx.sundaySchoolClass.create({ data: { year, ...form.data }, select: { id: true } })
+      const created = await tx.sundaySchoolClass.create({
+        // createdAt set here (after the locks), not the DB default (transaction start): undoRollover compares it to the rollover audit time.
+        data: { year, ...form.data, createdAt: new Date() }, select: { id: true },
+      })
       await logAuditGuardedTx(tx, actorId(g.session), "SS_CLASS_CREATED", ENTITY, created.id, { year, ...form.data })
       return created.id
       // May queue behind a rollover (itself up to 60s), so outlast it.
@@ -160,6 +166,33 @@ export async function archiveClass(id: number): Promise<ActionResult> {
   if ("error" in r) return { error: r.error }
   revalidatePath("/sunday-school")
   revalidatePath(`/sunday-school/${id}`)
+}
+
+/**
+ * Restore an archived class (clears archivedAt). canManageSundaySchool-gated. Refused when the class
+ * is live already or its year is locked. Takes the year's shared advisory lock before the lock-row
+ * check, like every other class write, so a concurrent rollover or lock can't interleave.
+ * @param id the archived class to restore
+ */
+export async function restoreClass(id: number): Promise<ActionResult> {
+  return guardedAction({ guard: canManageSundaySchool, feature: "sundaySchool", blockInDemo: true, args: z.tuple([pgIdArg]) }, [id],
+    async ({ session }, [classId]): Promise<ActionResult> => {
+      const cls = await prisma.sundaySchoolClass.findFirst({ where: { id: classId, archivedAt: { not: null } }, select: { year: true } })
+      if (!cls) return { error: "Class not found" }
+      const out = await runAuditedValue("restoreClass", () => prisma.$transaction(async (tx) => {
+        await holdYear(tx, cls.year, "shared")
+        if (await isYearLockedTx(tx, cls.year)) return "locked" as const
+        const { count } = await tx.sundaySchoolClass.updateMany({ where: { id: classId, archivedAt: { not: null } }, data: { archivedAt: null } })
+        if (count === 0) return "gone" as const
+        await logAuditGuardedTx(tx, actorId(session), "SS_CLASS_RESTORED", ENTITY, classId, {})
+        return "ok" as const
+      }, { timeout: 90_000 }), BUSY)
+      if ("error" in out) return { error: out.error }
+      if (out.value === "locked") return { error: YEAR_LOCKED }
+      if (out.value === "gone") return { error: "Class not found" }
+      revalidatePath("/sunday-school")
+      revalidatePath(`/sunday-school/${classId}`)
+    })
 }
 
 /**
@@ -291,7 +324,7 @@ export async function enrolChildren(classId: number, personIds: number[]): Promi
       for (const personId of ids) {
         await tx.sundaySchoolEnrolment.upsert({
           where: { personId_year: { personId, year } },
-          create: { classId, personId, year },
+          create: { classId, personId, year, enrolledAt: new Date() },
           update: { classId },
         })
       }
@@ -435,7 +468,7 @@ export async function rolloverYear(fromYear: number): Promise<ActionResultWithSu
       // (and other rollovers) but not plain reads. At READ COMMITTED each later
       // statement sees everything committed before the lock was granted, so the
       // toYear check and the source read below can't miss a concurrent write.
-      // nosemgrep: crm-no-raw-sql — row/table lock; Prisma has no locking API
+      // nosemgrep: crm-no-raw-sql — table lock; Prisma has no locking API
       await tx.$executeRaw`LOCK TABLE "SundaySchoolClass", "SundaySchoolTeacher", "SundaySchoolEnrolment" IN SHARE ROW EXCLUSIVE MODE`
       // A manual lock that committed while we waited closes the source year too.
       if (await isYearLockedTx(tx, fromYear)) throw new Error(YEAR_LOCKED)
@@ -507,6 +540,62 @@ export async function rolloverYear(fromYear: number): Promise<ActionResultWithSu
   return {
     success: `Created ${plan.classes.length} classes for ${toYear}; moved ${children(placed)}; ${needPlacing} need placing by hand`,
   }
+}
+
+/**
+ * Undo a rollover while the new year is still untouched: deletes every class in `fromYear + 1`
+ * (their teachers, enrolments and roll markers go with them) and re-opens `fromYear`. ADMIN only.
+ * Refused once any new-year class has a roll session, exam or message, once classes or enrolments were
+ * added to the new year after the rollover, when the new year is itself locked, or when no rollover
+ * from `fromYear` is on record (source not locked / no new-year classes). Same
+ * locks as rolloverYear, so it queues behind in-flight writes and blocks later ones.
+ * @param fromYear the source year that was rolled over
+ */
+export async function undoRollover(fromYear: number): Promise<ActionResultWithSuccess> {
+  return guardedAction({ guard: isAdmin, feature: "sundaySchool", blockInDemo: true, args: z.tuple([SOURCE_YEAR_ARG]) }, [fromYear],
+    async ({ session }, [from]): Promise<ActionResultWithSuccess> => {
+      if (!isRolloverSource(from)) return { error: ROLLOVER_SOURCE_ERROR }
+      const toYear = from + 1
+      const out = await runAuditedValue("undoRollover", () => prisma.$transaction(async (tx) => {
+        await holdYear(tx, from, "exclusive")
+        await holdYear(tx, toYear, "exclusive")
+        // nosemgrep: crm-no-raw-sql — table lock; Prisma has no locking API
+        await tx.$executeRaw`LOCK TABLE "SundaySchoolClass", "SundaySchoolTeacher", "SundaySchoolEnrolment" IN SHARE ROW EXCLUSIVE MODE`
+        if (!(await isYearLockedTx(tx, from))) return `${from} is not locked, so there is no roll over to undo`
+        if (await isYearLockedTx(tx, toYear)) return `${toYear} is locked — unlock it first`
+        const inNew = { year: toYear }
+        if ((await tx.sundaySchoolClass.count({ where: inNew })) === 0) return `${toYear} has no classes to remove`
+        // Only a year that a rollover filled can be undone: find that rollover's audit row, and refuse
+        // once classes or enrolments were added to the new year after it (hand-built or hand-placed).
+        const rolled = await tx.auditLog.findFirst({
+          where: { action: "SS_ROLLOVER", resourceType: ENTITY, metadata: { path: ["fromYear"], equals: from } },
+          orderBy: { createdAt: "desc" },
+          select: { createdAt: true },
+        })
+        if (!rolled) return `${toYear} was not created by a roll over from ${from}, so it can't be undone`
+        const after = { gt: rolled.createdAt }
+        const [lateClasses, lateEnrolments] = await Promise.all([
+          tx.sundaySchoolClass.count({ where: { ...inNew, createdAt: after } }),
+          tx.sundaySchoolEnrolment.count({ where: { ...inNew, enrolledAt: after } }),
+        ])
+        if (lateClasses + lateEnrolments > 0) return `${toYear} has been changed since the roll over — it can no longer be undone`
+        const [sessions, exams, messages] = await Promise.all([
+          tx.sundaySchoolSession.count({ where: { class: inNew } }),
+          tx.sundaySchoolExam.count({ where: { class: inNew } }),
+          tx.sundaySchoolMessage.count({ where: { class: inNew } }),
+        ])
+        if (sessions + exams + messages > 0) return `${toYear} already has rolls, exams or messages — it can no longer be undone`
+        const { count } = await tx.sundaySchoolClass.deleteMany({ where: inNew })
+        await tx.sundaySchoolYearLock.deleteMany({ where: { year: from } })
+        await logAuditGuardedTx(tx, actorId(session), "SS_ROLLOVER_UNDONE", ENTITY, undefined, { fromYear: from, classesRemoved: count })
+        return count
+        // LOCK TABLE may wait out an in-flight enrol batch, like rolloverYear.
+      }, { timeout: 60_000 }), `${toYear} was changed by someone else — try again`)
+      if ("error" in out) return { error: out.error }
+      if (typeof out.value === "string") return { error: out.value }
+      revalidatePath("/sunday-school")
+      return { success: `Removed ${out.value} classes from ${toYear} and re-opened ${from}` }
+    })
 }
 
 /**
