@@ -12,7 +12,7 @@
 
 import * as fs from "fs"
 import * as path from "path"
-import { FIELDS } from "../../scripts/rotate-encryption-key"
+import { FIELDS } from "../../../scripts/rotate-encryption-key"
 
 const PLAIN_ON_PURPOSE: Record<string, string[]> = {
   account: ["name", "description"],
@@ -74,7 +74,7 @@ const PLAIN_ON_PURPOSE: Record<string, string[]> = {
 
 /** Non-unique, non-id scalar String columns per Prisma delegate name, parsed from schema.prisma. */
 function schemaStringColumns(): Record<string, string[]> {
-  const schema = fs.readFileSync(path.join(__dirname, "../../prisma/schema.prisma"), "utf8")
+  const schema = fs.readFileSync(path.join(__dirname, "../../../prisma/schema.prisma"), "utf8")
   const out: Record<string, string[]> = {}
   for (const m of schema.matchAll(/^model\s+(\w+)\s*\{([\s\S]*?)^\}/gm)) {
     const delegate = m[1][0].toLowerCase() + m[1].slice(1)

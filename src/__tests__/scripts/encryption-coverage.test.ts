@@ -27,7 +27,7 @@ import * as fs from "fs"
 import * as path from "path"
 import ts from "typescript"
 
-const SRC = path.join(__dirname, "../../src")
+const SRC = path.join(__dirname, "../..")
 
 // Write targets encrypted at rest but NOT in FIELDS by design, as bare field
 // names (unresolved sites) or `model.field` (resolved sites). Empty for now.
@@ -69,7 +69,7 @@ const NESTED_KEYS = new Set(["create", "createMany", "connectOrCreate", "upsert"
 const LOGICAL_OPS = new Set([ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken])
 // Prisma delegate names (camelCase model names), so a `.cache.update(` helper call is never taken for a model.
 const MODELS = new Set(
-  [...fs.readFileSync(path.join(__dirname, "../../prisma/schema.prisma"), "utf8").matchAll(/^model\s+(\w+)/gm)]
+  [...fs.readFileSync(path.join(__dirname, "../../../prisma/schema.prisma"), "utf8").matchAll(/^model\s+(\w+)/gm)]
     .map((m) => m[1][0].toLowerCase() + m[1].slice(1)),
 )
 
@@ -426,7 +426,7 @@ const TEMPLATE_WITH_BRACE_FIXTURE = ["`x $", '{"}"} (`'].join("")
 describe("encryption coverage", () => {
   it("every encrypt() write site is in the rotation FIELDS map (or allowlisted)", async () => {
     process.env.DATABASE_URL = "postgresql://u:p@localhost:5432/db" // never connected — FIELDS is a static export
-    const { FIELDS, BLOB_FIELDS } = await import("../../scripts/rotate-encryption-key")
+    const { FIELDS, BLOB_FIELDS } = await import("../../../scripts/rotate-encryption-key")
     const anyModel = new Set(Object.values(FIELDS).flat())
     const anyBlob = new Set(Object.values(BLOB_FIELDS).flat())
 

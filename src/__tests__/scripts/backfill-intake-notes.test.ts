@@ -7,14 +7,14 @@ export {} // module scope
 
 type Row = { id: number; notes: string | null; intakeNotes: string | null }
 
-let mod: typeof import("../../scripts/backfill-intake-notes")
+let mod: typeof import("../../../scripts/backfill-intake-notes")
 let core: typeof import("@/lib/cryptoCore")
 
 beforeAll(async () => {
   process.env.ENCRYPTION_KEY_V1 = Buffer.alloc(32, 3).toString("base64")
   process.env.ENCRYPTION_KEY_ID = "v1"
   process.env.DATABASE_URL = "postgresql://u:p@localhost:5432/db" // never connected — fake db injected
-  mod = await import("../../scripts/backfill-intake-notes")
+  mod = await import("../../../scripts/backfill-intake-notes")
   core = await import("@/lib/cryptoCore")
 })
 

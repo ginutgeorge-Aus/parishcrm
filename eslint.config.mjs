@@ -15,7 +15,7 @@ const eslintConfig = [
       // tokens. `npm run lint` doesn't pass --max-warnings, so this doesn't
       // fail CI today; it still surfaces in `eslint .` output for new violations.
       // Rule + fixture regex live in eslint-rules/rawPalette.cjs so the lint rule and
-      // its test (__tests__/lib/eslint-raw-palette-rule.test.ts) can't drift apart.
+      // its test (src/__tests__/lib/eslint-raw-palette-rule.test.ts) can't drift apart.
       "no-restricted-syntax": buildNoRestrictedSyntaxOptions("warn"),
     },
   },
