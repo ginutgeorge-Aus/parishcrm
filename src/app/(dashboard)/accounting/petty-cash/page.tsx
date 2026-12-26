@@ -77,8 +77,10 @@ export default async function PettyCashPage(
   const [sessionsFigure, ledgerCents] = await prisma
     .$transaction(
       async (tx) => {
-        const figure = await getSessionsCash(tx).catch(() => null)
-        const ledgerFigure = await getCashLedgerCents(sydneyToday(), tx).catch(() => null)
+        // No per-read catch: Postgres aborts the transaction after a failed statement, so the outer catch is the
+        // only place a read error can be handled.
+        const figure = await getSessionsCash(tx)
+        const ledgerFigure = await getCashLedgerCents(sydneyToday(), tx)
         return [figure, ledgerFigure] as const
       },
       { isolationLevel: "RepeatableRead" }
@@ -180,7 +182,11 @@ export default async function PettyCashPage(
           <p className="mt-1 text-xs text-warning">
             Cash ledger balance as at today is {fmt(centsToNumber(comparison.ledgerCents))} — sessions are{" "}
             {fmt(centsToNumber(Math.abs(comparison.differenceCents)))}{" "}
-            {comparison.differenceCents > 0 ? "higher" : "lower"}. Check for unrecorded cash-outs, future-dated
+            {comparison.differenceCents > 0 ? "higher" : "lower"}
+            {sessionsFigure !== null && sessionsFigure.comparableCents !== sessionsFigure.runningCents
+              ? " (not counting counted-cash differences carried into the opening balance)"
+              : ""}
+            . Check for unrecorded cash-outs, future-dated
             entries or entries missing from the ledger.
           </p>
         )}

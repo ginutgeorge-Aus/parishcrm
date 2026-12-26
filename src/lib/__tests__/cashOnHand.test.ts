@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma"
 jest.mock("@/lib/prisma", () => ({
   prisma: {
     pettyCashSession: { findMany: jest.fn(), findUnique: jest.fn() },
-    auditLog: { findFirst: jest.fn() },
+    auditLog: { findMany: jest.fn().mockResolvedValue([]) },
     paymentAccount: { findMany: jest.fn() },
     accountOpeningBalance: { findMany: jest.fn() },
     transaction: { aggregate: jest.fn() },
@@ -65,120 +65,163 @@ describe("getSessionsCash", () => {
         findMany: jest.fn().mockResolvedValue([s(1, "14-DEC-2025")]),
         findUnique: jest.fn().mockResolvedValue({ openingBalance: "1.00", receipts: [], expenses: [], transfers: [] }),
       },
-      auditLog: { findFirst: jest.fn().mockResolvedValue(null) },
+      auditLog: { findMany: jest.fn().mockResolvedValue([]) },
       accountOpeningBalance: { findMany: jest.fn().mockResolvedValue([]) },
     }
     expect(await getSessionsCash(tx as never)).toEqual({ runningCents: 100, comparableCents: 100 })
     expect(tx.pettyCashSession.findMany).toHaveBeenCalled()
   })
-  it("excludes counted variances inherited through the auto-open chain", async () => {
-    // Session 3 auto-opened from 2 (counted $5 short), 2 auto-opened from 1 (counted $2 over), 1 is manual.
-    const carried: Record<number, number | undefined> = { 3: 2, 2: 1 }
-    const closed: Record<number, string> = { 2: "-5.00", 1: "2.00" }
-    const tx = {
+  type Row = { id: number; title: string; openedAt?: string; status?: string; closingVariance?: string | null; closedAt?: string }
+  // Builds a transaction client from a session table, the auto-open provenance (id -> carried-from id) and CASH anchors.
+  const mkTx = (rows: Row[], carried: Record<number, number>, anchors: string[] = []) => {
+    const full = (r: Row) => ({
+      ...r,
+      openedAt: new Date(r.openedAt ?? "2025-01-01T00:00:00Z"),
+      closedAt: r.closedAt ? new Date(r.closedAt) : null,
+      closingVariance: r.closingVariance ?? null,
+      status: r.status ?? "OPEN",
+    })
+    const byId = new Map(rows.map((r) => [r.id, full(r)]))
+    const latestId = rows.reduce((m, r) => (r.id > m ? r.id : m), 0)
+    return {
       pettyCashSession: {
-        findMany: jest.fn().mockResolvedValue([s(1, "07-DEC-2025"), s(2, "14-DEC-2025"), s(3, "21-DEC-2025")]),
+        findMany: jest.fn().mockImplementation(async ({ where }: { where?: { id?: { in: number[] } } }) =>
+          where?.id ? where.id.in.map((i) => byId.get(i)).filter(Boolean) : rows.map(full)),
         findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: number } }) =>
-          where.id === 3
-            ? { openingBalance: "95.00", receipts: [], expenses: [], transfers: [] }
-            : { status: "CLOSED", closingVariance: closed[where.id] }),
+          where.id === latestId ? { openingBalance: LATEST_OPENING, receipts: [], expenses: [], transfers: [] } : byId.get(where.id)),
       },
       auditLog: {
-        findFirst: jest.fn().mockImplementation(async ({ where }: { where: { resourceId: number } }) => {
-          const from = carried[where.resourceId]
-          return from === undefined ? null : { metadata: { carriedFromSessionId: from } }
-        }),
+        findMany: jest.fn().mockResolvedValue(Object.entries(carried).map(([id, from]) => ({ resourceId: Number(id), metadata: { carriedFromSessionId: from } }))),
       },
-      accountOpeningBalance: { findMany: jest.fn().mockResolvedValue([]) },
+      accountOpeningBalance: { findMany: jest.fn().mockResolvedValue(anchors.map((a) => ({ asOfDate: new Date(a) }))) },
     }
+  }
+  let LATEST_OPENING = "95.00"
+  beforeEach(() => { LATEST_OPENING = "95.00" })
+
+  it("excludes counted variances inherited through the auto-open chain", async () => {
+    // Session 3 auto-opened from 2 (counted $5 short), 2 auto-opened from 1 (counted $2 over), 1 is manual.
+    const tx = mkTx(
+      [
+        { id: 1, title: "07-DEC-2025", status: "CLOSED", closingVariance: "2.00", closedAt: "2025-12-08T00:00:00Z" },
+        { id: 2, title: "14-DEC-2025", status: "CLOSED", closingVariance: "-5.00", closedAt: "2025-12-15T00:00:00Z", openedAt: "2025-12-08T01:00:00Z" },
+        { id: 3, title: "21-DEC-2025", openedAt: "2025-12-15T01:00:00Z" },
+      ],
+      { 3: 2, 2: 1 },
+    )
     // 9500 running balance - (-500 + 200) = 9800: the ledger never saw either variance.
     expect(await getSessionsCash(tx as never)).toEqual({ runningCents: 9500, comparableCents: 9800 })
   })
-  it("ignores a still-open prior and a count-less close", async () => {
-    const tx = {
-      pettyCashSession: {
-        findMany: jest.fn().mockResolvedValue([s(1, "07-DEC-2025"), s(2, "14-DEC-2025")]),
-        findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: number } }) =>
-          where.id === 2
-            ? { openingBalance: "10.00", receipts: [], expenses: [], transfers: [] }
-            : { status: "OPEN", closingVariance: null }),
-      },
-      auditLog: { findFirst: jest.fn().mockImplementation(async ({ where }: { where: { resourceId: number } }) => (where.resourceId === 2 ? { metadata: { carriedFromSessionId: 1 } } : null)) },
-      accountOpeningBalance: { findMany: jest.fn().mockResolvedValue([]) },
-    }
+  it("walks the chain with two bulk reads, not per hop", async () => {
+    const tx = mkTx(
+      [
+        { id: 1, title: "07-DEC-2025", status: "CLOSED", closingVariance: "2.00", closedAt: "2025-12-08T00:00:00Z" },
+        { id: 2, title: "14-DEC-2025", status: "CLOSED", closingVariance: "-5.00", closedAt: "2025-12-15T00:00:00Z", openedAt: "2025-12-08T01:00:00Z" },
+        { id: 3, title: "21-DEC-2025", openedAt: "2025-12-15T01:00:00Z" },
+      ],
+      { 3: 2, 2: 1 },
+    )
+    await getSessionsCash(tx as never)
+    expect(tx.auditLog.findMany).toHaveBeenCalledTimes(1)
+    expect(tx.pettyCashSession.findMany).toHaveBeenCalledTimes(2) // session list + chain rows
+  })
+  it("ignores a still-open prior", async () => {
+    const tx = mkTx([{ id: 1, title: "07-DEC-2025" }, { id: 2, title: "14-DEC-2025" }], { 2: 1 })
+    LATEST_OPENING = "10.00"
+    expect(await getSessionsCash(tx as never)).toEqual({ runningCents: 1000, comparableCents: 1000 })
+  })
+  it("ignores a CLOSED prior whose closingVariance is null (count-less close)", async () => {
+    const tx = mkTx([{ id: 1, title: "07-DEC-2025", status: "CLOSED", closingVariance: null, closedAt: "2025-12-08T00:00:00Z" }, { id: 2, title: "14-DEC-2025", openedAt: "2025-12-08T01:00:00Z" }], { 2: 1 })
+    LATEST_OPENING = "10.00"
     expect(await getSessionsCash(tx as never)).toEqual({ runningCents: 1000, comparableCents: 1000 })
   })
   it("skips a variance closed before the CASH opening-balance anchor (baseline already counts it)", async () => {
     // Session 2 auto-opened from 1 (counted $10 short, closed 2025-12-14); CASH opening balance anchored 2025-12-21.
-    const mk = (anchor: string) => ({
-      pettyCashSession: {
-        findMany: jest.fn().mockResolvedValue([s(1, "14-DEC-2025"), s(2, "21-DEC-2025")]),
-        findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: number } }) =>
-          where.id === 2
-            ? { openingBalance: "90.00", receipts: [], expenses: [], transfers: [] }
-            : { status: "CLOSED", closingVariance: "-10.00", closedAt: new Date("2025-12-14T05:00:00Z"), title: "14-DEC-2025", openedAt: new Date("2025-12-07T00:00:00Z") }),
-      },
-      auditLog: { findFirst: jest.fn().mockImplementation(async ({ where }: { where: { resourceId: number } }) => (where.resourceId === 2 ? { metadata: { carriedFromSessionId: 1 } } : null)) },
-      accountOpeningBalance: { findMany: jest.fn().mockResolvedValue([{ asOfDate: new Date(anchor) }]) },
-    })
+    const mk = (anchor: string) => {
+      LATEST_OPENING = "90.00"
+      return mkTx(
+        [
+          { id: 1, title: "14-DEC-2025", status: "CLOSED", closingVariance: "-10.00", closedAt: "2025-12-14T05:00:00Z" },
+          { id: 2, title: "21-DEC-2025", openedAt: "2025-12-14T06:00:00Z" },
+        ],
+        { 2: 1 },
+        [anchor],
+      )
+    }
     expect(await getSessionsCash(mk("2025-12-21T00:00:00Z") as never)).toEqual({ runningCents: 9000, comparableCents: 9000 })
     // Anchor earlier than the close: the variance happened inside the ledger period, so it is still excluded from drift.
     expect(await getSessionsCash(mk("2025-12-01T00:00:00Z") as never)).toEqual({ runningCents: 9000, comparableCents: 10000 })
   })
-  it("treats a close on the anchor day as already in the baseline (as-of dates sit at 00:00 UTC)", async () => {
-    const tx = {
-      pettyCashSession: {
-        findMany: jest.fn().mockResolvedValue([s(1, "14-DEC-2025"), s(2, "21-DEC-2025")]),
-        findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: number } }) =>
-          where.id === 2
-            ? { openingBalance: "90.00", receipts: [], expenses: [], transfers: [] }
-            : { status: "CLOSED", closingVariance: "-10.00", closedAt: new Date("2025-12-14T15:00:00Z"), title: "14-DEC-2025", openedAt: new Date("2025-12-07T00:00:00Z") }),
-      },
-      auditLog: { findFirst: jest.fn().mockImplementation(async ({ where }: { where: { resourceId: number } }) => (where.resourceId === 2 ? { metadata: { carriedFromSessionId: 1 } } : null)) },
-      accountOpeningBalance: { findMany: jest.fn().mockResolvedValue([{ asOfDate: new Date("2025-12-14T00:00:00Z") }]) },
-    }
-    expect(await getSessionsCash(tx as never)).toEqual({ runningCents: 9000, comparableCents: 9000 })
+  it("reports no comparison when the prior closed on the anchor day (order against the anchor is unknowable)", async () => {
+    LATEST_OPENING = "90.00"
+    const tx = mkTx(
+      [
+        { id: 1, title: "14-DEC-2025", status: "CLOSED", closingVariance: "-10.00", closedAt: "2025-12-14T15:00:00Z" },
+        { id: 2, title: "21-DEC-2025", openedAt: "2025-12-14T16:00:00Z" },
+      ],
+      { 2: 1 },
+      ["2025-12-14T00:00:00Z"],
+    )
+    expect(await getSessionsCash(tx as never)).toEqual({ runningCents: 9000, comparableCents: null })
+  })
+  it("reports no comparison when a count closed between two differing CASH anchors", async () => {
+    LATEST_OPENING = "90.00"
+    const tx = mkTx(
+      [
+        { id: 1, title: "14-DEC-2025", status: "CLOSED", closingVariance: "-10.00", closedAt: "2025-12-14T15:00:00Z" },
+        { id: 2, title: "21-DEC-2025", openedAt: "2025-12-14T16:00:00Z" },
+      ],
+      { 2: 1 },
+      ["2025-12-01T00:00:00Z", "2025-12-20T00:00:00Z"],
+    )
+    expect(await getSessionsCash(tx as never)).toEqual({ runningCents: 9000, comparableCents: null })
   })
   it("skips a prior's variance when its successor had already closed (the count never rolled in)", async () => {
     // 3 auto-opened from 2, 2 auto-opened from 1. 2 closed (05:00) BEFORE 1 closed (09:00): 1's count never reached 2 or 3.
     // 2's own variance (-$5) did reach 3 through the close-time roll-forward.
-    const carried: Record<number, number | undefined> = { 3: 2, 2: 1 }
-    const rows: Record<number, object> = {
-      2: { status: "CLOSED", closingVariance: "-5.00", closedAt: new Date("2025-12-20T05:00:00Z"), title: "14-DEC-2025", openedAt: new Date("2025-12-14T00:00:00Z") },
-      1: { status: "CLOSED", closingVariance: "-10.00", closedAt: new Date("2025-12-20T09:00:00Z"), title: "07-DEC-2025", openedAt: new Date("2025-12-07T00:00:00Z") },
-    }
-    const tx = {
-      pettyCashSession: {
-        findMany: jest.fn().mockResolvedValue([s(1, "07-DEC-2025"), s(2, "14-DEC-2025"), s(3, "21-DEC-2025")]),
-        findUnique: jest.fn().mockImplementation(async ({ where, select }: { where: { id: number }; select: object }) =>
-          where.id === 3 && "receipts" in select ? { openingBalance: "95.00", receipts: [], expenses: [], transfers: [] }
-            : where.id === 3 ? { status: "OPEN", closedAt: null }
-            : rows[where.id]),
-      },
-      auditLog: {
-        findFirst: jest.fn().mockImplementation(async ({ where }: { where: { resourceId: number } }) => {
-          const from = carried[where.resourceId]
-          return from === undefined ? null : { metadata: { carriedFromSessionId: from } }
-        }),
-      },
-      accountOpeningBalance: { findMany: jest.fn().mockResolvedValue([]) },
-    }
+    const tx = mkTx(
+      [
+        { id: 1, title: "07-DEC-2025", status: "CLOSED", closingVariance: "-10.00", closedAt: "2025-12-20T09:00:00Z", openedAt: "2025-12-07T00:00:00Z" },
+        { id: 2, title: "14-DEC-2025", status: "CLOSED", closingVariance: "-5.00", closedAt: "2025-12-20T05:00:00Z", openedAt: "2025-12-14T00:00:00Z" },
+        { id: 3, title: "21-DEC-2025", openedAt: "2025-12-20T06:00:00Z" },
+      ],
+      { 3: 2, 2: 1 },
+    )
     // Only 2's -$5 counts: 9500 - (-500) = 10000 (not 9500 - (-1500) = 11000).
     expect(await getSessionsCash(tx as never)).toEqual({ runningCents: 9500, comparableCents: 10000 })
   })
+  it("skips a count that never reached a later auto-opened session (roll-forward only updates the immediate open successor)", async () => {
+    // A(1), B(2), C(3) auto-opened in sequence while predecessors stayed OPEN; A then closes with a -$10 count.
+    // Only B's opening was rolled; C (created before A closed) still holds the old balance.
+    LATEST_OPENING = "100.00"
+    const tx = mkTx(
+      [
+        { id: 1, title: "07-DEC-2025", status: "CLOSED", closingVariance: "-10.00", closedAt: "2025-12-25T00:00:00Z", openedAt: "2025-12-07T00:00:00Z" },
+        { id: 2, title: "14-DEC-2025", openedAt: "2025-12-14T00:00:00Z" },
+        { id: 3, title: "21-DEC-2025", openedAt: "2025-12-21T00:00:00Z" },
+      ],
+      { 3: 2, 2: 1 },
+    )
+    expect(await getSessionsCash(tx as never)).toEqual({ runningCents: 10000, comparableCents: 10000 })
+  })
+  it("keeps a count that reached a later session created after the prior closed (it copied the rolled opening)", async () => {
+    LATEST_OPENING = "90.00"
+    const tx = mkTx(
+      [
+        { id: 1, title: "07-DEC-2025", status: "CLOSED", closingVariance: "-10.00", closedAt: "2025-12-18T00:00:00Z", openedAt: "2025-12-07T00:00:00Z" },
+        { id: 2, title: "14-DEC-2025", openedAt: "2025-12-14T00:00:00Z" },
+        { id: 3, title: "21-DEC-2025", openedAt: "2025-12-21T00:00:00Z" },
+      ],
+      { 3: 2, 2: 1 },
+    )
+    expect(await getSessionsCash(tx as never)).toEqual({ runningCents: 9000, comparableCents: 10000 })
+  })
   it("reports no comparison basis when the auto-open chain exceeds the walk limit", async () => {
     // Every session carries from the previous one (endless chain), so the 200-hop walk is partial.
-    const tx = {
-      pettyCashSession: {
-        findMany: jest.fn().mockResolvedValue([s(1000, "21-DEC-2025")]),
-        findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: number } }) =>
-          where.id === 1000
-            ? { openingBalance: "10.00", receipts: [], expenses: [], transfers: [] }
-            : { status: "CLOSED", closingVariance: "-1.00" }),
-      },
-      auditLog: { findFirst: jest.fn().mockImplementation(async ({ where }: { where: { resourceId: number } }) => ({ metadata: { carriedFromSessionId: where.resourceId - 1 } })) },
-      accountOpeningBalance: { findMany: jest.fn().mockResolvedValue([]) },
-    }
+    const carried: Record<number, number> = {}
+    for (let i = 1000; i > 700; i--) carried[i] = i - 1
+    LATEST_OPENING = "10.00"
+    const tx = mkTx([{ id: 1000, title: "21-DEC-2025" }], carried)
     expect(await getSessionsCash(tx as never)).toEqual({ runningCents: 1000, comparableCents: null })
   })
   it("returns null with no sessions", async () => {

@@ -21,7 +21,7 @@ export type CashComparison = {
  * openedAt). The latest session's figure already carries every earlier session forward, so it is
  * the single cash-on-hand figure; summing sessions would double-count the carried float.
  * @param sessions candidate sessions
- * @returns the latest session, or null when none has a parseable title
+ * @returns the latest session (a title that does not parse falls back to its openedAt), or null for an empty list
  */
 export function pickLatestSession<T extends { id: number; title: string; openedAt: Date }>(sessions: T[]): T | null {
   let best: T | null = null
@@ -72,64 +72,99 @@ export function compareCashOnHand(sessionsCents: number, ledgerCents: number | n
 /** Longest auto-open chain walked when summing inherited counted variances (a weekly chain, so ~4 years). */
 const MAX_CARRY_HOPS = 200
 
+/** Earliest and latest CASH opening-balance anchor dates (each stored at 00:00 UTC). */
+type AnchorSpan = { first: Date; last: Date }
+
+type ChainRow = {
+  status?: string
+  closingVariance?: Money | null
+  closedAt?: Date | null
+  title?: string
+  openedAt?: Date
+}
+
 /**
  * Counted variances (counted cash minus system balance) already baked into a session's opening balance
  * through the auto-open chain. A closed session opens its successor from the physical count, and that
  * variance is never posted to the ledger, so it must not read as ledger drift. Follows the
  * `carriedFromSessionId` provenance written when a session is auto-opened (the same link the close-time
- * roll-forward uses), so both successor creation and roll-forward are covered. Manually opened sessions
- * have no provenance and break the chain: their opening is a manual figure, not an inherited count.
- * A variance from a session closed on or before the `baselineFrom` day is skipped: the CASH opening balance is
- * anchored at or after it, so the ledger baseline already reflects the counted figure (an as-of date is stored
- * at 00:00 UTC, so a same-day close is treated as reflected).
- * A variance is also skipped when its successor had already closed before the prior session closed: the
- * close-time roll-forward only reaches a still-OPEN successor, so that count never entered the successor's
- * opening balance.
+ * roll-forward uses). Manually opened sessions have no provenance and break the chain: their opening is a
+ * manual figure, not an inherited count.
+ * Two bulk reads (all provenance rows, then the chain's sessions) keep this cheap inside the page's
+ * interactive transaction; the walk itself is in memory.
+ * A variance counts only if it actually reached the walked session's opening: the close-time roll-forward
+ * updates just the immediate OPEN successor, and a later session copies its predecessor's opening only if
+ * created after that update, so each link of the chain is checked.
+ * A variance is skipped when the prior closed before the first CASH anchor day (the ledger baseline already
+ * reflects the count) and the comparison is unavailable (null) when the prior closed from the first anchor day
+ * through the last anchor day: a date-only anchor cannot be ordered against a same-day close, and
+ * differently anchored accounts do not share one baseline.
  * @param db client or transaction client
  * @param sessionId the session whose opening balance to trace back from
- * @param baselineFrom latest CASH opening-balance anchor date, or null when there is none
- * @returns summed inherited variance in cents (negative for a shortfall), or null when the chain is longer
- *   than the walk limit so the total would be partial
+ * @param anchors earliest and latest CASH opening-balance anchor dates, or null when there are none
+ * @returns summed inherited variance in cents (negative for a shortfall), or null when the total cannot be
+ *   established (chain longer than the walk limit, or an ambiguous anchor ordering)
  */
-async function inheritedVarianceCents(db: Db, sessionId: number, baselineFrom: Date | null): Promise<number | null> {
-  let total = 0
-  let id = sessionId
-  const seen = new Set<number>([id])
-  const baselineEnd = baselineFrom === null ? null : endOfDayUTC(baselineFrom)
-  const start = await db.pettyCashSession.findUnique({ where: { id }, select: { status: true, closedAt: true } })
-  // When the session we walk from closed (null while open or unknown): a prior's count only reached it if it was still open.
-  let successorClosedAt: Date | null = start?.status === "CLOSED" ? (start.closedAt ?? null) : null
+async function inheritedVarianceCents(db: Db, sessionId: number, anchors: AnchorSpan | null): Promise<number | null> {
+  const logs = await db.auditLog.findMany({
+    where: { action: "PETTY_CASH_SESSION_AUTO_OPENED", resourceType: "PettyCashSession" },
+    orderBy: { id: "asc" },
+    select: { resourceId: true, metadata: true },
+  })
+  // Later rows overwrite earlier ones, so the newest provenance wins per session.
+  const carriedFrom = new Map<number, number>()
+  for (const l of logs) {
+    const from = (l.metadata as { carriedFromSessionId?: unknown } | null | undefined)?.carriedFromSessionId
+    if (typeof l.resourceId === "number" && typeof from === "number") carriedFrom.set(l.resourceId, from)
+  }
+  const ids = [sessionId]
+  const seen = new Set<number>(ids)
   for (let hops = 0; hops < MAX_CARRY_HOPS; hops++) {
-    const log = await db.auditLog.findFirst({
-      where: { action: "PETTY_CASH_SESSION_AUTO_OPENED", resourceType: "PettyCashSession", resourceId: id },
-      orderBy: { id: "desc" },
-      select: { metadata: true },
-    })
-    const from = (log?.metadata as { carriedFromSessionId?: unknown } | null | undefined)?.carriedFromSessionId
-    if (typeof from !== "number" || seen.has(from)) return total
-    const prior = await db.pettyCashSession.findUnique({
-      where: { id: from },
-      select: { status: true, closingVariance: true, closedAt: true, title: true, openedAt: true },
-    })
-    if (prior?.status === "CLOSED" && prior.closingVariance !== null && prior.closingVariance !== undefined) {
-      // Only date the close when a baseline or a closed successor makes it matter.
-      const priorClosed = baselineEnd === null && successorClosedAt === null ? null : (prior.closedAt ?? sessionDateFromTitle(prior.title) ?? prior.openedAt)
-      const afterBaseline = baselineEnd === null || (priorClosed !== null && priorClosed > baselineEnd)
-      const reachedSuccessor = successorClosedAt === null || (priorClosed !== null && successorClosedAt >= priorClosed)
-      if (afterBaseline && reachedSuccessor) total += toCents(prior.closingVariance)
-    }
-    successorClosedAt = prior?.status === "CLOSED" ? (prior.closedAt ?? null) : null
+    const from = carriedFrom.get(ids[ids.length - 1])
+    if (from === undefined || seen.has(from)) break
+    ids.push(from)
     seen.add(from)
-    id = from
   }
   // Walk limit reached: only a link still to follow makes the total partial.
-  const next = await db.auditLog.findFirst({
-    where: { action: "PETTY_CASH_SESSION_AUTO_OPENED", resourceType: "PettyCashSession", resourceId: id },
-    orderBy: { id: "desc" },
-    select: { metadata: true },
+  const more = carriedFrom.get(ids[ids.length - 1])
+  if (ids.length > MAX_CARRY_HOPS && more !== undefined && !seen.has(more)) return null
+  if (ids.length === 1) return 0
+  const rows = await db.pettyCashSession.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, status: true, closingVariance: true, closedAt: true, title: true, openedAt: true },
   })
-  const more = (next?.metadata as { carriedFromSessionId?: unknown } | null | undefined)?.carriedFromSessionId
-  return typeof more === "number" && !seen.has(more) ? null : total
+  const byId = new Map<number, ChainRow>(rows.map((r) => [r.id, r]))
+  const chain = ids.map((id) => byId.get(id))
+  const closedAtOf = (r: ChainRow | undefined) => (r?.status === "CLOSED" ? (r.closedAt ?? null) : null)
+  const anchorEnd = anchors === null ? null : endOfDayUTC(anchors.last)
+  let total = 0
+  for (let i = 1; i < chain.length; i++) {
+    const prior = chain[i]
+    if (prior?.status !== "CLOSED" || prior.closingVariance === null || prior.closingVariance === undefined) continue
+    const closed = prior.closedAt ?? (prior.title ? sessionDateFromTitle(prior.title) : null) ?? prior.openedAt ?? null
+    if (anchors !== null && anchorEnd !== null) {
+      if (closed === null) return null
+      if (closed < anchors.first) continue
+      if (closed <= anchorEnd) return null
+    }
+    let reached = true
+    for (let j = i - 1; j >= 0 && reached; j--) {
+      const next = chain[j]
+      const yClosed = closedAtOf(next)
+      if (j === i - 1) {
+        reached = yClosed === null || (closed !== null && yClosed >= closed)
+      } else {
+        const mid = chain[j + 1]
+        const midClosed = closedAtOf(mid)
+        const copied = closed !== null && next?.openedAt !== undefined && next.openedAt >= closed
+        const rolled =
+          midClosed !== null && (closed === null || midClosed >= closed) && (yClosed === null || yClosed >= midClosed)
+        reached = copied || rolled
+      }
+    }
+    if (reached) total += toCents(prior.closingVariance)
+  }
+  return total
 }
 
 /** The cash-on-hand figure shown, plus the basis used to compare it with the ledger. */
@@ -167,8 +202,14 @@ export async function getSessionsCash(db: Db = prisma): Promise<SessionsCash | n
     where: { paymentAccount: { kind: "CASH" } },
     select: { asOfDate: true },
   })
-  const baselineFrom = anchors.reduce<Date | null>((m, a) => (m === null || a.asOfDate > m ? a.asOfDate : m), null)
-  const inherited = await inheritedVarianceCents(db, latest.id, baselineFrom)
+  const span = anchors.reduce<AnchorSpan | null>(
+    (m, a) =>
+      m === null
+        ? { first: a.asOfDate, last: a.asOfDate }
+        : { first: a.asOfDate < m.first ? a.asOfDate : m.first, last: a.asOfDate > m.last ? a.asOfDate : m.last },
+    null,
+  )
+  const inherited = await inheritedVarianceCents(db, latest.id, span)
   return { runningCents, comparableCents: inherited === null ? null : runningCents - inherited }
 }
 

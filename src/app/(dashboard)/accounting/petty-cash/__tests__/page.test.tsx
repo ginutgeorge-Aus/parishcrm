@@ -142,10 +142,13 @@ it("shows the unadjusted running balance as the headline while comparing on the 
   expect(html).toContain("Matches the cash ledger balance")
 })
 
-it("still renders the list when the ledger lookup fails", async () => {
+it("still renders the list, with the figure blanked, when the ledger lookup fails", async () => {
   ;(auth as jest.Mock).mockResolvedValue({ user: { id: "4", role: "AUDITOR" } })
   ;(getCashLedgerCents as jest.Mock).mockRejectedValueOnce(new Error("db"))
-  expect(await render()).toContain("opening balance for every cash account")
+  const html = await render()
+  expect(html).toContain("No session figure available yet")
+  expect(html).not.toContain("opening balance for every cash account")
+  expect(html).toContain("Sunday 2026-12-13")
 })
 
 it("does not read candidates for read-only roles", async () => {
