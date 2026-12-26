@@ -22,7 +22,7 @@ export default async function BirthdaysPage(props: Readonly<{
   const windowDays = (BIRTHDAY_WINDOWS as readonly number[]).includes(parsed) ? parsed : 7
 
   const rows = await prisma.person.findMany({
-    where: { dateOfBirth: { not: null }, archivedAt: null },
+    where: { dateOfBirth: { not: null }, archivedAt: null, deceasedAt: null },
     // Safety net: cap decryption cost. One past the cap detects
     // truncation; deterministic order so the kept set is stable.
     orderBy: { id: "asc" },

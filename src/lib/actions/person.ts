@@ -289,6 +289,40 @@ export async function restorePerson(id: number, familyId: number): Promise<Actio
 }
 
 /**
+ * Mark a person deceased, or clear the mark (#3475). Editors. The person stays on the family and in
+ * every record; the flag only stops birthday emails to them and anniversary emails to their couple.
+ * Conditional write, so a repeat or a concurrent change is reported, not double-audited.
+ * @param id Person.id
+ * @param familyId expected family (IDOR guard)
+ * @param deceased true to mark deceased, false to clear
+ */
+export async function setPersonDeceased(id: number, familyId: number, deceased: boolean): Promise<ActionResult> {
+  return guardedAction(
+    { guard: canEdit, args: z.tuple([pgIdArg, pgIdArg, z.boolean()]) },
+    [id, familyId, deceased],
+    async ({ session }, [id, familyId, deceased]): Promise<ActionResult> => {
+      const person = await prisma.person.findUnique({ where: { id }, select: { familyId: true, archivedAt: true } })
+      if (person?.familyId !== familyId || person.archivedAt) return { error: "Person not found" }
+      const changed = await prisma.$transaction(async (tx) => {
+        const r = await tx.person.updateMany({
+          where: { id, familyId, archivedAt: null, deceasedAt: deceased ? null : { not: null } },
+          data: { deceasedAt: deceased ? new Date() : null },
+        })
+        if (r.count === 0) return false
+        await logAuditTx(tx, actorId(session), deceased ? "PERSON_MARKED_DECEASED" : "PERSON_DECEASED_CLEARED", "Person", id, { familyId })
+        return true
+      })
+      if (!changed) return { error: deceased ? "Person is already marked deceased" : "Person is not marked deceased" }
+      revalidatePath(`/people/${id}`)
+      revalidatePath(`/families/${familyId}`)
+      revalidatePath("/people/birthdays")
+      revalidatePath("/people/anniversaries")
+      return undefined
+    },
+  )
+}
+
+/**
  * Permanently delete an already-archived person (ADMIN only; AUD-5-07: archive first) unless giving/receipt or sacramental
  * register records link to them. Clearances cascade with the person, so each is audited as
  * CLEARANCE_REMOVED (cascade) in the same transaction as the delete.

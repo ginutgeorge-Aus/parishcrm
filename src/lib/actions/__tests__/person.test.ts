@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { createPerson, updatePerson, deletePerson, archivePerson, restorePerson } from "@/lib/actions/person"
+import { createPerson, updatePerson, deletePerson, archivePerson, restorePerson, setPersonDeceased } from "@/lib/actions/person"
 import { prisma } from "@/lib/prisma"
 import { auth } from "@/auth"
 import { revalidatePath } from "next/cache"
@@ -289,6 +289,54 @@ describe("restorePerson (AUD-5-07)", () => {
     ;(prisma.person.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
     expect(await restorePerson(3, 5)).toEqual({ error: "Person could not be restored — reload and try again" })
     expect(logAuditTx).not.toHaveBeenCalledWith(tx, 1, "PERSON_RESTORED", "Person", 3, { familyId: 5 })
+  })
+})
+
+describe("setPersonDeceased (#3475)", () => {
+  it("rejects roles that cannot edit, before any read", async () => {
+    for (const role of ["VIEWER", "AUDITOR", "TEACHER"]) {
+      ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role } })
+      expect(await setPersonDeceased(3, 5, true)).toEqual({ error: "Unauthorized" })
+    }
+    expect(prisma.person.findUnique).not.toHaveBeenCalled()
+  })
+
+  it("rejects a familyId mismatch and an archived person", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "OFFICE_ADMIN" } })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValueOnce({ familyId: 99, archivedAt: null })
+    expect(await setPersonDeceased(3, 5, true)).toEqual({ error: "Person not found" })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValueOnce({ familyId: 5, archivedAt: new Date() })
+    expect(await setPersonDeceased(3, 5, true)).toEqual({ error: "Person not found" })
+    expect(prisma.person.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("marks deceased with a conditional write and audits in the same transaction", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "OFFICE_ADMIN" } })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5, archivedAt: null })
+    ;(prisma.person.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    expect(await setPersonDeceased(3, 5, true)).toBeUndefined()
+    expect(prisma.person.updateMany).toHaveBeenCalledWith({
+      where: { id: 3, familyId: 5, archivedAt: null, deceasedAt: null },
+      data: { deceasedAt: expect.any(Date) },
+    })
+    expect(logAuditTx).toHaveBeenCalledWith(tx, 1, "PERSON_MARKED_DECEASED", "Person", 3, { familyId: 5 })
+    expect(revalidatePath).toHaveBeenCalledWith("/families/5")
+  })
+
+  it("clears the flag, and reports a repeat without auditing", async () => {
+    ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "PASTOR" } })
+    ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({ familyId: 5, archivedAt: null })
+    ;(prisma.person.updateMany as jest.Mock).mockResolvedValueOnce({ count: 1 })
+    expect(await setPersonDeceased(3, 5, false)).toBeUndefined()
+    expect(prisma.person.updateMany).toHaveBeenLastCalledWith({
+      where: { id: 3, familyId: 5, archivedAt: null, deceasedAt: { not: null } },
+      data: { deceasedAt: null },
+    })
+    expect(logAuditTx).toHaveBeenCalledWith(tx, 1, "PERSON_DECEASED_CLEARED", "Person", 3, { familyId: 5 })
+    jest.mocked(logAuditTx).mockClear()
+    ;(prisma.person.updateMany as jest.Mock).mockResolvedValueOnce({ count: 0 })
+    expect(await setPersonDeceased(3, 5, false)).toEqual({ error: "Person is not marked deceased" })
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })
 
