@@ -229,6 +229,8 @@ export async function GET(req: NextRequest) {
             take,
             include,
           })
+          // Client cancelled while the page query was in flight: cancel() already wrote the audit row.
+          if (finished) return
           if (page.length > 0) {
             controller.enqueue(encoder.encode(page.map((tx) => `\n${transactionCsvLine(decryptRow(tx))}`).join("")))
             sent += page.length
