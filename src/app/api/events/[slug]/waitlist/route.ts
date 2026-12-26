@@ -17,7 +17,7 @@ const MAX_BODY_BYTES = 100 * 1024
 const BodySchema = z.object({
   ticketTypeId: z.number().int().positive(),
   name: z.string().min(1).max(100, "Too long"),
-  email: z.string().email("Enter a valid email address").max(255, "Too long"),
+  email: z.string().email("Invalid email address").max(255, "Too long"),
   website: z.string().max(200, "Too long").optional(),
   formToken: z.string().max(200, "Too long").optional(),
   // Optional Cloudflare Turnstile response — only verified when

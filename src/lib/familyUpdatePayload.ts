@@ -50,7 +50,7 @@ const MemberSchema = z.object({
     .optional()
     .transform((v) => v?.trim() || null)
     .nullable()
-    .refine((v) => v === null || z.string().email("Enter a valid email address").safeParse(v).success, {
+    .refine((v) => v === null || z.string().email("Invalid email address").safeParse(v).success, {
       message: "Invalid email address",
     }),
   mobile: str(50),

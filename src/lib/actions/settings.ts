@@ -139,7 +139,7 @@ const CHURCH_INFO_FIELD_SCHEMAS = {
 function normaliseRecipientList(value: string): string | null {
   const parts = value.split(",").map((s) => s.trim()).filter(Boolean)
   if (parts.length === 0 || parts.length > MAX_RECIPIENTS) return null
-  if (parts.some((p) => !z.string().email("Enter a valid email address").max(255, "Too long").safeParse(p).success)) return null
+  if (parts.some((p) => !z.string().email("Invalid email address").max(255, "Too long").safeParse(p).success)) return null
   return parts.join(", ")
 }
 
@@ -220,7 +220,7 @@ function validateSettingValue(key: string, value: string): { error: string } | {
   if (paymentError) return paymentError
   // Email-valued keys must hold a real address (blank clears) — a bad value
   // causes silent sendEmail delivery failures later.
-  if (EMAIL_KEYS.has(key) && value !== "" && !z.string().email("Enter a valid email address").max(255, "Too long").safeParse(value).success) {
+  if (EMAIL_KEYS.has(key) && value !== "" && !z.string().email("Invalid email address").max(255, "Too long").safeParse(value).success) {
     return { error: "Invalid email address" }
   }
   // Multi-recipient keys hold a comma-separated list — validate each address and
@@ -303,7 +303,7 @@ export async function getIdleTimeoutMinutes(): Promise<number> {
 const ChurchInfoSchema = z.object({
   ...CHURCH_INFO_FIELD_SCHEMAS,
   // Optional: blank clears it (getChurchSettings falls back to env), otherwise must be a valid email.
-  churchEmail: z.union([z.literal(""), z.string().email("Enter a valid email address").max(255, "Too long")]).optional(),
+  churchEmail: z.union([z.literal(""), z.string().email("Invalid email address").max(255, "Too long")]).optional(),
   // Optional: blank clears it (getChurchSettings falls back to env / hides the
   // link), otherwise must be a valid URL. Drives the membership + family-update
   // "visit our website" / opt-out links.

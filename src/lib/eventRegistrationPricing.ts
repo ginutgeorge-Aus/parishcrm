@@ -85,7 +85,7 @@ const nameField = z.string().min(1).max(NAME_MAX, "Too long").refine(noLinks, NO
 const BodySchema = z.object({
   firstName: nameField,
   lastName: nameField,
-  email: z.string().email("Enter a valid email address").max(255, "Too long"),
+  email: z.string().email("Invalid email address").max(255, "Too long"),
   phone: z.string().max(50, "Too long").optional(),
   // Per-type quantity bound: unbounded quantities overflow the
   // Decimal(10,2) totalAmount column → unhandled 500 on this public route.
