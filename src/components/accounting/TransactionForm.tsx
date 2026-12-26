@@ -71,6 +71,7 @@ function fmtDateInput(d: Date) {
 export function TransactionForm({
   action,
   transaction,
+  prefill,
   accounts,
   families,
   funds,
@@ -79,6 +80,8 @@ export function TransactionForm({
 }: Readonly<{
   action: (_prev: ActionResult, formData: FormData) => Promise<ActionResult>
   transaction?: Transaction
+  /** New-entry defaults copied from an existing row (void and re-enter). Never makes the form an edit; date stays today. */
+  prefill?: Omit<Transaction, "id" | "updatedAt" | "date" | "accountId"> & { accountId: number | null }
   accounts: Account[]
   families: Family[]
   funds: { id: number; name: string }[]
@@ -87,17 +90,18 @@ export function TransactionForm({
   backQuery?: string
 }>) {
   const [state, onSubmit, isPending, errorSeq] = useRetainedForm(action)
+  const seed = transaction ?? prefill
 
   const incomeAccounts = accounts.filter((a) => a.type === AccountType.INCOME)
   const expenseAccounts = accounts.filter((a) => a.type === AccountType.EXPENSE)
 
-  const [selectedAccountId, setSelectedAccountId] = useState(idToStringOrEmpty(transaction?.accountId))
+  const [selectedAccountId, setSelectedAccountId] = useState(idToStringOrEmpty(seed?.accountId))
   // New entries preselect the account flagged Default (an active BANK account);
   // edits keep the row's own account. Without this the picker starts blank and
   // the "Default" flag never actually preselects a posting account.
   const defaultBankAccountId = findDefaultBankAccountId(paymentAccounts)
   const [paymentAccountId, setPaymentAccountId] = useState<string>(
-    initialPaymentAccountId(transaction?.paymentAccountId, defaultBankAccountId)
+    initialPaymentAccountId(seed?.paymentAccountId, defaultBankAccountId)
   )
   // The caller passes ALL accounts (active + inactive, both kinds) so a
   // deactivated-but-still-referenced BANK account keeps rendering here — same
@@ -107,15 +111,15 @@ export function TransactionForm({
   // it renders via the disabled sentinel below instead of the normal list.
   const bankAccounts = paymentAccounts.filter((a) => a.kind === "BANK")
   const currentPaymentAccount = paymentAccounts.find((a) => String(a.id) === paymentAccountId)
-  const [familyId, setFamilyId] = useState(idToStringOrEmpty(transaction?.familyId))
-  const [personId, setPersonId] = useState(idToStringOrEmpty(transaction?.personId))
+  const [familyId, setFamilyId] = useState(idToStringOrEmpty(seed?.familyId))
+  const [personId, setPersonId] = useState(idToStringOrEmpty(seed?.personId))
   const generalFundId = funds.find((f) => f.name === "General")?.id
   // Edit mode must reflect the row's actual fundId — including genuinely null
   // (unassigned) — never fall back to General, or saving an untouched select
   // silently reassigns the transaction to General. The General default
   // only applies when creating a brand-new transaction (no `transaction` prop).
   const [fundId, setFundId] = useState(
-    initialFundId(!!transaction, transaction?.fundId, generalFundId)
+    initialFundId(!!seed, seed?.fundId, generalFundId)
   )
 
   const selectedFamily = families.find((f) => String(f.id) === familyId)
@@ -125,7 +129,7 @@ export function TransactionForm({
   // No account selected → fall back to the row's stored type (edit) or INCOME
   // (new), matching the prior useState default + early-return-in-effect.
   const selectedAccount = accounts.find((a) => String(a.id) === selectedAccountId)
-  const derivedType = deriveTransactionType(selectedAccount?.type, transaction?.type)
+  const derivedType = deriveTransactionType(selectedAccount?.type, seed?.type)
 
   // Clear the selected member only when the user actually CHANGES the family,
   // never on the initial mount — an unconditional reset here wiped the
@@ -176,7 +180,7 @@ export function TransactionForm({
           <MoneyInput
             id="amount"
             name="amount"
-            defaultValue={transaction ? Number(transaction.amount).toFixed(2) : ""}
+            defaultValue={seed ? Number(seed.amount).toFixed(2) : ""}
             required
           />
         </div>
@@ -184,7 +188,7 @@ export function TransactionForm({
 
       <div className="space-y-1">
         <Label htmlFor="description">Description</Label>
-        <Input id="description" name="description" defaultValue={transaction?.description} required />
+        <Input id="description" name="description" defaultValue={seed?.description} required />
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -331,12 +335,12 @@ export function TransactionForm({
 
       <div className="space-y-1">
         <Label htmlFor="reference">Reference <span className="text-muted-foreground text-xs">(optional — cheque/envelope)</span></Label>
-        <Input id="reference" name="reference" defaultValue={transaction?.reference ?? ""} />
+        <Input id="reference" name="reference" defaultValue={seed?.reference ?? ""} />
       </div>
 
       <div className="space-y-1">
         <Label htmlFor="notes">Notes <span className="text-muted-foreground text-xs">(optional)</span></Label>
-        <Textarea id="notes" name="notes" defaultValue={transaction?.notes ?? ""} rows={2} />
+        <Textarea id="notes" name="notes" defaultValue={seed?.notes ?? ""} rows={2} />
       </div>
 
       {backQuery && <input type="hidden" name="back" value={backQuery} />}
