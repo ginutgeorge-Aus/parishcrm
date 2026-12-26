@@ -596,6 +596,7 @@ function alreadyHandled(message: string): boolean {
 
 /**
  * Email every unsent (DRAFT or FAILED) DGR receipt of one financial year, one after another.
+ * DRAFT receipts are attempted before FAILED ones, so failures that keep recurring cannot starve later drafts.
  * ADMIN/PASTOR only. Each receipt goes through {@link sendDgrReceipt}, so claiming, freezing,
  * audit and failure handling are identical to a single send; a failure on one receipt never stops the rest.
  *
@@ -611,12 +612,24 @@ export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error
     },
     [fyEndYear],
     async (_ctx, [year]) => {
-      const rows = await prisma.dgrReceipt.findMany({
-        where: { fyEndYear: year, status: { in: [DGR_STATUS.DRAFT, DGR_STATUS.FAILED] } },
+      // Never-attempted drafts go first; failed receipts only use the capacity left over, so a run of
+      // persistently failing receipts can never keep later drafts from being attempted.
+      const drafts = await prisma.dgrReceipt.findMany({
+        where: { fyEndYear: year, status: DGR_STATUS.DRAFT },
         orderBy: { seq: "asc" },
         take: BULK_SEND_CAP + 1,
         select: { id: true, receiptNo: true },
       })
+      const retries =
+        drafts.length > BULK_SEND_CAP
+          ? []
+          : await prisma.dgrReceipt.findMany({
+              where: { fyEndYear: year, status: DGR_STATUS.FAILED },
+              orderBy: { seq: "asc" },
+              take: BULK_SEND_CAP + 1 - drafts.length,
+              select: { id: true, receiptNo: true },
+            })
+      const rows = [...drafts, ...retries]
       if (rows.length === 0) return { error: "There are no unsent receipts for this financial year." }
       const batch = rows.slice(0, BULK_SEND_CAP)
       const more = rows.length > BULK_SEND_CAP

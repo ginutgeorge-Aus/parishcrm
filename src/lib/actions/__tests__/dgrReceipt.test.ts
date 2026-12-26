@@ -1065,6 +1065,53 @@ describe("sendDgrReceiptsForYear", () => {
     createdById: 1,
   })
 
+  /**
+   * Make the two bulk-send queries (DRAFT, then FAILED) return the given rows, honouring `take`.
+   *
+   * @param drafts Rows returned for the DRAFT query.
+   * @param failed Rows returned for the FAILED query.
+   */
+  const queue = (drafts: { id: number; receiptNo: string }[], failed: { id: number; receiptNo: string }[] = []) => {
+    ;(prisma.dgrReceipt.findMany as jest.Mock).mockImplementation(async ({ where, take }: { where: { status: string }; take: number }) =>
+      (where.status === "DRAFT" ? drafts : failed).slice(0, take)
+    )
+  }
+
+  it("attempts drafts before failed receipts and fills only the leftover capacity with failed ones", async () => {
+    queue([{ id: 5, receiptNo: "DGR-2025-005" }], [{ id: 1, receiptNo: "DGR-2025-001" }])
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockImplementation(async ({ where }: { where: { id: number } }) => draft(where.id))
+    mockRenderPdf.mockResolvedValue(Buffer.from("pdf"))
+    mockSendEmail.mockResolvedValue(undefined)
+    await sendDgrReceiptsForYear(2025)
+    const calls = (prisma.dgrReceipt.findMany as jest.Mock).mock.calls.map((c) => c[0])
+    expect(calls[0].where).toEqual({ fyEndYear: 2025, status: "DRAFT" })
+    expect(calls[1].where).toEqual({ fyEndYear: 2025, status: "FAILED" })
+    expect(calls[1].take).toBe(calls[0].take - 1)
+    expect((prisma.dgrReceipt.findUnique as jest.Mock).mock.calls[0][0].where.id).toBe(5)
+  })
+
+  it("with drafts exactly filling the batch still looks one failed row ahead so 'more' is reported", async () => {
+    const cap = (prisma.dgrReceipt.findMany as jest.Mock).mock.calls.length // 0 after reset
+    expect(cap).toBe(0)
+    const many = Array.from({ length: 50 }, (_, i) => ({ id: i + 1, receiptNo: `DGR-2025-${i + 1}` }))
+    queue(many, [{ id: 999, receiptNo: "DGR-2025-999" }])
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockImplementation(async ({ where }: { where: { id: number } }) => draft(where.id))
+    mockRenderPdf.mockResolvedValue(Buffer.from("pdf"))
+    mockSendEmail.mockResolvedValue(undefined)
+    const res = await sendDgrReceiptsForYear(2025)
+    expect((prisma.dgrReceipt.findMany as jest.Mock).mock.calls[1][0].take).toBe(1)
+    expect(res).toEqual({ error: expect.stringContaining("More unsent receipts remain") })
+    expect(mockSendEmail).toHaveBeenCalledTimes(50)
+  })
+
+  it("skips the failed query when drafts alone fill the batch", async () => {
+    const many = Array.from({ length: 200 }, (_, i) => ({ id: i + 1, receiptNo: `DGR-2025-${i + 1}` }))
+    queue(many, [{ id: 999, receiptNo: "DGR-2025-999" }])
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue(null)
+    await sendDgrReceiptsForYear(2025)
+    expect(prisma.dgrReceipt.findMany).toHaveBeenCalledTimes(1)
+  })
+
   it.each(["VIEWER", "AUDITOR", "OFFICE_ADMIN"])("rejects %s", async (role) => {
     mockAuth.mockResolvedValue({ user: { id: "1", role } })
     const res = await sendDgrReceiptsForYear(2025)
@@ -1078,21 +1125,20 @@ describe("sendDgrReceiptsForYear", () => {
   })
 
   it("errors when nothing is unsent", async () => {
-    ;(prisma.dgrReceipt.findMany as jest.Mock).mockResolvedValue([])
+    queue([])
     const res = await sendDgrReceiptsForYear(2025)
     expect(res).toEqual({ error: expect.stringContaining("no unsent receipts") })
   })
 
   it("only selects DRAFT and FAILED receipts of the year", async () => {
-    ;(prisma.dgrReceipt.findMany as jest.Mock).mockResolvedValue([])
+    queue([])
     await sendDgrReceiptsForYear(2025)
-    expect(prisma.dgrReceipt.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { fyEndYear: 2025, status: { in: ["DRAFT", "FAILED"] } } })
-    )
+    expect(prisma.dgrReceipt.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { fyEndYear: 2025, status: "DRAFT" } }))
+    expect(prisma.dgrReceipt.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { fyEndYear: 2025, status: "FAILED" } }))
   })
 
   it("sends each receipt and reports the count", async () => {
-    ;(prisma.dgrReceipt.findMany as jest.Mock).mockResolvedValue([
+    queue([
       { id: 1, receiptNo: "DGR-2025-001" },
       { id: 2, receiptNo: "DGR-2025-002" },
     ])
@@ -1105,7 +1151,7 @@ describe("sendDgrReceiptsForYear", () => {
   })
 
   it("stops at the first ambiguous delivery and tells the user to check it", async () => {
-    ;(prisma.dgrReceipt.findMany as jest.Mock).mockResolvedValue([
+    queue([
       { id: 1, receiptNo: "DGR-2025-001" },
       { id: 2, receiptNo: "DGR-2025-002" },
     ])
@@ -1119,7 +1165,7 @@ describe("sendDgrReceiptsForYear", () => {
   })
 
   it("keeps going after a failure and names the receipt that was not sent", async () => {
-    ;(prisma.dgrReceipt.findMany as jest.Mock).mockResolvedValue([
+    queue([
       { id: 1, receiptNo: "DGR-2025-001" },
       { id: 2, receiptNo: "DGR-2025-002" },
     ])
