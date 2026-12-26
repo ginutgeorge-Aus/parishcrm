@@ -21,7 +21,7 @@ type Options = {
 }
 
 /** What `safeDecrypt` returns for a value it cannot decrypt. Never copied into a new entry. */
-export const DECRYPT_ERROR_MARKER = "[decryption error]"
+const DECRYPT_ERROR_MARKER = "[decryption error]"
 
 /** True when any copied text field could not be decrypted (so the form shows a warning). */
 export function hasUnreadableText(source: Pick<Source, "description" | "reference" | "notes">): boolean {

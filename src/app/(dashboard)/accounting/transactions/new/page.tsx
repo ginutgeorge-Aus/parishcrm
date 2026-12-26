@@ -59,9 +59,9 @@ export default async function NewTransactionPage(props: Readonly<{ searchParams:
     <div>
       <h2 className="text-2xl font-semibold text-foreground mb-6">New transaction</h2>
       {prefill && (
-        <p role="status" className="mb-4 rounded-md border border-border bg-muted px-3 py-2 text-sm text-muted-foreground">
+        <output className="mb-4 block rounded-md border border-border bg-muted px-3 py-2 text-sm text-muted-foreground">
           Pre-filled from the reversed entry. Check the details and the date, then save. Nothing is saved until you do.
-        </p>
+        </output>
       )}
       {decrypted && hasUnreadableText(decrypted) && (
         <p role="alert" className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
