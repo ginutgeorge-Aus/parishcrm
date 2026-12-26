@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // #487 backfill: null paymentAccountId on XFER_OUT_ legs -> the single cash account.
 
-import { backfillXferLegs, type XferLegDb } from "../../scripts/backfill-petty-cash-xfer-legs"
+import { backfillXferLegs, type XferLegDb } from "../../../scripts/backfill-petty-cash-xfer-legs"
 
 type Row = { bankRef: string | null; paymentAccountId: number | null }
 

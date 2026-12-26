@@ -17,7 +17,7 @@ import {
   waitForReset,
   type Comment,
   type Pr,
-} from "../../scripts/coderabbit-nudge"
+} from "../../../scripts/coderabbit-nudge"
 
 const BOT = "coderabbitai[bot]"
 const RATE_LIMIT_BODY = `<!-- This is an auto-generated reply by CodeRabbit -->

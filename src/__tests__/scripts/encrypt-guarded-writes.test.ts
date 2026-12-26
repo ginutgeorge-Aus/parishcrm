@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
-const dir = join(__dirname, "../../scripts")
+const dir = join(__dirname, "../../../scripts")
 
 describe("encrypt-* backfill scripts use guarded writes", () => {
   const files = readdirSync(dir).filter((f) => /^encrypt-.*\.ts$/.test(f))
@@ -40,7 +40,7 @@ describe("encrypt-* backfill scripts use guarded writes", () => {
   describe("a run without --host exits before any database call (AUD-7-12)", () => {
     const prevArgv = process.argv
     const prevEnv = { ...process.env }
-    const clientPath = require.resolve("../../src/lib/generated/prisma/client")
+    const clientPath = require.resolve("../../lib/generated/prisma/client")
     let dbCalls: string[]
     let exit: jest.SpyInstance
     let errors: jest.SpyInstance
