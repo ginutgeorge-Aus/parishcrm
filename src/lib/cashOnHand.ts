@@ -79,8 +79,12 @@ const MAX_CARRY_HOPS = 200
  * `carriedFromSessionId` provenance written when a session is auto-opened (the same link the close-time
  * roll-forward uses), so both successor creation and roll-forward are covered. Manually opened sessions
  * have no provenance and break the chain: their opening is a manual figure, not an inherited count.
- * A variance from a session closed before `baselineFrom` is skipped: the CASH opening balance is anchored
- * after it, so the ledger baseline already reflects the counted figure.
+ * A variance from a session closed on or before the `baselineFrom` day is skipped: the CASH opening balance is
+ * anchored at or after it, so the ledger baseline already reflects the counted figure (an as-of date is stored
+ * at 00:00 UTC, so a same-day close is treated as reflected).
+ * A variance is also skipped when its successor had already closed before the prior session closed: the
+ * close-time roll-forward only reaches a still-OPEN successor, so that count never entered the successor's
+ * opening balance.
  * @param db client or transaction client
  * @param sessionId the session whose opening balance to trace back from
  * @param baselineFrom latest CASH opening-balance anchor date, or null when there is none
@@ -91,6 +95,10 @@ async function inheritedVarianceCents(db: Db, sessionId: number, baselineFrom: D
   let total = 0
   let id = sessionId
   const seen = new Set<number>([id])
+  const baselineEnd = baselineFrom === null ? null : endOfDayUTC(baselineFrom)
+  const start = await db.pettyCashSession.findUnique({ where: { id }, select: { status: true, closedAt: true } })
+  // When the session we walk from closed (null while open or unknown): a prior's count only reached it if it was still open.
+  let successorClosedAt: Date | null = start?.status === "CLOSED" ? (start.closedAt ?? null) : null
   for (let hops = 0; hops < MAX_CARRY_HOPS; hops++) {
     const log = await db.auditLog.findFirst({
       where: { action: "PETTY_CASH_SESSION_AUTO_OPENED", resourceType: "PettyCashSession", resourceId: id },
@@ -104,10 +112,13 @@ async function inheritedVarianceCents(db: Db, sessionId: number, baselineFrom: D
       select: { status: true, closingVariance: true, closedAt: true, title: true, openedAt: true },
     })
     if (prior?.status === "CLOSED" && prior.closingVariance !== null && prior.closingVariance !== undefined) {
-      if (baselineFrom === null || (prior.closedAt ?? sessionDateFromTitle(prior.title) ?? prior.openedAt) >= baselineFrom) {
-        total += toCents(prior.closingVariance)
-      }
+      // Only date the close when a baseline or a closed successor makes it matter.
+      const priorClosed = baselineEnd === null && successorClosedAt === null ? null : (prior.closedAt ?? sessionDateFromTitle(prior.title) ?? prior.openedAt)
+      const afterBaseline = baselineEnd === null || (priorClosed !== null && priorClosed > baselineEnd)
+      const reachedSuccessor = successorClosedAt === null || (priorClosed !== null && successorClosedAt >= priorClosed)
+      if (afterBaseline && reachedSuccessor) total += toCents(prior.closingVariance)
     }
+    successorClosedAt = prior?.status === "CLOSED" ? (prior.closedAt ?? null) : null
     seen.add(from)
     id = from
   }
