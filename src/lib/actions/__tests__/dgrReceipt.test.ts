@@ -1155,6 +1155,27 @@ describe("sendDgrReceiptsForYear", () => {
     expect(mockSendEmail).toHaveBeenCalledTimes(1)
   })
 
+  it("keeps the summary and stops when a send throws unexpectedly", async () => {
+    ;(prisma.dgrReceipt.findMany as jest.Mock).mockResolvedValue([
+      { id: 1, receiptNo: "DGR-2025-001" },
+      { id: 2, receiptNo: "DGR-2025-002" },
+      { id: 3, receiptNo: "DGR-2025-003" },
+    ])
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockImplementation(async ({ where }: { where: { id: number } }) => {
+      if (where.id === 2) throw new Error("db down")
+      return draft(where.id)
+    })
+    mockRenderPdf.mockResolvedValue(Buffer.from("pdf"))
+    mockSendEmail.mockResolvedValue(undefined)
+    const spy = jest.spyOn(console, "error").mockImplementation(() => undefined)
+    const res = await sendDgrReceiptsForYear(2025)
+    spy.mockRestore()
+    expect(res).toEqual({ error: expect.stringContaining("Sent 1 of 3 receipts.") })
+    expect(res).toEqual({ error: expect.stringContaining("check before resending: DGR-2025-002") })
+    expect(res).toEqual({ error: expect.stringContaining("1 receipts were not attempted") })
+    expect(mockSendEmail).toHaveBeenCalledTimes(1)
+  })
+
   it("reports a receipt another send already claimed instead of silently dropping it", async () => {
     ;(prisma.dgrReceipt.findMany as jest.Mock).mockResolvedValue([
       { id: 1, receiptNo: "DGR-2025-001" },

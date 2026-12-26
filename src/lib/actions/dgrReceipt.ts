@@ -655,7 +655,15 @@ export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error
       const skipped: string[] = []
       for (const r of batch) {
         processed++
-        const res = await sendDgrReceiptImpl(r.id, undefined, true)
+        let res: Awaited<ReturnType<typeof sendDgrReceiptImpl>>
+        try {
+          res = await sendDgrReceiptImpl(r.id, undefined, true)
+        } catch (err) {
+          // An unexpected throw may have happened after the email left: report it and stop, never lose the summary.
+          console.error("Bulk DGR send threw", r.receiptNo, err)
+          check.push(r.receiptNo)
+          break
+        }
         if (!("error" in res)) {
           sent++
         } else if (res.error === BULK_CHECK_ERROR) {
