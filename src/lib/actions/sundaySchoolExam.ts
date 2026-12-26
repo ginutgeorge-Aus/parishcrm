@@ -6,6 +6,8 @@
 // the live-class lock, so a rolled-over (locked) year refuses changes.
 
 import { revalidatePath } from "next/cache"
+import { z } from "zod"
+import { guardedAction, pgIdArg } from "@/lib/guardedAction"
 import type { Session } from "next-auth"
 import { requireRole } from "@/lib/requireRole"
 import { actorId } from "@/lib/actor"
@@ -209,7 +211,7 @@ export async function updateExam(id: number, _prev: ActionResult, formData: Form
 
 /**
  * Archive (never delete) an exam so its results survive. Managers only
- * (canManageSundaySchool): there is no restore, so a teacher must not hide a whole exam (AUD-5-33).
+ * (canManageSundaySchool): restoring is a manager action too (restoreExam), so a teacher must not hide a whole exam (AUD-5-33).
  */
 export async function archiveExam(id: number): Promise<ActionResult> {
   const pre = await examPreamble()
@@ -225,6 +227,48 @@ export async function archiveExam(id: number): Promise<ActionResult> {
   if ("error" in r) return { error: r.error }
   if (r.value === 0) return { error: EXAM_GONE }
   revalidateExams(g.classId)
+}
+
+/**
+ * Restore an archived exam (clears archivedAt) so it and its marks show again. Managers only, like
+ * archiveExam. Refused when the class is archived or its year is locked (the live-class lock), and
+ * when a live exam with the same name and date now exists in the class.
+ * @param id the archived exam to restore
+ */
+export async function restoreExam(id: number): Promise<ActionResult> {
+  return guardedAction({ guard: canManageSundaySchool, feature: "sundaySchool", blockInDemo: true, args: z.tuple([pgIdArg]) }, [id],
+    async ({ session }, [examId]): Promise<ActionResult> => {
+      if (!session.user) return { error: "Unauthorized" }
+      const exam = await prisma.sundaySchoolExam.findFirst({
+        where: { id: examId, archivedAt: { not: null } },
+        select: { classId: true, year: true, name: true, date: true },
+      })
+      if (!exam) return { error: EXAM_GONE }
+      const g = await classChecks({ ...session, user: session.user }, exam.classId)
+      if ("error" in g) return g
+      // "update" lock on the class serialises this with createExam/updateExam duplicate checks.
+      const r = await orDup(withAuditedLiveClass("restoreExam", g.classId, async (tx) => {
+        // Re-read under the class lock: another manager may have renamed or restored it since the guard.
+        const cur = await tx.sundaySchoolExam.findFirst({
+          where: { id: examId, classId: g.classId, archivedAt: { not: null } },
+          select: { year: true, name: true, date: true },
+        })
+        if (!cur) return "gone" as const
+        const dup = await tx.sundaySchoolExam.count({
+          where: { id: { not: examId }, classId: g.classId, year: cur.year, name: { equals: cur.name, mode: "insensitive" }, date: cur.date, archivedAt: null },
+        })
+        if (dup > 0) return "dup" as const
+        const { count } = await tx.sundaySchoolExam.updateMany({ where: { id: examId, archivedAt: { not: null } }, data: { archivedAt: null } })
+        if (count === 0) return "gone" as const
+        await logAuditGuardedTx(tx, g.actor, "SS_EXAM_RESTORED", ENTITY, examId, { classId: g.classId })
+        return "ok" as const
+      }, "update"))
+      if (r === "dup") return { error: DUPLICATE_EXAM }
+      if ("error" in r) return { error: r.error }
+      if (r.value === "dup") return { error: DUPLICATE_EXAM }
+      if (r.value === "gone") return { error: EXAM_GONE }
+      revalidateExams(g.classId)
+    })
 }
 
 /**

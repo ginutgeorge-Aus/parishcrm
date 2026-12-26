@@ -4,9 +4,10 @@
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => {
   const client: Record<string, unknown> = {
-    family: { upsert: jest.fn() },
+    family: { createMany: jest.fn(), findFirst: jest.fn() },
     person: { findMany: jest.fn(), createMany: jest.fn() },
     auditLog: { create: jest.fn() },
+    $queryRaw: jest.fn(),
   }
   // Import is per-family atomic: the transaction client is the same mocked client, callbacks run inline.
   client.$transaction = jest.fn((fn: (tx: unknown) => unknown) => fn(client))
@@ -26,8 +27,10 @@ import { POST } from "@/app/api/import/families/route"
 import { NextRequest } from "next/server"
 
 const mockSession = auth as jest.Mock
-const mockFamilyUpsert = prisma.family.upsert as jest.Mock
-const mockPersonFindMany = prisma.person.findMany as jest.Mock
+const mockFamilyCreateMany = prisma.family.createMany as jest.Mock
+const mockFamilyFindFirst = prisma.family.findFirst as jest.Mock
+const mockAuditCreate = (prisma as unknown as { auditLog: { create: jest.Mock } }).auditLog.create
+const mockPersonFindMany =prisma.person.findMany as jest.Mock
 const mockPersonCreateMany = prisma.person.createMany as jest.Mock
 
 function makeCsvRequest(csvContent: string) {
@@ -44,7 +47,8 @@ const HEADER = "family_name,address,suburb,state,postcode,first_name,last_name,d
 
 beforeEach(() => {
   jest.clearAllMocks()
-  mockFamilyUpsert.mockResolvedValue({ id: 1 })
+  mockFamilyCreateMany.mockResolvedValue({ count: 1 }) // default: this import inserted the family
+  mockFamilyFindFirst.mockResolvedValue({ id: 1 }) // active family lookup after the insert
   mockPersonFindMany.mockResolvedValue([]) // default: no existing persons
   mockPersonCreateMany.mockImplementation(async ({ data }: { data: unknown[] }) => ({ count: data.length }))
 })
@@ -91,11 +95,11 @@ describe("POST /api/import/families", () => {
 
     expect(res.status).toBe(200)
     expect(body).toMatchObject({ imported: 1, skipped: 0, errors: [] })
-    expect(mockFamilyUpsert).toHaveBeenCalledTimes(1)
+    expect(mockFamilyCreateMany).toHaveBeenCalledTimes(1)
     expect(mockPersonCreateMany).toHaveBeenCalledTimes(1)
   })
 
-  it("upserts each distinct family exactly once, not once per member", async () => {
+  it("inserts each distinct family exactly once, not once per member", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
 
     const csv = [
@@ -108,10 +112,31 @@ describe("POST /api/import/families", () => {
     const res = await POST(makeCsvRequest(csv))
     const body = await res.json()
 
-    expect(mockFamilyUpsert).toHaveBeenCalledTimes(1)
+    expect(mockFamilyCreateMany).toHaveBeenCalledTimes(1)
     expect(mockPersonCreateMany).toHaveBeenCalledTimes(1)
     expect(mockPersonCreateMany.mock.calls[0][0].data).toHaveLength(3)
     expect(body).toMatchObject({ imported: 3, skipped: 0, errors: [] })
+  })
+
+  it("records only newly created family ids in the audit row", async () => {
+    // distinct actor id: the route rate-limits 10 imports/min per actor
+    mockSession.mockResolvedValue({ user: { id: "998", role: "ADMIN" } })
+    // Smith is new (id 11); Jones already exists (id 12) so is not "created".
+    mockFamilyCreateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 })
+    mockFamilyFindFirst.mockResolvedValueOnce({ id: 11 }).mockResolvedValueOnce({ id: 12 })
+
+    const csv = [
+      HEADER,
+      "Smith,12 High St,Sampletown,NSW,2150,John,Smith,,,HEAD,MEMBER,,",
+      "Jones,14 High St,Sampletown,NSW,2150,Ann,Jones,,,HEAD,MEMBER,,",
+    ].join("\n")
+
+    const res = await POST(makeCsvRequest(csv))
+    expect(res.status).toBe(200)
+    const audit = mockAuditCreate.mock.calls.map((c) => JSON.stringify(c[0])).find((s) => s.includes("IMPORT_CSV"))
+    expect(audit).toBeDefined()
+    expect(audit).toContain("createdFamilyIds")
+    expect(audit).toContain("[11]")
   })
 
   it("encrypts email and mobile on import", async () => {
@@ -179,11 +204,11 @@ describe("POST /api/import/families", () => {
 
   it("reports a friendly per-row error with detail when a family memberNo collides", async () => {
     mockSession.mockResolvedValue({ user: { id: "999", role: "ADMIN" } })
-    mockFamilyUpsert.mockRejectedValue(
-      new Error("Unique constraint failed on the fields: (`memberNo`)")
-    )
+    // insert skipped (clash), no active family of that name, memberNo held by another family
+    mockFamilyCreateMany.mockResolvedValue({ count: 0 })
+    mockFamilyFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 5 })
 
-    const csv = [HEADER, "Smith,12 High St,Sampletown,NSW,2150,John,Smith,,,HEAD,MEMBER,,"].join("\n")
+    const csv = [`${HEADER},member_no`, "Smith,12 High St,Sampletown,NSW,2150,John,Smith,,,HEAD,MEMBER,,,M-100"].join("\n")
 
     const res = await POST(makeCsvRequest(csv))
     const body = await res.json()
@@ -220,7 +245,7 @@ describe("POST /api/import/families", () => {
 
     expect(res.status).toBe(413)
     expect(body.error).toMatch(/too many rows/i)
-    expect(mockFamilyUpsert).not.toHaveBeenCalled()
+    expect(mockFamilyCreateMany).not.toHaveBeenCalled()
     expect(mockPersonFindMany).not.toHaveBeenCalled()
     expect(mockPersonCreateMany).not.toHaveBeenCalled()
   })

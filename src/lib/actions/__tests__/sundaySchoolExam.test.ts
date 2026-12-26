@@ -25,7 +25,7 @@ import { logAuditTx } from "@/lib/audit"
 import { AUDIT_FAILED_ERROR } from "@/lib/auditGuard"
 import { revalidatePath } from "next/cache"
 import { canMarkRoll } from "@/lib/sundaySchoolAccess"
-import { createExam, updateExam, archiveExam, setExamScore } from "@/lib/actions/sundaySchoolExam"
+import { createExam, updateExam, archiveExam, restoreExam, setExamScore } from "@/lib/actions/sundaySchoolExam"
 
 const as = (role: UserRole) => (auth as jest.Mock).mockResolvedValue({ user: { id: "1", role } })
 const p = prisma as unknown as {
@@ -212,7 +212,7 @@ describe("createExam / updateExam / archiveExam", () => {
     expect(p.sundaySchoolExam.create).not.toHaveBeenCalled()
     expect(logAuditTx).not.toHaveBeenCalled()
     const classLock = p.$queryRaw.mock.calls.map(([sql]) => (sql as TemplateStringsArray).join("?"))
-      .find((q) => q.includes('FROM "SundaySchoolClass"'))
+      .find((q) => q.includes('FROM "SundaySchoolClass"') && q.includes("FOR "))
     expect(classLock).toContain("FOR UPDATE")
   })
   it("rejects bad form, date outside year, locked year, other-class teacher", async () => {
@@ -291,5 +291,57 @@ describe("createExam / updateExam / archiveExam", () => {
     locks([3], true)
     expect(await archiveExam(9)).toEqual({ error: LOCKED })
     expect(p.sundaySchoolExam.updateMany).not.toHaveBeenCalled()
+  })
+})
+
+describe("restoreExam", () => {
+  beforeEach(() => {
+    p.sundaySchoolExam.findFirst.mockResolvedValue({ classId: 4, year: 2026, name: "Term 1", date: new Date("2026-03-01") })
+  })
+  it.each([UserRole.TEACHER, UserRole.EVENT_ORGANISER, UserRole.VIEWER, UserRole.AUDITOR])("%s is rejected", async (role) => {
+    as(role)
+    expect(await restoreExam(9)).toEqual({ error: "Unauthorized" })
+    expect(p.sundaySchoolExam.updateMany).not.toHaveBeenCalled()
+  })
+  it("rejects an invalid id and an exam that is not archived", async () => {
+    expect(await restoreExam(-1)).toEqual({ error: "Invalid ID" })
+    p.sundaySchoolExam.findFirst.mockResolvedValue(null)
+    expect(await restoreExam(9)).toEqual({ error: "Exam not found" })
+    expect(p.sundaySchoolExam.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 9, archivedAt: { not: null } } }))
+  })
+  it("clears archivedAt, audits and revalidates the exam pages", async () => {
+    as(UserRole.HEADMASTER)
+    expect(await restoreExam(9)).toBeUndefined()
+    expect(p.sundaySchoolExam.updateMany).toHaveBeenCalledWith({ where: { id: 9, archivedAt: { not: null } }, data: { archivedAt: null } })
+    expect(logAuditTx).toHaveBeenCalledWith(expect.anything(), 1, "SS_EXAM_RESTORED", "SundaySchoolExam", 9, { classId: 4 })
+    expect(revalidatePath).toHaveBeenCalledWith("/sunday-school/4/exams")
+  })
+  it("refuses when a live exam with the same name and date exists", async () => {
+    p.sundaySchoolExam.count.mockResolvedValue(1)
+    expect(await restoreExam(9)).toEqual({ error: "This class already has an exam with that name on that date" })
+    expect(p.sundaySchoolExam.updateMany).not.toHaveBeenCalled()
+  })
+  it("checks duplicates against the exam as re-read under the class lock", async () => {
+    as(UserRole.HEADMASTER)
+    p.sundaySchoolExam.findFirst
+      .mockResolvedValueOnce({ classId: 4, year: 2026, name: "Old", date: new Date("2026-03-01") })
+      .mockResolvedValueOnce({ year: 2026, name: "Renamed", date: new Date("2026-04-01") })
+    expect(await restoreExam(9)).toBeUndefined()
+    expect(p.sundaySchoolExam.count).toHaveBeenCalledWith({
+      where: expect.objectContaining({ name: { equals: "Renamed", mode: "insensitive" }, date: new Date("2026-04-01") }),
+    })
+  })
+  it("refuses a locked year and an archived class", async () => {
+    locks([3], true)
+    expect(await restoreExam(9)).toEqual({ error: LOCKED })
+    p.sundaySchoolClass.findFirst.mockResolvedValue(null)
+    expect(await restoreExam(9)).toEqual({ error: "Class not found" })
+    expect(p.sundaySchoolExam.updateMany).not.toHaveBeenCalled()
+    expect(logAuditTx).not.toHaveBeenCalled()
+  })
+  it("reports an exam restored by someone else without auditing", async () => {
+    p.sundaySchoolExam.updateMany.mockResolvedValue({ count: 0 })
+    expect(await restoreExam(9)).toEqual({ error: "Exam not found" })
+    expect(logAuditTx).not.toHaveBeenCalled()
   })
 })

@@ -64,6 +64,79 @@ export function transactionEditHref(id: number, listQuery: string): string {
   return listQuery ? `${base}?back=${encodeURIComponent(listQuery)}` : base
 }
 
+/** One removable "active filter" chip: the URL params it clears and its label. */
+export type FilterChip = { keys: string[]; label: string }
+
+/** Lookup tables used to turn id-valued filters into readable chip labels. */
+export type ChipLookups = {
+  accounts: { id: number; code: string; name: string }[]
+  families: { id: number; name: string }[]
+  paymentAccounts: { id: number; name: string }[]
+}
+
+/** Inclusive bounds the list applies when `from`/`to` is missing or invalid (fiscal-year start, last day of the fiscal year). */
+export type DateDefaults = { from: string; to: string }
+
+/** `YYYY-MM-DD` that is a real calendar date (mirrors the list query's date parsing). */
+function isRealDate(s: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s)
+  if (!m) return false
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3])
+}
+
+/** A positive safe-integer all-digits id, as the list query requires (anything else is dropped there). */
+function isId(s: string | null): s is string {
+  return s !== null && /^\d+$/.test(s) && Number.isSafeInteger(Number(s)) && Number(s) > 0
+}
+
+/**
+ * Active filters (from the list's query params) as chips, in display order.
+ * `from`/`to` collapse into a single date chip. A chip appears only for a value the
+ * list actually applies: malformed ids, bad dates, blank search, a bad `fund`, and
+ * an `account`/`paymentAccount` id that doesn't exist are all dropped by the query,
+ * so they get no chip. A missing date side shows `dateDefaults` (the bound the list
+ * applies) when given, else "…". A `family` id that doesn't exist still filters (to nothing),
+ * so it keeps a raw-id chip. `page` and unrecognised params never produce a chip.
+ */
+export function activeFilterChips(
+  params: { get(key: string): string | null },
+  lookups: ChipLookups,
+  dateDefaults?: DateDefaults
+): FilterChip[] {
+  const chips: FilterChip[] = []
+  const q = params.get("q")?.trim()
+  if (q) chips.push({ keys: ["q"], label: `Search: ${q}` })
+  const from = params.get("from")
+  const to = params.get("to")
+  const fromOk = from !== null && isRealDate(from)
+  const toOk = to !== null && isRealDate(to)
+  if (fromOk || toOk) {
+    chips.push({ keys: ["from", "to"], label: `${fromOk ? from : (dateDefaults?.from ?? "…")} → ${toOk ? to : (dateDefaults?.to ?? "…")}` })
+  }
+  const account = params.get("account")
+  const a = isId(account) ? lookups.accounts.find((x) => String(x.id) === String(Number(account))) : undefined
+  if (a) chips.push({ keys: ["account"], label: `${a.code} ${a.name}` })
+  const type = params.get("type")
+  // Only values the list actually applies get a chip; an unrecognised one is ignored by the query, so it must not claim a filter.
+  if (type === "INCOME" || type === "EXPENSE") chips.push({ keys: ["type"], label: type === "INCOME" ? "Income" : "Expense" })
+  const family = params.get("family")
+  if (isId(family)) {
+    const f = lookups.families.find((x) => String(x.id) === String(Number(family)))
+    chips.push({ keys: ["family"], label: f ? f.name : `Family ${Number(family)}` })
+  }
+  const pa = params.get("paymentAccount")
+  const p = isId(pa) ? lookups.paymentAccounts.find((x) => String(x.id) === String(Number(pa))) : undefined
+  if (p) chips.push({ keys: ["paymentAccount"], label: p.name })
+  const fund = parseFundParam(params.get("fund"))
+  if (fund.kind === "none") chips.push({ keys: ["fund"], label: "No fund" })
+  else if (fund.kind === "general") chips.push({ keys: ["fund"], label: "General fund" })
+  else if (fund.kind === "id") chips.push({ keys: ["fund"], label: `Fund ${fund.id}` })
+  const reconciled = params.get("reconciled")
+  if (reconciled === "true" || reconciled === "false") chips.push({ keys: ["reconciled"], label: reconciled === "true" ? "Reconciled" : "Pending" })
+  return chips
+}
+
 export type MonthOption = { value: string; label: string }
 
 /** Index (year*12 + zero-based month) of a UTC-midnight calendar date. */

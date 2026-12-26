@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react"
 
 jest.mock("next/navigation", () => ({ useRouter: () => ({ refresh: jest.fn() }) }))
-jest.mock("@/lib/actions/sundaySchoolExam", () => ({ createExam: jest.fn(), updateExam: jest.fn(), archiveExam: jest.fn() }))
+jest.mock("@/lib/actions/sundaySchoolExam", () => ({ createExam: jest.fn(), updateExam: jest.fn(), archiveExam: jest.fn(), restoreExam: jest.fn() }))
 
 import { ExamPanel } from "@/components/sunday-school/ExamPanel"
 
@@ -80,5 +80,25 @@ describe("ExamPanel archive button (AUD-5-33)", () => {
     render(<ExamPanel classId={1} year={2026} exams={exams} enrolledCount={3} hrefBase="/my-classes/1/exams" readOnly={false} canArchive={false} />)
     expect(screen.queryByRole("button", { name: "Archive" })).toBeNull()
     expect(screen.getAllByRole("button", { name: "Edit" }).length).toBeGreaterThan(0)
+  })
+})
+
+describe("ExamPanel archived exams", () => {
+  const archived = [{ id: 9, name: "Old quiz", date: "2026-03-01" }]
+  const panel = (props: Partial<React.ComponentProps<typeof ExamPanel>> = {}) =>
+    render(<ExamPanel classId={1} year={2026} exams={exams} enrolledCount={3} hrefBase="/x" readOnly={false} canArchive archivedExams={archived} {...props} />)
+  it("lists archived exams and restores one", async () => {
+    const { restoreExam } = jest.requireMock("@/lib/actions/sundaySchoolExam")
+    ;(restoreExam as jest.Mock).mockResolvedValue({ success: "ok" })
+    panel()
+    expect(screen.getByText("Archived exams")).toBeInTheDocument()
+    expect(screen.getByText(/Old quiz/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }))
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Restore", hidden: false })) })
+    expect(restoreExam).toHaveBeenCalledWith(9)
+  })
+  it("hides the archived list without archive permission or when read-only", () => {
+    panel({ canArchive: false })
+    expect(screen.queryByText("Archived exams")).toBeNull()
   })
 })

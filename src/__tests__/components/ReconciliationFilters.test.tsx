@@ -14,9 +14,9 @@ jest.mock("next/navigation", () => ({
 }))
 
 describe("ReconciliationFilters status select", () => {
-  it("shows 'All' in the Status trigger when status is empty", () => {
+  it("shows 'Pending' in the Status trigger when status is empty (the default)", () => {
     render(<ReconciliationFilters accounts={[]} paymentAccountId={1} from="" to="" status="" />)
-    expect(screen.getByRole("combobox", { name: "Status" })).toHaveTextContent("All")
+    expect(screen.getByRole("combobox", { name: "Status" })).toHaveTextContent("Pending")
   })
 
   it("shows the selected label for a concrete status", () => {

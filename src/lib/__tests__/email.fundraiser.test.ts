@@ -22,7 +22,7 @@ it("sends a reminder with the event title only in the subject", async () => {
   await sendFundraiserReminderEmail("anna@example.com", data)
   expect(sendMailMock).toHaveBeenCalledTimes(1)
   const mail = (sendMailMock.mock.calls[0] as unknown as [Record<string, string>])[0]
-  expect(mail.to).toBe("anna@example.com")
+  expect(mail.to).toEqual(["anna@example.com"])
   expect(mail.subject).toBe("Payment reminder — Spring Fete")
   expect(mail.subject).not.toMatch(/\$|Anna/)
   expect(mail.from).toMatchObject({ name: "Test Church" })
