@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Checkbox } from "@/components/ui/checkbox"
+import { FamilyPicker } from "@/components/shared/FamilyPicker"
 
 type FamilyOpt = { id: number; name: string; memberNo: string | null }
 
@@ -87,20 +88,15 @@ export function WelcomeLetterClient({ families }: Readonly<{ families: FamilyOpt
 
   return (
     <div className="space-y-6">
-      {/* Family picker — native select keeps it simple for a bounded list. */}
+      {/* Searchable family picker (name or member number). */}
       <div className="grid gap-1.5">
         <Label htmlFor="family">Family</Label>
-        <select
+        <FamilyPicker
           id="family"
-          className="min-h-11 rounded-md border bg-background px-3 text-sm"
-          value={familyId ?? ""}
-          onChange={(e) => e.target.value && load(Number(e.target.value))}
-        >
-          <option value="" disabled>Select a family…</option>
-          {families.map((f) => (
-            <option key={f.id} value={f.id}>{f.name}{f.memberNo ? ` — ${f.memberNo}` : ""}</option>
-          ))}
-        </select>
+          families={families}
+          value={familyId == null ? "" : String(familyId)}
+          onChange={(v) => v && load(Number(v))}
+        />
       </div>
 
       {loading && <p className="text-sm text-muted-foreground">Loading draft…</p>}

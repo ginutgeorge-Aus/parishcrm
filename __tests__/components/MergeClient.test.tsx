@@ -7,35 +7,20 @@ jest.mock("@/lib/actions/family", () => ({
   mergeFamilies: jest.fn(),
 }))
 
-// Render the shadcn Select as a plain native <select> — this test drives
-// MergeClient's source/target selection logic, not Radix internals (same
-// pattern as petty-cash-ImportClient.test.tsx). Select pulls the `id` off its
-// SelectTrigger child and puts it on the real <select> so getByLabelText
-// keeps resolving it via the existing <Label htmlFor>.
-jest.mock("@/components/ui/select", () => {
-  const ReactLib = jest.requireActual("react")
-  function SelectTrigger({ children }: any) {
-    return <>{children}</>
-  }
-  function Select({ value, onValueChange, children }: any) {
-    let id: string | undefined
-    ReactLib.Children.forEach(children, (child: any) => {
-      if (child?.type === SelectTrigger) id = child.props.id
-    })
-    return (
-      <select id={id} value={value ?? ""} onChange={(e: any) => onValueChange?.(e.target.value)}>
-        {children}
-      </select>
-    )
-  }
-  return {
-    Select,
-    SelectTrigger,
-    SelectValue: ({ placeholder }: any) => (placeholder ? <option value="">{placeholder}</option> : null),
-    SelectContent: ({ children }: any) => <>{children}</>,
-    SelectItem: ({ value, children }: any) => <option value={value}>{children}</option>,
-  }
-})
+// Render FamilyPicker as a plain native <select> — this test drives
+// MergeClient's source/target selection logic, not the Popover/Command
+// internals (those are covered in FamilyPicker.test.tsx). The picker's `id`
+// goes on the <select> so getByLabelText keeps resolving via <Label htmlFor>.
+jest.mock("@/components/shared/FamilyPicker", () => ({
+  FamilyPicker: ({ id, families, value, onChange }: any) => (
+    <select id={id} value={value ?? ""} onChange={(e: any) => onChange(e.target.value)}>
+      <option value="">Select family…</option>
+      {families.map((f: any) => (
+        <option key={f.id} value={String(f.id)}>{f.name}{f.memberNo ? ` (${f.memberNo})` : ""}</option>
+      ))}
+    </select>
+  ),
+}))
 
 const mockPush = jest.fn()
 const mockRefresh = jest.fn()

@@ -3,14 +3,7 @@ import Link from "next/link"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { canEdit } from "@/lib/roleGuard"
-import { Button } from "@/components/ui/button"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { NewPersonFamilyPicker } from "@/components/people/NewPersonFamilyPicker"
 import { EmptyState } from "@/components/shared/EmptyState"
 import { House } from "lucide-react"
 
@@ -21,7 +14,7 @@ export default async function NewPersonPage() {
   const families = await prisma.family.findMany({
     where: { archivedAt: null },
     orderBy: { name: "asc" },
-    select: { id: true, name: true },
+    select: { id: true, name: true, memberNo: true },
   })
 
   async function goToFamily(formData: FormData): Promise<void> {
@@ -54,18 +47,7 @@ export default async function NewPersonPage() {
         <>
         <p className="text-sm text-muted-foreground">Select a family to add a member to.</p>
         <form action={goToFamily} className="space-y-3">
-          <label htmlFor="familyId" className="sr-only">Select a family</label>
-          <Select name="familyId" required>
-            <SelectTrigger id="familyId" className="w-full">
-              <SelectValue placeholder="Select a family…" />
-            </SelectTrigger>
-            <SelectContent>
-              {families.map((f) => (
-                <SelectItem key={f.id} value={String(f.id)}>{f.name}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button type="submit" className="w-full">Continue</Button>
+          <NewPersonFamilyPicker families={families} />
         </form>
         </>
       )}

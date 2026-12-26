@@ -14,6 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
+import { ChevronDown, X } from "lucide-react"
 import type { PaymentAccountLite } from "@/lib/paymentAccounts"
 import { monthFromRange, monthRange, type MonthOption } from "@/lib/transactionFilters"
 
@@ -224,8 +225,51 @@ export function TransactionFilters({
 
   const hasFilters = searchParams.size > 0
 
+  // Active filters as removable chips; the count drives the phone toggle.
+  const chips: { key: string; label: string }[] = []
+  const addChip = (key: string, label: string | undefined) => {
+    if (label) chips.push({ key, label })
+  }
+  const urlQuery = searchParams.get("q") ?? ""
+  if (urlQuery) addChip("q", `Search: ${urlQuery}`)
+  if (urlFrom) addChip("from", `From ${urlFrom}`)
+  if (urlTo) addChip("to", `To ${urlTo}`)
+  const accountId = searchParams.get("account")
+  if (accountId) {
+    const a = accounts.find((x) => String(x.id) === accountId)
+    addChip("account", `Account: ${a ? `${a.code} ${a.name}` : accountId}`)
+  }
+  const typeVal = searchParams.get("type")
+  if (typeVal) addChip("type", `Type: ${typeVal === "INCOME" ? "Income" : typeVal === "EXPENSE" ? "Expense" : typeVal}`)
+  const familyId = searchParams.get("family")
+  if (familyId) addChip("family", `Family: ${families.find((x) => String(x.id) === familyId)?.name ?? familyId}`)
+  const payId = searchParams.get("paymentAccount")
+  if (payId) addChip("paymentAccount", `Payment account: ${paymentAccounts.find((x) => String(x.id) === payId)?.name ?? payId}`)
+  const reconciledVal = searchParams.get("reconciled")
+  if (reconciledVal) addChip("reconciled", reconciledVal === "true" ? "Reconciled" : "Pending")
+
+  // Below the sm breakpoint the controls sit behind a toggle (CSS-only, so no
+  // hydration mismatch); from sm up they are always shown.
+  const [open, setOpen] = useState(false)
+
   return (
-    <div className="flex flex-wrap items-center gap-3 print:hidden">
+    <div className="space-y-2 print:hidden">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="sm:hidden"
+        aria-expanded={open}
+        aria-controls="transaction-filter-controls"
+        onClick={() => setOpen((o) => !o)}
+      >
+        Filters ({chips.length})
+        <ChevronDown className={`ml-1 size-4 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+      </Button>
+    <div
+      id="transaction-filter-controls"
+      className={`${open ? "flex" : "hidden"} flex-wrap items-center gap-3 sm:flex`}
+    >
       <Input
         type="text"
         className="w-48"
@@ -342,6 +386,30 @@ export function TransactionFilters({
         <Button variant="ghost" size="sm" onClick={clear}>
           Clear
         </Button>
+      )}
+    </div>
+      {chips.length > 0 && (
+        <ul className="flex flex-wrap gap-2" aria-label="Active filters">
+          {chips.map((c) => (
+            <li key={c.key}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (c.key === "q") {
+                    if (qTimer.current) clearTimeout(qTimer.current)
+                    setQLocal("")
+                  }
+                  update(c.key, "")
+                }}
+                aria-label={`Remove filter ${c.label}`}
+                className="inline-flex min-h-8 items-center gap-1 rounded-full border bg-muted px-3 text-xs hover:bg-muted/70"
+              >
+                {c.label}
+                <X className="size-3" aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   )
