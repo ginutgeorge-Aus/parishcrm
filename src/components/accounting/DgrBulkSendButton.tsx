@@ -26,7 +26,7 @@ export function DgrBulkSendButton({
     <DeleteConfirmButton
       onConfirm={handleSend}
       title={`Send all unsent receipts for ${fyText}?`}
-      description={`Email ${unsentCount > DGR_BULK_SEND_CAP ? `the first ${DGR_BULK_SEND_CAP} of ${unsentCount}` : unsentCount} unsent receipt${unsentCount === 1 ? "" : "s"} for ${fyText} to the email address saved on each one. Each sent receipt is permanently frozen and can no longer be edited or deleted. Check the drafts and donor emails first.`}
+      description={`Email ${unsentCount > DGR_BULK_SEND_CAP ? `the first ${DGR_BULK_SEND_CAP} of ${unsentCount}` : unsentCount} unsent receipt${unsentCount === 1 ? "" : "s"} for ${fyText} (drafts first, then failed ones) to the email address saved on each one. Each sent receipt is permanently frozen and can no longer be edited or deleted. Check the drafts and donor emails first.`}
       triggerLabel={`Send all unsent (${unsentCount})`}
       triggerVariant="outline"
       triggerSize="default"
