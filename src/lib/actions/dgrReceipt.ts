@@ -385,6 +385,30 @@ async function claimLostError(id: number, readStatus: DgrReceiptStatus): Promise
  *   so the receipt can only go to the address that was confirmed.
  */
 export async function sendDgrReceipt(id: number, confirmedEmail?: string | null): Promise<{ error: string } | { success: string }> {
+  // Gate here too (the impl repeats it for the bulk path) so the role guard stays visible on the exported action.
+  const gate = await requireRole(canAccessAccounting)
+  if ("error" in gate) return gate
+  const off = await featureGuard("dgrReceipts")
+  if (off) return off
+  return sendDgrReceiptImpl(id, confirmedEmail, false)
+}
+
+/** Error for a receipt the bulk send skips because staff must check it before any resend. */
+const BULK_CHECK_ERROR = "This receipt needs a manual check before it can be resent."
+
+/**
+ * Shared send path for {@link sendDgrReceipt} and the bulk send.
+ *
+ * @param id Receipt id.
+ * @param confirmedEmail See {@link sendDgrReceipt}.
+ * @param bulkOnly When true only a DRAFT or FAILED receipt is sent; UNKNOWN and stale SENDING rows
+ *   (possibly delivered) are refused so a bulk run never resends them without a staff check.
+ */
+async function sendDgrReceiptImpl(
+  id: number,
+  confirmedEmail: string | null | undefined,
+  bulkOnly: boolean
+): Promise<{ error: string } | { success: string }> {
   const gate = await requireRole(canAccessAccounting)
   if ("error" in gate) return gate
   const off = await featureGuard("dgrReceipts")
@@ -400,6 +424,7 @@ export async function sendDgrReceipt(id: number, confirmedEmail?: string | null)
   if (row.status === DGR_STATUS.SENT) return { error: "This receipt has already been sent." }
   // UNKNOWN, or a SENDING claim gone stale (crashed send): may already have reached the donor.
   const possiblyDelivered = isDgrPossiblyDelivered(row.status, row.sentAt)
+  if (bulkOnly && possiblyDelivered) return { error: BULK_CHECK_ERROR }
   if (row.status === DGR_STATUS.SENDING && !possiblyDelivered) return { error: SEND_RACE_ERROR }
   if (confirmedEmail != null) {
     const stored = safeDecrypt(row.donorEmail).trim().toLowerCase()
@@ -613,7 +638,9 @@ export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error
     async (_ctx, [year]) => {
       const rows = await prisma.dgrReceipt.findMany({
         where: { fyEndYear: year, status: { in: [DGR_STATUS.DRAFT, DGR_STATUS.FAILED] } },
-        orderBy: { seq: "asc" },
+        // DRAFT sorts before FAILED (enum order), so receipts never attempted go first: a definite failure
+        // becomes FAILED and drops behind them, so repeated runs advance past receipts that keep failing.
+        orderBy: [{ status: "asc" }, { seq: "asc" }],
         take: BULK_SEND_CAP + 1,
         select: { id: true, receiptNo: true },
       })
@@ -625,28 +652,36 @@ export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error
       let processed = 0
       const failed: string[] = []
       const check: string[] = []
+      const skipped: string[] = []
       for (const r of batch) {
         processed++
-        const res = await sendDgrReceipt(r.id)
+        const res = await sendDgrReceiptImpl(r.id, undefined, true)
         if (!("error" in res)) {
           sent++
+        } else if (res.error === BULK_CHECK_ERROR) {
+          // Left UNKNOWN/SENDING by another send after the batch was selected: staff must check it, not us.
+          check.push(r.receiptNo)
         } else if (mayHaveBeenDelivered(res.error)) {
           check.push(r.receiptNo)
           // The mail provider may be down or dropping connections: stop rather than freeze more receipts as UNKNOWN.
           if (!res.error.includes("email was sent")) break
-        } else if (!alreadyHandled(res.error)) {
-          failed.push(r.receiptNo)
+        } else if (alreadyHandled(res.error)) {
+          // Claimed or sent by another send after the batch was selected: not our failure, but not our send either.
+          skipped.push(r.receiptNo)
+        } else {
+          failed.push(`${r.receiptNo} (${res.error})`)
         }
       }
 
       revalidatePath(LIST_PATH)
       let message = `Sent ${sent} of ${batch.length} receipts.`
-      if (failed.length > 0) message += ` Not sent: ${failed.join(", ")}. Open each one to see why.`
+      if (failed.length > 0) message += ` Not sent: ${failed.join("; ")}.`
       if (check.length > 0) message += ` May already have been delivered, check before resending: ${check.join(", ")}.`
+      if (skipped.length > 0) message += ` Skipped, already being sent or sent by another send: ${skipped.join(", ")}.`
       if (processed < batch.length) message += ` Stopped early after a delivery problem; ${batch.length - processed} receipts were not attempted.`
       if (more) message += ` More unsent receipts remain; run it again.`
       // Anything other than a complete run is returned as an error so the confirm dialog stays open and shows it.
-      const complete = failed.length === 0 && check.length === 0 && processed === batch.length && !more
+      const complete = failed.length === 0 && check.length === 0 && skipped.length === 0 && processed === batch.length && !more
       return complete ? { success: message } : { error: message }
     }
   )

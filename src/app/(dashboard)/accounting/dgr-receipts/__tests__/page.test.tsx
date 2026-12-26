@@ -2,10 +2,15 @@
 import DgrReceiptsPage from "../page"
 import { auth } from "@/auth"
 import { listDgrReceipts } from "@/lib/actions/dgrReceipt"
+import { prisma } from "@/lib/prisma"
 import { renderToStaticMarkup } from "react-dom/server"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
+jest.mock("@/lib/prisma", () => ({ prisma: { dgrReceipt: { count: jest.fn() } } }))
+jest.mock("@/components/accounting/DgrBulkSendButton", () => ({
+  DgrBulkSendButton: ({ unsentCount }: { unsentCount: number }) => <span>bulk-send-{unsentCount}</span>,
+}))
 jest.mock("@/lib/actions/dgrReceipt", () => ({
   listDgrReceipts: jest.fn(),
   sendDgrReceipt: jest.fn(),
@@ -81,5 +86,17 @@ describe("DgrReceiptsPage", () => {
 
     expect(html).toContain("08/07/2025")
     expect(html).not.toContain("07/07/2025")
+  })
+
+  it("counts unsent receipts in the database, not from the capped list", async () => {
+    mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
+    // The (capped) list holds only SENT rows, yet an older DRAFT exists.
+    mockList.mockResolvedValue([
+      { id: 5, receiptNo: "DGR-2025-003", fyLabel: "2024–25", donorName: "G", total: 1, status: "SENT", sentAt: new Date("2025-07-07T22:00:00Z") },
+    ])
+    ;(prisma.dgrReceipt.count as jest.Mock).mockResolvedValue(3)
+    const html = render(await DgrReceiptsPage({ searchParams: Promise.resolve({ fy: "2025" }) }))
+    expect(prisma.dgrReceipt.count).toHaveBeenCalledWith({ where: { fyEndYear: 2025, status: { in: ["DRAFT", "FAILED"] } } })
+    expect(html).toContain("bulk-send-3")
   })
 })
