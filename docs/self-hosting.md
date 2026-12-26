@@ -180,7 +180,7 @@ front, and set `AUTH_URL` / `APP_URL` to the public `https://` URL — sign-in
 redirects break if they don't match.
 
 The container exposes `GET /api/health` and has a built-in `HEALTHCHECK`.
-Run a **single replica**: the rate limiter is in-memory.
+Rate limits are stored in the database, so they survive restarts and apply across replicas, except the public venue calendar throttle, which is in-memory: it resets on restart and each replica has its own allowance. The in-app scheduler still runs on every replica; keep `IN_APP_CRON` on a single one if you scale out.
 
 ### Recovery: failed publish (maintainer)
 

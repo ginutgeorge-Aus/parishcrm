@@ -67,7 +67,7 @@ export async function POST(req: NextRequest) {
   // separate workflow steps (ImportClient.tsx re-checks after fixing errors),
   // and sharing one budget let repeated /check calls starve the actual import.
   // Same pattern as the bank-statement pair's `import:bank` vs `import:bank:confirm`.
-  if (!rateLimit(`import:families:check:${actorId(session)}`, 10, 60_000)) {
+  if (!await rateLimit(`import:families:check:${actorId(session)}`, 10, 60_000)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 })
   }
 

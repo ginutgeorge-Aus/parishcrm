@@ -1,4 +1,5 @@
 /** @jest-environment node */
+jest.mock("@/lib/rateLimit", () => jest.requireActual("@/test-utils/memoryRateLimit"))
 jest.mock("@/lib/prisma", () => {
   // Distinct tx object so tests prove writes happen on the transaction client, not the root client.
   const txClient = { rosterAssignment: { updateMany: jest.fn() } }
@@ -16,7 +17,7 @@ import { prisma } from "@/lib/prisma"
 import { logAuditTx as logAuditTxFn } from "@/lib/audit"
 import { issueRosterToken } from "@/lib/rosterToken"
 import { rosterSecret, previewRosterResponse, applyRosterResponse } from "@/lib/rosterConfirm"
-import { __resetRateLimit } from "@/lib/rateLimit"
+import { __resetRateLimit } from "@/test-utils/memoryRateLimit"
 
 const findUnique = (prisma as unknown as { rosterAssignment: { findUnique: jest.Mock } }).rosterAssignment.findUnique
 const rootUpdateMany = (prisma as unknown as { rosterAssignment: { updateMany: jest.Mock } }).rosterAssignment.updateMany

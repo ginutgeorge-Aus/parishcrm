@@ -71,7 +71,7 @@ export async function submitMembershipApplication(input: SubmitMembershipInput):
   // Generous in-memory throttle before the feature read, so a flooding host
   // never reaches the settings table. The real quotas below are spent only
   // once a submission is valid and verified.
-  if (!rateLimit(`membership:pre:${rateKey}`, 30, 60_000)) return { error: "Too many submissions. Please try again later." }
+  if (!await rateLimit(`membership:pre:${rateKey}`, 30, 60_000)) return { error: "Too many submissions. Please try again later." }
   // Public form: generic message, never the admin wording.
   if (await featureGuard("memberships")) return { error: PUBLIC_FEATURE_OFF_MESSAGE }
 

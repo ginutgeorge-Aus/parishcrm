@@ -1,4 +1,5 @@
 /** @jest-environment node */
+jest.mock("@/lib/rateLimit", () => jest.requireActual("@/test-utils/memoryRateLimit"))
 // Behaviour sweep: every feature-gated segment layout and every gated Server
 // Action really stops while its feature is off (featureGuards.test.ts only
 // checks the source text). Files are discovered, so a new gated file is swept

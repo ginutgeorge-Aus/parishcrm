@@ -1,11 +1,12 @@
 /** @jest-environment node */
 
 jest.mock("@/lib/featureFlags")
+jest.mock("@/lib/rateLimit", () => jest.requireActual("@/test-utils/memoryRateLimit"))
 import { POST } from "@/app/api/import/bank-statement/confirm/route"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { logAudit } from "@/lib/audit"
-import { __resetRateLimit } from "@/lib/rateLimit"
+import { __resetRateLimit } from "@/test-utils/memoryRateLimit"
 import { createBankRefHasher } from "@/lib/bankRefHash"
 import { assertUnlockedTx } from "@/lib/accountingLock"
 

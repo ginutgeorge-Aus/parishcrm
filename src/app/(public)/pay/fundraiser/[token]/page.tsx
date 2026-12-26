@@ -44,7 +44,7 @@ export default async function FundraiserPayPage(props: Readonly<Props>) {
   if (!(await isFeatureOn("events"))) notFound()
 
   const { name: churchName, email: churchEmail } = await getChurchSettings()
-  if (!rateLimit(`fundraiser-page:${rateKeyFromHeaders(await headers())}`, LOOKUP_LIMIT, LOOKUP_WINDOW_MS)) {
+  if (!await rateLimit(`fundraiser-page:${rateKeyFromHeaders(await headers())}`, LOOKUP_LIMIT, LOOKUP_WINDOW_MS)) {
     return (
       <div className="max-w-lg mx-auto py-12 px-4">
         <div className="bg-card rounded-2xl border border-border p-8 text-center">

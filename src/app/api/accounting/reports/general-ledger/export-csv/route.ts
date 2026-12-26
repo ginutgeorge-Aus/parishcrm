@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
   const off = await featureNotFound("accounting")
   if (off) return off
   // Each call decrypts up to 10k descriptions; cap per-user volume.
-  if (!rateLimit(`export:gl:${actorId(session)}`, 10, 60_000)) {
+  if (!await rateLimit(`export:gl:${actorId(session)}`, 10, 60_000)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 })
   }
 

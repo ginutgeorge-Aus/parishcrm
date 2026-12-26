@@ -155,7 +155,7 @@ export async function submitFamilyUpdate(input: SubmitInput): Promise<ActionResu
   // so one visitor cannot exhaust every family's allowance.
   const tokenKey = hashInviteToken(input.token).slice(0, 16)
   const rateKey = ip === "unknown" ? `familyUpdate:unknown:${tokenKey}` : `familyUpdate:${ip}`
-  if (!rateLimit(rateKey, 5, 10 * 60_000)) return { error: "Too many requests" }
+  if (!await rateLimit(rateKey, 5, 10 * 60_000)) return { error: "Too many requests" }
   // Public form: generic message, never the admin wording.
   if (await featureGuard("familyUpdates")) return { error: PUBLIC_FEATURE_OFF_MESSAGE }
 

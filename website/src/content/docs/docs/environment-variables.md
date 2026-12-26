@@ -180,7 +180,7 @@ unrecoverable.
 
 | Variable | Purpose |
 |---|---|
-| `CONTAINER_APP_REPLICA_COUNT` | Replica count reported by the hosting platform. Above `1` logs a warning — the rate limiter is in-memory, so run a single replica. |
+| `CONTAINER_APP_REPLICA_COUNT` | Replica count reported by the hosting platform. Above `1` always logs a warning that the public venue calendar throttle is per replica, and a second one when the in-app scheduler is on (it runs on every replica). All other rate limits are database-backed and unaffected. |
 | `NEXT_PUBLIC_APP_VERSION`, `NEXT_PUBLIC_GIT_SHA` | Version and commit SHA shown in Settings and the sidebar. Baked into the image at build time from the Docker build args `APP_VERSION` / `GIT_SHA`. |
 
 ## Local development only — never in production

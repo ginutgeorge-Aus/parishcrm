@@ -245,7 +245,7 @@ export async function sendTestEmail(key: EmailTemplateKey, draft: EmailTemplateF
   if ("error" in recipient) return recipient
   const { to } = recipient
   // AUD-5-47: per-admin throttle, 5 test emails a minute.
-  if (!rateLimit(`test-email:${actorId(session)}`, 5, 60_000)) return { error: "Too many test emails. Wait a minute and try again." }
+  if (!await rateLimit(`test-email:${actorId(session)}`, 5, 60_000)) return { error: "Too many test emails. Wait a minute and try again." }
   try {
     await sendEmail(to, `[TEST] ${applyVars(draft.subject, v)}`, html, html.replace(/<[^>]+>/g, " "), undefined, { alertOwner: false })
   } catch {

@@ -4,7 +4,6 @@ import { Prisma } from "@/lib/generated/prisma/client"
 import { fmtAUD } from "@/lib/formatting"
 import { APP_TIMEZONE, APP_LOCALE } from "@/lib/appConfig"
 import { encrypt } from "@/lib/crypto"
-import { rateLimit, rateLimitRefund } from "@/lib/rateLimit"
 import { dbRateLimit, dbRateLimitCharge, dbRateLimitRefund } from "@/lib/dbRateLimit"
 import { logAudit } from "@/lib/audit"
 import { sendRegistrationConfirmationEmail } from "@/lib/email"
@@ -329,10 +328,10 @@ async function sendRegistrationConfirmation(
     })
     return true
   } catch (e) {
-    // Log the error message only — a raw nodemailer/SMTP error object can
+    // Log the error class name only — a raw nodemailer/SMTP error object can
     // serialize the recipient address and message content into
     // log-reader-visible container logs (same rule as logger.ts).
-    console.error("Registration confirmation email failed:", e instanceof Error ? e.message : String(e))
+    console.error("Registration confirmation email failed:", e instanceof Error ? e.name : typeof e)
     return false
   }
 }
@@ -363,7 +362,7 @@ async function withinMailBudgets(eventId: number, payment: PaymentFields): Promi
     }
     return globalOk
   } catch (e) {
-    console.error("Registration mail budget check failed:", e instanceof Error ? e.message : String(e))
+    console.error("Registration mail budget check failed:", e instanceof Error ? e.name : typeof e)
     return false
   }
 }
@@ -421,15 +420,25 @@ export async function persistRegistration(
   // as a spam relay / mail bomb against a chosen victim. Over the cap → skip the
   // send; the registration still succeeds. (The per-IP cap in the route bounds the POST.)
   const emailKey = `regmail:${priced.emailHash}`
-  const chargedAt = Date.now()
-  if (rateLimit(emailKey, 5, 3_600_000, chargedAt)) {
+  // Fails closed like the budgets below: a limiter-store error skips the send, never the registration.
+  let charge: { allowed: boolean; windowResetAt: Date | null } = { allowed: false, windowResetAt: null }
+  try {
+    charge = await dbRateLimitCharge(emailKey, 5, 3_600_000)
+  } catch (e) {
+    console.error("Registration recipient throttle failed:", e instanceof Error ? e.name : typeof e)
+  }
+  if (charge.allowed) {
     if (await withinMailBudgets(event.id, payment)) {
       const sent = await sendRegistrationConfirmation(event, priced, payment, publicToken)
       return sent ? { ok: true, ref: publicToken } : { ok: true, ref: publicToken, mailSkipped: true }
     }
     // The event/global budget denied: no mail goes out, so give the per-recipient
     // slot back rather than count a send that never happened.
-    rateLimitRefund(emailKey, chargedAt)
+    try {
+      await dbRateLimitRefund(emailKey, charge.windowResetAt)
+    } catch (e) {
+      console.error("Registration recipient refund failed:", e instanceof Error ? e.name : typeof e)
+    }
   }
 
   // Throttled or over budget: the registration stands but no email went out.

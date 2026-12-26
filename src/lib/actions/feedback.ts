@@ -54,7 +54,7 @@ const Schema = z.union([BugSchema, IdeaSchema])
 
 export type FeedbackInput = z.input<typeof Schema>
 
-// Per-user in-memory rate limit: 5 reports / 10 min via the shared limiter.
+// Per-user rate limit: 5 reports / 10 min via the shared limiter.
 // Per-replica only — accepted ("lightweight in-memory"); do NOT add Redis.
 const RATE_LIMIT = 5
 const RATE_WINDOW_MS = 600_000
@@ -79,7 +79,7 @@ export async function submitFeedback(input: FeedbackInput): Promise<FeedbackResu
   if (!parsed.success) return { error: parsed.error.issues[0].message }
 
   const userId = actorId(session)
-  if (!rateLimit(`feedback:${userId}`, RATE_LIMIT, RATE_WINDOW_MS)) {
+  if (!await rateLimit(`feedback:${userId}`, RATE_LIMIT, RATE_WINDOW_MS)) {
     return { error: "Too many reports. Try again later." }
   }
 

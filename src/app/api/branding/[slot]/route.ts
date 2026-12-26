@@ -20,7 +20,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ slot: st
   }
   // Byte loads are the expensive path. Generous cap: every page shows these
   // images and clients behind one NAT share a bucket.
-  if (!rateLimit(`branding:${rateKeyFromRequest(req)}`, 600, 60_000)) {
+  if (!await rateLimit(`branding:${rateKeyFromRequest(req)}`, 600, 60_000)) {
     return new NextResponse("Too many requests", { status: 429 })
   }
   const { bytes, mimeType, etag, fromDb } = await getBrandingAsset(slot)

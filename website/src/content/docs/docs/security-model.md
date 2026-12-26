@@ -13,10 +13,11 @@ see [Roles-and-Permissions](/parishcrm/docs/roles-and-permissions/); for data-at
 There is nothing for day-to-day staff to configure here — these protections are always on.
 The one operationally-relevant behaviour to know about:
 
-- If the app is ever deployed behind more than one running instance, the in-memory rate
-  limiter (used for a handful of lower-stakes public endpoints) stops being fully effective,
-  because each instance keeps its own counters. The app logs a boot warning if it detects a
-  replica count above 1. Self-hosters running a single instance are unaffected.
+- Rate limits are stored in the database, so they survive restarts and are shared across
+  instances: running more than one instance does not weaken them, except the public venue
+  calendar throttle, which is per instance. The app logs a boot warning when the replica
+  count is above 1 (venue calendar throttle, and the in-app scheduler when it is on, because
+  the scheduler runs on every instance).
 - Every response carries a strict cross-origin policy. If you embed a ParishCRM page inside
   another site (e.g. an iframe), it will refuse to render there by design — `frame-ancestors`
   is set to deny all framing.
@@ -93,15 +94,14 @@ pinned to same-origin close off the classic injection escape hatches. The Cloudf
 Turnstile CAPTCHA origin is allow-listed narrowly (script, frame, and connect) when
 Turnstile is configured; it's inert otherwise.
 
-**Rate limiting.** Two limiter implementations exist, used for different purposes:
-- A **database-backed** fixed-window limiter (`src/lib/dbRateLimit.ts`) is used for
-  security-sensitive, low-volume paths — login attempts (per source IP) and password-reset
-  requests (per target email and per source IP). Being database-backed, it stays correct
-  regardless of how many app instances are running.
-- An **in-memory** fixed-window limiter (`src/lib/rateLimit.ts`) is used for a few
-  higher-volume public paths where exact cross-instance correctness matters less. It is only
-  fully effective at a single running instance, which is why the app is designed to run that
-  way and warns on boot if it detects otherwise.
+**Rate limiting.** The app's limiter (`src/lib/rateLimit.ts`, backed by `src/lib/dbRateLimit.ts`) is
+database-backed for routes, pages and Server Actions, so limits survive restarts and stay correct
+regardless of how many app instances are running. Callers of `rateLimit()` fail closed: if the limiter
+store errors, the request is denied. A few callers use the database limiter directly and handle a store
+error their own way (the event success page, the public event throttle and password reset). One exception: the public venue calendar throttle runs in middleware and is
+in-memory per instance (`src/lib/venueCalendarThrottle.ts`), so with several instances each one
+allows its own 60 requests per minute per client bucket. The bucket is the IPv4 address, or the /64 prefix for IPv6 (so IPv6 clients in the same /64 share one allowance), and requests without a usable client IP share a single `unknown` bucket; keep this in mind when diagnosing unexpected 429 responses. The app warns on boot when more than one replica is
+detected.
 
 Both limiters use a fixed time window rather than a sliding one, which allows a modest burst
 right at a window boundary — an accepted tradeoff at parish scale, backstopped by the
@@ -120,7 +120,7 @@ session auth: `/api/stripe/webhook`, `/api/cron/send-reminders` and `/api/cron/s
 |---|---|
 | `AUTH_SECRET` | Signs session tokens; see [Login-and-Two-Step-Verification](/parishcrm/docs/login-and-two-step-verification/). |
 | `AUTH_URL` | Must be the real `https://` origin in production — session cookies are only marked `Secure` when the app detects a production environment, and NextAuth uses this URL to reason about the deployment origin. |
-| `CONTAINER_APP_REPLICA_COUNT` | Set by the hosting platform, not by hand. If greater than 1, a boot warning fires because the in-memory rate limiter is only fully correct at a single instance. |
+| `CONTAINER_APP_REPLICA_COUNT` | Set by the hosting platform, not by hand. If greater than 1, a boot warning always fires about the public venue calendar throttle (it is per instance), and a second one fires when the in-app scheduler is also on, because the scheduler runs on every instance. |
 
 No CSP or security-header values are environment-configurable — they're fixed in code so a
 misconfiguration can't accidentally weaken them.

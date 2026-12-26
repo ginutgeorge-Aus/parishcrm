@@ -173,7 +173,7 @@ async function replaySubmit(stored: StoredSubmit): Promise<SubmitResult> {
 export async function retrySundaySchoolCardPayment(token: string): Promise<SubmitResult> {
   return guardedAction({ guard: "public", args: z.tuple([z.string().regex(PAY_TOKEN_RE)]) }, [token], async (_ctx, [t]): Promise<SubmitResult> => {
     const { key: rateKey } = resolveClientIp(await headers())
-    if (!rateLimit(`ssreg:retry:${rateKey}`, 20, 60_000)) return { error: "Too many attempts. Please try again later." }
+    if (!await rateLimit(`ssreg:retry:${rateKey}`, 20, 60_000)) return { error: "Too many attempts. Please try again later." }
     if (await featureGuard("sundaySchoolRegistration")) return { error: PUBLIC_FEATURE_OFF_MESSAGE }
     const id = verifyPayToken(t)
     if (id === null) return { error: "This payment link is not valid. Please contact the church." }
@@ -239,7 +239,7 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
     if (input.website && input.website.trim().length > 0) return { error: "Submission failed" }
 
     const { ip, key: rateKey } = resolveClientIp(await headers())
-    if (!rateLimit(`ssreg:pre:${rateKey}`, 30, 60_000)) return { error: "Too many submissions. Please try again later." }
+    if (!await rateLimit(`ssreg:pre:${rateKey}`, 30, 60_000)) return { error: "Too many submissions. Please try again later." }
     if (await featureGuard("sundaySchoolRegistration")) return { error: PUBLIC_FEATURE_OFF_MESSAGE }
 
     // New submissions carry both parents (stored rows from before may hold one, but a submit may not).

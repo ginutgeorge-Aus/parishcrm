@@ -40,7 +40,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   if (!parsed.ok) return parsed.res
   const { kind, format, from, to } = parsed
 
-  if (!rateLimit(`export:sunday-school:${actorId(session)}`, 10, 60_000)) {
+  if (!await rateLimit(`export:sunday-school:${actorId(session)}`, 10, 60_000)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 })
   }
 

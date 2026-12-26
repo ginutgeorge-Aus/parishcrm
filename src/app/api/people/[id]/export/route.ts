@@ -25,7 +25,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
   if (!isAdmin(session.user.role)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 })
   }
-  if (!rateLimit(`export:person:${actorId(session)}`, 10, 60_000)) {
+  if (!await rateLimit(`export:person:${actorId(session)}`, 10, 60_000)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 })
   }
 

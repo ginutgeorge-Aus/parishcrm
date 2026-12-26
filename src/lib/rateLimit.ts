@@ -1,59 +1,77 @@
 import "server-only"
+import { dbRateLimit } from "@/lib/dbRateLimit"
+import { logger } from "@/lib/logger"
 
-// Simple in-memory fixed-window rate limiter, keyed by an arbitrary string
-// (e.g. `search:<userId>`). Returns true if the request is allowed, false if
-// the key has already hit `limit` within the current `windowMs`.
-//
-// SAFE ONLY AT A SINGLE REPLICA — the Container App is pinned to
-// --max-replicas 1 (deploy.yml). If that cap is ever raised, move this
-// to a shared store (Postgres/Redis) first, or an attacker can spread requests
-// across replicas to bypass it. collectEnvWarnings() (env-check.ts) logs a boot
-// warning if CONTAINER_APP_REPLICA_COUNT > 1 so a scale-out doesn't go unnoticed.
-//
-// Fixed window, no boundary carry-over (accepted): a client can send
-// `limit` requests at the tail of one window and `limit` more at the head of the
-// next (~2x burst in a sub-second span). Accepted at church scale — the guarded
-// paths (event register/waitlist) also have per-account/CAPTCHA backstops; a
-// sliding-window/token-bucket rewrite isn't warranted.
-const buckets = new Map<string, { count: number; reset: number; start: number }>()
-
-export function rateLimit(key: string, limit: number, windowMs: number, now: number = Date.now()): boolean {
-  // Prune expired entries to bound memory, but only on a small fraction of calls
-  // — a full Map scan on every call is O(N) per request → O(N²) over a
-  // burst from N distinct IPs. Correctness never depends on this sweep: the
-  // current key's own expired entry is always reset by the check below. Sampled
-  // like dbRateLimit's opportunistic prune.
-  if (Math.random() < 0.02) {
-    for (const [k, v] of Array.from(buckets.entries())) {
-      if (now > v.reset) buckets.delete(k)
-    }
-  }
-  const entry = buckets.get(key)
-  if (!entry || now > entry.reset) {
-    buckets.set(key, { count: 1, reset: now + windowMs, start: now })
-    return true
-  }
-  if (entry.count >= limit) return false
-  entry.count++
-  return true
+/** Error class name only: raw store error text can carry connection strings or query details. */
+function errorName(e: unknown): string {
+  return e instanceof Error ? e.name : typeof e
 }
 
 /**
- * Gives back one slot taken by a successful `rateLimit` call on the same key,
- * for callers that charge several budgets and must not burn this one when a
- * later budget denies. Only refunds when the charge was made in the bucket's
- * current window: if that window has since expired and a new one opened, the
- * refund is a no-op (it must never decrement a different window's count).
- * Also a no-op when the count is already 0.
- * @param key rate-limit key previously charged
- * @param chargedAt ms timestamp of the `rateLimit` call being refunded
+ * Rate limiter used by routes, pages and Server Actions. Backed by the
+ * Postgres limiter in `dbRateLimit.ts`, so limits survive restarts and are
+ * shared across replicas. Fixed window, keyed by an arbitrary string
+ * (e.g. `search:<userId>`).
+ *
+ * Fails closed: if the limiter store errors (connection, pool), the request is
+ * denied and the error logged, so callers keep their normal "too many requests"
+ * path instead of surfacing a 500.
+ *
+ * Callers that need to refund a slot should use `dbRateLimitCharge` /
+ * `dbRateLimitRefund` directly.
+ * @param key rate-limit key
+ * @param limit max requests per window
+ * @param windowMs window length in ms
+ * @param now current time in ms (injectable for tests)
+ * @returns true when the request is allowed, false once the key hit `limit` in the window or the store failed
  */
-export function rateLimitRefund(key: string, chargedAt: number): void {
-  const entry = buckets.get(key)
-  if (entry && chargedAt >= entry.start && chargedAt <= entry.reset && entry.count > 0) entry.count--
+export async function rateLimit(key: string, limit: number, windowMs: number, now: number = Date.now()): Promise<boolean> {
+  try {
+    return await dbRateLimit(key, limit, windowMs, now)
+  } catch (e) {
+    logger.error("[rateLimit] limiter store failed; denying request", { errorName: errorName(e) })
+    return false
+  }
 }
 
-// Test-only: clears all buckets so cases start from a clean slate.
-export function __resetRateLimit(): void {
-  buckets.clear()
+/** Upper bound on keys held by the in-process audit window, so a flood cannot grow it without limit. */
+const AUDIT_FALLBACK_MAX_KEYS = 500
+const auditFallback = new Map<string, number>()
+
+function rememberAudit(key: string, until: number): void {
+  if (auditFallback.size < AUDIT_FALLBACK_MAX_KEYS) auditFallback.set(key, until)
+}
+
+/**
+ * Once-per-window gate for writing a denial audit row (a flood of denied requests writes one row, not
+ * thousands). Unlike `rateLimit` it does NOT treat a limiter-store failure as "already audited": on a store
+ * error it falls back to a bounded in-process window (max 500 keys per process), so denials stay auditable
+ * during an outage. The local window is shared by both paths: an admission from either store (DB or fallback)
+ * is remembered locally, so a store transition inside the window cannot admit the same key twice.
+ * @param key audit-gate key
+ * @param windowMs window length in ms
+ * @param now current time in ms (injectable for tests)
+ * @returns true when this denial should be audited
+ */
+export async function auditGate(key: string, windowMs: number, now: number = Date.now()): Promise<boolean> {
+  for (const [k, resetAt] of Array.from(auditFallback.entries())) if (now >= resetAt) auditFallback.delete(k)
+  if (auditFallback.has(key)) return false
+  try {
+    const admitted = await dbRateLimit(key, 1, windowMs, now)
+    if (!admitted) return false
+    // A concurrent call may have been admitted locally while this DB call was in flight.
+    if (auditFallback.has(key)) return false
+    rememberAudit(key, now + windowMs)
+    return true
+  } catch (e) {
+    logger.error("[rateLimit] audit gate store failed; using bounded in-process fallback", { key, errorName: errorName(e) })
+    if (auditFallback.has(key) || auditFallback.size >= AUDIT_FALLBACK_MAX_KEYS) return false
+    rememberAudit(key, now + windowMs)
+    return true
+  }
+}
+
+/** Test helper: clear the in-process audit fallback. */
+export function __resetAuditFallback(): void {
+  auditFallback.clear()
 }
