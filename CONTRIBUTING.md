@@ -41,6 +41,10 @@ npm test -- --no-coverage    # unit tests (Jest)
 npm run build                # production build
 ```
 
+**Where tests go:** put new unit tests next to the code, in `src/**/__tests__/` (for example
+`src/lib/bankParsers/__tests__/ofx.test.ts`). The root `__tests__/` tree is the older layout;
+existing files there move to the colocated layout in small follow-up PRs, so do not add to it.
+
 ### Keeping the docs current
 
 User and admin docs live in [`website/src/content/docs/docs/`](website/src/content/docs/docs/) and
