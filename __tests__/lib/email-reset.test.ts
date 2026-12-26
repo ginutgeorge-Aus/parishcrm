@@ -22,7 +22,7 @@ describe("sendPasswordResetEmail", () => {
     await sendPasswordResetEmail("user@example.com", "https://app/reset-password?token=abc123")
     expect(mockSendMail).toHaveBeenCalledWith(
       expect.objectContaining({
-        to: "user@example.com",
+        to: ["user@example.com"],
         subject: expect.stringContaining("Password Reset"),
         html: expect.stringContaining("https://app/reset-password?token=abc123"),
         text: expect.stringContaining("https://app/reset-password?token=abc123"),
@@ -47,7 +47,7 @@ describe("sendFamilyUpdateInviteEmail", () => {
     )
     expect(mockSendMail).toHaveBeenCalledWith(
       expect.objectContaining({
-        to: "family@example.com",
+        to: ["family@example.com"],
         subject: expect.stringContaining("Update your family details"),
         html: expect.stringContaining("https://app/family-update?token=xyz789"),
         text: expect.stringContaining("https://app/family-update?token=xyz789"),

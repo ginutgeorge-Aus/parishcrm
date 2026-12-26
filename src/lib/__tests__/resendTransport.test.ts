@@ -50,6 +50,37 @@ describe("createResendTransport", () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).to).toEqual(["a@x.com", "b@y.com"])
   })
 
+  it("accepts recipient arrays for to and cc", async () => {
+    fetchMock.mockResolvedValue(json(200, { id: "msg_1" }))
+    await createResendTransport("k", { sleep: noSleep }).sendMail({ ...baseOpts, to: ["a@x.com", " b@y.com"], cc: ["c@x.com"] })
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(body.to).toEqual(["a@x.com", "b@y.com"])
+    expect(body.cc).toEqual(["c@x.com"])
+  })
+
+  it("omits cc when it normalizes to nothing and drops control-character entries", async () => {
+    fetchMock.mockResolvedValue(json(200, { id: "msg_1" }))
+    await createResendTransport("k", { sleep: noSleep }).sendMail({ ...baseOpts, to: ["a@x.com", "b@y.com\r\nBcc: evil@z.com"], cc: [""] })
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(body.to).toEqual(["a@x.com"])
+    expect(body).not.toHaveProperty("cc")
+  })
+
+  it("keeps commas inside quoted display names in a string list", async () => {
+    fetchMock.mockResolvedValue(json(200, { id: "msg_1" }))
+    await createResendTransport("k", { sleep: noSleep }).sendMail({ ...baseOpts, to: '"Doe, Jane" <j@x.com>, b@y.com' })
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).to).toEqual(['"Doe, Jane" <j@x.com>', "b@y.com"])
+  })
+
+  it("keeps earlier recipients when a later entry has an unmatched quote, and honours escaped quotes", async () => {
+    fetchMock.mockResolvedValue(json(200, { id: "msg_1" }))
+    const t = createResendTransport("k", { sleep: noSleep })
+    await t.sendMail({ ...baseOpts, to: 'a@x.com, bad\r\n"bad@z.com' })
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).to).toEqual(["a@x.com"])
+    await t.sendMail({ ...baseOpts, to: '"billing@example.net, Jane \\"J" <j@x.com>, b@y.com' })
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).to).toEqual(['"billing@example.net, Jane \\"J" <j@x.com>', "b@y.com"])
+  })
+
   it("passes cc and reply_to only when set", async () => {
     fetchMock.mockResolvedValue(json(200, { id: "msg_1" }))
     const t = createResendTransport("k", { sleep: noSleep })
