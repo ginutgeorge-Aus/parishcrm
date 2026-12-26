@@ -21,17 +21,17 @@ const guidedField = (label: string) =>
 
 const clientSchema = z
   .object({
-    userAgent: z.string().max(500).optional(),
-    language: z.string().max(50).optional(),
-    viewport: z.string().max(40).optional(),
-    screen: z.string().max(40).optional(),
+    userAgent: z.string().max(500, "Too long").optional(),
+    language: z.string().max(50, "Too long").optional(),
+    viewport: z.string().max(40, "Too long").optional(),
+    screen: z.string().max(40, "Too long").optional(),
     dpr: z.number().finite().optional(),
   })
   .optional()
 
 // Client sends an app-relative pathname; restrict to safe path characters so
 // arbitrary markdown can't be injected into the **Page:** line.
-const pageUrl = z.string().regex(/^\/[\w\-./?=&%]*$/, "Invalid page URL").max(300).optional()
+const pageUrl = z.string().regex(/^\/[\w\-./?=&%]*$/, "Invalid page URL").max(300, "Too long").optional()
 
 const BugSchema = z.object({
   type: z.literal("BUG"),

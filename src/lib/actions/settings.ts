@@ -128,10 +128,10 @@ const MAX_RECIPIENTS = 10
 // Per-field bounds for the church-info keys (updateChurchInfo's ChurchInfoSchema).
 const CHURCH_INFO_FIELD_SCHEMAS = {
   // No quotes or control characters: the name is the display name of every outgoing email's From line (AUD-5-44).
-  churchName: z.string().trim().min(1, "Church name is required").max(200)
+  churchName: z.string().trim().min(1, "Church name is required").max(200, "Too long")
     .refine((v) => !/["\u0000-\u001f\u007f]/.test(v), "Church name cannot contain quotes or control characters"),
-  churchAddress: z.string().max(500),
-  churchABN: z.string().max(20),
+  churchAddress: z.string().max(500, "Too long"),
+  churchABN: z.string().max(20, "Too long"),
 } as const
 
 // Validate + normalise a comma-separated recipient list to "a@x.com, b@y.com".
@@ -139,7 +139,7 @@ const CHURCH_INFO_FIELD_SCHEMAS = {
 function normaliseRecipientList(value: string): string | null {
   const parts = value.split(",").map((s) => s.trim()).filter(Boolean)
   if (parts.length === 0 || parts.length > MAX_RECIPIENTS) return null
-  if (parts.some((p) => !z.string().email().max(255).safeParse(p).success)) return null
+  if (parts.some((p) => !z.string().email("Invalid email address").max(255, "Too long").safeParse(p).success)) return null
   return parts.join(", ")
 }
 
@@ -220,7 +220,7 @@ function validateSettingValue(key: string, value: string): { error: string } | {
   if (paymentError) return paymentError
   // Email-valued keys must hold a real address (blank clears) — a bad value
   // causes silent sendEmail delivery failures later.
-  if (EMAIL_KEYS.has(key) && value !== "" && !z.string().email().max(255).safeParse(value).success) {
+  if (EMAIL_KEYS.has(key) && value !== "" && !z.string().email("Invalid email address").max(255, "Too long").safeParse(value).success) {
     return { error: "Invalid email address" }
   }
   // Multi-recipient keys hold a comma-separated list — validate each address and
@@ -303,11 +303,11 @@ export async function getIdleTimeoutMinutes(): Promise<number> {
 const ChurchInfoSchema = z.object({
   ...CHURCH_INFO_FIELD_SCHEMAS,
   // Optional: blank clears it (getChurchSettings falls back to env), otherwise must be a valid email.
-  churchEmail: z.union([z.literal(""), z.string().email().max(255)]).optional(),
+  churchEmail: z.union([z.literal(""), z.string().email("Invalid email address").max(255, "Too long")]).optional(),
   // Optional: blank clears it (getChurchSettings falls back to env / hides the
   // link), otherwise must be a valid URL. Drives the membership + family-update
   // "visit our website" / opt-out links.
-  churchWebsite: z.union([z.literal(""), z.string().url("Enter a valid website URL (including https://)").max(500).refine(isHttpUrl, "Website must start with http:// or https://")]).optional(),
+  churchWebsite: z.union([z.literal(""), z.string().url("Enter a valid website URL (including https://)").max(500, "Too long").refine(isHttpUrl, "Website must start with http:// or https://")]).optional(),
 })
 
 export async function updateChurchInfo(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
@@ -365,8 +365,8 @@ export async function getBirthdayTemplate(): Promise<BirthdayTemplate> {
 }
 
 const BirthdayTemplateSchema = z.object({
-  birthdayEmailSubject: z.string().min(1, "Subject required").max(200),
-  birthdayEmailBody: z.string().min(1, "Body required").max(5000),
+  birthdayEmailSubject: z.string().min(1, "Subject required").max(200, "Too long"),
+  birthdayEmailBody: z.string().min(1, "Body required").max(5000, "Too long"),
 })
 
 /** Save the birthday email template. ADMIN; Celebrations must be on. */
@@ -453,8 +453,8 @@ export async function getAnniversaryTemplate(): Promise<AnniversaryTemplate> {
 }
 
 const AnniversaryTemplateSchema = z.object({
-  anniversaryEmailSubject: z.string().min(1, "Subject required").max(200),
-  anniversaryEmailBody: z.string().min(1, "Body required").max(5000),
+  anniversaryEmailSubject: z.string().min(1, "Subject required").max(200, "Too long"),
+  anniversaryEmailBody: z.string().min(1, "Body required").max(5000, "Too long"),
 })
 
 /** Save the anniversary email template. ADMIN; Celebrations must be on. */
@@ -658,21 +658,21 @@ export async function getPettyCashDefaultCustodianId(): Promise<number | null> {
 }
 
 const LetterSettingsSchema = z.object({
-  bankGeneralBank: z.string().max(100),
-  bankGeneralBsb: z.string().max(20),
-  bankGeneralAccount: z.string().max(30),
-  bankGeneralAccountName: z.string().max(120),
-  bankBuildingBank: z.string().max(100),
-  bankBuildingBsb: z.string().max(20),
-  bankBuildingAccount: z.string().max(30),
-  bankBuildingAccountName: z.string().max(120),
-  letterSignerName: z.string().max(120),
-  letterSignerTitle: z.string().max(120),
-  letterIntro: z.string().max(4000),
-  letterContributions: z.string().max(4000),
-  letterClosing: z.string().max(4000),
-  bankGeneralFundLabel: z.string().max(120),
-  bankBuildingFundLabel: z.string().max(120),
+  bankGeneralBank: z.string().max(100, "Too long"),
+  bankGeneralBsb: z.string().max(20, "Too long"),
+  bankGeneralAccount: z.string().max(30, "Too long"),
+  bankGeneralAccountName: z.string().max(120, "Too long"),
+  bankBuildingBank: z.string().max(100, "Too long"),
+  bankBuildingBsb: z.string().max(20, "Too long"),
+  bankBuildingAccount: z.string().max(30, "Too long"),
+  bankBuildingAccountName: z.string().max(120, "Too long"),
+  letterSignerName: z.string().max(120, "Too long"),
+  letterSignerTitle: z.string().max(120, "Too long"),
+  letterIntro: z.string().max(4000, "Too long"),
+  letterContributions: z.string().max(4000, "Too long"),
+  letterClosing: z.string().max(4000, "Too long"),
+  bankGeneralFundLabel: z.string().max(120, "Too long"),
+  bankBuildingFundLabel: z.string().max(120, "Too long"),
 })
 
 /** Save the welcome letter templates and fund labels. ADMIN; Welcome letter must be on. */
@@ -709,7 +709,7 @@ const MembershipSettingsSchema = z.object({
   membershipMinDues: z
     .string()
     .trim()
-    .max(20)
+    .max(20, "Too long")
     .refine(
       (v) => v === "" || (/^\d+(\.\d{1,2})?$/.test(v) && Number(v) <= 100_000),
       "Minimum dues must be a number between 0 and 100000 (max 2 decimals)"

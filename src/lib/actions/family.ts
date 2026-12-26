@@ -27,14 +27,14 @@ import { planFamilyMergeFill } from "@/lib/familyMergeFill"
 const MAX_MONTHLY_DUES_DOLLARS = 100_000
 
 const FamilySchema = z.object({
-  name: z.string().min(1, "Name is required").max(200),
+  name: z.string().min(1, "Name is required").max(200, "Too long"),
   // Optional — non-member families have no member number. Blank → null.
-  memberNo: z.string().max(50).optional().transform((v) => v?.trim() || null),
-  address: z.string().max(500).optional().transform((v) => v?.trim() || null),
-  suburb: z.string().max(100).optional().transform((v) => v?.trim() || null),
-  state: z.string().max(50).optional().transform((v) => v?.trim() || null),
-  postcode: z.string().max(20).optional().transform((v) => v?.trim() || null),
-  homePhone: z.string().max(50).optional().transform((v) => v?.trim() || null),
+  memberNo: z.string().max(50, "Too long").optional().transform((v) => v?.trim() || null),
+  address: z.string().max(500, "Too long").optional().transform((v) => v?.trim() || null),
+  suburb: z.string().max(100, "Too long").optional().transform((v) => v?.trim() || null),
+  state: z.string().max(50, "Too long").optional().transform((v) => v?.trim() || null),
+  postcode: z.string().max(20, "Too long").optional().transform((v) => v?.trim() || null),
+  homePhone: z.string().max(50, "Too long").optional().transform((v) => v?.trim() || null),
   status: z.enum(["ACTIVE", "INACTIVE", "VISITOR"]).default("ACTIVE"),
   joinedDate: z
     .string()
@@ -59,7 +59,7 @@ const FamilySchema = z.object({
       (v) => v === null || (MONEY_DECIMAL_RE.test(v) && toCents(v) <= MAX_MONTHLY_DUES_DOLLARS * 100),
       "Monthly dues must be a positive amount"
     ),
-  notes: z.string().max(2000).optional().transform((v) => v?.trim() || null),
+  notes: z.string().max(2000, "Too long").optional().transform((v) => v?.trim() || null),
   // Checkbox: present ("on") when ticked, absent when not.
   noGreetings: z.string().optional().transform((v) => v === "on"),
 })

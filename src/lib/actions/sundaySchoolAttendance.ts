@@ -180,7 +180,7 @@ export type ScanResult = { error: string } | { name: string; outcome: "marked" |
  * @param payload raw decoded QR text
  */
 export async function scanBadge(classId: number, ymd: string, payload: string): Promise<ScanResult> {
-  return guardedAction({ guard: canMarkSomeSundaySchool, blockInDemo: true, feature: "sundaySchool", args: z.tuple([pgIdArg, z.string().max(10), z.string().max(200)]) }, [classId, ymd, payload],
+  return guardedAction({ guard: canMarkSomeSundaySchool, blockInDemo: true, feature: "sundaySchool", args: z.tuple([pgIdArg, z.string().max(10, "Too long"), z.string().max(200, "Too long")]) }, [classId, ymd, payload],
     async (_ctx, [cid, day, text]) => scanBadgeFor(cid, day, text))
 }
 

@@ -11,7 +11,7 @@ import { dateOnlyFormField, optionalPgIdFormField, pgIdFormField } from "@/lib/f
 export const moneyAmountSchema = z
   .string()
   .min(1, "Amount is required")
-  .max(15)
+  .max(15, "Too long")
   // Keep the amount as a validated string and pass it straight to the Decimal
   // column — parseFloat would round-trip through binary float and store IEEE-754
   // artifacts (e.g. 10.99 → 10.989999…), corrupting balance/reconciliation math.
@@ -26,7 +26,7 @@ export const moneyAmountSchema = z
 export const TransactionSchema = z.object({
   // Real YYYY-MM-DD within MIN_YEAR..MAX_YEAR; "foo", "2026-99-01" and year 275760 are rejected (AUD-3-19).
   date: dateOnlyFormField("Invalid date"),
-  description: z.string().min(1, "Description is required").max(1000),
+  description: z.string().min(1, "Description is required").max(1000, "Too long"),
   accountId: pgIdFormField("Category is required"),
   type: z.enum(["INCOME", "EXPENSE"]),
   amount: moneyAmountSchema,
@@ -38,8 +38,8 @@ export const TransactionSchema = z.object({
   paymentAccountId: pgIdFormField("Invalid payment account"),
   familyId: optionalPgIdFormField("Invalid family", null),
   personId: optionalPgIdFormField("Invalid person", null),
-  reference: z.string().max(500).optional().transform((v) => v?.trim() || null),
-  notes: z.string().max(1000).optional().transform((v) => v?.trim() || null),
+  reference: z.string().max(500, "Too long").optional().transform((v) => v?.trim() || null),
+  notes: z.string().max(1000, "Too long").optional().transform((v) => v?.trim() || null),
   fundId: optionalPgIdFormField("Invalid fund", null),
   reconciled: z.string().optional().transform((v) => v === "on"),
   // Likely-duplicate confirmation: set by the "Post anyway" resubmit

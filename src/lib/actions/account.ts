@@ -16,7 +16,7 @@ const CONFLICT_ERROR = "This account was changed at the same time by someone els
 
 const AccountSchema = z.object({
   // Optional on create — blank auto-generates the next code for the type.
-  code: z.string().max(20).optional().transform((v) => v?.trim() || undefined),
+  code: z.string().max(20, "Too long").optional().transform((v) => v?.trim() || undefined),
   name: z.string().min(1, "Name is required").max(200, "Name is too long"),
   type: z.enum(["INCOME", "EXPENSE"]),
   description: z.string().max(2000, "Description is too long").optional().transform((v) => v?.trim() || null),

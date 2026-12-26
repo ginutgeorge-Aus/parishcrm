@@ -13,9 +13,9 @@ import type { ActionResult } from "./types"
 import { guardedAction, pgIdArg, formDataArg, prevStateArg } from "@/lib/guardedAction"
 
 const FundSchema = z.object({
-  name: z.string().min(1, "Name is required").max(100),
+  name: z.string().min(1, "Name is required").max(100, "Too long"),
   isActive: z.string().optional().transform((v) => v === "on"),
-  sortOrder: z.coerce.number().int().min(0).max(999).default(0),
+  sortOrder: z.coerce.number().int().min(0).max(999, "Value is too large").default(0),
 })
 
 /** Refresh the fund settings and fund report pages. */

@@ -5,7 +5,7 @@ import { z } from "zod"
 // status, monthlyDues, joinedDate) can never enter the payload, even if posted.
 // The only family-editable dates are the member dateOfBirth and family marriageDate.
 const str = (max: number) =>
-  z.string().max(max).optional().transform((v) => v?.trim() || null).nullable()
+  z.string().max(max, "Too long").optional().transform((v) => v?.trim() || null).nullable()
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 // Shape-check plus a reconstruct-mismatch calendar check so impossible dates
@@ -33,9 +33,9 @@ const MemberSchema = z.object({
   title: str(50),
   // Trim before min(1) so a whitespace-only name ("   ") is rejected rather than
   // stored, and surrounding whitespace is normalized away.
-  firstName: z.string().trim().min(1).max(100),
+  firstName: z.string().trim().min(1).max(100, "Too long"),
   middleName: str(100),
-  lastName: z.string().trim().min(1).max(100),
+  lastName: z.string().trim().min(1).max(100, "Too long"),
   suffix: str(50),
   gender: z.enum(["MALE", "FEMALE", "OTHER"]).optional().nullable(),
   // ISO-only (YYYY-MM-DD), like marriageDate below — a non-ISO string (e.g.
@@ -46,11 +46,11 @@ const MemberSchema = z.object({
   // or a lookalike address can't be stored and silently break receipt sends.
   email: z
     .string()
-    .max(255)
+    .max(255, "Too long")
     .optional()
     .transform((v) => v?.trim() || null)
     .nullable()
-    .refine((v) => v === null || z.string().email().safeParse(v).success, {
+    .refine((v) => v === null || z.string().email("Invalid email address").safeParse(v).success, {
       message: "Invalid email address",
     }),
   mobile: str(50),
@@ -69,7 +69,7 @@ const FamilyContactSchema = z.object({
 
 export const FamilyUpdatePayloadSchema = z.object({
   family: FamilyContactSchema,
-  members: z.array(MemberSchema).min(1).max(50),
+  members: z.array(MemberSchema).min(1).max(50, "Too many entries"),
 })
 
 export type FamilyUpdatePayload = z.infer<typeof FamilyUpdatePayloadSchema>

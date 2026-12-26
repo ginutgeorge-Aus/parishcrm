@@ -500,7 +500,7 @@ async function emailCancellation(settings: VenueUsageSettings, rows: VenueUsageL
   return {}
 }
 
-const OptionalEmail = z.union([z.literal(""), z.string().max(254).refine(isValidEmail, "Enter a valid email address")])
+const OptionalEmail = z.union([z.literal(""), z.string().max(254, "Too long").refine(isValidEmail, "Enter a valid email address")])
 
 /**
  * Comma/semicolon/newline-separated address list, validated and normalised to "a@x.com, b@y.com".

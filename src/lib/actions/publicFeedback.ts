@@ -27,23 +27,23 @@ const guided = (label: string) =>
 
 const clientSchema = z
   .object({
-    userAgent: z.string().max(500).optional(),
-    language: z.string().max(50).optional(),
-    viewport: z.string().max(40).optional(),
-    screen: z.string().max(40).optional(),
+    userAgent: z.string().max(500, "Too long").optional(),
+    language: z.string().max(50, "Too long").optional(),
+    viewport: z.string().max(40, "Too long").optional(),
+    screen: z.string().max(40, "Too long").optional(),
     dpr: z.number().finite().optional(),
   })
   .optional()
 
 // App-relative pathname only — restrict to safe path chars so nothing can be
 // injected into the **Page:** line. `[` and `]` allowed for redacted paths like /venue/[token].
-const pageUrl = z.string().regex(/^\/[\w\-./?=&%[\]]*$/, "Invalid page URL").max(300).optional()
+const pageUrl = z.string().regex(/^\/[\w\-./?=&%[\]]*$/, "Invalid page URL").max(300, "Too long").optional()
 
 // Empty string is treated as "not provided"; any non-empty value must be a
 // valid email. Bounded length either way.
-const reporterEmail = z.union([z.literal(""), z.string().trim().email("Please enter a valid email").max(200)]).optional()
+const reporterEmail = z.union([z.literal(""), z.string().trim().email("Please enter a valid email").max(200, "Too long")]).optional()
 
-const shared = { reporterEmail, pageUrl, turnstileToken: z.string().max(3000).optional(), website: z.string().max(200).optional(), client: clientSchema }
+const shared = { reporterEmail, pageUrl, turnstileToken: z.string().max(3000, "Too long").optional(), website: z.string().max(200, "Too long").optional(), client: clientSchema }
 
 const BugSchema = z.object({
   type: z.literal("BUG"),

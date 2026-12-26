@@ -19,7 +19,7 @@ const OpeningBalanceSchema = z.object({
   amount: z
     .string()
     .min(1, "Amount is required")
-    .max(15)
+    .max(15, "Too long")
     // Keep the validated string and pass it straight to the Decimal column —
     // parseFloat would round-trip through binary float. The opening balance
     // anchors every reconciliation/balance-sheet calc, so precision loss here

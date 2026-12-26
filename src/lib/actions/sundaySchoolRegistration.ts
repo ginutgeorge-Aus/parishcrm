@@ -76,7 +76,7 @@ type SubmitResult = ActionResultWithSuccess | { error: string; field: string } |
 /** Random client key (UUID-like): letters, digits and dashes only, so it is safe to store and compare as-is. */
 const idempotencyKeyArg = z.string().regex(/^[A-Za-z0-9-]{16,64}$/)
 const submitInputArg = z.object({
-  payload: z.unknown(), turnstileToken: z.string().max(4096).optional(), website: z.string().max(500).optional(),
+  payload: z.unknown(), turnstileToken: z.string().max(4096, "Too long").optional(), website: z.string().max(500, "Too long").optional(),
   idempotencyKey: idempotencyKeyArg.optional(),
   paymentMethod: z.enum(SUNDAY_SCHOOL_PAYMENT_METHODS).optional(),
 })
@@ -398,7 +398,7 @@ function registrationSurnames(parents: SundaySchoolRegistrationPayload["parents"
 }
 
 const placementArg = z.object({
-  childIndex: z.number().int().min(0).max(MAX_REGISTRATION_CHILDREN - 1),
+  childIndex: z.number().int().min(0).max(MAX_REGISTRATION_CHILDREN - 1, "Value is too large"),
   classId: pgIdArg.nullable(),
 })
 const approveOptsArg = z.discriminatedUnion("mode", [
@@ -814,7 +814,7 @@ export async function approveSundaySchoolRegistration(
   id: number, opts: ApproveOpts, placements: Placement[],
 ): Promise<ActionResultWithSuccess | { success: string; familyId: number }> {
   return guardedAction(
-    { guard: canEdit, feature: "sundaySchoolRegistration", args: z.tuple([pgIdArg, approveOptsArg, z.array(placementArg).max(MAX_REGISTRATION_CHILDREN)]) },
+    { guard: canEdit, feature: "sundaySchoolRegistration", args: z.tuple([pgIdArg, approveOptsArg, z.array(placementArg).max(MAX_REGISTRATION_CHILDREN, "Too many entries")]) },
     [id, opts, placements],
     async ({ session }, [rid, o, pl]) => approveImpl(session, rid, o, pl),
   )
@@ -902,7 +902,7 @@ export async function markSundaySchoolRegistrationPaid(id: number): Promise<Acti
 /** Reject a registration. canEdit. The note is stored encrypted and never shown to the parent. */
 export async function rejectSundaySchoolRegistration(id: number, note?: string): Promise<ActionResultWithSuccess> {
   return guardedAction(
-    { guard: canEdit, feature: "sundaySchoolRegistration", args: z.tuple([pgIdArg, z.string().max(1000).optional()]) },
+    { guard: canEdit, feature: "sundaySchoolRegistration", args: z.tuple([pgIdArg, z.string().max(1000, "Too long").optional()]) },
     [id, note],
     async ({ session }, [rid, n]) => rejectImpl(session, rid, n),
   )

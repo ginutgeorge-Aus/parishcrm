@@ -43,7 +43,7 @@ const TITLE_MAX = 200
 const NOTES_MAX = 4000
 const STATUSES = new Set<string>(Object.values(FollowUpStatus))
 
-const pgId = z.number().int().positive().max(2147483647)
+const pgId = z.number().int().positive().max(2147483647, "Value is too large")
 
 /** Fields shared by create and update. Strings are trimmed; blank optional fields become null. */
 const TaskFieldsSchema = z.object({

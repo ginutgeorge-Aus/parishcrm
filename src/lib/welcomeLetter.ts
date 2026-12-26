@@ -22,11 +22,11 @@ export type WelcomeLetterModel = {
 // Bound every field before it reaches pdfkit — any canEdit user can POST here,
 // so an unbounded/malformed payload must not throw a 500 or render a huge PDF.
 const BankAccountSchema = z.object({
-  fundLabel: z.string().max(120),
-  bank: z.string().max(100),
-  bsb: z.string().max(20),
-  account: z.string().max(30),
-  accountName: z.string().max(120),
+  fundLabel: z.string().max(120, "Too long"),
+  bank: z.string().max(100, "Too long"),
+  bsb: z.string().max(20, "Too long"),
+  account: z.string().max(30, "Too long"),
+  accountName: z.string().max(120, "Too long"),
   taxDeductible: z.boolean(),
 })
 
@@ -38,25 +38,25 @@ const MAX_LETTER_BODY = 20000
 
 /** Zod schema bounding every WelcomeLetterModel field before rendering/sending. */
 export const ModelSchema = z.object({
-  date: z.string().max(40),
-  addresseeName: z.string().max(400),
-  addressLines: z.array(z.string().max(500)).max(10),
-  greetingName: z.string().max(400),
-  memberNo: z.string().max(50).nullable(),
+  date: z.string().max(40, "Too long"),
+  addresseeName: z.string().max(400, "Too long"),
+  addressLines: z.array(z.string().max(500, "Too long")).max(10, "Too many entries"),
+  greetingName: z.string().max(400, "Too long"),
+  memberNo: z.string().max(50, "Too long").nullable(),
   includeTransfer: z.boolean(),
-  transferChurch: z.string().max(400),
-  members: z.array(z.string().max(400)).max(MAX_LETTER_MEMBERS),
-  bodyIntro: z.string().max(MAX_LETTER_BODY),
-  contributionsIntro: z.string().max(MAX_LETTER_BODY),
-  bodyClosing: z.string().max(MAX_LETTER_BODY),
-  bankAccounts: z.array(BankAccountSchema).max(4),
-  signerName: z.string().max(120),
-  signerTitle: z.string().max(120),
+  transferChurch: z.string().max(400, "Too long"),
+  members: z.array(z.string().max(400, "Too long")).max(MAX_LETTER_MEMBERS, "Too many entries"),
+  bodyIntro: z.string().max(MAX_LETTER_BODY, "Too long"),
+  contributionsIntro: z.string().max(MAX_LETTER_BODY, "Too long"),
+  bodyClosing: z.string().max(MAX_LETTER_BODY, "Too long"),
+  bankAccounts: z.array(BankAccountSchema).max(4, "Too many entries"),
+  signerName: z.string().max(120, "Too long"),
+  signerTitle: z.string().max(120, "Too long"),
   church: z.object({
-    name: z.string().max(200),
-    address: z.string().max(500),
-    abn: z.string().max(40),
-    email: z.string().max(255),
+    name: z.string().max(200, "Too long"),
+    address: z.string().max(500, "Too long"),
+    abn: z.string().max(40, "Too long"),
+    email: z.string().max(255, "Too long"),
   }),
 })
 

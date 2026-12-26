@@ -22,7 +22,7 @@ import type { ActionResult } from "./types"
 /** Earliest accepted service date; guards against typo years like 0026. */
 const MIN_DATE = "2000-01-01"
 
-const count = z.number().int().min(0).max(MAX_COUNT)
+const count = z.number().int().min(0).max(MAX_COUNT, "Value is too large")
 
 /** Input shape for {@link saveHeadcount}. Validated server-side; the date must be within 2000-01-01..today. */
 const SaveSchema = z.object({

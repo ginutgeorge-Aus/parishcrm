@@ -301,9 +301,9 @@ const TransferSchema = z.object({
     .optional()
     .transform((v) => v?.trim() || "0")
     .refine((v) => MONEY_DECIMAL_RE.test(v), "Retained float must be a non-negative amount"),
-  depositSlipRef: z.string().max(100).optional().transform((v) => v || undefined),
-  depositedByName: z.string().min(1, "Deposited by is required").max(200),
-  notes: z.string().max(1000).optional().transform((v) => v || undefined),
+  depositSlipRef: z.string().max(100, "Too long").optional().transform((v) => v || undefined),
+  depositedByName: z.string().min(1, "Deposited by is required").max(200, "Too long"),
+  notes: z.string().max(1000, "Too long").optional().transform((v) => v || undefined),
   // Bank-import deposit (marked "from petty cash") this transfer records.
   importedTransactionId: z
     .string()
@@ -323,7 +323,7 @@ const TransferSchema = z.object({
   // clients / direct callers still work, just without replay protection.
   submissionToken: z
     .string()
-    .max(100)
+    .max(100, "Too long")
     .optional()
     .transform((v) => v?.trim() || undefined),
 })
@@ -545,7 +545,7 @@ const STALE_EDIT_ERROR = "This transfer was changed by someone else since you op
 const UpdateTransferSchema = z.object({
   date: TransferSchema.shape.date,
   amount: TransferSchema.shape.amount,
-  notes: z.string().max(1000).optional().transform((v) => v?.trim() || undefined),
+  notes: z.string().max(1000, "Too long").optional().transform((v) => v?.trim() || undefined),
   overrideWindowGuard: TransferSchema.shape.overrideWindowGuard,
   confirmNegative: confirmNegativeField,
   // Values the editor loaded: a stale form (another edit saved since) is rejected, not blindly written.

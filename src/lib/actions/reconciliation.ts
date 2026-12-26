@@ -53,7 +53,7 @@ const Schema = z.object({
     ),
   closingBalance: z
     .string()
-    .max(15)
+    .max(15, "Too long")
     // Negative allowed — an overdrawn account still gets reconciled.
     .regex(SIGNED_MONEY_DECIMAL_RE, "Amount must be a valid number")
     .refine((v) => Math.abs(Number.parseFloat(v)) <= 99_999_999.99, "Amount too large"),
