@@ -67,8 +67,7 @@ Open a class and press **Exams** (`/sunday-school/[id]/exams`). *Add an exam* ta
 Bible"), a date and **total marks**. A class can have any number of exams in its year; use a
 separate exam for each subject. Press **Edit** beside an exam to change its name, date or total
 marks, or **Archive** to remove it from the list (its scores are kept). Managers see archived exams under **Archived exams** with a **Restore** button (refused if a live exam with the same name and date exists, or the year is locked). Headmasters, editors
-(ADMIN, PASTOR, OFFICE_ADMIN) see Edit and Archive; teachers assigned to the class see Edit only (there
-is no restore, so archiving is for managers); read-only roles such as VIEWER see neither.
+(ADMIN, PASTOR, OFFICE_ADMIN) see Edit and Archive; teachers assigned to the class see Edit only; read-only roles such as VIEWER see neither.
 
 An exam cannot repeat another's name and date, and the total cannot go below a score already
 entered.

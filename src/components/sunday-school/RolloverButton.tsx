@@ -29,8 +29,13 @@ export function RolloverButton({ fromYear, classCount }: Readonly<{ fromYear: nu
           disabled={pending}
           className="min-h-11 sm:min-h-0"
           onClick={() => start(async () => {
-            const r = await previewRollover(fromYear)
-            if ("error" in r) { setError(r.error); setPreview(null) } else { setError(undefined); setPreview(r.preview) }
+            try {
+              const r = await previewRollover(fromYear)
+              if ("error" in r) { setError(r.error); setPreview(null) } else { setError(undefined); setPreview(r.preview) }
+            } catch {
+              setError("Could not load the preview. Please try again.")
+              setPreview(null)
+            }
           })}
         >
           {pending ? "Loading…" : `Preview roll over to ${toYear}`}

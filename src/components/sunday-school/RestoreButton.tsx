@@ -23,9 +23,13 @@ export function RestoreButton({ kind, id }: Readonly<{ kind: "class" | "exam"; i
         disabled={pending}
         className="min-h-11 sm:min-h-0"
         onClick={() => start(async () => {
-          const r = kind === "class" ? await restoreClass(id) : await restoreExam(id)
-          if (r && "error" in r && r.error) setError(r.error)
-          else { setError(undefined); router.refresh() }
+          try {
+            const r = kind === "class" ? await restoreClass(id) : await restoreExam(id)
+            if (r && "error" in r && r.error) setError(r.error)
+            else { setError(undefined); router.refresh() }
+          } catch {
+            setError("Could not restore. Please try again.")
+          }
         })}
       >
         {pending ? "Restoring…" : "Restore"}

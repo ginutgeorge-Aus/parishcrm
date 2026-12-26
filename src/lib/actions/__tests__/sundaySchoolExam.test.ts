@@ -317,6 +317,16 @@ describe("restoreExam (AUD-5-33)", () => {
     expect(p.sundaySchoolExam.updateMany).not.toHaveBeenCalled()
     expect(logAuditTx).not.toHaveBeenCalled()
   })
+  it("duplicate check uses the name re-read under the class lock, with LIKE wildcards escaped", async () => {
+    as(UserRole.OFFICE_ADMIN)
+    p.sundaySchoolExam.findFirst
+      .mockResolvedValueOnce({ classId: 4 })
+      .mockResolvedValueOnce({ year: 2026, name: "Bible 100%_\\", date: new Date("2026-03-01T00:00:00.000Z") })
+    expect(await restoreExam(9)).toBeUndefined()
+    expect(p.sundaySchoolExam.count).toHaveBeenCalledWith({
+      where: expect.objectContaining({ name: { equals: "Bible 100\\%\\_\\\\", mode: "insensitive" } }),
+    })
+  })
   it("refuses a locked year and an exam that is not archived", async () => {
     locks([3], true)
     expect(await restoreExam(9)).toEqual({ error: LOCKED })

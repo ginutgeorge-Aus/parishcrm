@@ -26,6 +26,10 @@ import { featureGuard } from "@/lib/featureFlags"
 const ENTITY = "SundaySchoolExam"
 const EXAM_GONE = "Exam not found"
 const NOT_IN_CLASS = "Child is not in this class"
+/** Prisma sends `mode: "insensitive"` equals as ILIKE, so escape the pattern characters (backslash is Postgres's default escape). */
+function ilikeLiteral(s: string): string {
+  return s.replace(/[\\%_]/g, (c) => `\\${c}`)
+}
 const DUPLICATE_EXAM = "This class already has an exam with that name on that date"
 
 type ExamGuard = { error: string } | { actor: number; classId: number; year: number }
@@ -157,7 +161,7 @@ export async function createExam(classId: number, _prev: ActionResult, formData:
   // can't both pass the duplicate check.
   const r = await orDup(withAuditedLiveClass("createExam", g.classId, async (tx) => {
     const dup = await tx.sundaySchoolExam.count({
-      where: { classId: g.classId, year: g.year, name: { equals: form.data.name, mode: "insensitive" }, date: form.data.date, archivedAt: null },
+      where: { classId: g.classId, year: g.year, name: { equals: ilikeLiteral(form.data.name), mode: "insensitive" }, date: form.data.date, archivedAt: null },
     })
     if (dup > 0) return null
     const created = await tx.sundaySchoolExam.create({ data: { classId: g.classId, year: g.year, ...form.data }, select: { id: true } })
@@ -191,7 +195,7 @@ export async function updateExam(id: number, _prev: ActionResult, formData: Form
     const over = await tx.sundaySchoolExamResult.count({ where: { examId: id, score: { gt: form.data.totalMarks } } })
     if (over > 0) return "over" as const
     const dup = await tx.sundaySchoolExam.count({
-      where: { id: { not: id }, classId: g.classId, year: g.year, name: { equals: form.data.name, mode: "insensitive" }, date: form.data.date, archivedAt: null },
+      where: { id: { not: id }, classId: g.classId, year: g.year, name: { equals: ilikeLiteral(form.data.name), mode: "insensitive" }, date: form.data.date, archivedAt: null },
     })
     if (dup > 0) return "dup" as const
     const { count } = await tx.sundaySchoolExam.updateMany({ where: { id, archivedAt: null }, data: form.data })
@@ -236,27 +240,33 @@ export async function archiveExam(id: number): Promise<ActionResult> {
  */
 export async function restoreExam(id: number): Promise<ActionResult> {
   return guardedAction({ guard: canManageSundaySchool, feature: "sundaySchool", blockInDemo: true, args: z.tuple([pgIdArg]) }, [id], async ({ session }, [id]): Promise<ActionResult> => {
-    const exam = await prisma.sundaySchoolExam.findFirst({
+    const pre = await prisma.sundaySchoolExam.findFirst({
       where: { id, archivedAt: { not: null } },
-      select: { classId: true, year: true, name: true, date: true },
+      select: { classId: true },
     })
-    if (!exam) return { error: EXAM_GONE }
+    if (!pre) return { error: EXAM_GONE }
     const actor = actorId(session)
-    const r = await orDup(withAuditedLiveClass("restoreExam", exam.classId, async (tx) => {
+    const r = await orDup(withAuditedLiveClass("restoreExam", pre.classId, async (tx) => {
+      // Re-read under the class lock: name/date may have changed (restore, rename, re-archive) since the pre-read.
+      const exam = await tx.sundaySchoolExam.findFirst({
+        where: { id, classId: pre.classId, archivedAt: { not: null } },
+        select: { year: true, name: true, date: true },
+      })
+      if (!exam) return "gone" as const
       const dup = await tx.sundaySchoolExam.count({
-        where: { id: { not: id }, classId: exam.classId, year: exam.year, name: { equals: exam.name, mode: "insensitive" }, date: exam.date, archivedAt: null },
+        where: { id: { not: id }, classId: pre.classId, year: exam.year, name: { equals: ilikeLiteral(exam.name), mode: "insensitive" }, date: exam.date, archivedAt: null },
       })
       if (dup > 0) return "dup" as const
       const { count } = await tx.sundaySchoolExam.updateMany({ where: { id, archivedAt: { not: null } }, data: { archivedAt: null } })
       if (count === 0) return "gone" as const
-      await logAuditGuardedTx(tx, actor, "SS_EXAM_RESTORED", ENTITY, id, { classId: exam.classId })
+      await logAuditGuardedTx(tx, actor, "SS_EXAM_RESTORED", ENTITY, id, { classId: pre.classId })
       return "ok" as const
     }, "update"))
     if (r === "dup") return { error: DUPLICATE_EXAM }
     if ("error" in r) return { error: r.error }
     if (r.value === "dup") return { error: DUPLICATE_EXAM }
     if (r.value === "gone") return { error: EXAM_GONE }
-    revalidateExams(exam.classId)
+    revalidateExams(pre.classId)
     return undefined
   })
 }

@@ -32,6 +32,8 @@ function rolledSummary(raw: string | undefined): string | null {
   return raw && ROLLED.test(raw) ? raw : null
 }
 
+const ARCHIVED_CAP = 50
+
 /** Sunday School classes for one school year, grouped by location. canBrowseSundaySchool to view; canManageSundaySchool sees controls. */
 export default async function SundaySchoolPage(props: Readonly<Props>) {
   const session = await auth()
@@ -63,8 +65,11 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
       where: { year, archivedAt: { not: null } },
       orderBy: [{ location: "asc" }, { level: "asc" }, { name: "asc" }],
       select: { id: true, name: true, location: true },
+      take: ARCHIVED_CAP + 1,
     })
     : []
+  const archivedTruncated = archived.length > ARCHIVED_CAP
+  if (archivedTruncated) archived.length = ARCHIVED_CAP
   // Rollover is one-time: only offered while next year has no classes at all
   // (archived included), matching rolloverYear's guard.
   const canRollover = editor && classes.length > 0 && year < MAX_YEAR && isRolloverSource(year)
@@ -125,7 +130,7 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
               <Link href={`/sunday-school/import?year=${year}`}>Import enrolments (CSV)</Link>
             </Button>
           )}
-          {canRollover && <RolloverButton fromYear={year} classCount={classes.length} />}
+          {canRollover && <RolloverButton key={`${year}:${classes.length}`} fromYear={year} classCount={classes.length} />}
           {/* Admin re-lock of an open past year (editor is already false when locked). */}
           {isAdmin(session.user.role) && classes.length > 0 && year < currentSchoolYear() && (
             <LockYearButton year={year} />
@@ -146,6 +151,9 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
               </li>
             ))}
           </ul>
+          {archivedTruncated && (
+            <p className="text-sm text-muted-foreground">Showing the first {ARCHIVED_CAP} archived classes. Restore some to see the rest.</p>
+          )}
         </section>
       )}
 
