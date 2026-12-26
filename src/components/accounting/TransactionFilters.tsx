@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
 import type { PaymentAccountLite } from "@/lib/paymentAccounts"
-import { monthFromRange, monthRange, type MonthOption } from "@/lib/transactionFilters"
+import { activeFilterChips, monthFromRange, monthRange, type MonthOption, type DateDefaults } from "@/lib/transactionFilters"
 
 type Account = { id: number; code: string; name: string }
 type Family = { id: number; name: string }
@@ -106,12 +106,15 @@ export function TransactionFilters({
   families,
   paymentAccounts,
   months = [],
+  dateDefaults,
 }: Readonly<{
   accounts: Account[]
   families: Family[]
   paymentAccounts: PaymentAccountLite[]
   /** Every month with transactions (newest first) for the Month filter. */
   months?: MonthOption[]
+  /** Inclusive date bounds the list applies when from/to is absent, so a one-sided date chip shows the real range. */
+  dateDefaults?: DateDefaults
 }>) {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -224,8 +227,60 @@ export function TransactionFilters({
 
   const hasFilters = searchParams.size > 0
 
+  // Phone: the controls start collapsed behind a toggle; active filters show as chips.
+  const [open, setOpen] = useState(false)
+  const chips = activeFilterChips(searchParams, { accounts, families, paymentAccounts }, dateDefaults)
+
+  /** Remove one chip's params from the URL (page reset). */
+  const removeChip = (keys: string[]) => {
+    // A search typed but not yet applied would otherwise land after the chip is gone and bring the search back.
+    if (keys.includes("q")) {
+      if (qTimer.current) {
+        clearTimeout(qTimer.current)
+        qTimer.current = null
+      }
+      setQLocal("")
+    }
+    const params = new URLSearchParams(searchParams.toString())
+    for (const k of keys) params.delete(k)
+    params.delete("page")
+    const qs = params.toString()
+    router.push(qs ? `/accounting/transactions?${qs}` : "/accounting/transactions")
+  }
+
   return (
-    <div className="flex flex-wrap items-center gap-3 print:hidden">
+    <div className="print:hidden">
+      <div className="md:hidden">
+        <Button
+          variant="outline"
+          size="sm"
+          aria-expanded={open}
+          aria-controls="transaction-filter-controls"
+          onClick={() => setOpen((o) => !o)}
+        >
+          {open ? "Hide filters" : `Filters${chips.length > 0 ? ` (${chips.length})` : ""}`}
+        </Button>
+        {chips.length > 0 && (
+          <ul className="mt-2 flex flex-wrap gap-2" aria-label="Active filters">
+            {chips.map((c) => (
+              <li key={c.keys.join("+")}>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2.5 py-1 text-xs"
+                  aria-label={`Remove filter ${c.label}`}
+                  onClick={() => removeChip(c.keys)}
+                >
+                  {c.label} <span aria-hidden="true">×</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    <div
+      id="transaction-filter-controls"
+      className={`${open ? "flex" : "hidden"} md:flex flex-wrap items-center gap-3 mt-3 md:mt-0`}
+    >
       <Input
         type="text"
         className="w-48"
@@ -343,6 +398,7 @@ export function TransactionFilters({
           Clear
         </Button>
       )}
+    </div>
     </div>
   )
 }
