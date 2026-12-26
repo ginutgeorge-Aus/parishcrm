@@ -5,7 +5,79 @@ import {
   monthOptions,
   monthRange,
   monthFromRange,
+  activeFilterChips,
 } from "@/lib/transactionFilters"
+
+describe("activeFilterChips", () => {
+  const lookups = {
+    accounts: [{ id: 4, code: "4100", name: "Offerings" }],
+    families: [{ id: 7, name: "Smith" }],
+    paymentAccounts: [{ id: 2, name: "Main bank" }],
+  }
+  const chipsFor = (qs: string) => activeFilterChips(new URLSearchParams(qs), lookups)
+
+  it("shows the applied default for a missing date side when defaults are given", () => {
+    const defaults = { from: "2025-07-01", to: "2026-06-30" }
+    const withDefaults = (qs: string) => activeFilterChips(new URLSearchParams(qs), lookups, defaults)
+    expect(withDefaults("from=2026-01-01")).toEqual([{ keys: ["from", "to"], label: "2026-01-01 → 2026-06-30" }])
+    expect(withDefaults("from=nope&to=2026-01-31")).toEqual([{ keys: ["from", "to"], label: "2025-07-01 → 2026-01-31" }])
+  })
+
+  it("returns nothing when no filters (page ignored)", () => {
+    expect(chipsFor("page=3")).toEqual([])
+  })
+
+  it("labels each filter and merges from/to into one chip", () => {
+    expect(chipsFor("q=rent&from=2026-01-01&to=2026-01-31&account=4&type=INCOME&family=7&paymentAccount=2&reconciled=false")).toEqual([
+      { keys: ["q"], label: "Search: rent" },
+      { keys: ["from", "to"], label: "2026-01-01 → 2026-01-31" },
+      { keys: ["account"], label: "4100 Offerings" },
+      { keys: ["type"], label: "Income" },
+      { keys: ["family"], label: "Smith" },
+      { keys: ["paymentAccount"], label: "Main bank" },
+      { keys: ["reconciled"], label: "Pending" },
+    ])
+  })
+
+  it("shows no chip for an unrecognised type or reconciled value (the list ignores them)", () => {
+    expect(chipsFor("type=bogus&reconciled=maybe")).toEqual([])
+    expect(chipsFor("reconciled=all")).toEqual([])
+    // Case-sensitive: an unsupported status never surfaces as Pending/Reconciled.
+    expect(chipsFor("reconciled=UNKNOWN")).toEqual([])
+    expect(chipsFor("reconciled=TRUE&type=income")).toEqual([])
+  })
+
+  it("shows no chip for an unsafe-integer family id (the list ignores it)", () => {
+    expect(chipsFor("family=9007199254740993")).toEqual([])
+    expect(chipsFor("family=99999999999999999999999")).toEqual([])
+  })
+
+  it("shows a chip for the fund filter", () => {
+    expect(chipsFor("fund=none")).toEqual([{ keys: ["fund"], label: "No fund" }])
+    expect(chipsFor("fund=general:3")).toEqual([{ keys: ["fund"], label: "General fund" }])
+    expect(chipsFor("fund=5")).toEqual([{ keys: ["fund"], label: "Fund 5" }])
+  })
+
+  it("handles open-ended ranges and a family id with no record (it still filters, to nothing)", () => {
+    expect(chipsFor("from=2026-01-01&family=99&reconciled=true")).toEqual([
+      { keys: ["from", "to"], label: "2026-01-01 → …" },
+      { keys: ["family"], label: "Family 99" },
+      { keys: ["reconciled"], label: "Reconciled" },
+    ])
+  })
+
+  it("shows no chip for values the list drops: missing account/payment account, non-digit ids, bad fund", () => {
+    expect(chipsFor("account=99&paymentAccount=99")).toEqual([]) // no such record: the page removes the constraint
+    expect(chipsFor("account=abc&family=12abc&paymentAccount=-1")).toEqual([])
+    expect(chipsFor("fund=general:abc&fund=0")).toEqual([])
+    expect(chipsFor("fund=bogus")).toEqual([])
+  })
+
+  it("shows no chip for an unparseable date or a blank search, and only the valid end of a range", () => {
+    expect(chipsFor("from=2026-02-31&to=nope&q=%20%20")).toEqual([])
+    expect(chipsFor("from=nope&to=2026-01-31")).toEqual([{ keys: ["from", "to"], label: "… → 2026-01-31" }])
+  })
+})
 
 describe("transactionListQuery", () => {
   it("keeps only known filter keys with non-empty string values", () => {

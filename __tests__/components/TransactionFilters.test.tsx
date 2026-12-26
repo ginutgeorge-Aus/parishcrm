@@ -103,3 +103,34 @@ test("quick-range 'today' is the APP_TIMEZONE date, not the browser zone", () =>
   expect(mockPush).toHaveBeenLastCalledWith(expect.stringContaining("from=2026-09-01"))
   expect(mockPush).toHaveBeenLastCalledWith(expect.stringContaining("to=2026-09-24"))
 })
+
+test("the Filters toggle shows the active-chip count and opens/closes the controls", () => {
+  mockState.params = "account=5&type=INCOME"
+  render(<TransactionFilters accounts={accounts} families={[]} paymentAccounts={[]} />)
+  const toggle = screen.getByRole("button", { name: "Filters (2)" })
+  expect(toggle).toHaveAttribute("aria-expanded", "false")
+  fireEvent.click(toggle)
+  expect(screen.getByRole("button", { name: "Hide filters" })).toHaveAttribute("aria-expanded", "true")
+  fireEvent.click(screen.getByRole("button", { name: "Hide filters" }))
+  expect(screen.getByRole("button", { name: "Filters (2)" })).toHaveAttribute("aria-expanded", "false")
+})
+
+test("removing a chip drops only its params and resets the page", () => {
+  mockState.params = "from=2026-01-01&to=2026-01-31&account=5&page=3"
+  render(<TransactionFilters accounts={accounts} families={[]} paymentAccounts={[]} />)
+  fireEvent.click(screen.getByRole("button", { name: "Remove filter 100 Tithe" }))
+  expect(mockPush).toHaveBeenLastCalledWith("/accounting/transactions?from=2026-01-01&to=2026-01-31")
+  fireEvent.click(screen.getByRole("button", { name: "Remove filter 2026-01-01 → 2026-01-31" }))
+  expect(mockPush).toHaveBeenLastCalledWith("/accounting/transactions?account=5")
+})
+
+test("removing the search chip cancels a search typed but not yet applied", () => {
+  mockState.params = "q=rent"
+  render(<TransactionFilters accounts={accounts} families={[]} paymentAccounts={[]} />)
+  fireEvent.change(screen.getByLabelText("Search by description"), { target: { value: "rents" } })
+  fireEvent.click(screen.getByRole("button", { name: "Remove filter Search: rent" }))
+  expect(mockPush).toHaveBeenCalledTimes(1)
+  act(() => { jest.advanceTimersByTime(1000) })
+  expect(mockPush).toHaveBeenCalledTimes(1) // the pending "rents" search never fired
+  expect(screen.getByLabelText("Search by description")).toHaveValue("")
+})

@@ -15,6 +15,8 @@ import { fmtAUD as fmt, sumCents, centsToNumber, sessionDateFromTitle, formatDMY
 import { buildSessionWhere, type PettyCashSearchParams } from "@/lib/pettyCashSessionFilters"
 import { APP_TIMEZONE } from "@/lib/appConfig"
 import { listImportedTransferCandidates } from "@/lib/pettyCashTransferCandidates"
+import { getSessionsCash, getCashLedgerCents, compareCashOnHand } from "@/lib/cashOnHand"
+import { sydneyToday } from "@/lib/dates"
 
 export default async function PettyCashPage(
   props: Readonly<{
@@ -68,11 +70,28 @@ export default async function PettyCashPage(
       return db - da
     })
 
-  const totalInHand = centsToNumber(
-    sumCents(
-      sessionsWithBalance.filter((s) => s.status === "OPEN").map((s) => s.balance),
-    ),
-  )
+  // One cash-on-hand figure (latest session's running balance, independent of the list filters) compared with the
+  // CASH ledger balance so drift between the two shows up.
+  // A failure here must not take the whole list down: fall back to "no figure".
+  // Both reads share one repeatable-read snapshot so an entry committed between them cannot show as drift.
+  const [sessionsFigure, ledgerCents] = await prisma
+    .$transaction(
+      async (tx) => {
+        // No per-read catch: Postgres aborts the transaction after a failed statement, so the outer catch is the
+        // only place a read error can be handled.
+        const figure = await getSessionsCash(tx)
+        const ledgerFigure = await getCashLedgerCents(sydneyToday(), tx)
+        return [figure, ledgerFigure] as const
+      },
+      { isolationLevel: "RepeatableRead" }
+    )
+    .catch(() => [null, null] as const)
+  // The headline is the session's own running balance; only the comparison uses the variance-adjusted basis.
+  const comparison =
+    sessionsFigure === null || sessionsFigure.comparableCents === null
+      ? null
+      : compareCashOnHand(sessionsFigure.comparableCents, ledgerCents)
+  const comparisonUnavailable = sessionsFigure !== null && sessionsFigure.comparableCents === null
 
   const userCanEdit = canAccessAccounting(session?.user?.role)
   const userIsAdmin = isAdmin(session?.user?.role)
@@ -146,8 +165,36 @@ export default async function PettyCashPage(
       </div>
 
       <div className="rounded-lg border bg-card p-4 w-fit">
-        <p className="text-xs text-muted-foreground">Total cash in hand (open sessions)</p>
-        <p className="text-2xl font-semibold">{fmt(totalInHand)}</p>
+        <p className="text-xs text-muted-foreground">Cash on hand (latest session)</p>
+        <p className="text-2xl font-semibold">
+          {sessionsFigure ? fmt(centsToNumber(sessionsFigure.runningCents)) : "—"}
+        </p>
+        {!sessionsFigure && <p className="mt-1 text-xs text-muted-foreground">No session figure available yet.</p>}
+        {comparisonUnavailable && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            Ledger comparison unavailable: the session history is too long to trace back to a known balance.
+          </p>
+        )}
+        {comparison?.status === "match" && (
+          <p className="mt-1 text-xs text-muted-foreground">Matches the cash ledger balance.</p>
+        )}
+        {comparison?.status === "drift" && comparison.ledgerCents !== null && comparison.differenceCents !== null && (
+          <p className="mt-1 text-xs text-warning">
+            Cash ledger balance as at today is {fmt(centsToNumber(comparison.ledgerCents))} — sessions are{" "}
+            {fmt(centsToNumber(Math.abs(comparison.differenceCents)))}{" "}
+            {comparison.differenceCents > 0 ? "higher" : "lower"}
+            {sessionsFigure !== null && sessionsFigure.comparableCents !== sessionsFigure.runningCents
+              ? " (not counting counted-cash differences carried into the opening balance)"
+              : ""}
+            . Check for unrecorded cash-outs, future-dated
+            entries or entries missing from the ledger.
+          </p>
+        )}
+        {comparison?.status === "no-ledger" && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            Set an opening balance for every cash account in accounting settings to compare with the ledger.
+          </p>
+        )}
       </div>
 
       <Suspense>

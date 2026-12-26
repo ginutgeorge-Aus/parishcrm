@@ -12,6 +12,7 @@ import { TransactionTable } from "@/components/accounting/TransactionTable"
 import { TransactionPagination } from "@/components/accounting/TransactionPagination"
 import { transactionExportQuery, transactionListQuery } from "@/lib/transactionFilters"
 import { getTransactionsData, TX_CAP, SEARCH_SCAN_CAP, type TransactionsSearchParams } from "@/lib/reports/transactionsQuery"
+import { currentFYYear, fyDateRange } from "@/lib/fiscalYear"
 import { PageHeader } from "@/components/shared/PageHeader"
 
 export default async function TransactionsPage(
@@ -64,6 +65,13 @@ export default async function TransactionsPage(
   const listQuery = transactionListQuery(searchParams)
   const exportHref = `/api/accounting/transactions/export-csv?${exportQuery}`
 
+  // The bounds the list applies for a missing from/to (end is exclusive, so show the last included day).
+  const fy = fyDateRange(currentFYYear())
+  const dateDefaults = {
+    from: fy.start.toISOString().slice(0, 10),
+    to: new Date(fy.end.getTime() - 86_400_000).toISOString().slice(0, 10),
+  }
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -83,7 +91,13 @@ export default async function TransactionsPage(
       />
 
       <Suspense fallback={<div className="h-10 rounded bg-muted animate-pulse" />}>
-        <TransactionFilters accounts={accounts} families={families} paymentAccounts={paymentAccounts} months={months} />
+        <TransactionFilters
+          accounts={accounts}
+          families={families}
+          paymentAccounts={paymentAccounts}
+          months={months}
+          dateDefaults={dateDefaults}
+        />
       </Suspense>
 
       {searchTruncated && (
