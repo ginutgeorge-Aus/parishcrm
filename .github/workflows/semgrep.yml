@@ -38,6 +38,12 @@ jobs:
           --config .semgrep/rules.yml --config .semgrep/registry/typescript.yml --config .semgrep/registry/react.yml
           --exclude src/lib/generated
           --sarif-output=semgrep.sarif --text
+      # Semgrep writes `// nosemgrep` findings into the SARIF with an inSource suppression, but Code scanning
+      # still opens an alert for each one (they then needed hand-dismissing, failing the "Semgrep OSS" check).
+      # Drop them before upload; the scan above already honoured them for the job's own pass/fail.
+      - if: always()
+        run: |
+          [ -f semgrep.sarif ] && jq '.runs[].results |= map(select((.suppressions // []) | length == 0))' semgrep.sarif > semgrep.filtered.sarif && mv semgrep.filtered.sarif semgrep.sarif || true
       - if: always()
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
