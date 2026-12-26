@@ -23,9 +23,13 @@ export function DeceasedButton({ personId, familyId, deceased }: Readonly<{ pers
         size="sm"
         disabled={pending}
         onClick={() => start(async () => {
-          const r = await setPersonDeceased(personId, familyId, !deceased)
-          if (r?.error) setError(r.error)
-          else { setError(undefined); router.refresh() }
+          try {
+            const r = await setPersonDeceased(personId, familyId, !deceased)
+            if (r?.error) setError(r.error)
+            else { setError(undefined); router.refresh() }
+          } catch {
+            setError("Could not update. Please try again.")
+          }
         })}
       >
         {deceased ? "Clear deceased" : "Mark deceased"}

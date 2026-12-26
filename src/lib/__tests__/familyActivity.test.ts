@@ -87,3 +87,13 @@ it("uses a generic self-update label when the submission has no invite email", a
   const r = await getFamilyLastUpdate(3)
   expect(r).toEqual({ at, actorLabel: "via self-update invite", kind: "self-update" })
 })
+
+it("counts deceased-status changes as family activity", async () => {
+  ;(prisma.auditLog.findFirst as jest.Mock).mockResolvedValue({
+    action: "PERSON_MARKED_DECEASED", createdAt: new Date("2026-01-06T00:00:00.000Z"), metadata: { familyId: 3 }, user: { name: "Alice" },
+  })
+  await getFamilyLastUpdate(3)
+  const where = (prisma.auditLog.findFirst as jest.Mock).mock.calls.at(-1)[0].where
+  const personClause = where.OR.find((c: { resourceType: string }) => c.resourceType === "Person")
+  expect(personClause.action.in).toEqual(expect.arrayContaining(["PERSON_MARKED_DECEASED", "PERSON_DECEASED_CLEARED"]))
+})

@@ -183,6 +183,8 @@ async function sendCelebrationBirthday(
   if (!p.emailConsent || !p.email) return "skipped"
   const { sendDate } = pass
   if (await handledToday(pass, p.id, BIRTHDAY_ACTION)) return "skipped"
+  // Re-read the flag: an editor may have marked this person deceased since the batch was loaded.
+  if (await prisma.person.count({ where: { id: p.id, deceasedAt: null } }) === 0) return "skipped"
   // Atomic claim BEFORE sending — see claimCelebrationSend. A false
   // return means another invocation already holds or resolved today's slot
   // for this person; this invocation must not send.
@@ -273,6 +275,8 @@ async function sendDueAnniversaries(pass: Pass): Promise<Counts> {
 
   let sent = 0, skipped = 0, failed = 0, inFlight = 0
   for (const d of due) {
+    // Re-check the whole couple: a spouse may have been marked deceased since the batch was loaded.
+    if (await prisma.family.count({ where: { id: d.id, ...COUPLE_NOT_DECEASED } }) === 0) { skipped += d.recipients.length; continue }
     const { subject, html, text } = renderAnniversaryEmail(template, { names: d.coupleNames, years: String(d.yearsMarried), churchName })
     for (const r of d.recipients) {
       if (!r.emailConsent || !r.email) { skipped++; continue }
