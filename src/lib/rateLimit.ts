@@ -2,6 +2,11 @@ import "server-only"
 import { dbRateLimit } from "@/lib/dbRateLimit"
 import { logger } from "@/lib/logger"
 
+/** Error class name only: raw store error text can carry connection strings or query details. */
+function errorName(e: unknown): string {
+  return e instanceof Error ? e.name : typeof e
+}
+
 /**
  * Rate limiter used by routes, pages and Server Actions. Backed by the
  * Postgres limiter in `dbRateLimit.ts`, so limits survive restarts and are
@@ -24,7 +29,7 @@ export async function rateLimit(key: string, limit: number, windowMs: number, no
   try {
     return await dbRateLimit(key, limit, windowMs, now)
   } catch (e) {
-    logger.error("[rateLimit] limiter store failed; denying request", { error: e instanceof Error ? e.message : String(e) })
+    logger.error("[rateLimit] limiter store failed; denying request", { errorName: errorName(e) })
     return false
   }
 }
@@ -59,7 +64,7 @@ export async function auditGate(key: string, windowMs: number, now: number = Dat
     rememberAudit(key, now + windowMs)
     return true
   } catch (e) {
-    logger.error("[rateLimit] audit gate store failed; using bounded in-process fallback", { key, error: e instanceof Error ? e.message : String(e) })
+    logger.error("[rateLimit] audit gate store failed; using bounded in-process fallback", { key, errorName: errorName(e) })
     if (auditFallback.has(key) || auditFallback.size >= AUDIT_FALLBACK_MAX_KEYS) return false
     rememberAudit(key, now + windowMs)
     return true

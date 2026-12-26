@@ -34,6 +34,7 @@ jest.mock("@/lib/dbRateLimit", () => {
       return { allowed: true, windowResetAt: new Date(0) }
     }),
     dbRateLimitRefund: jest.fn(() => Promise.resolve()),
+    __resetCounts: () => counts.clear(),
   }
 })
 jest.mock("@/lib/crypto", () => ({
@@ -47,6 +48,9 @@ jest.mock("@/lib/crypto", () => ({
 jest.mock("@/lib/email", () => ({
   sendRegistrationConfirmationEmail: jest.fn(async () => {}),
 }))
+
+// The counting fake persists across tests; start each from an empty per-recipient count.
+beforeEach(() => (jest.requireMock("@/lib/dbRateLimit") as { __resetCounts: () => void }).__resetCounts())
 
 // Unique IP per request (keeps recipient/IP keys independent across tests).
 // Pass an explicit ip to assert the limiter key.

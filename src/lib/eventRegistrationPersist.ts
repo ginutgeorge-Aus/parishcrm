@@ -328,10 +328,10 @@ async function sendRegistrationConfirmation(
     })
     return true
   } catch (e) {
-    // Log the error message only — a raw nodemailer/SMTP error object can
+    // Log the error class name only — a raw nodemailer/SMTP error object can
     // serialize the recipient address and message content into
     // log-reader-visible container logs (same rule as logger.ts).
-    console.error("Registration confirmation email failed:", e instanceof Error ? e.message : String(e))
+    console.error("Registration confirmation email failed:", e instanceof Error ? e.name : typeof e)
     return false
   }
 }
@@ -362,7 +362,7 @@ async function withinMailBudgets(eventId: number, payment: PaymentFields): Promi
     }
     return globalOk
   } catch (e) {
-    console.error("Registration mail budget check failed:", e instanceof Error ? e.message : String(e))
+    console.error("Registration mail budget check failed:", e instanceof Error ? e.name : typeof e)
     return false
   }
 }
@@ -425,7 +425,7 @@ export async function persistRegistration(
   try {
     charge = await dbRateLimitCharge(emailKey, 5, 3_600_000)
   } catch (e) {
-    console.error("Registration recipient throttle failed:", e instanceof Error ? e.message : String(e))
+    console.error("Registration recipient throttle failed:", e instanceof Error ? e.name : typeof e)
   }
   if (charge.allowed) {
     if (await withinMailBudgets(event.id, payment)) {
@@ -437,7 +437,7 @@ export async function persistRegistration(
     try {
       await dbRateLimitRefund(emailKey, charge.windowResetAt)
     } catch (e) {
-      console.error("Registration recipient refund failed:", e instanceof Error ? e.message : String(e))
+      console.error("Registration recipient refund failed:", e instanceof Error ? e.name : typeof e)
     }
   }
 
