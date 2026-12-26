@@ -42,6 +42,9 @@ describe("activeFilterChips", () => {
   it("shows no chip for an unrecognised type or reconciled value (the list ignores them)", () => {
     expect(chipsFor("type=bogus&reconciled=maybe")).toEqual([])
     expect(chipsFor("reconciled=all")).toEqual([])
+    // Case-sensitive: an unsupported status never surfaces as Pending/Reconciled.
+    expect(chipsFor("reconciled=UNKNOWN")).toEqual([])
+    expect(chipsFor("reconciled=TRUE&type=income")).toEqual([])
   })
 
   it("shows no chip for an unsafe-integer family id (the list ignores it)", () => {
