@@ -1085,7 +1085,7 @@ describe("sendDgrReceiptsForYear", () => {
     await sendDgrReceiptsForYear(2025)
     const calls = (prisma.dgrReceipt.findMany as jest.Mock).mock.calls.map((c) => c[0])
     expect(calls[0].where).toEqual({ fyEndYear: 2025, status: "DRAFT" })
-    expect(calls[1].where).toEqual({ fyEndYear: 2025, status: "FAILED" })
+    expect(calls[1].where).toEqual({ fyEndYear: 2025, status: "FAILED", id: { notIn: [5] } })
     expect(calls[1].take).toBe(calls[0].take - 1)
     expect((prisma.dgrReceipt.findUnique as jest.Mock).mock.calls[0][0].where.id).toBe(5)
   })
@@ -1102,6 +1102,14 @@ describe("sendDgrReceiptsForYear", () => {
     expect((prisma.dgrReceipt.findMany as jest.Mock).mock.calls[1][0].take).toBe(1)
     expect(res).toEqual({ error: expect.stringContaining("More unsent receipts remain") })
     expect(mockSendEmail).toHaveBeenCalledTimes(50)
+  })
+
+  it("excludes the selected draft ids from the failed query", async () => {
+    queue([{ id: 5, receiptNo: "DGR-2025-005" }, { id: 6, receiptNo: "DGR-2025-006" }])
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue(null)
+    await sendDgrReceiptsForYear(2025)
+    const failedQuery = (prisma.dgrReceipt.findMany as jest.Mock).mock.calls[1][0]
+    expect(failedQuery.where).toEqual({ fyEndYear: 2025, status: "FAILED", id: { notIn: [5, 6] } })
   })
 
   it("skips the failed query when drafts alone fill the batch", async () => {
@@ -1134,7 +1142,7 @@ describe("sendDgrReceiptsForYear", () => {
     queue([])
     await sendDgrReceiptsForYear(2025)
     expect(prisma.dgrReceipt.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { fyEndYear: 2025, status: "DRAFT" } }))
-    expect(prisma.dgrReceipt.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { fyEndYear: 2025, status: "FAILED" } }))
+    expect(prisma.dgrReceipt.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { fyEndYear: 2025, status: "FAILED", id: { notIn: [] } } }))
   })
 
   it("sends each receipt and reports the count", async () => {
