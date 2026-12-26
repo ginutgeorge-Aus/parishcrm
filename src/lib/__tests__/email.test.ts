@@ -2,7 +2,7 @@
 import { ResendError } from "@/lib/resendTransport"
 import * as React from "react"
 import { render } from "@react-email/render"
-import { sendWelcomeEmail, sendPasswordResetEmail, sendRegistrationConfirmationEmail, sendMembershipNotificationEmail, isTransientSmtpError, isAmbiguousDeliveryError, EMAIL_NOT_CONFIGURED, sendEmail, appendEmailFooter, describeSendError, mailFrom, scrubAddresses } from "@/lib/email"
+import { sendWelcomeEmail, sendPasswordResetEmail, sendRegistrationConfirmationEmail, sendMembershipNotificationEmail, isTransientSmtpError, isAmbiguousDeliveryError, EMAIL_NOT_CONFIGURED, sendEmail, sendVenueUsageRequestEmail, appendEmailFooter, describeSendError, mailFrom, scrubAddresses } from "@/lib/email"
 import { WelcomeEmail } from "@/lib/emails/WelcomeEmail"
 import { ReceiptEmail, type ReceiptData } from "@/lib/emails/ReceiptEmail"
 
@@ -441,5 +441,35 @@ describe("scrubAddresses (AUD-5-47)", () => {
   })
   it("leaves a message without addresses alone", () => {
     expect(scrubAddresses("Connection timeout")).toBe("Connection timeout")
+  })
+})
+
+describe("recipient arrays (AUD-5-44)", () => {
+  const base = { subject: "S", html: "<p>h</p>", text: "t" }
+  beforeEach(() => {
+    jest.clearAllMocks()
+    appSettingFindUnique.mockResolvedValue(null)
+    process.env.GMAIL_USER = "test@gmail.com"
+    process.env.GMAIL_APP_PASSWORD = "test-password"
+    delete process.env.RESEND_API_KEY
+  })
+
+  it("passes array to/cc to sendMail unchanged", async () => {
+    await sendVenueUsageRequestEmail({ ...base, to: ["a@example.test", "b@example.test"], cc: ["c@example.test"] })
+    const sent = sendMailMock.mock.calls[0][0]
+    expect(sent.to).toEqual(["a@example.test", "b@example.test"])
+    expect(sent.cc).toEqual(["c@example.test"])
+  })
+
+  it("single-string callers still pass a string through", async () => {
+    await sendVenueUsageRequestEmail({ ...base, to: "a@example.test", cc: "c@example.test" })
+    const sent = sendMailMock.mock.calls[0][0]
+    expect(sent.to).toBe("a@example.test")
+    expect(sent.cc).toBe("c@example.test")
+  })
+
+  it("omits an empty cc array", async () => {
+    await sendVenueUsageRequestEmail({ ...base, to: "a@example.test", cc: [] })
+    expect(sendMailMock.mock.calls[0][0]).not.toHaveProperty("cc")
   })
 })

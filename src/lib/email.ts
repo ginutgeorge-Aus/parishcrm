@@ -77,12 +77,12 @@ function makeTransporter(): { transporter: MailTransport; user: string } {
   if (process.env.E2E_MOCK_EMAIL === "true") {
     if (!cachedTransporter) {
       cachedTransporter = {
-        sendMail: async (opts: { to: string; subject?: string }) => {
+        sendMail: async (opts: { to: string | string[]; subject?: string }) => {
           // Log the recipient only — never echo the subject or body, even in
           // e2e. OTP codes live in the email body, not the
           // subject, so keeping logs to the recipient avoids leaking them.
           console.log("[E2E_MOCK_EMAIL] sendMail", opts.to)
-          return { messageId: "e2e-mock", accepted: [opts.to], rejected: [] }
+          return { messageId: "e2e-mock", accepted: [opts.to].flat(), rejected: [] }
         },
       } as unknown as MailTransport
     }
@@ -239,8 +239,8 @@ export function mailFrom(name: string, address: string): MailFrom {
 
 type MailOptions = {
   from: MailFrom
-  to: string
-  cc?: string
+  to: string | string[]
+  cc?: string | string[]
   replyTo?: string
   subject: string
   html: string
@@ -330,11 +330,11 @@ export async function sendEmail(
 /**
  * Send a pre-rendered venue email (invoice request, booking request or cancellation).
  * Goes through the shared retry + owner-alert chokepoint. Throws on failure.
- * @param opts recipient, optional CC list (comma-separated), Reply-To, and the rendered subject/html/text
+ * @param opts recipient, optional CC list (comma-separated string or array), Reply-To, and the rendered subject/html/text
  */
 export async function sendVenueUsageRequestEmail(opts: {
-  to: string
-  cc?: string
+  to: string | string[]
+  cc?: string | string[]
   replyTo?: string
   subject: string
   html: string
@@ -345,7 +345,7 @@ export async function sendVenueUsageRequestEmail(opts: {
   await sendMailWithRetry(transporter, {
     from: mailFrom(churchName, user),
     to: opts.to,
-    ...(opts.cc ? { cc: opts.cc } : {}),
+    ...(opts.cc?.length ? { cc: opts.cc } : {}),
     ...(opts.replyTo ? { replyTo: opts.replyTo } : {}),
     subject: opts.subject,
     html: opts.html,

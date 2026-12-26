@@ -19,9 +19,10 @@ type Attachment = { filename: string; content: Buffer | string; contentType: str
 
 export type ResendMailOptions = {
   from: string | { name: string; address: string }
-  to: string
-  /** Comma-separated CC list (optional). */
-  cc?: string
+  /** Comma-separated string, or an array of addresses. */
+  to: string | string[]
+  /** Comma-separated CC list or an array of addresses (optional). */
+  cc?: string | string[]
   /** Reply-To address (optional). */
   replyTo?: string
   subject: string
@@ -61,12 +62,16 @@ function formatFrom(from: ResendMailOptions["from"]): string {
   return `"${from.name.replace(/[\\"]/g, "\\$&")}" <${from.address}>`
 }
 
+function toAddressList(v: string | string[]): string[] {
+  return (Array.isArray(v) ? v : v.split(",")).map((s) => s.trim()).filter(Boolean)
+}
+
 function toBody(opts: ResendMailOptions) {
   return {
     from: formatFrom(opts.from),
     // Settings store multi-recipient values as "a@x.com, b@y.com".
-    to: opts.to.split(",").map((s) => s.trim()).filter(Boolean),
-    ...(opts.cc ? { cc: opts.cc.split(",").map((x) => x.trim()).filter(Boolean) } : {}),
+    to: toAddressList(opts.to),
+    ...(opts.cc ? { cc: toAddressList(opts.cc) } : {}),
     ...(opts.replyTo ? { reply_to: opts.replyTo } : {}),
     subject: opts.subject,
     ...(opts.html === undefined ? {} : { html: opts.html }),
