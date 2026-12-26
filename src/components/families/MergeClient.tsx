@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation"
 import { previewMerge, mergeFamilies, MergePreview } from "@/lib/actions/family"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
-import { FamilyPicker } from "@/components/shared/FamilyPicker"
+import { FamilyPicker } from "@/components/families/FamilyPicker"
 
 type Family = { id: number; name: string; memberNo: string | null }
 
@@ -142,13 +142,38 @@ export function MergeClient({ families }: Readonly<{ families: Family[] }>) {
       <div className="space-y-4">
         <div className="space-y-1">
           <Label htmlFor="source">Family to remove (the duplicate)</Label>
-          <FamilyPicker id="source" families={families} value={sourceId} onChange={setSourceId} />
+          <FamilyPicker
+            id="source"
+            families={families}
+            value={sourceId ? Number(sourceId) : null}
+            onChange={(id) => setSourceId(String(id))}
+            disabledIds={targetId ? [Number(targetId)] : []}
+            disabled={isPending}
+          />
         </div>
         <div className="space-y-1">
           <Label htmlFor="target">Family to keep</Label>
-          <FamilyPicker id="target" families={families} value={targetId} onChange={setTargetId} />
+          <FamilyPicker
+            id="target"
+            families={families}
+            value={targetId ? Number(targetId) : null}
+            onChange={(id) => setTargetId(String(id))}
+            disabledIds={sourceId ? [Number(sourceId)] : []}
+            disabled={isPending}
+          />
         </div>
       </div>
+      {sourceId && targetId && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={isPending}
+          onClick={() => { setSourceId(targetId); setTargetId(sourceId) }}
+        >
+          Swap families
+        </Button>
+      )}
       {sourceId && targetId && sourceId === targetId && (
         <p role="alert" className="text-sm text-warning">The family to remove and the family to keep must be different.</p>
       )}

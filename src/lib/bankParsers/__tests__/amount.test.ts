@@ -1,4 +1,4 @@
-// __tests__/lib/bankParsers/amount.test.ts
+// src/lib/bankParsers/__tests__/amount.test.ts
 import { normaliseSignedAmount } from "@/lib/bankParsers/amount"
 
 describe("normaliseSignedAmount", () => {

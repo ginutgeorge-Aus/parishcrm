@@ -48,7 +48,7 @@ describe("email", () => {
       await sendEmail("recipient@example.com", "Test Subject", "<p>Hello</p>", "Hello")
       expect(mockSendMail).toHaveBeenCalledWith(
         expect.objectContaining({
-          to: "recipient@example.com",
+          to: ["recipient@example.com"],
           subject: "Test Subject",
           html: "<p>Hello</p>", // no footer saved: off by default
           text: "Hello",
@@ -131,6 +131,23 @@ describe("email", () => {
       expect(mockCreateTransport).not.toHaveBeenCalled()
       expect(mockSendMail).not.toHaveBeenCalled()
       expect(log.mock.calls.flat().join(" ")).not.toContain("someone@example.com")
+      log.mockRestore()
+    })
+  })
+
+  describe("E2E_MOCK_EMAIL", () => {
+    afterEach(() => { delete process.env.E2E_MOCK_EMAIL })
+
+    it("short-circuits to the in-memory stub and logs only the recipient list", async () => {
+      process.env.E2E_MOCK_EMAIL = "true"
+      jest.resetModules()
+      const log = jest.spyOn(console, "log").mockImplementation(() => {})
+      const { sendEmail: send } = await import("@/lib/email")
+      await expect(send("a@example.com, b@example.com", "Secret subject", "<p>body</p>", "body")).resolves.toBeUndefined()
+      expect(mockSendMail).not.toHaveBeenCalled()
+      const logged = log.mock.calls.flat().map((c) => (Array.isArray(c) ? c.join(",") : String(c))).join(" ")
+      expect(logged).toContain("a@example.com")
+      expect(logged).not.toContain("Secret subject")
       log.mockRestore()
     })
   })

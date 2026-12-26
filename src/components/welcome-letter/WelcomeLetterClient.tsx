@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Checkbox } from "@/components/ui/checkbox"
-import { FamilyPicker } from "@/components/shared/FamilyPicker"
+import { FamilyPicker } from "@/components/families/FamilyPicker"
 
 type FamilyOpt = { id: number; name: string; memberNo: string | null }
 
@@ -88,15 +88,10 @@ export function WelcomeLetterClient({ families }: Readonly<{ families: FamilyOpt
 
   return (
     <div className="space-y-6">
-      {/* Searchable family picker (name or member number). */}
+      {/* Searchable family picker shared with merge and new-person. */}
       <div className="grid gap-1.5">
         <Label htmlFor="family">Family</Label>
-        <FamilyPicker
-          id="family"
-          families={families}
-          value={familyId == null ? "" : String(familyId)}
-          onChange={(v) => v && load(Number(v))}
-        />
+        <FamilyPicker id="family" families={families} value={familyId} onChange={(id) => { if (id !== familyId) load(id) }} />
       </div>
 
       {loading && <p className="text-sm text-muted-foreground">Loading draft…</p>}

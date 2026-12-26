@@ -18,6 +18,10 @@ type Wrapped<R> = { result: R; values?: Record<string, string>; errorSeq: number
  * so inputs can use `defaultValue={keep("name", saved)}`. On success (or before
  * any submit) the saved value wins, so revalidated props still apply.
  *
+ * A successful save is confirmed with a success toast (via `toastResult`), so
+ * callers pass `hideSuccess` to `FormFeedback`. A result carrying `warning`
+ * gets no toast and stays inline in `FormFeedback`, so keep the warning prop wired.
+ *
  * Values live only in client state and are never sent anywhere; do not use it
  * for secret fields (file entries are skipped).
  *

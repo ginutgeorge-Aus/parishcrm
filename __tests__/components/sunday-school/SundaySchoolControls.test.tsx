@@ -69,7 +69,7 @@ describe("TeachersPanel", () => {
 describe("RolloverButton", () => {
   it("rolls over and opens next year carrying the summary", async () => {
     ;(rolloverYear as jest.Mock).mockResolvedValue({ success: "Created 2 classes for 2027; moved 1 child; 0 need placing by hand" })
-    render(<RolloverButton fromYear={2026} classCount={2} />)
+    render(<RolloverButton fromYear={2026} preview={{ classes: 2, teachers: 1, moved: 1, needPlacing: 0 }} />)
     await confirm("Roll over to 2027", "Roll over")
     expect(rolloverYear).toHaveBeenCalledWith(2026)
     expect(push).toHaveBeenCalledWith(
@@ -79,7 +79,7 @@ describe("RolloverButton", () => {
 
   it("keeps the dialog open with the refusal message", async () => {
     ;(rolloverYear as jest.Mock).mockResolvedValue({ error: "2027 already has classes — roll over is one-time" })
-    render(<RolloverButton fromYear={2026} classCount={2} />)
+    render(<RolloverButton fromYear={2026} preview={{ classes: 2, teachers: 1, moved: 1, needPlacing: 0 }} />)
     await confirm("Roll over to 2027", "Roll over")
     expect(screen.getByRole("alert")).toHaveTextContent("one-time")
     expect(push).not.toHaveBeenCalled()

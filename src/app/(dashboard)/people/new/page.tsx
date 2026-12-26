@@ -3,7 +3,7 @@ import Link from "next/link"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { canEdit } from "@/lib/roleGuard"
-import { NewPersonFamilyPicker } from "@/components/people/NewPersonFamilyPicker"
+import { NewPersonFamilyForm } from "@/components/people/NewPersonFamilyForm"
 import { EmptyState } from "@/components/shared/EmptyState"
 import { House } from "lucide-react"
 
@@ -46,9 +46,7 @@ export default async function NewPersonPage() {
       ) : (
         <>
         <p className="text-sm text-muted-foreground">Select a family to add a member to.</p>
-        <form action={goToFamily} className="space-y-3">
-          <NewPersonFamilyPicker families={families} />
-        </form>
+        <NewPersonFamilyForm families={families} action={goToFamily} />
         </>
       )}
     </div>

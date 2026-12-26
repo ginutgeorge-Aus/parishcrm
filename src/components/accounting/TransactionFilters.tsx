@@ -14,9 +14,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
-import { ChevronDown, X } from "lucide-react"
 import type { PaymentAccountLite } from "@/lib/paymentAccounts"
-import { monthFromRange, monthRange, type MonthOption } from "@/lib/transactionFilters"
+import { activeFilterChips, monthFromRange, monthRange, type MonthOption, type DateDefaults } from "@/lib/transactionFilters"
 
 type Account = { id: number; code: string; name: string }
 type Family = { id: number; name: string }
@@ -107,12 +106,15 @@ export function TransactionFilters({
   families,
   paymentAccounts,
   months = [],
+  dateDefaults,
 }: Readonly<{
   accounts: Account[]
   families: Family[]
   paymentAccounts: PaymentAccountLite[]
   /** Every month with transactions (newest first) for the Month filter. */
   months?: MonthOption[]
+  /** Inclusive date bounds the list applies when from/to is absent, so a one-sided date chip shows the real range. */
+  dateDefaults?: DateDefaults
 }>) {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -225,50 +227,59 @@ export function TransactionFilters({
 
   const hasFilters = searchParams.size > 0
 
-  // Active filters as removable chips; the count drives the phone toggle.
-  const chips: { key: string; label: string }[] = []
-  const addChip = (key: string, label: string | undefined) => {
-    if (label) chips.push({ key, label })
-  }
-  const urlQuery = searchParams.get("q") ?? ""
-  if (urlQuery) addChip("q", `Search: ${urlQuery}`)
-  if (urlFrom) addChip("from", `From ${urlFrom}`)
-  if (urlTo) addChip("to", `To ${urlTo}`)
-  const accountId = searchParams.get("account")
-  if (accountId) {
-    const a = accounts.find((x) => String(x.id) === accountId)
-    addChip("account", `Account: ${a ? `${a.code} ${a.name}` : accountId}`)
-  }
-  const typeVal = searchParams.get("type")
-  if (typeVal) addChip("type", `Type: ${typeVal === "INCOME" ? "Income" : typeVal === "EXPENSE" ? "Expense" : typeVal}`)
-  const familyId = searchParams.get("family")
-  if (familyId) addChip("family", `Family: ${families.find((x) => String(x.id) === familyId)?.name ?? familyId}`)
-  const payId = searchParams.get("paymentAccount")
-  if (payId) addChip("paymentAccount", `Payment account: ${paymentAccounts.find((x) => String(x.id) === payId)?.name ?? payId}`)
-  const reconciledVal = searchParams.get("reconciled")
-  if (reconciledVal) addChip("reconciled", reconciledVal === "true" ? "Reconciled" : "Pending")
-
-  // Below the sm breakpoint the controls sit behind a toggle (CSS-only, so no
-  // hydration mismatch); from sm up they are always shown.
+  // Phone: the controls start collapsed behind a toggle; active filters show as chips.
   const [open, setOpen] = useState(false)
+  const chips = activeFilterChips(searchParams, { accounts, families, paymentAccounts }, dateDefaults)
+
+  /** Remove one chip's params from the URL (page reset). */
+  const removeChip = (keys: string[]) => {
+    // A search typed but not yet applied would otherwise land after the chip is gone and bring the search back.
+    if (keys.includes("q")) {
+      if (qTimer.current) {
+        clearTimeout(qTimer.current)
+        qTimer.current = null
+      }
+      setQLocal("")
+    }
+    const params = new URLSearchParams(searchParams.toString())
+    for (const k of keys) params.delete(k)
+    params.delete("page")
+    const qs = params.toString()
+    router.push(qs ? `/accounting/transactions?${qs}` : "/accounting/transactions")
+  }
 
   return (
-    <div className="space-y-2 print:hidden">
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="sm:hidden"
-        aria-expanded={open}
-        aria-controls="transaction-filter-controls"
-        onClick={() => setOpen((o) => !o)}
-      >
-        Filters ({chips.length})
-        <ChevronDown className={`ml-1 size-4 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
-      </Button>
+    <div className="print:hidden">
+      <div className="md:hidden">
+        <Button
+          variant="outline"
+          size="sm"
+          aria-expanded={open}
+          aria-controls="transaction-filter-controls"
+          onClick={() => setOpen((o) => !o)}
+        >
+          {open ? "Hide filters" : `Filters${chips.length > 0 ? ` (${chips.length})` : ""}`}
+        </Button>
+        {chips.length > 0 && (
+          <ul className="mt-2 flex flex-wrap gap-2" aria-label="Active filters">
+            {chips.map((c) => (
+              <li key={c.keys.join("+")}>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2.5 py-1 text-xs"
+                  aria-label={`Remove filter ${c.label}`}
+                  onClick={() => removeChip(c.keys)}
+                >
+                  {c.label} <span aria-hidden="true">×</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     <div
       id="transaction-filter-controls"
-      className={`${open ? "flex" : "hidden"} flex-wrap items-center gap-3 sm:flex`}
+      className={`${open ? "flex" : "hidden"} md:flex flex-wrap items-center gap-3 mt-3 md:mt-0`}
     >
       <Input
         type="text"
@@ -388,29 +399,6 @@ export function TransactionFilters({
         </Button>
       )}
     </div>
-      {chips.length > 0 && (
-        <ul className="flex flex-wrap gap-2" aria-label="Active filters">
-          {chips.map((c) => (
-            <li key={c.key}>
-              <button
-                type="button"
-                onClick={() => {
-                  if (c.key === "q") {
-                    if (qTimer.current) clearTimeout(qTimer.current)
-                    setQLocal("")
-                  }
-                  update(c.key, "")
-                }}
-                aria-label={`Remove filter ${c.label}`}
-                className="inline-flex min-h-8 items-center gap-1 rounded-full border bg-muted px-3 text-xs hover:bg-muted/70"
-              >
-                {c.label}
-                <X className="size-3" aria-hidden="true" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   )
 }

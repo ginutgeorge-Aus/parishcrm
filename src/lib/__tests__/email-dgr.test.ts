@@ -57,7 +57,7 @@ describe("sendDgrReceiptEmail", () => {
     expect(sendMailMock).toHaveBeenCalledTimes(1)
     const call = sendMailMock.mock.calls[0][0] as unknown as Record<string, unknown>
 
-    expect(call.to).toBe("donor@example.com")
+    expect(call.to).toEqual(["donor@example.com"])
     // Subject comes from the editable template with {vars} substituted.
     expect(String(call.subject)).toBe("Annual Donation Receipt DGR-2025-001 — FY 2024–25")
     // Body renders the donor's name and receipt number from the template.

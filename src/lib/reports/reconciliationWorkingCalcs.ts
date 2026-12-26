@@ -5,9 +5,13 @@ export type StatusFilter = "all" | "pending" | "reconciled"
 
 // Status filter applies to the transaction LIST only — the summary bar and
 // equation stay full-period so their totals never depend on the view.
+/**
+ * Resolve the `status` query value. A missing or unknown value defaults to
+ * "pending" (the work still to do); "all" must be requested explicitly.
+ */
 export function resolveStatusFilter(status: string | undefined): StatusFilter {
-  if (status === "pending" || status === "reconciled") return status
-  return "all"
+  if (status === "all" || status === "reconciled") return status
+  return "pending"
 }
 
 export function statusWhereClause(filter: StatusFilter): { reconciled?: boolean } {

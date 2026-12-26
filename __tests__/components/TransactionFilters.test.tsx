@@ -104,46 +104,33 @@ test("quick-range 'today' is the APP_TIMEZONE date, not the browser zone", () =>
   expect(mockPush).toHaveBeenLastCalledWith(expect.stringContaining("to=2026-09-24"))
 })
 
-describe("collapse and chips", () => {
-  const families = [{ id: 7, name: "Smith" }]
+test("the Filters toggle shows the active-chip count and opens/closes the controls", () => {
+  mockState.params = "account=5&type=INCOME"
+  render(<TransactionFilters accounts={accounts} families={[]} paymentAccounts={[]} />)
+  const toggle = screen.getByRole("button", { name: "Filters (2)" })
+  expect(toggle).toHaveAttribute("aria-expanded", "false")
+  fireEvent.click(toggle)
+  expect(screen.getByRole("button", { name: "Hide filters" })).toHaveAttribute("aria-expanded", "true")
+  fireEvent.click(screen.getByRole("button", { name: "Hide filters" }))
+  expect(screen.getByRole("button", { name: "Filters (2)" })).toHaveAttribute("aria-expanded", "false")
+})
 
-  test("phone toggle shows the active filter count and expands the controls", () => {
-    mockState.params = "account=5&reconciled=false"
-    render(<TransactionFilters accounts={accounts} families={families} paymentAccounts={[]} />)
-    const toggle = screen.getByRole("button", { name: /Filters \(2\)/ })
-    expect(toggle).toHaveAttribute("aria-expanded", "false")
-    const controls = document.getElementById("transaction-filter-controls")!
-    expect(controls.className).toContain("hidden")
-    expect(controls.className).toContain("sm:flex")
-    fireEvent.click(toggle)
-    expect(toggle).toHaveAttribute("aria-expanded", "true")
-    expect(controls.className).not.toMatch(/(^|\s)hidden(\s|$)/)
-  })
+test("removing a chip drops only its params and resets the page", () => {
+  mockState.params = "from=2026-01-01&to=2026-01-31&account=5&page=3"
+  render(<TransactionFilters accounts={accounts} families={[]} paymentAccounts={[]} />)
+  fireEvent.click(screen.getByRole("button", { name: "Remove filter 100 Tithe" }))
+  expect(mockPush).toHaveBeenLastCalledWith("/accounting/transactions?from=2026-01-01&to=2026-01-31")
+  fireEvent.click(screen.getByRole("button", { name: "Remove filter 2026-01-01 → 2026-01-31" }))
+  expect(mockPush).toHaveBeenLastCalledWith("/accounting/transactions?account=5")
+})
 
-  test("renders no chips without filters", () => {
-    render(<TransactionFilters accounts={accounts} families={families} paymentAccounts={[]} />)
-    expect(screen.queryByRole("list", { name: "Active filters" })).toBeNull()
-    expect(screen.getByRole("button", { name: /Filters \(0\)/ })).toBeInTheDocument()
-  })
-
-  test("each active filter is a chip; removing one clears only its param", () => {
-    mockState.params = "account=5&family=7&reconciled=false&page=3"
-    render(<TransactionFilters accounts={accounts} families={families} paymentAccounts={[]} />)
-    expect(screen.getByRole("button", { name: "Remove filter Account: 100 Tithe" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Remove filter Family: Smith" })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole("button", { name: "Remove filter Family: Smith" }))
-    const url = mockPush.mock.calls.at(-1)![0] as string
-    const p = new URLSearchParams(url.split("?")[1])
-    expect(p.has("family")).toBe(false)
-    expect(p.get("account")).toBe("5")
-    expect(p.get("reconciled")).toBe("false")
-    expect(p.has("page")).toBe(false)
-  })
-
-  test("removing the search chip clears q", () => {
-    mockState.params = "q=tithe"
-    render(<TransactionFilters accounts={accounts} families={families} paymentAccounts={[]} />)
-    fireEvent.click(screen.getByRole("button", { name: "Remove filter Search: tithe" }))
-    expect(mockPush).toHaveBeenLastCalledWith("/accounting/transactions?")
-  })
+test("removing the search chip cancels a search typed but not yet applied", () => {
+  mockState.params = "q=rent"
+  render(<TransactionFilters accounts={accounts} families={[]} paymentAccounts={[]} />)
+  fireEvent.change(screen.getByLabelText("Search by description"), { target: { value: "rents" } })
+  fireEvent.click(screen.getByRole("button", { name: "Remove filter Search: rent" }))
+  expect(mockPush).toHaveBeenCalledTimes(1)
+  act(() => { jest.advanceTimersByTime(1000) })
+  expect(mockPush).toHaveBeenCalledTimes(1) // the pending "rents" search never fired
+  expect(screen.getByLabelText("Search by description")).toHaveValue("")
 })
