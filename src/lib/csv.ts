@@ -7,7 +7,7 @@ const VALID_CLASSIFICATIONS = ["MEMBER", "VISITOR", "INACTIVE", "STUDENT"] as co
 // Mirrors PersonSchema (src/lib/actions/person.ts) so CSV import can't write
 // data the manual-entry form would reject — the only Person write path that
 // previously skipped format/length validation.
-const EMAIL_SCHEMA = z.string().email()
+const EMAIL_SCHEMA = z.string().email("Enter a valid email address")
 const EMAIL_MAX = 255
 const MOBILE_MAX = 50
 // Mirrors PersonSchema firstName/lastName (src/lib/actions/person.ts).

@@ -259,7 +259,7 @@ export type SubmissionTokenLookup = { state: SubmissionTokenState; id?: number }
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const SubmissionTokenSchema = z
   .string()
-  .max(100)
+  .max(100, "Too long")
   .optional()
   .transform((v) => v?.trim() || undefined)
   .refine((v) => v === undefined || UUID_RE.test(v), "Invalid form submission — reload the page and try again")

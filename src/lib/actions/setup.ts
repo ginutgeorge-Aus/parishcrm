@@ -24,7 +24,7 @@ const SETUP_LIMIT = 10
 const SETUP_WINDOW_MS = 15 * 60_000
 
 const SetupSchema = z.object({
-  token: z.string().max(256),
+  token: z.string().max(256, "Too long"),
   name: z.string().trim().min(1, "Name is required").max(200, "Name is too long"),
   // Shared field: trimmed + lower-cased on write, same as createUser.
   email: userEmailField,

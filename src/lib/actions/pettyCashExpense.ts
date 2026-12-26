@@ -27,7 +27,7 @@ import { optionalPgIdFormField, pgIdFormField } from "@/lib/formFieldSchemas"
 // --- Expenses ---
 
 const ExpenseSchema = z.object({
-  payee: z.string().min(1, "Payee is required").max(200),
+  payee: z.string().min(1, "Payee is required").max(200, "Too long"),
   accountId: pgIdFormField("Select a category"),
   amount: z
     .string()
@@ -41,8 +41,8 @@ const ExpenseSchema = z.object({
     // parseFloat into a JS number, which can lose precision on large amounts
     // before storage (matches transaction.ts policy).
     .refine((v) => toCents(v) > 0, "Amount must be positive"),
-  description: z.string().min(1, "Description is required").max(500),
-  receiptRef: z.string().max(100).optional().transform((v) => v || undefined),
+  description: z.string().min(1, "Description is required").max(500, "Too long"),
+  receiptRef: z.string().max(100, "Too long").optional().transform((v) => v || undefined),
   fundId: optionalPgIdFormField("Invalid fund", null),
   // Likely-duplicate confirmation: set by the "Post anyway" resubmit
   // when createExpense has already warned about a matching prior entry in

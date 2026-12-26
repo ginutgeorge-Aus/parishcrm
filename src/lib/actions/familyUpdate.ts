@@ -50,7 +50,7 @@ export async function sendFamilyUpdateInvite(
   // An archived family's link would only show "expired": refuse instead of wasting an email.
   if (!family || family.archivedAt) return { error: "Family not found" }
 
-  const parsedEmail = z.string().email().max(255).safeParse(email.trim())
+  const parsedEmail = z.string().email("Enter a valid email address").max(255, "Too long").safeParse(email.trim())
   if (!parsedEmail.success) return { error: "A valid email address is required" }
 
   // One unreviewed submission at a time: if a member already submitted an

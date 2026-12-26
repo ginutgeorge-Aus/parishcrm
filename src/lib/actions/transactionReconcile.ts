@@ -91,7 +91,7 @@ export async function toggleReconciled(
 const RECONCILE_MANY_MAX_IDS = 1000
 
 const ReconcileManySchema = z.object({
-  ids: z.array(z.number().int().positive().max(2147483647)).min(1).max(RECONCILE_MANY_MAX_IDS),
+  ids: z.array(z.number().int().positive().max(2147483647, "Value is too large")).min(1).max(RECONCILE_MANY_MAX_IDS, "Too many entries"),
 })
 
 /**

@@ -60,17 +60,17 @@ const LineSchema = z.object({
   amount: z
     .number()
     .positive("Amount must be positive")
-    .max(1_000_000)
+    .max(1_000_000, "Value is too large")
     // Reject sub-cent precision — every other money field in the
     // codebase is restricted to 2 decimal places (MONEY_DECIMAL_RE).
     .refine(isTwoDecimalMoney, "Amount must have at most 2 decimal places"),
-  method: z.string().min(1).max(50),
+  method: z.string().min(1).max(50, "Too long"),
 })
 
 const FormSchema = z.object({
   personId: z.coerce.number().int().positive(),
   donorEmail: z.string().refine(isValidEmail, "Invalid email address"),
-  fyEndYear: z.coerce.number().int().min(MIN_YEAR).max(MAX_YEAR),
+  fyEndYear: z.coerce.number().int().min(MIN_YEAR).max(MAX_YEAR, "Value is too large"),
 })
 
 type ParsedForm = {
@@ -97,7 +97,7 @@ function parseForm(formData: FormData): { data: ParsedForm } | { error: string }
   } catch {
     return { error: "Donation lines are invalid." }
   }
-  const lines = z.array(LineSchema).min(1, "Add at least one donation line").max(500).safeParse(rawLines)
+  const lines = z.array(LineSchema).min(1, "Add at least one donation line").max(500, "Too many entries").safeParse(rawLines)
   if (!lines.success) return { error: lines.error.issues[0].message }
 
   // Every donation line must fall inside the receipt's financial year — the

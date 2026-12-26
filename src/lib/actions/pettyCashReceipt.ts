@@ -42,7 +42,7 @@ const ReceiptSchema = z.object({
     // parseFloat into a JS number, which can lose precision on large amounts
     // before storage (matches transaction.ts policy).
     .refine((v) => toCents(v) > 0, "Amount must be positive"),
-  notes: z.string().max(500).optional().transform((v) => v || undefined),
+  notes: z.string().max(500, "Too long").optional().transform((v) => v || undefined),
   fundId: optionalPgIdFormField("Invalid fund", null),
   // Likely-duplicate confirmation: set by the "Post anyway" resubmit
   // when createReceipt has already warned about a matching prior entry in this

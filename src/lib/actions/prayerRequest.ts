@@ -58,7 +58,7 @@ const PrayerSchema = z.object({
     .number()
     .int()
     .positive()
-    .max(2147483647)
+    .max(2147483647, "Value is too large")
     .nullish()
     .transform((v) => v ?? null),
   shareConsent: z.boolean().optional().default(false),

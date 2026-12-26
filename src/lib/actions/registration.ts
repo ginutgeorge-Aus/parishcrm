@@ -544,7 +544,7 @@ const RECENTLY_REMINDED = "Reminded in the last 24 hours"
 // (`Payment pending — <event title>`) — a free-text subject would let PII/amounts
 // reach mail-server logs, which store subjects in plaintext.
 const reminderTextSchema = z.object({
-  message: z.string().trim().min(1, "Message is required").max(5000),
+  message: z.string().trim().min(1, "Message is required").max(5000, "Too long"),
 })
 
 type ReminderCandidate = {

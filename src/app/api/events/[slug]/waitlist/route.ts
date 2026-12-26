@@ -16,14 +16,14 @@ const MAX_BODY_BYTES = 100 * 1024
 
 const BodySchema = z.object({
   ticketTypeId: z.number().int().positive(),
-  name: z.string().min(1).max(100),
-  email: z.string().email().max(255),
-  website: z.string().max(200).optional(),
-  formToken: z.string().max(200).optional(),
+  name: z.string().min(1).max(100, "Too long"),
+  email: z.string().email("Enter a valid email address").max(255, "Too long"),
+  website: z.string().max(200, "Too long").optional(),
+  formToken: z.string().max(200, "Too long").optional(),
   // Optional Cloudflare Turnstile response — only verified when
   // TURNSTILE_SECRET_KEY is configured; otherwise ignored (off by default).
   // Same defence-in-depth gate as the sibling register endpoint.
-  turnstileToken: z.string().max(2048).optional(),
+  turnstileToken: z.string().max(2048, "Too long").optional(),
 })
 
 // Event no longer accepting waitlist joins — past its close date or explicitly

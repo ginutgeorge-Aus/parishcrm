@@ -82,13 +82,13 @@ type BankImportFailureCode =
 
 const RowSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date"),
-  description: z.string().min(1).max(500),
-  details: z.string().max(1000).optional(),
+  description: z.string().min(1).max(500, "Too long"),
+  details: z.string().max(1000, "Too long").optional(),
   // Shape only here; positivity/bounds are enforced for imported rows in the
   // superRefine below, so a skipped row (never written) with 0.00 cannot reject the batch.
-  amount: z.string().min(1, "Amount is required").max(15),
+  amount: z.string().min(1, "Amount is required").max(15, "Too long"),
   type: z.enum(["INCOME", "EXPENSE"]),
-  bankRef: z.string().min(1).max(200),
+  bankRef: z.string().min(1).max(200, "Too long"),
   accountId: z.number().int().positive().nullable(),
   skip: z.boolean(),
   // Reviewer un-skipped a row flagged as a duplicate: "import anyway" (AUD-3-14).
@@ -102,12 +102,12 @@ const RowSchema = z.object({
       z.object({
         accountId: z.number().int().positive(),
         // Shape only; checked with moneyAmountSchema in the superRefine for non-skipped rows.
-        amount: z.string().min(1, "Amount is required").max(15),
+        amount: z.string().min(1, "Amount is required").max(15, "Too long"),
         familyId: z.number().int().positive().optional().nullable(),
         personId: z.number().int().positive().optional().nullable(),
       })
     )
-    .max(20)
+    .max(20, "Too many entries")
     .optional(),
 })
   // Amount rules apply only to rows that will be written.
@@ -139,7 +139,7 @@ const BodySchema = z.union([
   RowsSchema,
   z.object({
     rows: RowsSchema,
-    accountToken: z.string().min(1).max(MAX_ACCOUNT_TOKEN_LENGTH).optional(),
+    accountToken: z.string().min(1).max(MAX_ACCOUNT_TOKEN_LENGTH, "Too long").optional(),
   }),
 ])
 

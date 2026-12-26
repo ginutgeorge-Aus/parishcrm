@@ -40,10 +40,10 @@ const KEY_SET = new Set<string>(EMAIL_TEMPLATE_KEYS)
 
 const FieldsSchema = z.object({
   key: z.string().refine((k) => KEY_SET.has(k), "Invalid template"),
-  subject: z.string().min(1, "Subject required").max(200),
-  intro: z.string().max(5000),
-  body: z.string().max(5000),
-  signoff: z.string().max(5000),
+  subject: z.string().min(1, "Subject required").max(200, "Too long"),
+  intro: z.string().max(5000, "Too long"),
+  body: z.string().max(5000, "Too long"),
+  signoff: z.string().max(5000, "Too long"),
 })
 
 function sampleVars(key: EmailTemplateKey, churchName: string): Record<string, string> {

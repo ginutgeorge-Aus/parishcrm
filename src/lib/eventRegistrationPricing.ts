@@ -80,13 +80,13 @@ const noLinks = (v: string) =>
   !DOMAIN_ABUSE_TLD.test(v) &&
   !DOMAIN_LOWER.test(v)
 const NO_LINKS_MSG = "Names cannot contain web addresses"
-const nameField = z.string().min(1).max(NAME_MAX).refine(noLinks, NO_LINKS_MSG)
+const nameField = z.string().min(1).max(NAME_MAX, "Too long").refine(noLinks, NO_LINKS_MSG)
 
 const BodySchema = z.object({
   firstName: nameField,
   lastName: nameField,
-  email: z.string().email().max(255),
-  phone: z.string().max(50).optional(),
+  email: z.string().email("Enter a valid email address").max(255, "Too long"),
+  phone: z.string().max(50, "Too long").optional(),
   // Per-type quantity bound: unbounded quantities overflow the
   // Decimal(10,2) totalAmount column → unhandled 500 on this public route.
   // Key must be digit-only: a non-digit key like "+5", " 5", or "5.0"
@@ -96,13 +96,13 @@ const BodySchema = z.object({
   // This regex layer rejects the non-digit forms; canonicalizeByTicketTypeId
   // below merges the remaining digit-only aliases ("5" vs "05") that still
   // share a numeric value.
-  tickets: z.record(z.string().regex(/^\d+$/, "Invalid ticket type"), z.number().int().min(0).max(100)),
+  tickets: z.record(z.string().regex(/^\d+$/, "Invalid ticket type"), z.number().int().min(0).max(100, "Value is too large")),
   // One name per ticket unit, keyed by ticketTypeId (string). Bounded like the
   // tickets map; per-name length capped to keep the JSON payload small.
-  attendeeNames: z.record(z.string().regex(/^\d+$/, "Invalid ticket type"), z.array(z.string().max(NAME_MAX).refine(noLinks, NO_LINKS_MSG)).max(100)).optional(),
+  attendeeNames: z.record(z.string().regex(/^\d+$/, "Invalid ticket type"), z.array(z.string().max(NAME_MAX, "Too long").refine(noLinks, NO_LINKS_MSG)).max(100, "Too many entries")).optional(),
   customAnswers: z.record(
-    z.string().max(100),
-    z.union([z.string().max(500), z.array(z.string().max(200)).max(50), z.array(z.boolean()).max(50), z.boolean()]),
+    z.string().max(100, "Too long"),
+    z.union([z.string().max(500, "Too long"), z.array(z.string().max(200, "Too long")).max(50, "Too many entries"), z.array(z.boolean()).max(50, "Too many entries"), z.boolean()]),
   ).optional(),
   // Per-attendee custom question answers, keyed by ticketTypeId string.
   // Inner array is parallel to attendeeNames[ticketTypeId] (one map per attendee).
@@ -110,17 +110,17 @@ const BodySchema = z.object({
   attendeeAnswers: z.record(
     z.string().regex(/^\d+$/, "Invalid ticket type"),
     z.array(z.record(
-      z.string().max(100),
-      z.union([z.string().max(2000), z.array(z.string().max(200)).max(50), z.array(z.boolean()).max(50), z.boolean()])
-    )).max(100),
+      z.string().max(100, "Too long"),
+      z.union([z.string().max(2000, "Too long"), z.array(z.string().max(200, "Too long")).max(50, "Too many entries"), z.array(z.boolean()).max(50, "Too many entries"), z.boolean()])
+    )).max(100, "Too many entries"),
   ).optional(),
   // Bot protection: honeypot — a hidden field real users never fill —
   // and a signed timing token issued when the form was rendered.
-  website: z.string().max(200).optional(),
-  formToken: z.string().max(200).optional(),
+  website: z.string().max(200, "Too long").optional(),
+  formToken: z.string().max(200, "Too long").optional(),
   // Optional Cloudflare Turnstile response — only verified when
   // TURNSTILE_SECRET_KEY is configured; otherwise ignored (off by default).
-  turnstileToken: z.string().max(2048).optional(),
+  turnstileToken: z.string().max(2048, "Too long").optional(),
 }).refine(
   (b) => Object.values(b.attendeeNames ?? {}).reduce((n, names) => n + names.length, 0) <= MAX_ATTENDEE_NAMES,
   { message: "Too many attendee names", path: ["attendeeNames"] },

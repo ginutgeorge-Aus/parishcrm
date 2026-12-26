@@ -40,7 +40,7 @@ const buildChild = <G extends z.ZodType>(gender: G) => z.object({
   firstName: text(100),
   lastName: text(100),
   // Calendar-checked: a crafted POST must not store a date that later breaks age maths.
-  dateOfBirth: z.string().max(30).refine(isRealCalendarDate, DATE_MSG).refine(plausibleBirthDate, "Enter a realistic date of birth"),
+  dateOfBirth: z.string().max(30, "Too long").refine(isRealCalendarDate, DATE_MSG).refine(plausibleBirthDate, "Enter a realistic date of birth"),
   gender,
   // School grade this year, free text ("Prep", "Year 3"): staff map it to a class.
   grade: text(50),
@@ -91,10 +91,10 @@ export const NO_PARENT_MSG = "Add a parent"
 const buildSchema = <G extends z.ZodType, A extends z.ZodType>(gender: G, address: A) => z.preprocess(normaliseParents, z.object({
   // First = primary contact (father on new submissions). Registrations stored before the form collected two
   // parents carry one entry, so a read accepts 1 or 2; the submit action requires both.
-  parents: z.array(parentSchema).min(1, NO_PARENT_MSG).max(2),
+  parents: z.array(parentSchema).min(1, NO_PARENT_MSG).max(2, "Too many entries"),
   // Home address. Required on submit; registrations stored before the form asked for it carry none.
   address,
-  children: z.array(buildChild(gender)).min(1, NO_CHILD_MSG).max(MAX_REGISTRATION_CHILDREN),
+  children: z.array(buildChild(gender)).min(1, NO_CHILD_MSG).max(MAX_REGISTRATION_CHILDREN, "Too many entries"),
   emergencyContact: z.object({ name: text(EMERGENCY_NAME_MAX), phone: text(50) }),
   photoConsent: z.boolean(),
   privacyConsent: z.literal(true, { error: PRIVACY_MSG }),

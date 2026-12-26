@@ -20,11 +20,11 @@ import { parseMinistryRoles } from "@/lib/ministryRoles"
 import { EMERGENCY_NAME_MAX } from "@/lib/sundaySchoolRegistrationSchema"
 
 const PersonSchema = z.object({
-  firstName: z.string().min(1, "First name is required").max(100),
-  lastName: z.string().min(1, "Last name is required").max(100),
-  middleName: z.string().max(100).optional().transform((v) => v?.trim() || null),
-  title: z.string().max(50).optional().transform((v) => v?.trim() || null),
-  suffix: z.string().max(50).optional().transform((v) => v?.trim() || null),
+  firstName: z.string().min(1, "First name is required").max(100, "Too long"),
+  lastName: z.string().min(1, "Last name is required").max(100, "Too long"),
+  middleName: z.string().max(100, "Too long").optional().transform((v) => v?.trim() || null),
+  title: z.string().max(50, "Too long").optional().transform((v) => v?.trim() || null),
+  suffix: z.string().max(50, "Too long").optional().transform((v) => v?.trim() || null),
   gender: z
     .enum(["MALE", "FEMALE", "OTHER"])
     .optional()
@@ -41,10 +41,10 @@ const PersonSchema = z.object({
     .refine((v) => v === null || !Number.isNaN(new Date(v).getTime()), "Invalid date of birth"),
   role: z.enum(["HEAD", "SPOUSE", "CHILD", "OTHER"]).default("OTHER"),
   classification: z.enum(["MEMBER", "VISITOR", "INACTIVE", "STUDENT"]).default("MEMBER"),
-  email: z.string().email("Invalid email address").max(255).optional().or(z.literal("")).transform((v) => v || null),
-  mobile: z.string().max(50).optional().transform((v) => v?.trim() || null),
-  workPhone: z.string().max(50).optional().transform((v) => v?.trim() || null),
-  homePhone: z.string().max(50).optional().transform((v) => v?.trim() || null),
+  email: z.string().email("Invalid email address").max(255, "Too long").optional().or(z.literal("")).transform((v) => v || null),
+  mobile: z.string().max(50, "Too long").optional().transform((v) => v?.trim() || null),
+  workPhone: z.string().max(50, "Too long").optional().transform((v) => v?.trim() || null),
+  homePhone: z.string().max(50, "Too long").optional().transform((v) => v?.trim() || null),
   membershipDate: z
     .string()
     .optional()
@@ -59,16 +59,16 @@ const PersonSchema = z.object({
     .refine((d) => d === null || !Number.isNaN(d.getTime()), "Invalid baptism date"),
   // General notes share the 2000-char limit with Family.notes — both are brief
   // administrative annotations. pastoralNotes below is deliberately larger.
-  notes: z.string().max(2000).optional().transform((v) => v?.trim() || null),
+  notes: z.string().max(2000, "Too long").optional().transform((v) => v?.trim() || null),
   // Stay optional (key may be absent) so the role-strip `delete` still type-checks,
   // but clear to null when submitted empty so a permitted role can blank the field.
   // 5000 (vs 2000 for general notes): pastoral records hold detailed care history,
   // not short admin notes — the larger cap is intentional, not an oversight.
-  pastoralNotes: z.string().max(5000).optional().transform((v) => (v === undefined ? undefined : v.trim() || null)),
-  emergencyContactName: z.string().max(EMERGENCY_NAME_MAX).optional().transform((v) => (v === undefined ? undefined : v.trim() || null)),
-  emergencyContactPhone: z.string().max(50).optional().transform((v) => (v === undefined ? undefined : v.trim() || null)),
+  pastoralNotes: z.string().max(5000, "Too long").optional().transform((v) => (v === undefined ? undefined : v.trim() || null)),
+  emergencyContactName: z.string().max(EMERGENCY_NAME_MAX, "Too long").optional().transform((v) => (v === undefined ? undefined : v.trim() || null)),
+  emergencyContactPhone: z.string().max(50, "Too long").optional().transform((v) => (v === undefined ? undefined : v.trim() || null)),
   emailConsent: z.string().optional().transform((v) => v === "on"),
-  bankingName: z.string().max(100).optional().transform((v) => v?.trim() || null),
+  bankingName: z.string().max(100, "Too long").optional().transform((v) => v?.trim() || null),
 })
 
 import type { ActionResult } from "./types"
