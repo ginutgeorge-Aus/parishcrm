@@ -19,7 +19,10 @@ jest.mock("@/lib/prisma", () => ({
 jest.mock("next/navigation", () => ({
   redirect: jest.fn((to: string) => { throw new Error(`REDIRECT ${to}`) }),
   notFound: jest.fn(() => { throw new Error("NOT_FOUND") }),
+  useRouter: () => ({ refresh: jest.fn() }),
 }))
+jest.mock("@/lib/actions/sundaySchool", () => ({ restoreClass: jest.fn() }))
+jest.mock("@/lib/actions/sundaySchoolExam", () => ({ restoreExam: jest.fn() }))
 jest.mock("@/components/sunday-school/RolloverButton", () => ({
   RolloverButton: ({ fromYear }: { fromYear: number }) => <button type="button">Roll over to {fromYear + 1}</button>,
 }))
@@ -56,9 +59,14 @@ const rows = [
 const render = async (year?: string) =>
   renderToStaticMarkup(await SundaySchoolPage({ searchParams: Promise.resolve(year ? { year } : {}) }))
 
+/** Live classes = `live`; the archived-classes query (archivedAt: { not: null }) = `archived`. */
+const classLists = (live: unknown[], archived: unknown[] = []) =>
+  (prisma.sundaySchoolClass.findMany as jest.Mock).mockImplementation(async ({ where }: { where: { archivedAt: unknown } }) =>
+    where.archivedAt === null ? live : archived)
+
 beforeEach(() => {
   jest.clearAllMocks()
-  ;(prisma.sundaySchoolClass.findMany as jest.Mock).mockResolvedValue(rows)
+  classLists(rows)
   ;(prisma.sundaySchoolClass.count as jest.Mock).mockResolvedValue(0)
 })
 
@@ -123,7 +131,7 @@ describe("/sunday-school", () => {
 
   it("shows an empty state", async () => {
     as("OFFICE_ADMIN")
-    ;(prisma.sundaySchoolClass.findMany as jest.Mock).mockResolvedValue([])
+    ;classLists([])
     const html = await render("2026")
     expect(html).toContain("No classes for 2026 yet")
     expect(html.match(/New class/g)).toHaveLength(1)
@@ -132,7 +140,7 @@ describe("/sunday-school", () => {
 
   it("empty state has no create action for a VIEWER", async () => {
     as("VIEWER")
-    ;(prisma.sundaySchoolClass.findMany as jest.Mock).mockResolvedValue([])
+    ;classLists([])
     const html = await render("2026")
     expect(html).toContain("No classes for 2026 yet")
     expect(html).not.toContain("New class")
@@ -347,5 +355,18 @@ describe("/sunday-school registrations link", () => {
     ;(isFeatureOn as jest.Mock).mockResolvedValue(false)
     expect(await render()).not.toContain("/sunday-school/registrations")
     expect(prisma.sundaySchoolRegistration.count).not.toHaveBeenCalled()
+  })
+})
+
+describe("/sunday-school archived classes (AUD-5-32)", () => {
+  it("lists archived classes with Restore for a manager, not for a VIEWER", async () => {
+    classLists(rows, [{ id: 9, name: "Old class", location: "" }])
+    as("OFFICE_ADMIN")
+    const html = await render("2026")
+    expect(html).toContain("Archived classes")
+    expect(html).toContain("Old class")
+    expect(html).toContain("Restore")
+    as("VIEWER")
+    expect(await render("2026")).not.toContain("Archived classes")
   })
 })

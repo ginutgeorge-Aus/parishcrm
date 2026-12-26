@@ -38,6 +38,16 @@ export async function renderExamList({
     id: e.id, name: e.name, date: e.date.toISOString().slice(0, 10), totalMarks: e.totalMarks.toString(), marked: e._count.results,
   }))
 
+  // Archived exams are listed only for managers (canArchive), for restore.
+  const archivedRows = canArchive
+    ? await prisma.sundaySchoolExam.findMany({
+      where: { classId, archivedAt: { not: null } },
+      orderBy: [{ date: "desc" }, { id: "desc" }],
+      select: { id: true, name: true, date: true },
+    })
+    : []
+  const archived = archivedRows.map(e => ({ id: e.id, name: e.name, date: e.date.toISOString().slice(0, 10) }))
+
   return (
     <div className="mx-auto max-w-2xl">
       <Link href={backHref} className="mb-1 inline-block text-xs text-muted-foreground hover:text-foreground">← {backLabel}</Link>
@@ -54,6 +64,7 @@ export async function renderExamList({
         hrefBase={hrefBase}
         readOnly={!canMark || locked || cls.archivedAt !== null}
         canArchive={canArchive}
+        archived={locked || cls.archivedAt !== null ? [] : archived}
       />
     </div>
   )
