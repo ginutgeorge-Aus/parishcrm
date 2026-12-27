@@ -6,7 +6,7 @@
 //
 // Ratchet: exports written before the wrapper are listed in
 // serverActionAllowlist.json ("<repo-relative file>:<export>"). The list may
-// only shrink: __tests__/lib/eslint-server-action-wrapper-rule.test.ts fails
+// only shrink: src/__tests__/lib/eslint-server-action-wrapper-rule.test.ts fails
 // on a stale entry (already wrapped or deleted), so migrating an action means
 // deleting its line. A NEW action must use the wrapper; do not add it here:
 // CI's `static` job fails a PR that adds any entry the base branch lacks

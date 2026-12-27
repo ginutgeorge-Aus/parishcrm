@@ -1,4 +1,4 @@
-import { randomInt } from "node:crypto"
+import { randomInt, randomUUID } from "node:crypto"
 import { prisma } from "@/lib/prisma"
 import { logger } from "@/lib/logger"
 import { isP2002 } from "@/lib/validation"
@@ -12,14 +12,15 @@ const PRUNE_SAMPLE = 0.02
 
 /**
  * Outcome of claiming a Stripe event id.
- * - `claimed`: the caller owns the claim and must process the event. `token` is the claim's `processedAt`
- *   (null only for a missing event id; after an insert error it is kept, as the row may exist): completion and release are keyed on it,
- *   so a superseded handler can never complete or release a newer owner's claim.
+ * - `claimed`: the caller owns the claim and must process the event. `token` is a unique nonce stored in the
+ *   row's `claimToken` (null only for a missing event id; after an insert error it is kept, as the row may exist):
+ *   completion and release are keyed on it, so a superseded handler can never complete or release a newer
+ *   owner's claim, even when two deliveries claim in the same millisecond.
  * - `completed`: a handler already finished this event; acknowledge it (200).
  * - `busy`: another delivery holds an unfinished claim, or its state could not be read; answer with a
  *   retryable 5xx so Stripe tries again instead of the event being acknowledged unprocessed.
  */
-export type StripeClaim = { kind: "claimed"; token: Date | null } | { kind: "completed" } | { kind: "busy" }
+export type StripeClaim = { kind: "claimed"; token: string | null } | { kind: "completed" } | { kind: "busy" }
 
 /**
  * Atomically claim a Stripe event id before its handler runs. The insert is the lock: of two
@@ -33,9 +34,9 @@ export type StripeClaim = { kind: "claimed"; token: Date | null } | { kind: "com
  */
 export async function claimStripeEvent(eventId: unknown, random: number = randomInt(1_000_000) / 1_000_000): Promise<StripeClaim> {
   if (typeof eventId !== "string" || !eventId) return { kind: "claimed", token: null }
-  const token = new Date()
+  const token = randomUUID()
   try {
-    await prisma.stripeEvent.create({ data: { id: eventId, processedAt: token } })
+    await prisma.stripeEvent.create({ data: { id: eventId, processedAt: new Date(), claimToken: token } })
   } catch (e) {
     if (isP2002(e)) return resolveExistingClaim(eventId)
     // The insert may have committed before the error surfaced, so keep the token: complete/release are
@@ -63,11 +64,12 @@ export async function claimStripeEvent(eventId: unknown, random: number = random
 async function resolveExistingClaim(eventId: string): Promise<StripeClaim> {
   try {
     const now = new Date()
+    const token = randomUUID()
     const { count } = await prisma.stripeEvent.updateMany({
       where: { id: eventId, completedAt: null, processedAt: { lt: new Date(now.getTime() - LEASE_MS) } },
-      data: { processedAt: now },
+      data: { processedAt: now, claimToken: token },
     })
-    if (count === 1) return { kind: "claimed", token: now }
+    if (count === 1) return { kind: "claimed", token }
     const row = await prisma.stripeEvent.findUnique({ where: { id: eventId }, select: { completedAt: true } })
     return row?.completedAt ? { kind: "completed" } : { kind: "busy" }
   } catch {
@@ -83,10 +85,10 @@ async function resolveExistingClaim(eventId: string): Promise<StripeClaim> {
  * @param eventId the signed event's `id`
  * @param token the owning claim's token from {@link claimStripeEvent}; null (fail-open) skips the write
  */
-export async function completeStripeEvent(eventId: unknown, token: Date | null): Promise<void> {
+export async function completeStripeEvent(eventId: unknown, token: string | null): Promise<void> {
   if (typeof eventId !== "string" || !eventId || !token) return
   try {
-    await prisma.stripeEvent.updateMany({ where: { id: eventId, processedAt: token }, data: { completedAt: new Date() } })
+    await prisma.stripeEvent.updateMany({ where: { id: eventId, claimToken: token }, data: { completedAt: new Date() } })
   } catch {
     logger.warn("[stripe-webhook] event completion mark failed; a retry may re-run the handler")
   }
@@ -98,10 +100,10 @@ export async function completeStripeEvent(eventId: unknown, token: Date | null):
  * @param eventId the signed event's `id`
  * @param token the owning claim's token from {@link claimStripeEvent}; null (fail-open) skips the write
  */
-export async function releaseStripeEvent(eventId: unknown, token: Date | null): Promise<void> {
+export async function releaseStripeEvent(eventId: unknown, token: string | null): Promise<void> {
   if (typeof eventId !== "string" || !eventId || !token) return
   try {
-    await prisma.stripeEvent.deleteMany({ where: { id: eventId, processedAt: token } })
+    await prisma.stripeEvent.deleteMany({ where: { id: eventId, claimToken: token } })
   } catch {
     logger.warn("[stripe-webhook] event claim release failed; a retry may be skipped")
   }

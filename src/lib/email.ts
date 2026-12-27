@@ -35,6 +35,7 @@ import { zoneLabel } from "@/lib/dates"
 import { isResendConfigured, senderAddress } from "@/lib/mailConfig"
 import { createResendTransport, isResendAmbiguous } from "@/lib/resendTransport"
 import { isDemoMode } from "@/lib/demoMode"
+import { splitOutsideQuotes } from "@/lib/recipientList"
 
 // Lazily-initialized module-level singleton. nodemailer.createTransport pools
 // SMTP connections internally and is designed to be called once, not per send —
@@ -42,7 +43,7 @@ import { isDemoMode } from "@/lib/demoMode"
 // batch would open 200). Created on first use (not at import) so the module can
 // be imported during build/test without SMTP creds present.
 // Both Gmail SMTP and the Resend API expose this one call.
-type MailTransport = { sendMail(options: Omit<MailOptions, "html"> & { html?: string }): Promise<unknown> }
+type MailTransport = { sendMail(options: TransportMailOptions): Promise<unknown> }
 
 let cachedTransporter: MailTransport | null = null
 let cachedResend: { key: string; transport: MailTransport } | null = null
@@ -77,12 +78,12 @@ function makeTransporter(): { transporter: MailTransport; user: string } {
   if (process.env.E2E_MOCK_EMAIL === "true") {
     if (!cachedTransporter) {
       cachedTransporter = {
-        sendMail: async (opts: { to: string; subject?: string }) => {
+        sendMail: (opts: { to: string | string[]; subject?: string }) => {
           // Log the recipient only — never echo the subject or body, even in
           // e2e. OTP codes live in the email body, not the
           // subject, so keeping logs to the recipient avoids leaking them.
           console.log("[E2E_MOCK_EMAIL] sendMail", opts.to)
-          return { messageId: "e2e-mock", accepted: [opts.to], rejected: [] }
+          return Promise.resolve({ messageId: "e2e-mock", accepted: [opts.to].flat(), rejected: [] })
         },
       } as unknown as MailTransport
     }
@@ -212,7 +213,7 @@ export async function alertOwnerEmailFailure(failedSubject: string, cause: unkno
       : `A transactional email failed to send after retries.\nSubject: ${subjectText}\nReason: ${reason}\nTime: ${now}`
     await transporter.sendMail({
       from: mailFrom(churchName, user),
-      to: setting.value,
+      to: splitRecipients(setting.value),
       subject,
       text,
     })
@@ -237,6 +238,7 @@ export function mailFrom(name: string, address: string): MailFrom {
   return { name: name.replace(/[\u0000-\u001f\u007f]/g, " ").trim(), address }
 }
 
+/** Caller-facing options: `to`/`cc` may be a comma-separated list (as stored in settings). */
 type MailOptions = {
   from: MailFrom
   to: string
@@ -246,6 +248,33 @@ type MailOptions = {
   html: string
   text: string
   attachments?: EmailAttachment[]
+}
+
+/** Options as handed to the transport: recipients are always arrays of single addresses. */
+type TransportMailOptions = Omit<MailOptions, "to" | "cc" | "html"> & { to: string[]; cc?: string[]; html?: string }
+
+/**
+ * Split a comma-separated recipient list into single addresses. Any entry containing a control
+ * character (CR/LF etc.) is dropped whole, so one entry can never smuggle in an extra header line.
+ * @param list comma-separated addresses
+ * @returns trimmed, non-empty, control-character-free addresses
+ */
+export function splitRecipients(list: string): string[] {
+  return splitOutsideQuotes(list) // commas inside "quoted display names" do not split
+    .map((s) => s.trim())
+    .filter((s) => s && !/[\u0000-\u001f\u007f]/.test(s))
+}
+
+/**
+ * Convert caller options to transport options with array recipients.
+ * @param options caller options
+ */
+function toTransportOptions(options: MailOptions): TransportMailOptions {
+  const { to, cc, ...rest } = options
+  const toList = splitRecipients(to)
+  if (toList.length === 0) throw new Error("No valid recipient address in `to`")
+  const ccList = cc ? splitRecipients(cc) : []
+  return { ...rest, to: toList, ...(ccList.length ? { cc: ccList } : {}) }
 }
 
 /**
@@ -282,7 +311,8 @@ async function sendMailWithRetry(
     options = baseOptions // a footer failure must never block a send
   }
   try {
-    await withRetry(() => transporter.sendMail(options), {
+    const transportOptions = toTransportOptions(options)
+    await withRetry(() => transporter.sendMail(transportOptions), {
       attempts: 3,
       baseDelayMs: 500,
       isRetryable: isTransientSmtpError,

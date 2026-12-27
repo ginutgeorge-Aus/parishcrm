@@ -34,11 +34,7 @@ export async function renderExamList({
   })
   if (!cls) notFound()
   const locked = (await lockedYears([cls.year])).has(cls.year)
-  const exams = cls.exams.map(e => ({
-    id: e.id, name: e.name, date: e.date.toISOString().slice(0, 10), totalMarks: e.totalMarks.toString(), marked: e._count.results,
-  }))
-
-  // Archived exams are listed only for managers (canArchive), for restore.
+  // Archived exams are listed for managers (canArchive) so they can be restored.
   const archivedRows = canArchive
     ? await prisma.sundaySchoolExam.findMany({
       where: { classId, archivedAt: { not: null } },
@@ -46,7 +42,10 @@ export async function renderExamList({
       select: { id: true, name: true, date: true },
     })
     : []
-  const archived = archivedRows.map(e => ({ id: e.id, name: e.name, date: e.date.toISOString().slice(0, 10) }))
+  const archivedExams = archivedRows.map(e => ({ id: e.id, name: e.name, date: e.date.toISOString().slice(0, 10) }))
+  const exams = cls.exams.map(e => ({
+    id: e.id, name: e.name, date: e.date.toISOString().slice(0, 10), totalMarks: e.totalMarks.toString(), marked: e._count.results,
+  }))
 
   return (
     <div className="mx-auto max-w-2xl">
@@ -64,7 +63,7 @@ export async function renderExamList({
         hrefBase={hrefBase}
         readOnly={!canMark || locked || cls.archivedAt !== null}
         canArchive={canArchive}
-        archived={locked || cls.archivedAt !== null ? [] : archived}
+        archivedExams={archivedExams}
       />
     </div>
   )

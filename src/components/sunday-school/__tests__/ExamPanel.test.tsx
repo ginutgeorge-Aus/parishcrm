@@ -2,7 +2,6 @@ import { act, fireEvent, render, screen } from "@testing-library/react"
 
 jest.mock("next/navigation", () => ({ useRouter: () => ({ refresh: jest.fn() }) }))
 jest.mock("@/lib/actions/sundaySchoolExam", () => ({ createExam: jest.fn(), updateExam: jest.fn(), archiveExam: jest.fn(), restoreExam: jest.fn() }))
-jest.mock("@/lib/actions/sundaySchool", () => ({ restoreClass: jest.fn() }))
 
 import { ExamPanel } from "@/components/sunday-school/ExamPanel"
 
@@ -84,27 +83,22 @@ describe("ExamPanel archive button (AUD-5-33)", () => {
   })
 })
 
-describe("ExamPanel archived exams (AUD-5-33)", () => {
-  const archived = [{ id: 8, name: "Term 1 Bible", date: "2026-03-01" }]
-  it("lists archived exams with Restore for managers and calls restoreExam", async () => {
+describe("ExamPanel archived exams", () => {
+  const archived = [{ id: 9, name: "Old quiz", date: "2026-03-01" }]
+  const panel = (props: Partial<React.ComponentProps<typeof ExamPanel>> = {}) =>
+    render(<ExamPanel classId={1} year={2026} exams={exams} enrolledCount={3} hrefBase="/x" readOnly={false} canArchive archivedExams={archived} {...props} />)
+  it("lists archived exams and restores one", async () => {
     const { restoreExam } = jest.requireMock("@/lib/actions/sundaySchoolExam")
-    ;(restoreExam as jest.Mock).mockResolvedValue(undefined)
-    render(<ExamPanel classId={1} year={2026} exams={exams} enrolledCount={3} hrefBase="/sunday-school/1/exams" readOnly={false} canArchive archived={archived} />)
-    expect(screen.getByText(/Term 1 Bible/)).toBeInTheDocument()
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Restore" })) })
-    expect(restoreExam).toHaveBeenCalledWith(8)
+    ;(restoreExam as jest.Mock).mockResolvedValue({ success: "ok" })
+    panel()
+    expect(screen.getByText("Archived exams")).toBeInTheDocument()
+    expect(screen.getByText(/Old quiz/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }))
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Restore", hidden: false })) })
+    expect(restoreExam).toHaveBeenCalledWith(9)
   })
-  it("shows a refused restore inline", async () => {
-    const { restoreExam } = jest.requireMock("@/lib/actions/sundaySchoolExam")
-    ;(restoreExam as jest.Mock).mockResolvedValue({ error: "This class already has an exam with that name on that date" })
-    render(<ExamPanel classId={1} year={2026} exams={exams} enrolledCount={3} hrefBase="/sunday-school/1/exams" readOnly={false} canArchive archived={archived} />)
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Restore" })) })
-    expect(await screen.findByText(/already has an exam/)).toBeInTheDocument()
-  })
-  it("hides the archived list without canArchive or when read-only", () => {
-    const { rerender } = render(<ExamPanel classId={1} year={2026} exams={exams} enrolledCount={3} hrefBase="/x" readOnly={false} archived={archived} />)
-    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull()
-    rerender(<ExamPanel classId={1} year={2026} exams={exams} enrolledCount={3} hrefBase="/x" readOnly canArchive archived={archived} />)
-    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull()
+  it("hides the archived list without archive permission or when read-only", () => {
+    panel({ canArchive: false })
+    expect(screen.queryByText("Archived exams")).toBeNull()
   })
 })

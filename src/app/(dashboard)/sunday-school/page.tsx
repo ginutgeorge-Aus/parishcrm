@@ -9,8 +9,9 @@ import { lockedYears } from "@/lib/sundaySchoolYearLock"
 import { MIN_YEAR, MAX_YEAR } from "@/lib/validation"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { RestoreButton } from "@/components/sunday-school/RestoreButton"
 import { RolloverButton } from "@/components/sunday-school/RolloverButton"
+import { RestoreClassButton, UndoRolloverButton } from "@/components/sunday-school/RestoreButtons"
+import { loadRolloverPreview } from "@/lib/sundaySchoolRolloverPreview"
 import { FormFeedback } from "@/components/ui/FormFeedback"
 import { EmptyState } from "@/components/shared/EmptyState"
 import { GraduationCap } from "lucide-react"
@@ -31,8 +32,6 @@ const IMPORTED = /^Enrolled \d+, moved \d+, unchanged \d+$/
 function rolledSummary(raw: string | undefined): string | null {
   return raw && ROLLED.test(raw) ? raw : null
 }
-
-const ARCHIVED_CAP = 50
 
 /** Sunday School classes for one school year, grouped by location. canBrowseSundaySchool to view; canManageSundaySchool sees controls. */
 export default async function SundaySchoolPage(props: Readonly<Props>) {
@@ -59,21 +58,25 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
       _count: { select: { enrolments: { where: { person: { archivedAt: null } } } } },
     },
   })
-  // Archived classes, for managers to restore (not in a locked year: restoreClass refuses it).
+  // Rollover is one-time: only offered while next year has no classes at all
+  // (archived included), matching rolloverYear's guard.
+  const canRollover = editor && classes.length > 0 && year < MAX_YEAR && isRolloverSource(year)
+    && (await prisma.sundaySchoolClass.count({ where: { year: year + 1 } })) === 0
+  const rolloverPreview = canRollover ? await loadRolloverPreview(year) : null
+  // Archived classes can be restored while the year is open (restoreClass refuses a locked year).
   const archived = editor
     ? await prisma.sundaySchoolClass.findMany({
       where: { year, archivedAt: { not: null } },
       orderBy: [{ location: "asc" }, { level: "asc" }, { name: "asc" }],
       select: { id: true, name: true, location: true },
-      take: ARCHIVED_CAP + 1,
     })
     : []
-  const archivedTruncated = archived.length > ARCHIVED_CAP
-  if (archivedTruncated) archived.length = ARCHIVED_CAP
-  // Rollover is one-time: only offered while next year has no classes at all
-  // (archived included), matching rolloverYear's guard.
-  const canRollover = editor && classes.length > 0 && year < MAX_YEAR && isRolloverSource(year)
-    && (await prisma.sundaySchoolClass.count({ where: { year: year + 1 } })) === 0
+  // Undo is offered to an admin on the year a rollover created (a SS_ROLLOVER audit row from the
+  // previous year, classes of any state in this year), while the source year is still locked.
+  const canUndoRollover = isAdmin(session.user.role) && !locked && year > MIN_YEAR && isRolloverSource(year - 1)
+    && (await lockedYears([year - 1])).has(year - 1)
+    && (await prisma.sundaySchoolClass.count({ where: { year } })) > 0
+    && (await prisma.auditLog.count({ where: { action: "SS_ROLLOVER", resourceType: "SundaySchoolClass", metadata: { path: ["fromYear"], equals: year - 1 } } })) > 0
 
   const groups = new Map<string, typeof classes>()
   for (const c of classes) groups.set(c.location, [...(groups.get(c.location) ?? []), c])
@@ -130,7 +133,7 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
               <Link href={`/sunday-school/import?year=${year}`}>Import enrolments (CSV)</Link>
             </Button>
           )}
-          {canRollover && <RolloverButton key={`${year}:${classes.length}`} fromYear={year} classCount={classes.length} />}
+          {rolloverPreview && <RolloverButton fromYear={year} preview={rolloverPreview} />}
           {/* Admin re-lock of an open past year (editor is already false when locked). */}
           {isAdmin(session.user.role) && classes.length > 0 && year < currentSchoolYear() && (
             <LockYearButton year={year} />
@@ -138,24 +141,7 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
         </div>
       )}
 
-      {archived.length > 0 && (
-        <section className="space-y-2" aria-label="Archived classes">
-          <h3 className="text-sm font-semibold text-muted-foreground">Archived classes</h3>
-          <ul className="flex flex-col gap-2">
-            {archived.map((c) => (
-              <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
-                <Link href={`/sunday-school/${c.id}`} className="text-sm text-foreground hover:underline">
-                  {c.name}{c.location ? ` · ${c.location}` : ""}
-                </Link>
-                <RestoreButton kind="class" id={c.id} />
-              </li>
-            ))}
-          </ul>
-          {archivedTruncated && (
-            <p className="text-sm text-muted-foreground">Showing the first {ARCHIVED_CAP} archived classes. Restore some to see the rest.</p>
-          )}
-        </section>
-      )}
+      {canUndoRollover && <UndoRolloverButton fromYear={year - 1} />}
 
       {classes.length === 0 ? (
         <EmptyState
@@ -190,6 +176,20 @@ export default async function SundaySchoolPage(props: Readonly<Props>) {
             </div>
           </section>
         ))
+      )}
+
+      {archived.length > 0 && (
+        <section className="space-y-2" aria-label="Archived classes">
+          <h3 className="text-sm font-semibold text-muted-foreground">Archived classes</h3>
+          <ul className="space-y-2">
+            {archived.map((c) => (
+              <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
+                <span className="text-sm text-foreground">{c.name}{c.location ? ` · ${c.location}` : ""}</span>
+                <RestoreClassButton classId={c.id} name={c.name} />
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   )

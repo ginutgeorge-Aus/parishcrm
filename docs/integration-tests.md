@@ -1,6 +1,6 @@
 # Real-database integration tests
 
-`__tests__/integration/` holds race tests that need a real Postgres. The mocked suites prove the
+`src/__tests__/integration/` holds race tests that need a real Postgres. The mocked suites prove the
 code *asks* for a safe behaviour (atomic increment, Serializable isolation, unique key); these prove
 Postgres *delivers* it under parallel load.
 
@@ -31,7 +31,7 @@ not safe against a database holding real data. Needs Node >= 24.9 and a real Pos
 export DATABASE_URL=postgresql://postgres:postgres@localhost:5432/parishcrm_test
 export ENCRYPTION_KEY="$(openssl rand -base64 32)"
 npx prisma migrate deploy
-INTEGRATION_DB=1 npm test -- --testPathPatterns="__tests__/integration/"
+INTEGRATION_DB=1 npm test -- --testPathPatterns="src/__tests__/integration/"
 ```
 
 `npx prisma dev` (PGlite) is **not** enough: it serves one connection at a time, so parallel
