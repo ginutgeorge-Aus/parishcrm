@@ -276,7 +276,7 @@ async function sendDueAnniversaries(pass: Pass): Promise<Counts> {
   let sent = 0, skipped = 0, failed = 0, inFlight = 0
   for (const d of due) {
     // Re-check the whole couple: a spouse may have been marked deceased since the batch was loaded.
-    if (await prisma.family.count({ where: { id: d.id, ...COUPLE_NOT_DECEASED } }) === 0) { skipped += d.recipients.length; continue }
+    if (await prisma.family.count({ where: { id: d.familyId, ...COUPLE_NOT_DECEASED } }) === 0) { skipped += d.recipients.length; continue }
     const { subject, html, text } = renderAnniversaryEmail(template, { names: d.coupleNames, years: String(d.yearsMarried), churchName })
     for (const r of d.recipients) {
       if (!r.emailConsent || !r.email) { skipped++; continue }

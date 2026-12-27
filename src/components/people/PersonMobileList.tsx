@@ -15,6 +15,7 @@ type Person = {
   dateOfBirth: Date | null
   email: string | null
   mobile: string | null
+  deceasedAt?: Date | null
 }
 
 /**
@@ -35,6 +36,7 @@ export function PersonMobileList({ people }: Readonly<{ people: Person[] }>) {
               <div className="min-w-0">
                 <p className="font-medium">
                   {person.firstName} {person.lastName}
+                  {person.deceasedAt && <span className="ml-2 text-xs font-normal text-muted-foreground">(deceased)</span>}
                 </p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   {FAMILY_ROLE_LABELS[person.role]} · {CLASSIFICATION_LABELS[person.classification]} · {dob}
