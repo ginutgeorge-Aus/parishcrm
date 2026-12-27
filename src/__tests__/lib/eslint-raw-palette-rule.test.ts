@@ -8,7 +8,7 @@
 // config) because this repo's Node version doesn't support Jest's
 // require(ESM) synchronous interop.
 import { Linter } from "eslint"
-const rawPalette = require("../../eslint-rules/rawPalette.cjs")
+const rawPalette = require("../../../eslint-rules/rawPalette.cjs")
 
 function lint(ruleOptions: unknown, code: string) {
   const linter = new Linter()
