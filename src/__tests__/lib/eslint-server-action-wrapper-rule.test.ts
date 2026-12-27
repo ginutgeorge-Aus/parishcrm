@@ -7,7 +7,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { Linter } from "eslint"
-const { rule, allowlist, newAllowlistEntries } = require("../../eslint-rules/serverActionWrapper.cjs") as {
+const { rule, allowlist, newAllowlistEntries } = require("../../../eslint-rules/serverActionWrapper.cjs") as {
   rule: import("eslint").Rule.RuleModule
   allowlist: string[]
   newAllowlistEntries: (base: string[], head: string[]) => string[]

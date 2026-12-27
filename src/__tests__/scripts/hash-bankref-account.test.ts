@@ -61,7 +61,7 @@ function fakeDb(
   return { rows, delegate, people, runWrites }
 }
 
-let mod: typeof import("../../scripts/hash-bankref-account")
+let mod: typeof import("../../../scripts/hash-bankref-account")
 let hashStoredBankRef: (ref: string) => string
 let encrypt: (plaintext: string) => string
 let hmacEmail: (email: string) => string
@@ -75,7 +75,7 @@ beforeEach(async () => {
   process.env.DATABASE_URL = "postgresql://u:p@localhost:5432/db" // never connected — delegate injected
   process.env.ENCRYPTION_KEY_V1 = KEY1
   process.env.ENCRYPTION_KEY_ID = "v1"
-  mod = await import("../../scripts/hash-bankref-account")
+  mod = await import("../../../scripts/hash-bankref-account")
   const { createBankRefHasher } = await import("@/lib/bankRefHash")
   hashStoredBankRef = (ref) => createBankRefHasher().stored(ref)
   ;({ encrypt, hmacEmail, hmacMobile, resetKeyringCache } = await import("@/lib/cryptoCore"))
@@ -205,7 +205,7 @@ describe("v1 key check (apply only)", () => {
     const foreign = v1Canary()
     jest.resetModules()
     process.env.ENCRYPTION_KEY_V1 = Buffer.alloc(32, 9).toString("base64") // not the DB's key
-    mod = await import("../../scripts/hash-bankref-account")
+    mod = await import("../../../scripts/hash-bankref-account")
     const db = fakeDb(seed(), {}, () => [{ id: 900, description: foreign }])
     await expect(mod.hashBankRefs({ delegate: db.delegate, people: db.people, runWrites: db.runWrites, apply: true })).rejects.toThrow(
       /Key check failed: Transaction #900 does not decrypt/,

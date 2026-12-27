@@ -30,7 +30,7 @@ function dbHost(): string {
 // membershipApplication, dgrReceipt, transactionAttachment.
 // A field encrypted on write but omitted here is silently left on the old key id
 // and becomes undecryptable once that key is retired. The
-// encryption-coverage test (__tests__/scripts/encryption-coverage.test.ts)
+// encryption-coverage test (src/__tests__/scripts/encryption-coverage.test.ts)
 // greps every `encrypt(...)` write site and fails CI if a new field is missing
 // from this map — that guard is what keeps this list from drifting.
 export const FIELDS: Record<string, string[]> = {
