@@ -132,7 +132,7 @@ describe("commitEnrolmentImport", () => {
   it("enrols, audits inside the transaction and reports counts", async () => {
     expect(await commitEnrolmentImport(2026, file(CSV))).toEqual({ success: "Enrolled 2, moved 0, unchanged 0" })
     expect(txEnrol.createMany).toHaveBeenCalledWith({
-      data: [{ classId: 5, personId: 10, year: 2026 }, { classId: 5, personId: 11, year: 2026 }],
+      data: [{ classId: 5, personId: 10, year: 2026, enrolledAt: expect.any(Date) }, { classId: 5, personId: 11, year: 2026, enrolledAt: expect.any(Date) }],
       skipDuplicates: true,
     })
     expect(prisma.sundaySchoolEnrolment.createMany).not.toHaveBeenCalled()

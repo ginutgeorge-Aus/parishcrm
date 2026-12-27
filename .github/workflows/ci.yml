@@ -42,7 +42,7 @@ jobs:
             # -z (NUL-delimited) keeps non-ASCII paths unquoted; git otherwise prints "docs/fran\303\247ais.md".
             if git diff -z --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed.z"; then
               # Truly non-code only: root *.md, docs/**, the docs-site pages, .claude/**/*.md, .github/*.md.
-              # A *.md under src/, prisma/, scripts/, __tests__/ etc. can be read by code or tests, so it is code.
+              # A *.md under src/, prisma/, scripts/, src/__tests__/ etc. can be read by code or tests, so it is code.
               if ! grep -zEv '^[^/]+\.md$|^docs/|^website/src/content/docs/.*\.md$|^\.claude/.*\.md$|^\.github/[^/]+\.md$' "$RUNNER_TEMP/changed.z" | grep -qz .; then
                 code=false
               fi
@@ -124,7 +124,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/jest-cache
-          key: jest-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ hashFiles('src/**', '__tests__/**', 'jest.config.*') }}
+          key: jest-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ hashFiles('src/**', 'jest.config.*') }}
           restore-keys: |
             jest-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
             jest-${{ runner.os }}-
@@ -243,7 +243,7 @@ jobs:
       - name: Migrations match schema.prisma
         run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script --exit-code
       # Same disposable database: race tests that need real Postgres Serializable
-      # behaviour (__tests__/integration, skipped in the normal test job).
+      # behaviour (src/__tests__/integration, skipped in the normal test job).
       - name: Integration tests (real Postgres)
         run: |
           ENCRYPTION_KEY="$(openssl rand -base64 32)"

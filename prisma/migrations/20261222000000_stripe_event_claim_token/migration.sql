@@ -1,0 +1,13 @@
+-- Unique ownership nonce for a StripeEvent claim (issue #1233): two deliveries claiming in the same
+-- millisecond no longer share a Date token. Nullable, no default: a metadata-only change, no table rewrite.
+-- Existing rows stay NULL. A NULL-token row may still be live (an older replica can hold an in-flight claim during a rolling deploy):
+-- older builds own it through "processedAt", not the token.
+-- Rolling deploy: an older build keeps keying complete/release on "processedAt", which is still set, so it works on both row shapes.
+-- Caveat: an older build taking over an expired claim leaves the old "claimToken" in place; a stalled new-build owner could then
+-- complete/release that takeover. Transitional only (needs a >5 min stall during the deploy window).
+-- Rollback (in this order):
+--   1. Revert the app change and drain/redeploy so no running build still reads or writes "claimToken".
+--   2. ALTER TABLE "StripeEvent" DROP COLUMN "claimToken";
+--   3. DELETE FROM "_prisma_migrations" WHERE migration_name = '20261222000000_stripe_event_claim_token';
+--      (otherwise a later deploy sees the migration as applied and never re-adds the column).
+ALTER TABLE "StripeEvent" ADD COLUMN "claimToken" TEXT;

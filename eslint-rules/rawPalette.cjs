@@ -1,5 +1,5 @@
 // Shared between eslint.config.mjs (consumed as the live lint rule) and
-// __tests__/lib/eslint-raw-palette-rule.test.ts (consumed to verify the rule
+// src/__tests__/lib/eslint-raw-palette-rule.test.ts (consumed to verify the rule
 // actually catches/misses what it should) so the two never drift apart.
 // CommonJS on purpose: eslint.config.mjs (ESM) can `import` a .cjs module's
 // default export fine, and Jest can `require()` it directly without needing

@@ -5,7 +5,7 @@
 //
 // At release time, add a new entry at the TOP (newest first) with the same
 // version string as the git tag, alongside the CHANGELOG [Unreleased] rename.
-// __tests__/lib/whatsNew.test.ts fails on the release PR until the top entry
+// src/__tests__/lib/whatsNew.test.ts fails on the release PR until the top entry
 // matches the new package.json version, so an entry can't be skipped.
 //
 // Entries labelled "pre-OSS v1.x" shipped under the old pre-OSS numbering
