@@ -13,21 +13,14 @@ import type { ReportType } from "@/lib/generated/prisma/enums"
 import type { ActionResultWithSuccess } from "./types"
 import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
 import { zoneLabel } from "@/lib/dates"
+import { feedbackClientSchema } from "@/lib/feedbackClientSchema"
 
 export type FeedbackResult = ActionResultWithSuccess
 
 const guidedField = (label: string) =>
   z.string().trim().min(1, `${label} is required`).max(500, `${label} is too long`)
 
-const clientSchema = z
-  .object({
-    userAgent: z.string().max(500, "Too long").optional(),
-    language: z.string().max(50, "Too long").optional(),
-    viewport: z.string().max(40, "Too long").optional(),
-    screen: z.string().max(40, "Too long").optional(),
-    dpr: z.number().finite().optional(),
-  })
-  .optional()
+const clientSchema = feedbackClientSchema
 
 // Client sends an app-relative pathname; restrict to safe path characters so
 // arbitrary markdown can't be injected into the **Page:** line.

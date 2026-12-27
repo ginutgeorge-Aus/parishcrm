@@ -12,6 +12,7 @@ import { escapeLine, buildIssueTitle, buildIssueBody, type IssueClientContext } 
 import type { ActionResultWithSuccess } from "./types"
 import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
 import { zoneLabel } from "@/lib/dates"
+import { feedbackClientSchema } from "@/lib/feedbackClientSchema"
 import { redactPagePath } from "@/lib/redactPagePath"
 import { resolveClientIp } from "@/lib/clientIp"
 import { escapeHtml } from "@/lib/escapeHtml"
@@ -25,15 +26,7 @@ const GLOBAL_WINDOW_MS = 24 * 60 * 60 * 1000
 const guided = (label: string) =>
   z.string().trim().min(1, `${label} is required`).max(500, `${label} is too long`)
 
-const clientSchema = z
-  .object({
-    userAgent: z.string().max(500, "Too long").optional(),
-    language: z.string().max(50, "Too long").optional(),
-    viewport: z.string().max(40, "Too long").optional(),
-    screen: z.string().max(40, "Too long").optional(),
-    dpr: z.number().finite().optional(),
-  })
-  .optional()
+const clientSchema = feedbackClientSchema
 
 // App-relative pathname only — restrict to safe path chars so nothing can be
 // injected into the **Page:** line. `[` and `]` allowed for redacted paths like /venue/[token].
