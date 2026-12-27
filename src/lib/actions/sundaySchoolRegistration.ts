@@ -768,7 +768,7 @@ async function runApproval(
       // One class per child per year: placing again moves the child, resetting enrolledAt like enrolChildren
       // so earlier rolls and exams of the old class don't count against the new one.
       const current = await tx.sundaySchoolEnrolment.findUnique({ where: key, select: { classId: true } })
-      if (!current) await tx.sundaySchoolEnrolment.create({ data: { classId: x.classId, personId, year: thisYear } })
+      if (!current) await tx.sundaySchoolEnrolment.create({ data: { classId: x.classId, personId, year: thisYear, enrolledAt: new Date() } })
       else if (current.classId !== x.classId) {
         await tx.sundaySchoolEnrolment.update({ where: key, data: { classId: x.classId, enrolledAt: new Date() } })
       }
