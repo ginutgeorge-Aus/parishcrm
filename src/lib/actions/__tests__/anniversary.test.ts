@@ -177,3 +177,27 @@ describe("per-family no-greetings switch (#1253)", () => {
     expect((prisma.family.findMany as jest.Mock).mock.calls[0][0].where).toMatchObject({ noGreetings: false })
   })
 })
+
+describe("deceased spouse (#3475)", () => {
+  test("single send is blocked and nothing is claimed or emailed", async () => {
+    ;(prisma.family.findUnique as jest.Mock).mockResolvedValue({
+      id: 12, archivedAt: null, noGreetings: false, marriageDate: new Date("2020-06-15T00:00:00.000Z"),
+      people: [
+        { id: 5, firstName: "Sam", role: "HEAD", email: "enc:sam@x.com", emailConsent: true, deceasedAt: null },
+        { id: 6, firstName: "Pat", role: "SPOUSE", email: "enc:pat@x.com", emailConsent: true, deceasedAt: new Date() },
+      ],
+    })
+    expect(await sendAnniversaryEmail(12)).toEqual({ error: expect.stringContaining("deceased") })
+    expect(create).not.toHaveBeenCalled()
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect((prisma.family.findUnique as jest.Mock).mock.calls.at(-1)?.[0].select.people.select).toMatchObject({ deceasedAt: true })
+  })
+
+  test("bulk send excludes couples with a deceased spouse", async () => {
+    ;(prisma.family.findMany as jest.Mock).mockResolvedValue([])
+    await sendAnniversaryEmailsBulk()
+    expect((prisma.family.findMany as jest.Mock).mock.calls.at(-1)?.[0].where).toMatchObject({
+      NOT: { people: { some: { deceasedAt: { not: null } } } },
+    })
+  })
+})

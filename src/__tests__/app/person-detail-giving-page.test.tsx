@@ -28,6 +28,7 @@ jest.mock("next/navigation", () => ({
   notFound: jest.fn(() => { throw new Error("NOT_FOUND") }),
   redirect: jest.fn(() => { throw new Error("REDIRECT") }),
 }))
+jest.mock("@/components/people/DeceasedButton", () => ({ DeceasedButton: () => null }))
 jest.mock("@/components/people/DeletePersonButton", () => ({
   DeletePersonButton: () => null,
 }))

@@ -1,3 +1,4 @@
+import { COUPLE_NOT_DECEASED } from "@/lib/deceased"
 import { redirect } from "next/navigation"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
@@ -18,7 +19,7 @@ export default async function AnniversariesPage(props: Readonly<{ searchParams: 
   const windowDays = (ANNIVERSARY_WINDOWS as readonly number[]).includes(parsed) ? parsed : 7
 
   const rows = await prisma.family.findMany({
-    where: { marriageDate: { not: null }, archivedAt: null },
+    where: { marriageDate: { not: null }, archivedAt: null, ...COUPLE_NOT_DECEASED },
     // One past the cap detects truncation; deterministic order.
     orderBy: { id: "asc" },
     take: PERSON_FETCH_CAP + 1,

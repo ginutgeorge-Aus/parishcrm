@@ -38,3 +38,20 @@ test("#1253: bulk birthday send only loads members of families that have not opt
   await sendBirthdayEmailsBulk()
   expect((prisma.person.findMany as jest.Mock).mock.calls[0][0].where).toMatchObject({ family: { noGreetings: false } })
 })
+
+test("#3475: single birthday send to a deceased member is blocked before any claim or email", async () => {
+  ;(prisma.person.findUnique as jest.Mock).mockResolvedValue({
+    id: 1, firstName: "Sam", email: "enc:sam@example.com", emailConsent: true, archivedAt: null, deceasedAt: new Date(), gender: "MALE",
+    dateOfBirth: "enc:2000-06-15T00:00:00.000Z", family: { noGreetings: false },
+  })
+  expect(await sendBirthdayEmail(1)).toEqual({ error: expect.stringContaining("deceased") })
+  expect(prisma.celebrationSend.create).not.toHaveBeenCalled()
+  expect(sendEmail).not.toHaveBeenCalled()
+  expect((prisma.person.findUnique as jest.Mock).mock.calls[0][0].select).toMatchObject({ deceasedAt: true })
+})
+
+test("#3475: bulk birthday send never loads deceased members", async () => {
+  ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
+  await sendBirthdayEmailsBulk()
+  expect((prisma.person.findMany as jest.Mock).mock.calls[0][0].where).toMatchObject({ deceasedAt: null })
+})

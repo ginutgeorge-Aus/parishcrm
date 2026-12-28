@@ -82,6 +82,8 @@ model Person {
   emailConsent            Boolean                        @default(true)
   consentUpdatedAt        DateTime?
   archivedAt              DateTime?
+  // Pastoral flag (#3475): set when a member has died. Stays in the family and records; no birthday email, and a couple with a deceased spouse gets no anniversary email.
+  deceasedAt              DateTime?
   // Set only by archiveFamily (= the family's archivedAt); unarchiveFamily restores members carrying it.
   archivedWithFamilyAt    DateTime?
   bankingName             String?

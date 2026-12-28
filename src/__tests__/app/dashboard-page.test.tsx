@@ -179,7 +179,7 @@ describe("DashboardPage", () => {
     await DashboardPage()
     expect(mockPersonFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { dateOfBirth: { not: null }, archivedAt: null },
+        where: { dateOfBirth: { not: null }, archivedAt: null, deceasedAt: null },
         take: PERSON_FETCH_CAP + 1,
       })
     )
@@ -191,7 +191,10 @@ describe("DashboardPage", () => {
     await DashboardPage()
     expect(prisma.family.findMany as jest.Mock).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { marriageDate: { not: null }, archivedAt: null },
+        where: {
+          marriageDate: { not: null }, archivedAt: null,
+          NOT: { people: { some: { archivedAt: null, role: { in: ["HEAD", "SPOUSE"] }, deceasedAt: { not: null } } } },
+        },
         take: PERSON_FETCH_CAP + 1,
       })
     )

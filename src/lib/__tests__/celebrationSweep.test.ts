@@ -1,8 +1,8 @@
 /** @jest-environment node */
 jest.mock("@/lib/prisma", () => ({
   prisma: {
-    person: { findMany: jest.fn(async () => []) },
-    family: { findMany: jest.fn(async () => []) },
+    person: { findMany: jest.fn(async () => []), count: jest.fn(async () => 1) },
+    family: { findMany: jest.fn(async () => []), count: jest.fn(async () => 1) },
     celebrationSend: { create: jest.fn(), updateMany: jest.fn(), update: jest.fn(), findUnique: jest.fn(), deleteMany: jest.fn() },
   },
 }))
@@ -51,6 +51,8 @@ beforeEach(() => {
   create.mockResolvedValue({ id: 1 })
   updateMany.mockResolvedValue({ count: 0 })
   update.mockResolvedValue({})
+  ;(prisma.person.count as jest.Mock).mockResolvedValue(1)
+  ;(prisma.family.count as jest.Mock).mockResolvedValue(1)
 })
 
 test("503 when CRON_SECRET unset", async () => {
@@ -412,4 +414,45 @@ test("#1253: the sweep never loads members or couples of a no-greetings family",
   expect(familyCalls.length).toBeGreaterThan(0)
   for (const c of personCalls) expect(c[0].where).toMatchObject({ family: { noGreetings: false } })
   for (const c of familyCalls) expect(c[0].where).toMatchObject({ noGreetings: false })
+})
+
+test("#3475: the sweep never loads deceased members or couples with a deceased spouse", async () => {
+  flags.mockResolvedValue({ birthday: true, anniversary: true })
+  await sendDueCelebrations("Bearer s3cret", NOW)
+  const personCalls = (prisma.person.findMany as jest.Mock).mock.calls
+  const familyCalls = (prisma.family.findMany as jest.Mock).mock.calls
+  expect(personCalls.length).toBeGreaterThan(0)
+  expect(familyCalls.length).toBeGreaterThan(0)
+  for (const c of personCalls) expect(c[0].where).toMatchObject({ deceasedAt: null })
+  for (const c of familyCalls) expect(c[0].where).toMatchObject({ NOT: { people: { some: { deceasedAt: { not: null } } } } })
+})
+
+test("#3475: a person marked deceased after the batch loaded is skipped, not emailed", async () => {
+  flags.mockResolvedValue({ birthday: true, anniversary: false })
+  ;(prisma.person.findMany as jest.Mock).mockResolvedValue([
+    { id: 1, firstName: "Sam", lastName: "X", dateOfBirth: "2000-06-15T00:00:00.000Z", email: "enc:sam@x.com", emailConsent: true, gender: "MALE", family: { name: "Fam" } },
+  ])
+  ;(prisma.person.count as jest.Mock).mockResolvedValue(0)
+  const res = await sendDueCelebrations("Bearer s3cret", NOW)
+  expect(res.body).toMatchObject({ birthdays: { sent: 0, skipped: 1, failed: 0 } })
+  expect(sendEmail).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+})
+
+test("#3475: a spouse marked deceased after the batch loaded skips the whole couple", async () => {
+  flags.mockResolvedValue({ birthday: false, anniversary: true })
+  ;(prisma.family.findMany as jest.Mock).mockResolvedValue([
+    {
+      id: 10, name: "Fam", marriageDate: new Date("2020-06-15T00:00:00.000Z"),
+      people: [
+        { id: 1, firstName: "Sam", role: "HEAD", email: "enc:sam@x.com", emailConsent: true },
+        { id: 2, firstName: "Pat", role: "SPOUSE", email: "enc:pat@x.com", emailConsent: true },
+      ],
+    },
+  ])
+  ;(prisma.family.count as jest.Mock).mockResolvedValue(0)
+  const res = await sendDueCelebrations("Bearer s3cret", NOW)
+  expect(res.body).toMatchObject({ anniversaries: { sent: 0, skipped: 2, failed: 0 } })
+  expect(sendEmail).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
 })
