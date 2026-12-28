@@ -2,7 +2,7 @@
 // A Sunday School fee session is routed to its own handler and never reaches the event/fundraiser paths.
 jest.mock("@/lib/stripe", () => {
   const webhooks = { constructEvent: jest.fn() }
-  return { getStripe: () => ({ webhooks, checkout: { sessions: { list: jest.fn() } } }), STRIPE_API_VERSION: "2026-11-18.endive" }
+  return { getStripe: () => ({ webhooks, checkout: { sessions: { list: jest.fn() } } }), STRIPE_API_VERSION: "2026-12-16.endive" }
 })
 jest.mock("@/lib/prisma", () => ({ prisma: {
   checkoutSession: { findUnique: jest.fn(), updateMany: jest.fn() },
@@ -33,7 +33,7 @@ beforeEach(() => {
 
 const ssSession = (extra: Record<string, unknown> = {}) => ({ id: "cs_ss", payment_status: "paid", metadata: { sundaySchoolRegistrationId: "41" }, ...extra })
 const deliver = (type: string, object: unknown) => {
-  constructEvent.mockReturnValue({ id: "evt_1", type, livemode: false, api_version: "2026-11-18.endive", data: { object } })
+  constructEvent.mockReturnValue({ id: "evt_1", type, livemode: false, api_version: "2026-12-16.endive", data: { object } })
   return handleStripeWebhook("{}", "sig")
 }
 
