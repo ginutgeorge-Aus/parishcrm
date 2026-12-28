@@ -16,6 +16,7 @@ jest.mock("@/lib/paymentAccounts", () => ({ getPaymentAccounts: jest.fn().mockRe
 jest.mock("@/lib/crypto", () => ({ safeDecrypt: jest.fn((v: string) => v) }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
 jest.mock("@/lib/actor", () => ({ actorId: jest.fn(() => 1) }))
+jest.mock("@/lib/reversalPair", () => ({ isReversalPairRow: jest.fn() }))
 jest.mock("@/components/accounting/TransactionForm", () => ({
   TransactionForm: ({ prefill }: { prefill?: { description: string } }) => <i data-prefill={prefill?.description ?? "none"} />,
 }))
@@ -25,6 +26,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { logAudit } from "@/lib/audit"
 import { safeDecrypt } from "@/lib/crypto"
+import { isReversalPairRow } from "@/lib/reversalPair"
 
 const source = {
   amount: "10.00", type: "EXPENSE", accountId: 1, paymentAccountId: null, fundId: null, familyId: null, personId: null,
@@ -40,6 +42,7 @@ beforeEach(() => {
   ;(auth as jest.Mock).mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
   ;(prisma.transaction.findUnique as jest.Mock).mockResolvedValue(source)
   ;(safeDecrypt as jest.Mock).mockImplementation((v: string) => v)
+  ;(isReversalPairRow as jest.Mock).mockResolvedValue(true)
 })
 
 it("redirects users without accounting access", async () => {
@@ -52,6 +55,7 @@ it("renders a blank form without a source", async () => {
   expect(prisma.transaction.findUnique).not.toHaveBeenCalled()
   expect(html).toContain('data-prefill="none"')
   expect(html).not.toContain("Pre-filled")
+  expect(html).not.toContain("be re-entered")
   expect(logAudit).not.toHaveBeenCalled()
 })
 
@@ -79,5 +83,22 @@ it("shows no prefill when the source row is missing", async () => {
   ;(prisma.transaction.findUnique as jest.Mock).mockResolvedValue(null)
   const html = await render("5")
   expect(html).toContain('data-prefill="none"')
+  expect(logAudit).not.toHaveBeenCalled()
+})
+
+it.each([
+  ["a row that was never reversed", {}, false],
+  ["the negative reversal row", { amount: "-10.00" }, true],
+  ["a petty cash receipt row", { pettyCashReceiptId: 3 }, true],
+  ["a petty cash expense row", { pettyCashExpenseId: 3 }, true],
+  ["a petty cash transfer row", { pettyCashTransferId: 3 }, true],
+  ["an invoice payment row", { invoiceId: 3 }, true],
+])("does not pre-fill or audit from %s", async (_label, extra, inPair) => {
+  ;(prisma.transaction.findUnique as jest.Mock).mockResolvedValue({ ...source, ...extra })
+  ;(isReversalPairRow as jest.Mock).mockResolvedValue(inPair)
+  const html = await render("5")
+  expect(html).toContain('data-prefill="none"')
+  expect(html).not.toContain("Pre-filled")
+  expect(html).toContain("be re-entered")
   expect(logAudit).not.toHaveBeenCalled()
 })

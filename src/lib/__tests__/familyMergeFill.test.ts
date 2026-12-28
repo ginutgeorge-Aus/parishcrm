@@ -32,6 +32,7 @@ describe("planFamilyMergeFill", () => {
       {},
     )
     expect(patch).toEqual({ address, suburb, suburbHash: "hash-1", state: expect.any(String) })
+    expect(safeDecrypt(patch.state as string)).toBe("VIC")
     expect(dropped).toEqual([])
   })
 
@@ -102,7 +103,9 @@ describe("planFamilyMergeFill", () => {
       { notes: encrypt("b".repeat(100)) },
       { notes: encrypt("a".repeat(FAMILY_NOTES_MAX - 10)) },
     )
-    expect(safeDecrypt(patch.notes as string)).toHaveLength(FAMILY_NOTES_MAX)
+    // The kept family's notes stay whole; only the source's tail is cut.
+    const kept = "a".repeat(FAMILY_NOTES_MAX - 10)
+    expect(safeDecrypt(patch.notes as string)).toBe(`${kept}\n\n${"b".repeat(8)}`)
     expect(dropped).toEqual([expect.stringContaining("Notes")])
   })
 

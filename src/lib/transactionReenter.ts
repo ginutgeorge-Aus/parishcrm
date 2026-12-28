@@ -1,4 +1,5 @@
 import type { TransactionType } from "@/lib/generated/prisma/enums"
+import { DECRYPTION_ERROR_PLACEHOLDER } from "@/lib/decryptionPlaceholder"
 
 type Source = {
   amount: { toString(): string }
@@ -20,16 +21,13 @@ type Options = {
   paymentAccounts: { id: number; kind: "BANK" | "CASH" }[]
 }
 
-/** What `safeDecrypt` returns for a value it cannot decrypt. Never copied into a new entry. */
-const DECRYPT_ERROR_MARKER = "[decryption error]"
-
 /** True when any copied text field could not be decrypted (so the form shows a warning). */
 export function hasUnreadableText(source: Pick<Source, "description" | "reference" | "notes">): boolean {
-  return [source.description, source.reference, source.notes].includes(DECRYPT_ERROR_MARKER)
+  return [source.description, source.reference, source.notes].includes(DECRYPTION_ERROR_PLACEHOLDER)
 }
 
 function readable<T extends string | null>(v: T): T | "" {
-  return v === DECRYPT_ERROR_MARKER ? "" : v
+  return v === DECRYPTION_ERROR_PLACEHOLDER ? "" : v
 }
 
 /**
