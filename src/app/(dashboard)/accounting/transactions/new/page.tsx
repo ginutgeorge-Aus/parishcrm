@@ -10,8 +10,30 @@ import { parseRouteId } from "@/lib/validation"
 import { actorId } from "@/lib/actor"
 import { logAudit } from "@/lib/audit"
 import { buildReenterPrefill, hasUnreadableText } from "@/lib/transactionReenter"
+import { isReversalPairRow } from "@/lib/reversalPair"
 import { TransactionForm } from "@/components/accounting/TransactionForm"
 
+/**
+ * The row "Reverse and re-enter" may copy: the reversed original only, never an unreversed row, the
+ * negative reversal itself, or a petty cash or invoice linked row.
+ * @param id transaction id from `?from=`
+ * @returns the fields to copy, or null when the row may not be copied
+ */
+async function reversedSource(id: number) {
+  const row = await prisma.transaction.findUnique({
+    where: { id },
+    select: {
+      amount: true, type: true, accountId: true, paymentAccountId: true, fundId: true, familyId: true, personId: true,
+      description: true, reference: true, notes: true,
+      pettyCashReceiptId: true, pettyCashExpenseId: true, pettyCashTransferId: true, invoiceId: true,
+    },
+  })
+  if (!row || Number(row.amount) <= 0) return null
+  if (row.pettyCashReceiptId != null || row.pettyCashExpenseId != null || row.pettyCashTransferId != null || row.invoiceId != null) return null
+  return (await isReversalPairRow(prisma, id)) ? row : null
+}
+
+/** New transaction form, optionally pre-filled from a reversed entry (`?from=<id>`). ADMIN | PASTOR only. */
 export default async function NewTransactionPage(props: Readonly<{ searchParams: Promise<{ from?: string | string[] }> }>) {
   const session = await auth()
   if (!canAccessAccounting(session?.user?.role)) redirect("/")
@@ -32,15 +54,7 @@ export default async function NewTransactionPage(props: Readonly<{ searchParams:
     getActiveFunds(),
     getPaymentAccounts({ activeOnly: true }),
     // "Reverse and re-enter": copy the reversed row into a blank new entry. Nothing is saved until the user submits.
-    fromId === null
-      ? null
-      : prisma.transaction.findUnique({
-          where: { id: fromId },
-          select: {
-            amount: true, type: true, accountId: true, paymentAccountId: true, fundId: true, familyId: true, personId: true,
-            description: true, reference: true, notes: true,
-          },
-        }),
+    fromId === null ? null : reversedSource(fromId),
   ])
 
   const decrypted = source
@@ -63,12 +77,17 @@ export default async function NewTransactionPage(props: Readonly<{ searchParams:
           Pre-filled from the reversed entry. Check the details and the date, then save. Nothing is saved until you do.
         </output>
       )}
+      {fromId !== null && !prefill && (
+        <output className="mb-4 block rounded-md border border-border bg-muted px-3 py-2 text-sm text-muted-foreground">
+          That entry can&apos;t be re-entered, so this form is blank.
+        </output>
+      )}
       {decrypted && hasUnreadableText(decrypted) && (
         <p role="alert" className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          Some text on the reversed entry could not be read, so those fields are blank. Enter a description before saving.
+          Some text on the reversed entry could not be read, so those fields are blank. Check the blank fields before saving.
         </p>
       )}
-      <TransactionForm action={createTransaction} prefill={prefill} accounts={accounts} families={families} funds={funds} paymentAccounts={paymentAccounts} />
+      <TransactionForm key={fromId ?? "new"} action={createTransaction} prefill={prefill} accounts={accounts} families={families} funds={funds} paymentAccounts={paymentAccounts} />
     </div>
   )
 }
