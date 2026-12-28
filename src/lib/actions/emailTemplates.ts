@@ -40,10 +40,10 @@ const KEY_SET = new Set<string>(EMAIL_TEMPLATE_KEYS)
 
 const FieldsSchema = z.object({
   key: z.string().refine((k) => KEY_SET.has(k), "Invalid template"),
-  subject: z.string().min(1, "Subject required").max(200),
-  intro: z.string().max(5000),
-  body: z.string().max(5000),
-  signoff: z.string().max(5000),
+  subject: z.string().min(1, "Subject required").max(200, "Must be 200 characters or fewer"),
+  intro: z.string().max(5000, "Must be 5,000 characters or fewer"),
+  body: z.string().max(5000, "Must be 5,000 characters or fewer"),
+  signoff: z.string().max(5000, "Must be 5,000 characters or fewer"),
 })
 
 function sampleVars(key: EmailTemplateKey, churchName: string): Record<string, string> {
@@ -245,7 +245,7 @@ export async function sendTestEmail(key: EmailTemplateKey, draft: EmailTemplateF
   if ("error" in recipient) return recipient
   const { to } = recipient
   // AUD-5-47: per-admin throttle, 5 test emails a minute.
-  if (!rateLimit(`test-email:${actorId(session)}`, 5, 60_000)) return { error: "Too many test emails. Wait a minute and try again." }
+  if (!await rateLimit(`test-email:${actorId(session)}`, 5, 60_000)) return { error: "Too many test emails. Wait a minute and try again." }
   try {
     await sendEmail(to, `[TEST] ${applyVars(draft.subject, v)}`, html, html.replace(/<[^>]+>/g, " "), undefined, { alertOwner: false })
   } catch {

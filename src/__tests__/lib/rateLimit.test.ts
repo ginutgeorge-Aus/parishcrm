@@ -1,71 +1,138 @@
-import { rateLimit, rateLimitRefund, __resetRateLimit } from "@/lib/rateLimit"
+jest.mock("server-only", () => ({}))
+jest.mock("@/lib/dbRateLimit", () => ({ dbRateLimit: jest.fn() }))
 
-describe("rateLimit", () => {
+import { rateLimit, auditGate, __resetAuditFallback } from "@/lib/rateLimit"
+import { dbRateLimit } from "@/lib/dbRateLimit"
+import { rateLimit as memoryRateLimit, __resetRateLimit } from "@/test-utils/memoryRateLimit"
+
+// The in-memory stand-in other suites mock `@/lib/rateLimit` with must behave like a real fixed-window limiter.
+describe("memoryRateLimit test helper", () => {
   beforeEach(() => __resetRateLimit())
 
-  it("allows requests up to the limit within the window", () => {
+  it("allows requests up to the limit within the window", async () => {
     const t = 1_000_000
-    expect(rateLimit("user:1", 3, 60_000, t)).toBe(true)
-    expect(rateLimit("user:1", 3, 60_000, t)).toBe(true)
-    expect(rateLimit("user:1", 3, 60_000, t)).toBe(true)
+    expect(await memoryRateLimit("user:1", 3, 60_000, t)).toBe(true)
+    expect(await memoryRateLimit("user:1", 3, 60_000, t)).toBe(true)
+    expect(await memoryRateLimit("user:1", 3, 60_000, t)).toBe(true)
   })
 
-  it("blocks the request that exceeds the limit", () => {
+  it("blocks the request that exceeds the limit", async () => {
     const t = 1_000_000
-    rateLimit("user:1", 2, 60_000, t)
-    rateLimit("user:1", 2, 60_000, t)
-    expect(rateLimit("user:1", 2, 60_000, t)).toBe(false)
+    await memoryRateLimit("user:1", 2, 60_000, t)
+    await memoryRateLimit("user:1", 2, 60_000, t)
+    expect(await memoryRateLimit("user:1", 2, 60_000, t)).toBe(false)
+    expect(await memoryRateLimit("user:1", 2, 60_000, t + 1)).toBe(false)
   })
 
-  it("resets after the window elapses", () => {
+  it("resets after the window elapses", async () => {
     const t = 1_000_000
-    rateLimit("user:1", 1, 60_000, t)
-    expect(rateLimit("user:1", 1, 60_000, t)).toBe(false)
-    expect(rateLimit("user:1", 1, 60_000, t + 60_001)).toBe(true)
+    await memoryRateLimit("user:1", 1, 60_000, t)
+    expect(await memoryRateLimit("user:1", 1, 60_000, t)).toBe(false)
+    expect(await memoryRateLimit("user:1", 1, 60_000, t + 59_999)).toBe(false)
+    expect(await memoryRateLimit("user:1", 1, 60_000, t + 60_000)).toBe(true)
   })
 
-  it("tracks keys independently", () => {
+  it("tracks keys independently", async () => {
     const t = 1_000_000
-    rateLimit("user:1", 1, 60_000, t)
-    expect(rateLimit("user:1", 1, 60_000, t)).toBe(false)
-    expect(rateLimit("user:2", 1, 60_000, t)).toBe(true)
+    await memoryRateLimit("user:1", 1, 60_000, t)
+    expect(await memoryRateLimit("user:1", 1, 60_000, t)).toBe(false)
+    expect(await memoryRateLimit("user:2", 1, 60_000, t)).toBe(true)
   })
 
-  describe("rateLimitRefund", () => {
-    it("gives back one slot so a denied request does not burn quota", () => {
-      const t = 1_000_000
-      rateLimit("user:r", 1, 60_000, t)
-      expect(rateLimit("user:r", 1, 60_000, t)).toBe(false)
-      rateLimitRefund("user:r", t)
-      expect(rateLimit("user:r", 1, 60_000, t)).toBe(true)
-    })
+  it("__resetRateLimit clears every bucket", async () => {
+    const t = 1_000_000
+    await memoryRateLimit("user:1", 1, 60_000, t)
+    expect(await memoryRateLimit("user:1", 1, 60_000, t)).toBe(false)
+    __resetRateLimit()
+    expect(await memoryRateLimit("user:1", 1, 60_000, t)).toBe(true)
+  })
+})
 
-    it("never takes the count below zero and ignores unknown keys", () => {
-      const t = 1_000_000
-      rateLimitRefund("user:none", t)
-      rateLimit("user:z", 2, 60_000, t)
-      rateLimitRefund("user:z", t)
-      rateLimitRefund("user:z", t)
-      expect(rateLimit("user:z", 1, 60_000, t)).toBe(true)
-      expect(rateLimit("user:z", 1, 60_000, t)).toBe(false)
-    })
+const dbMock = dbRateLimit as jest.Mock
 
-    it("does not decrement a newer window when the charge was in an expired one", () => {
-      const t = 1_000_000
-      rateLimit("user:e", 2, 60_000, t) // window A, count 1
-      // window A expires; two charges open window B (count 2, at limit)
-      expect(rateLimit("user:e", 2, 60_000, t + 70_000)).toBe(true)
-      expect(rateLimit("user:e", 2, 60_000, t + 70_001)).toBe(true)
-      // refund of the window-A charge must not give window B a slot back
-      rateLimitRefund("user:e", t)
-      expect(rateLimit("user:e", 2, 60_000, t + 70_002)).toBe(false)
-    })
+describe("rateLimit (database-backed)", () => {
+  beforeEach(() => dbMock.mockReset())
 
-    it("still refunds a charge made in the current window", () => {
-      const t = 1_000_000
-      rateLimit("user:c", 1, 60_000, t)
-      rateLimitRefund("user:c", t + 5)
-      expect(rateLimit("user:c", 1, 60_000, t + 10)).toBe(true)
-    })
+  it("delegates to the Postgres limiter with the caller's key, limit, window and clock", async () => {
+    dbMock.mockResolvedValue(true)
+    await expect(rateLimit("user:1", 3, 60_000, 1_000_000)).resolves.toBe(true)
+    expect(dbMock).toHaveBeenCalledWith("user:1", 3, 60_000, 1_000_000)
+  })
+
+  it("defaults the clock to the current time", async () => {
+    dbMock.mockResolvedValue(true)
+    await rateLimit("user:1", 3, 60_000)
+    expect(dbMock).toHaveBeenCalledWith("user:1", 3, 60_000, expect.any(Number))
+  })
+
+  it("returns false when the shared limiter denies", async () => {
+    dbMock.mockResolvedValue(false)
+    await expect(rateLimit("user:1", 1, 60_000)).resolves.toBe(false)
+  })
+
+  it("fails closed (denies) when the limiter store errors, instead of throwing", async () => {
+    dbMock.mockRejectedValue(new Error("db down"))
+    await expect(rateLimit("user:1", 1, 60_000)).resolves.toBe(false)
+  })
+})
+
+describe("auditGate", () => {
+  beforeEach(() => {
+    dbMock.mockReset()
+    __resetAuditFallback()
+  })
+
+  it("passes through the DB limiter result (limit 1 per window)", async () => {
+    dbMock.mockResolvedValue(true)
+    await expect(auditGate("a", 60_000, 5)).resolves.toBe(true)
+    expect(dbMock).toHaveBeenCalledWith("a", 1, 60_000, 5)
+    dbMock.mockResolvedValue(false)
+    await expect(auditGate("b", 60_000, 6)).resolves.toBe(false)
+    expect(dbMock).toHaveBeenLastCalledWith("b", 1, 60_000, 6)
+  })
+
+  it("admits once when two same-key calls race and both store calls reject", async () => {
+    dbMock.mockRejectedValue(new Error("db down"))
+    const results = await Promise.all([auditGate("a", 60_000, 1000), auditGate("a", 60_000, 1000)])
+    expect(results.filter(Boolean)).toHaveLength(1)
+  })
+
+  it("admits once when a fallback admission lands before a racing DB admission settles", async () => {
+    dbMock.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error("db down"))
+    const results = await Promise.all([auditGate("a", 60_000, 1000), auditGate("a", 60_000, 1000)])
+    expect(results.filter(Boolean)).toHaveLength(1)
+    dbMock.mockResolvedValueOnce(true).mockResolvedValueOnce(true)
+    const both = await Promise.all([auditGate("c", 60_000, 1000), auditGate("c", 60_000, 1000)])
+    expect(both.filter(Boolean)).toHaveLength(1)
+  })
+
+  it("on store failure still audits once per window per key", async () => {
+    dbMock.mockRejectedValue(new Error("db down"))
+    await expect(auditGate("a", 60_000, 1000)).resolves.toBe(true)
+    await expect(auditGate("a", 60_000, 2000)).resolves.toBe(false)
+    await expect(auditGate("b", 60_000, 2000)).resolves.toBe(true)
+    await expect(auditGate("a", 60_000, 61_000)).resolves.toBe(true)
+  })
+
+  it("does not re-admit a key the DB admitted when the store then fails inside the window", async () => {
+    dbMock.mockResolvedValueOnce(true)
+    await expect(auditGate("a", 60_000, 1000)).resolves.toBe(true)
+    dbMock.mockRejectedValue(new Error("db down"))
+    await expect(auditGate("a", 60_000, 2000)).resolves.toBe(false)
+  })
+
+  it("does not re-admit a fallback-admitted key once the store recovers inside the window", async () => {
+    dbMock.mockRejectedValueOnce(new Error("db down"))
+    await expect(auditGate("a", 60_000, 1000)).resolves.toBe(true)
+    dbMock.mockResolvedValue(true)
+    await expect(auditGate("a", 60_000, 2000)).resolves.toBe(false)
+    await expect(auditGate("a", 60_000, 61_000)).resolves.toBe(true)
+  })
+
+  it("bounds the fallback to 500 keys", async () => {
+    dbMock.mockRejectedValue(new Error("db down"))
+    for (let i = 0; i < 500; i++) await expect(auditGate(`k${i}`, 60_000, 1000)).resolves.toBe(true)
+    await expect(auditGate("extra", 60_000, 1000)).resolves.toBe(false)
+    await expect(auditGate("extra", 60_000, 62_000)).resolves.toBe(true)
   })
 })

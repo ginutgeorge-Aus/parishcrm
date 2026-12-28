@@ -30,10 +30,12 @@ const EXPORT_PAGE_SIZE = 1000
 /** Visible last line of a capped file (a browser download hides the truncation header). */
 const TRUNCATED_NOTICE = `\nExport truncated at ${EXPORT_ROW_CAP} rows (newest first). Narrow the date range or search to export the rest.\n`
 
-// Tri-state: the parsed id, `null` when the param is present but malformed
-// (caller 400s), or `undefined` when absent (filter omitted). Rejecting a
-// malformed id instead of silently omitting it stops the export broadening to
-// ALL records, and `/^\d+$/` stops "12abc" truncating to id 12.
+/**
+ * Tri-state: the parsed id, `null` when the param is present but malformed
+ * (caller 400s), or `undefined` when absent (filter omitted). Rejecting a
+ * malformed id instead of silently omitting it stops the export broadening to
+ * ALL records, and `/^\d+$/` stops "12abc" truncating to id 12.
+ */
 function parseId(s: string | null): number | null | undefined {
   if (s === null) return undefined
   if (!ID.test(s)) return null
@@ -52,7 +54,9 @@ type TransactionWhereInput = {
   fund: FundParam
 }
 
-// Builds the Prisma `where` filter from the request's validated query params.
+/**
+ * Builds the Prisma `where` filter from the request's validated query params.
+ */
 function buildTransactionWhere(f: TransactionWhereInput) {
   return {
     date: {
@@ -85,9 +89,11 @@ type ExportParamsResult =
   | { ok: false; error: string }
   | { ok: true; where: TransactionWhere; q: string }
 
-// Parses and validates every export query param, in the same order/messages
-// as before. Returns a 400 error message on the first malformed param, else
-// the Prisma `where` filter and free-text search term.
+/**
+ * Parses and validates every export query param, in the same order/messages
+ * as before. Returns a 400 error message on the first malformed param, else
+ * the Prisma `where` filter and free-text search term.
+ */
 function parseExportParams(sp: URLSearchParams): ExportParamsResult {
   const parseDate = parseISODate
 
@@ -149,7 +155,7 @@ export async function GET(req: NextRequest) {
   const off = await featureNotFound("accounting")
   if (off) return off
   // Each call decrypts up to 10k descriptions; cap per-user volume.
-  if (!rateLimit(`export:transactions:${actorId(session)}`, 10, 60_000)) {
+  if (!await rateLimit(`export:transactions:${actorId(session)}`, 10, 60_000)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 })
   }
 
@@ -165,6 +171,7 @@ export async function GET(req: NextRequest) {
     person: { select: { firstName: true, lastName: true } },
     paymentAccountRel: { select: { name: true } },
   } as const
+  /** Decrypts the encrypted text columns of one row and flattens the payment account name. */
   const decryptRow = (tx: Awaited<ReturnType<typeof fetchPage>>[number]) => ({
     ...tx,
     // safeDecrypt so one corrupt/legacy ciphertext degrades to a placeholder
@@ -176,6 +183,7 @@ export async function GET(req: NextRequest) {
     reference: tx.reference ? safeDecrypt(tx.reference) : tx.reference,
     paymentAccountName: tx.paymentAccountRel?.name ?? null,
   })
+  /** One newest-first page of matching rows, after the `cursorId` record when given. */
   function fetchPage(take: number, cursorId?: number) {
     return prisma.transaction.findMany({
       where,
@@ -261,33 +269,31 @@ export async function GET(req: NextRequest) {
     return csvStreamResponse(stream, filename, { truncated: cut })
   }
 
-  let rows: ReturnType<typeof decryptRow>[] = []
+  const rows: ReturnType<typeof decryptRow>[] = []
   let truncated = false
-  if (q) {
-    // description is AES-encrypted at rest, so substring search cannot run in the DB. Scan the whole
-    // range in pages, decrypt app-side, and keep only matches (bounded by EXPORT_ROW_CAP + 1).
-    const needle = q.toLowerCase()
-    let cursorId: number | undefined
-    let scanned = 0
-    scan: for (;;) {
-      const page = await fetchPage(SEARCH_PAGE_SIZE, cursorId)
-      for (const tx of page) {
-        const row = decryptRow(tx)
-        if (!row.description.toLowerCase().includes(needle)) continue
-        if (rows.length === EXPORT_ROW_CAP) {
-          truncated = true
-          break scan
-        }
-        rows.push(row)
-      }
-      scanned += page.length
-      if (page.length < SEARCH_PAGE_SIZE) break
-      if (scanned >= SEARCH_SCAN_CAP) {
+  // description is AES-encrypted at rest, so substring search cannot run in the DB. Scan the whole
+  // range in pages, decrypt app-side, and keep only matches (bounded by EXPORT_ROW_CAP + 1).
+  const needle = q.toLowerCase()
+  let cursorId: number | undefined
+  let scanned = 0
+  scan: for (;;) {
+    const page = await fetchPage(SEARCH_PAGE_SIZE, cursorId)
+    for (const tx of page) {
+      const row = decryptRow(tx)
+      if (!row.description.toLowerCase().includes(needle)) continue
+      if (rows.length === EXPORT_ROW_CAP) {
         truncated = true
-        break
+        break scan
       }
-      cursorId = page[page.length - 1].id
+      rows.push(row)
     }
+    scanned += page.length
+    if (page.length < SEARCH_PAGE_SIZE) break
+    if (scanned >= SEARCH_SCAN_CAP) {
+      truncated = true
+      break
+    }
+    cursorId = page[page.length - 1].id
   }
 
   // A browser download hides response headers, so a truncated file also ends with a visible note

@@ -35,7 +35,7 @@ export async function exportEventCsv(req: NextRequest, session: Session & { user
   if (!key) {
     return NextResponse.json({ error: "Invalid event" }, { status: 400 })
   }
-  if (!rateLimit(`export:event:${actorId(session)}`, 10, 60_000)) {
+  if (!await rateLimit(`export:event:${actorId(session)}`, 10, 60_000)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 })
   }
   const where = key

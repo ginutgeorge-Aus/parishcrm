@@ -77,6 +77,12 @@ describe("RolloverButton", () => {
     )
   })
 
+  it("uses singular nouns in the preview for counts of one", async () => {
+    render(<RolloverButton fromYear={2026} preview={{ classes: 1, teachers: 1, moved: 1, needPlacing: 1 }} />)
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Roll over to 2027" })) })
+    expect(screen.getByText(/copy 1 class and 1 teacher assignment into 2027, move 1 child up .* leave 1 child for you/)).toBeInTheDocument()
+  })
+
   it("keeps the dialog open with the refusal message", async () => {
     ;(rolloverYear as jest.Mock).mockResolvedValue({ error: "2027 already has classes — roll over is one-time" })
     render(<RolloverButton fromYear={2026} preview={{ classes: 2, teachers: 1, moved: 1, needPlacing: 0 }} />)

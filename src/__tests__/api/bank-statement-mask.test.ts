@@ -1,4 +1,5 @@
 /** @jest-environment node */
+jest.mock("@/lib/rateLimit", () => jest.requireActual("@/test-utils/memoryRateLimit"))
 
 // #446: the parse response must never carry the full bank account number, yet
 // re-imports must still dedup against stored full-number bankRefs, and confirm

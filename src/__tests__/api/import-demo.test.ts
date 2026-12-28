@@ -1,7 +1,7 @@
 /** @jest-environment node */
 jest.mock("@/auth", () => ({ auth: jest.fn().mockResolvedValue({ user: { id: "1", role: "ADMIN" } }) }))
 jest.mock("@/lib/prisma", () => ({ prisma: new Proxy({}, { get: () => new Proxy({}, { get: () => jest.fn() }) }) }))
-jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn(() => true) }))
+jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn(() => true), auditGate: jest.fn(() => true) }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn() }))
 // Pass-through by default (test-built requests lack a real Content-Length);
 // the pre-parse cap test below opts into the real check.

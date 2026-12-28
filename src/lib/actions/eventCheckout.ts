@@ -37,7 +37,7 @@ export async function startEventCheckout(
   const h = await headers()
   // Resolved once, same rule as the register route: `key` (IPv4 or IPv6 /64) feeds the limiter, `ip` is the validated address.
   const { ip, key } = resolveClientIp(h)
-  if (!rateLimit(`checkout:${key}`, 10, 60_000)) {
+  if (!await rateLimit(`checkout:${key}`, 10, 60_000)) {
     return { ok: false, status: 429, error: "Too many attempts" }
   }
   // After the throttle; public caller gets the unpublished-event 404, not the admin wording.
@@ -146,7 +146,7 @@ export async function startExistingRegistrationCheckout(
   }
   const h = await headers()
   const key = rateKeyFromHeaders(h)
-  if (!rateLimit(`checkout:${key}`, 10, 60_000)) {
+  if (!await rateLimit(`checkout:${key}`, 10, 60_000)) {
     return { ok: false, status: 429, error: "Too many attempts" }
   }
   // Public caller gets the unpublished-event 404, not the admin wording.
@@ -221,7 +221,7 @@ export async function startFundraiserCheckout(
   if (typeof publicToken !== "string" || !isPublicToken("fundraiser", publicToken)) return { ok: false, status: 404, error: "Not found" }
   const h = await headers()
   const key = rateKeyFromHeaders(h)
-  if (!rateLimit(`fundraiser-checkout:${key}`, 10, 60_000)) {
+  if (!await rateLimit(`fundraiser-checkout:${key}`, 10, 60_000)) {
     return { ok: false, status: 429, error: "Too many attempts" }
   }
   if (await featureGuard("events")) return { ok: false, status: 404, error: "Not found" }

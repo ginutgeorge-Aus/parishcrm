@@ -66,7 +66,9 @@ describe("readSundaySchoolPaymentSettings", () => {
   })
 })
 
-it("computes the total fee per child and a bank reference", () => {
-  expect(registrationFeeCents(2500, 3)).toBe(7500)
-  expect(paymentReference(42)).toBe("SS-42")
+describe("sundaySchoolPayment helpers", () => {
+  it("computes the total fee per child and a bank reference", () => {
+    expect(registrationFeeCents(2500, 3)).toBe(7500)
+    expect(paymentReference(42)).toBe("SS-42")
+  })
 })

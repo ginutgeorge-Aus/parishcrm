@@ -29,7 +29,7 @@ export async function POST(req: Request) {
   // The confirm step does the actual inserts (up to 1000 rows). Rate-limit it
   // separately from the upload step — a lower cap since each call is far more
   // expensive.
-  if (!rateLimit(`import:bank:confirm:${actorId(session)}`, 5, 60_000)) {
+  if (!await rateLimit(`import:bank:confirm:${actorId(session)}`, 5, 60_000)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 })
   }
 

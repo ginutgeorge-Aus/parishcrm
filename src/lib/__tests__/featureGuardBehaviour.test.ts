@@ -1,4 +1,5 @@
 /** @jest-environment node */
+jest.mock("@/lib/rateLimit", () => jest.requireActual("@/test-utils/memoryRateLimit"))
 // Behaviour tests per enforcement kind (page layout, Server Action, public API
 // route, scheduler job), against the real featureFlags module: only the stored
 // `features` row and the work behind each guard are mocked.
