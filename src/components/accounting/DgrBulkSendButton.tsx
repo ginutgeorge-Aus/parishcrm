@@ -1,5 +1,6 @@
 "use client"
 
+import { useRef } from "react"
 import { sendDgrReceiptsForYear } from "@/lib/actions/dgrReceipt"
 import { DGR_BULK_SEND_CAP } from "@/lib/dgr"
 import { DeleteConfirmButton } from "@/components/shared/DeleteConfirmButton"
@@ -16,9 +17,13 @@ export function DgrBulkSendButton({
   fyText,
   unsentCount,
 }: Readonly<{ fyEndYear: number; fyText: string; unsentCount: number }>) {
+  // Continuation cursor from the previous run, so a repeat run moves past failed receipts already retried.
+  const cursor = useRef<number | undefined>(undefined)
+
   /** Runs the bulk send; an error keeps the dialog open so the failed receipt numbers stay visible. */
   async function handleSend(): Promise<{ error?: string } | void> {
-    const res = await sendDgrReceiptsForYear(fyEndYear)
+    const res = await sendDgrReceiptsForYear(fyEndYear, cursor.current)
+    cursor.current = res.nextFailedAfterSeq
     if ("error" in res) return { error: res.error }
   }
 

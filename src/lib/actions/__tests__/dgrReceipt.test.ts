@@ -1120,6 +1120,33 @@ describe("sendDgrReceiptsForYear", () => {
     expect(prisma.dgrReceipt.findMany).toHaveBeenCalledTimes(1)
   })
 
+  it("with a cursor only retries failed receipts after it", async () => {
+    queue([], [{ id: 9, receiptNo: "DGR-2025-009" }])
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue(null)
+    await sendDgrReceiptsForYear(2025, 8)
+    const failedQuery = (prisma.dgrReceipt.findMany as jest.Mock).mock.calls[1][0]
+    expect(failedQuery.where).toEqual({ fyEndYear: 2025, status: "FAILED", id: { notIn: [] }, seq: { gt: 8 } })
+  })
+
+  it("wraps to the start when no failed receipts remain after the cursor", async () => {
+    const failedRows = [{ id: 1, receiptNo: "DGR-2025-001", seq: 1 }]
+    ;(prisma.dgrReceipt.findMany as jest.Mock).mockImplementation(async ({ where }: { where: { status: string; seq?: unknown } }) =>
+      where.status === "FAILED" && !where.seq ? failedRows : []
+    )
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue(null)
+    const res = await sendDgrReceiptsForYear(2025, 8)
+    expect(res).not.toEqual({ error: expect.stringContaining("no unsent receipts") })
+    expect((prisma.dgrReceipt.findMany as jest.Mock).mock.calls).toHaveLength(3)
+  })
+
+  it("returns the next cursor (last failed seq attempted) when more remain", async () => {
+    const failed = Array.from({ length: 51 }, (_, i) => ({ id: i + 1, receiptNo: `DGR-2025-${i + 1}`, seq: i + 1 }))
+    queue([], failed)
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue(null)
+    const res = await sendDgrReceiptsForYear(2025)
+    expect(res).toEqual({ error: expect.stringContaining("More unsent receipts remain"), nextFailedAfterSeq: 50 })
+  })
+
   it.each(["VIEWER", "AUDITOR", "OFFICE_ADMIN"])("rejects %s", async (role) => {
     mockAuth.mockResolvedValue({ user: { id: "1", role } })
     const res = await sendDgrReceiptsForYear(2025)

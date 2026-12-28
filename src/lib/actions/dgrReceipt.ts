@@ -594,28 +594,46 @@ function alreadyHandled(message: string): boolean {
   return message === SEND_RACE_ERROR || message === SEND_SENT_ERROR
 }
 
+/** One receipt picked for a bulk run; `retry` marks a previously FAILED receipt (vs a draft). */
+type BulkRow = { id: number; receiptNo: string; seq: number; retry: boolean }
+
 /**
  * Pick the unsent receipts for one bulk run: up to BULK_SEND_CAP + 1 rows (the extra one signals "more remain").
  * Never-attempted drafts go first; failed receipts only use the capacity left over, so a run of
- * persistently failing receipts can never keep later drafts from being attempted.
+ * persistently failing receipts can never keep later drafts from being attempted. Failed receipts at or
+ * before `failedAfterSeq` (already retried by an earlier run of the same session) are skipped, so repeat
+ * runs advance past persistent failures instead of re-attempting the same oldest ones.
+ *
+ * @param year Financial year end.
+ * @param failedAfterSeq Continuation cursor: only retry FAILED receipts with a higher seq (0 = from the start).
  */
-async function selectBulkSendRows(year: number): Promise<{ id: number; receiptNo: string }[]> {
+async function selectBulkSendRows(year: number, failedAfterSeq = 0): Promise<BulkRow[]> {
   const drafts = await prisma.dgrReceipt.findMany({
     where: { fyEndYear: year, status: DGR_STATUS.DRAFT },
     orderBy: { seq: "asc" },
     take: BULK_SEND_CAP + 1,
-    select: { id: true, receiptNo: true },
+    select: { id: true, receiptNo: true, seq: true },
   })
-  if (drafts.length > BULK_SEND_CAP) return drafts
+  if (drafts.length > BULK_SEND_CAP) return drafts.map((d) => ({ ...d, retry: false }))
+  const draftRows = drafts.map((d) => ({ ...d, retry: false }))
   // A concurrent send can move a selected draft to FAILED between the two reads: exclude those ids so the
   // same receipt is never counted twice (which would fake a "more remain" signal at exactly the cap).
-  const retries = await prisma.dgrReceipt.findMany({
-    where: { fyEndYear: year, status: DGR_STATUS.FAILED, id: { notIn: drafts.map((d) => d.id) } },
-    orderBy: { seq: "asc" },
-    take: BULK_SEND_CAP + 1 - drafts.length,
-    select: { id: true, receiptNo: true },
-  })
-  return [...drafts, ...retries]
+  const findRetries = (afterSeq: number) =>
+    prisma.dgrReceipt.findMany({
+      where: {
+        fyEndYear: year,
+        status: DGR_STATUS.FAILED,
+        id: { notIn: drafts.map((d) => d.id) },
+        ...(afterSeq > 0 ? { seq: { gt: afterSeq } } : {}),
+      },
+      orderBy: { seq: "asc" },
+      take: BULK_SEND_CAP + 1 - drafts.length,
+      select: { id: true, receiptNo: true, seq: true },
+    })
+  let retries = await findRetries(failedAfterSeq)
+  // Past the last failed receipt after the cursor: wrap around to the start so every one gets another try.
+  if (retries.length === 0 && failedAfterSeq > 0) retries = await findRetries(0)
+  return [...draftRows, ...retries.map((r) => ({ ...r, retry: true }))]
 }
 
 /**
@@ -625,18 +643,27 @@ async function selectBulkSendRows(year: number): Promise<{ id: number; receiptNo
  * audit and failure handling are identical to a single send; a failure on one receipt never stops the rest.
  *
  * @param fyEndYear Calendar year the financial year ends in.
- * @returns A summary message (sent / failed counts), or an error when nothing could be started.
+ * @param failedAfterSeq Optional continuation cursor from the previous run's `nextFailedAfterSeq`; failed
+ *   receipts up to it are skipped so later ones get their turn. Omit to start from the oldest failed receipt.
+ * @returns A summary message (sent / failed counts) plus `nextFailedAfterSeq` when more remain, or an error
+ *   when nothing could be started.
  */
-export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error: string } | { success: string }> {
+export async function sendDgrReceiptsForYear(
+  fyEndYear: number,
+  failedAfterSeq?: number
+): Promise<{ error: string; nextFailedAfterSeq?: number } | { success: string; nextFailedAfterSeq?: number }> {
   return guardedAction(
     {
       guard: canAccessAccounting,
       feature: "dgrReceipts",
-      args: z.tuple([z.number({ error: "Choose a financial year." }).int({ error: "Choose a financial year." }).min(MIN_YEAR, { error: "Choose a financial year." }).max(MAX_YEAR, { error: "Choose a financial year." })]),
+      args: z.tuple([
+        z.number({ error: "Choose a financial year." }).int({ error: "Choose a financial year." }).min(MIN_YEAR, { error: "Choose a financial year." }).max(MAX_YEAR, { error: "Choose a financial year." }),
+        z.number().int().min(0).max(2147483647).optional(),
+      ]),
     },
-    [fyEndYear],
-    async (_ctx, [year]) => {
-      const rows = await selectBulkSendRows(year)
+    [fyEndYear, failedAfterSeq],
+    async (_ctx, [year, cursor]) => {
+      const rows = await selectBulkSendRows(year, cursor ?? 0)
       if (rows.length === 0) return { error: "There are no unsent receipts for this financial year." }
       const batch = rows.slice(0, BULK_SEND_CAP)
       const more = rows.length > BULK_SEND_CAP
@@ -645,8 +672,12 @@ export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error
       let processed = 0
       const failed: string[] = []
       const check: string[] = []
+      // A wrapped selection restarted from the oldest failed receipt, so the cursor must restart with it.
+      const wrapped = rows.some((r) => r.retry && r.seq <= (cursor ?? 0))
+      let nextCursor = wrapped ? 0 : (cursor ?? 0)
       for (const r of batch) {
         processed++
+        if (r.retry) nextCursor = Math.max(nextCursor, r.seq)
         const res = await sendDgrReceipt(r.id)
         if (!("error" in res)) {
           sent++
@@ -667,7 +698,8 @@ export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error
       if (more) message += ` More unsent receipts remain; run it again.`
       // Anything other than a complete run is returned as an error so the confirm dialog stays open and shows it.
       const complete = failed.length === 0 && check.length === 0 && processed === batch.length && !more
-      return complete ? { success: message } : { error: message }
+      const next = more && nextCursor > 0 ? { nextFailedAfterSeq: nextCursor } : {}
+      return complete ? { success: message } : { error: message, ...next }
     }
   )
 }

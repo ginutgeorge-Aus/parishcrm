@@ -15,7 +15,18 @@ it("tells the user drafts go first, then failed ones, and sends the year on conf
   expect(dialog).toHaveTextContent("drafts first, then failed ones")
   expect(sendDgrReceiptsForYear).not.toHaveBeenCalled()
   fireEvent.click(within(dialog).getByRole("button", { name: "Send all" }))
-  await waitFor(() => expect(sendDgrReceiptsForYear).toHaveBeenCalledWith(2026))
+  await waitFor(() => expect(sendDgrReceiptsForYear).toHaveBeenCalledWith(2026, undefined))
+})
+
+it("passes the previous run's cursor to the next run so failed receipts already retried are skipped", async () => {
+  ;(sendDgrReceiptsForYear as jest.Mock).mockResolvedValue({ error: "More unsent receipts remain", nextFailedAfterSeq: 50 })
+  render(<DgrBulkSendButton fyEndYear={2026} fyText="2025-26" unsentCount={60} />)
+  fireEvent.click(screen.getByRole("button", { name: /Send all unsent/ }))
+  const dialog = await screen.findByRole("alertdialog")
+  fireEvent.click(within(dialog).getByRole("button", { name: "Send all" }))
+  const again = await within(dialog).findByRole("button", { name: "Send all" })
+  fireEvent.click(again)
+  await waitFor(() => expect(sendDgrReceiptsForYear).toHaveBeenLastCalledWith(2026, 50))
 })
 
 it("names the cap when more receipts are unsent than one run handles, and shows an error", async () => {
