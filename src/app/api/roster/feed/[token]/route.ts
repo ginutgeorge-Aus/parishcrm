@@ -24,8 +24,8 @@ const FAIL_WINDOW_MS = 60_000
  * (a church network) are never throttled, while token guessing is.
  * @param req the request (rate-limit key)
  */
-function notFound(req: Request): Response {
-  if (!rateLimit(`rosterFeedFail:${rateKeyFromRequest(req)}`, FAIL_LIMIT, FAIL_WINDOW_MS)) {
+async function notFound(req: Request): Promise<Response> {
+  if (!await rateLimit(`rosterFeedFail:${rateKeyFromRequest(req)}`, FAIL_LIMIT, FAIL_WINDOW_MS)) {
     return new Response("Too many requests", { status: 429, headers: { "Retry-After": "60", "Cache-Control": "no-store" } })
   }
   return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } })

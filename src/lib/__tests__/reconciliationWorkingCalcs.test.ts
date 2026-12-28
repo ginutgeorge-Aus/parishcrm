@@ -52,11 +52,12 @@ describe("computeOutstandingAdjustment", () => {
   })
 })
 
-test("resolveStatusFilter accepts pending/reconciled, defaults to all", () => {
+test("resolveStatusFilter accepts all/pending/reconciled, defaults to pending", () => {
   expect(resolveStatusFilter("pending")).toBe("pending")
   expect(resolveStatusFilter("reconciled")).toBe("reconciled")
-  expect(resolveStatusFilter("bogus")).toBe("all")
-  expect(resolveStatusFilter(undefined)).toBe("all")
+  expect(resolveStatusFilter("all")).toBe("all")
+  expect(resolveStatusFilter("bogus")).toBe("pending")
+  expect(resolveStatusFilter(undefined)).toBe("pending")
 })
 
 test("statusWhereClause maps filter to a reconciled where-clause", () => {

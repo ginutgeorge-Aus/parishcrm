@@ -60,17 +60,17 @@ const LineSchema = z.object({
   amount: z
     .number()
     .positive("Amount must be positive")
-    .max(1_000_000)
+    .max(1_000_000, "Must be 1,000,000 or less")
     // Reject sub-cent precision — every other money field in the
     // codebase is restricted to 2 decimal places (MONEY_DECIMAL_RE).
     .refine(isTwoDecimalMoney, "Amount must have at most 2 decimal places"),
-  method: z.string().min(1).max(50),
+  method: z.string().min(1).max(50, "Must be 50 characters or fewer"),
 })
 
 const FormSchema = z.object({
   personId: z.coerce.number().int().positive(),
   donorEmail: z.string().refine(isValidEmail, "Invalid email address"),
-  fyEndYear: z.coerce.number().int().min(MIN_YEAR).max(MAX_YEAR),
+  fyEndYear: z.coerce.number().int().min(MIN_YEAR).max(MAX_YEAR, `Must be ${MAX_YEAR} or less`),
 })
 
 type ParsedForm = {
@@ -97,7 +97,7 @@ function parseForm(formData: FormData): { data: ParsedForm } | { error: string }
   } catch {
     return { error: "Donation lines are invalid." }
   }
-  const lines = z.array(LineSchema).min(1, "Add at least one donation line").max(500).safeParse(rawLines)
+  const lines = z.array(LineSchema).min(1, "Add at least one donation line").max(500, "Must have 500 entries or fewer").safeParse(rawLines)
   if (!lines.success) return { error: lines.error.issues[0].message }
 
   // Every donation line must fall inside the receipt's financial year — the
@@ -620,7 +620,32 @@ function alreadyHandled(message: string): boolean {
 }
 
 /**
+ * Pick the unsent receipts for one bulk run: up to BULK_SEND_CAP + 1 rows (the extra one signals "more remain").
+ * Drafts (including an edited, previously failed receipt) go first; failed receipts only use the capacity left over, so a run of
+ * persistently failing receipts can never keep later drafts from being attempted.
+ */
+async function selectBulkSendRows(year: number): Promise<{ id: number; receiptNo: string }[]> {
+  const drafts = await prisma.dgrReceipt.findMany({
+    where: { fyEndYear: year, status: DGR_STATUS.DRAFT },
+    orderBy: { seq: "asc" },
+    take: BULK_SEND_CAP + 1,
+    select: { id: true, receiptNo: true },
+  })
+  if (drafts.length > BULK_SEND_CAP) return drafts
+  // A concurrent send can move a selected draft to FAILED between the two reads: exclude those ids so the
+  // same receipt is never counted twice (which would fake a "more remain" signal at exactly the cap).
+  const retries = await prisma.dgrReceipt.findMany({
+    where: { fyEndYear: year, status: DGR_STATUS.FAILED, id: { notIn: drafts.map((d) => d.id) } },
+    orderBy: { seq: "asc" },
+    take: BULK_SEND_CAP + 1 - drafts.length,
+    select: { id: true, receiptNo: true },
+  })
+  return [...drafts, ...retries]
+}
+
+/**
  * Email every unsent (DRAFT or FAILED) DGR receipt of one financial year, one after another.
+ * DRAFT receipts are attempted before FAILED ones, so failures that keep recurring cannot starve later drafts.
  * ADMIN/PASTOR only. Each receipt goes through {@link sendDgrReceipt}, so claiming, freezing,
  * audit and failure handling are identical to a single send; a failure on one receipt never stops the rest.
  *
@@ -636,14 +661,7 @@ export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error
     },
     [fyEndYear],
     async (_ctx, [year]) => {
-      const rows = await prisma.dgrReceipt.findMany({
-        where: { fyEndYear: year, status: { in: [DGR_STATUS.DRAFT, DGR_STATUS.FAILED] } },
-        // DRAFT sorts before FAILED (enum order), so receipts never attempted go first: a definite failure
-        // becomes FAILED and drops behind them, so repeated runs advance past receipts that keep failing.
-        orderBy: [{ status: "asc" }, { seq: "asc" }],
-        take: BULK_SEND_CAP + 1,
-        select: { id: true, receiptNo: true },
-      })
+      const rows = await selectBulkSendRows(year)
       if (rows.length === 0) return { error: "There are no unsent receipts for this financial year." }
       const batch = rows.slice(0, BULK_SEND_CAP)
       const more = rows.length > BULK_SEND_CAP
@@ -660,7 +678,7 @@ export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error
           res = await sendDgrReceiptImpl(r.id, undefined, true)
         } catch (err) {
           // An unexpected throw may have happened after the email left: report it and stop, never lose the summary.
-          console.error("Bulk DGR send threw", r.receiptNo, err)
+          logger.error("Bulk DGR send threw", { receiptNo: r.receiptNo, type: err instanceof Error ? err.name : "unknown" })
           check.push(r.receiptNo)
           break
         }
@@ -687,7 +705,7 @@ export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error
       if (check.length > 0) message += ` May already have been delivered, check before resending: ${check.join(", ")}.`
       if (skipped.length > 0) message += ` Skipped, already being sent or sent by another send: ${skipped.join(", ")}.`
       if (processed < batch.length) message += ` Stopped early after a delivery problem; ${batch.length - processed} receipts were not attempted.`
-      if (more) message += ` More unsent receipts remain; run it again.`
+      if (more) message += ` More unsent receipts remain; run it again. A receipt that keeps failing needs fixing, or send the later ones on their own.`
       // Anything other than a complete run is returned as an error so the confirm dialog stays open and shows it.
       const complete = failed.length === 0 && check.length === 0 && skipped.length === 0 && processed === batch.length && !more
       return complete ? { success: message } : { error: message }

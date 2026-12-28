@@ -76,7 +76,7 @@ type SubmitResult = ActionResultWithSuccess | { error: string; field: string } |
 /** Random client key (UUID-like): letters, digits and dashes only, so it is safe to store and compare as-is. */
 const idempotencyKeyArg = z.string().regex(/^[A-Za-z0-9-]{16,64}$/)
 const submitInputArg = z.object({
-  payload: z.unknown(), turnstileToken: z.string().max(4096).optional(), website: z.string().max(500).optional(),
+  payload: z.unknown(), turnstileToken: z.string().max(4096, "Must be 4,096 characters or fewer").optional(), website: z.string().max(500, "Must be 500 characters or fewer").optional(),
   idempotencyKey: idempotencyKeyArg.optional(),
   paymentMethod: z.enum(SUNDAY_SCHOOL_PAYMENT_METHODS).optional(),
 })
@@ -173,7 +173,7 @@ async function replaySubmit(stored: StoredSubmit): Promise<SubmitResult> {
 export async function retrySundaySchoolCardPayment(token: string): Promise<SubmitResult> {
   return guardedAction({ guard: "public", args: z.tuple([z.string().regex(PAY_TOKEN_RE)]) }, [token], async (_ctx, [t]): Promise<SubmitResult> => {
     const { key: rateKey } = resolveClientIp(await headers())
-    if (!rateLimit(`ssreg:retry:${rateKey}`, 20, 60_000)) return { error: "Too many attempts. Please try again later." }
+    if (!await rateLimit(`ssreg:retry:${rateKey}`, 20, 60_000)) return { error: "Too many attempts. Please try again later." }
     if (await featureGuard("sundaySchoolRegistration")) return { error: PUBLIC_FEATURE_OFF_MESSAGE }
     const id = verifyPayToken(t)
     if (id === null) return { error: "This payment link is not valid. Please contact the church." }
@@ -239,7 +239,7 @@ export async function submitSundaySchoolRegistration(rawInput: SubmitInput): Pro
     if (input.website && input.website.trim().length > 0) return { error: "Submission failed" }
 
     const { ip, key: rateKey } = resolveClientIp(await headers())
-    if (!rateLimit(`ssreg:pre:${rateKey}`, 30, 60_000)) return { error: "Too many submissions. Please try again later." }
+    if (!await rateLimit(`ssreg:pre:${rateKey}`, 30, 60_000)) return { error: "Too many submissions. Please try again later." }
     if (await featureGuard("sundaySchoolRegistration")) return { error: PUBLIC_FEATURE_OFF_MESSAGE }
 
     // New submissions carry both parents (stored rows from before may hold one, but a submit may not).
@@ -398,7 +398,7 @@ function registrationSurnames(parents: SundaySchoolRegistrationPayload["parents"
 }
 
 const placementArg = z.object({
-  childIndex: z.number().int().min(0).max(MAX_REGISTRATION_CHILDREN - 1),
+  childIndex: z.number().int().min(0).max(MAX_REGISTRATION_CHILDREN - 1, `Must be ${MAX_REGISTRATION_CHILDREN - 1} or less`),
   classId: pgIdArg.nullable(),
 })
 const approveOptsArg = z.discriminatedUnion("mode", [
@@ -768,7 +768,7 @@ async function runApproval(
       // One class per child per year: placing again moves the child, resetting enrolledAt like enrolChildren
       // so earlier rolls and exams of the old class don't count against the new one.
       const current = await tx.sundaySchoolEnrolment.findUnique({ where: key, select: { classId: true } })
-      if (!current) await tx.sundaySchoolEnrolment.create({ data: { classId: x.classId, personId, year: thisYear } })
+      if (!current) await tx.sundaySchoolEnrolment.create({ data: { classId: x.classId, personId, year: thisYear, enrolledAt: new Date() } })
       else if (current.classId !== x.classId) {
         await tx.sundaySchoolEnrolment.update({ where: key, data: { classId: x.classId, enrolledAt: new Date() } })
       }
@@ -814,7 +814,7 @@ export async function approveSundaySchoolRegistration(
   id: number, opts: ApproveOpts, placements: Placement[],
 ): Promise<ActionResultWithSuccess | { success: string; familyId: number }> {
   return guardedAction(
-    { guard: canEdit, feature: "sundaySchoolRegistration", args: z.tuple([pgIdArg, approveOptsArg, z.array(placementArg).max(MAX_REGISTRATION_CHILDREN)]) },
+    { guard: canEdit, feature: "sundaySchoolRegistration", args: z.tuple([pgIdArg, approveOptsArg, z.array(placementArg).max(MAX_REGISTRATION_CHILDREN, `Must have ${MAX_REGISTRATION_CHILDREN} entries or fewer`)]) },
     [id, opts, placements],
     async ({ session }, [rid, o, pl]) => approveImpl(session, rid, o, pl),
   )
@@ -902,7 +902,7 @@ export async function markSundaySchoolRegistrationPaid(id: number): Promise<Acti
 /** Reject a registration. canEdit. The note is stored encrypted and never shown to the parent. */
 export async function rejectSundaySchoolRegistration(id: number, note?: string): Promise<ActionResultWithSuccess> {
   return guardedAction(
-    { guard: canEdit, feature: "sundaySchoolRegistration", args: z.tuple([pgIdArg, z.string().max(1000).optional()]) },
+    { guard: canEdit, feature: "sundaySchoolRegistration", args: z.tuple([pgIdArg, z.string().max(1000, "Must be 1,000 characters or fewer").optional()]) },
     [id, note],
     async ({ session }, [rid, n]) => rejectImpl(session, rid, n),
   )

@@ -282,6 +282,9 @@ model StripeEvent {
   processedAt DateTime  @default(now())
   // Null while the handler is in flight (a lease: processedAt is the claim time); set on a 2xx result.
   completedAt DateTime?
+  // Unique nonce of the delivery that owns the claim; complete/release are keyed on it. Null on rows written
+  // before it existed (those are completed or past their lease, so nothing needs to own them).
+  claimToken  String?
 
   @@index([processedAt])
 }
@@ -1529,7 +1532,7 @@ model SundaySchoolClass {
 // A school year closed by rollover: no class, teacher, enrolment or roll in a
 // locked year may change. One row per locked year (absent = open), written by
 // rolloverYear in the same transaction as the copy. Not FK'd to the class: the
-// year is the key, and classes are never deleted.
+// year is the key, and only undoRollover deletes classes (those of an unlocked year).
 model SundaySchoolYearLock {
   year     Int      @id
   lockedAt DateTime @default(now())

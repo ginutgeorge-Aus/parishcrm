@@ -38,7 +38,7 @@ export async function GET(req: NextRequest) {
   if (!canManageClearances(session.user.role)) return NextResponse.json({ error: "Forbidden" }, { status: 403 })
   const off = await featureNotFound("clearances")
   if (off) return off
-  if (!rateLimit(`export:clearances:${actorId(session)}`, 10, 60_000)) {
+  if (!await rateLimit(`export:clearances:${actorId(session)}`, 10, 60_000)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 })
   }
 

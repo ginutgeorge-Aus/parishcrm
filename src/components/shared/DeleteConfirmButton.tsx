@@ -42,6 +42,9 @@ export function DeleteConfirmButton({
   disabled = false,
   disabledReason,
   onClose,
+  secondaryLabel,
+  secondaryPendingLabel,
+  onSecondarySuccess,
 }: Readonly<{
   onConfirm: () => Promise<ActionResult | { error?: string } | void>
   title: string
@@ -58,10 +61,16 @@ export function DeleteConfirmButton({
   disabledReason?: string
   // Called when the dialog closes (Cancel, Escape, outside click) so callers can drop per-dialog state.
   onClose?: () => void
+  // Optional second confirm button that runs the same `onConfirm`, then calls `onSecondarySuccess` only when it succeeded
+  // (e.g. "Reverse and re-enter" navigates on to a pre-filled form).
+  secondaryLabel?: string
+  secondaryPendingLabel?: string
+  onSecondarySuccess?: () => void
 }>) {
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
+  const [secondaryRun, setSecondaryRun] = useState(false)
   const reasonId = useId()
 
   if (disabled) {
@@ -88,7 +97,7 @@ export function DeleteConfirmButton({
     )
   }
 
-  function handleConfirm() {
+  function handleConfirm(afterSuccess?: () => void) {
     startTransition(async () => {
       let result: Awaited<ReturnType<typeof onConfirm>>
       try {
@@ -107,6 +116,7 @@ export function DeleteConfirmButton({
         setError(result.error)
       } else {
         setOpen(false)
+        afterSuccess?.()
       }
     })
   }
@@ -136,9 +146,17 @@ export function DeleteConfirmButton({
         {error && <p role="alert" className="text-sm text-destructive px-6">{error}</p>}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
-          <AlertDialogAction disabled={pending} onClick={(e: React.MouseEvent<HTMLButtonElement>) => { e.preventDefault(); handleConfirm() }}>
-            {pending ? pendingLabel : confirmLabel}
+          <AlertDialogAction disabled={pending} onClick={(e: React.MouseEvent<HTMLButtonElement>) => { e.preventDefault(); setSecondaryRun(false); handleConfirm() }}>
+            {pending && !secondaryRun ? pendingLabel : confirmLabel}
           </AlertDialogAction>
+          {secondaryLabel && (
+            <AlertDialogAction
+              disabled={pending}
+              onClick={(e: React.MouseEvent<HTMLButtonElement>) => { e.preventDefault(); setSecondaryRun(true); handleConfirm(onSecondarySuccess) }}
+            >
+              {pending && secondaryRun ? (secondaryPendingLabel ?? pendingLabel) : secondaryLabel}
+            </AlertDialogAction>
+          )}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

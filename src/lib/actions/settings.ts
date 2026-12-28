@@ -37,7 +37,7 @@ const TEST_SEND_LIMITED = { error: "Too many test emails. Wait a minute and try 
  * Per-admin throttle for test emails (AUD-5-47): 5 per minute.
  * @param actor acting user id
  */
-function testSendAllowed(actor: number | null): boolean {
+async function testSendAllowed(actor: number | null): Promise<boolean> {
   return rateLimit(`test-email:${actor ?? "none"}`, 5, 60_000)
 }
 
@@ -128,10 +128,10 @@ const MAX_RECIPIENTS = 10
 // Per-field bounds for the church-info keys (updateChurchInfo's ChurchInfoSchema).
 const CHURCH_INFO_FIELD_SCHEMAS = {
   // No quotes or control characters: the name is the display name of every outgoing email's From line (AUD-5-44).
-  churchName: z.string().trim().min(1, "Church name is required").max(200)
+  churchName: z.string().trim().min(1, "Church name is required").max(200, "Must be 200 characters or fewer")
     .refine((v) => !/["\u0000-\u001f\u007f]/.test(v), "Church name cannot contain quotes or control characters"),
-  churchAddress: z.string().max(500),
-  churchABN: z.string().max(20),
+  churchAddress: z.string().max(500, "Must be 500 characters or fewer"),
+  churchABN: z.string().max(20, "Must be 20 characters or fewer"),
 } as const
 
 // Validate + normalise a comma-separated recipient list to "a@x.com, b@y.com".
@@ -139,7 +139,7 @@ const CHURCH_INFO_FIELD_SCHEMAS = {
 function normaliseRecipientList(value: string): string | null {
   const parts = value.split(",").map((s) => s.trim()).filter(Boolean)
   if (parts.length === 0 || parts.length > MAX_RECIPIENTS) return null
-  if (parts.some((p) => !z.string().email().max(255).safeParse(p).success)) return null
+  if (parts.some((p) => !z.string().email("Invalid email address").max(255, "Must be 255 characters or fewer").safeParse(p).success)) return null
   return parts.join(", ")
 }
 
@@ -220,7 +220,7 @@ function validateSettingValue(key: string, value: string): { error: string } | {
   if (paymentError) return paymentError
   // Email-valued keys must hold a real address (blank clears) — a bad value
   // causes silent sendEmail delivery failures later.
-  if (EMAIL_KEYS.has(key) && value !== "" && !z.string().email().max(255).safeParse(value).success) {
+  if (EMAIL_KEYS.has(key) && value !== "" && !z.string().email("Invalid email address").max(255, "Must be 255 characters or fewer").safeParse(value).success) {
     return { error: "Invalid email address" }
   }
   // Multi-recipient keys hold a comma-separated list — validate each address and
@@ -303,11 +303,11 @@ export async function getIdleTimeoutMinutes(): Promise<number> {
 const ChurchInfoSchema = z.object({
   ...CHURCH_INFO_FIELD_SCHEMAS,
   // Optional: blank clears it (getChurchSettings falls back to env), otherwise must be a valid email.
-  churchEmail: z.union([z.literal(""), z.string().email().max(255)]).optional(),
+  churchEmail: z.union([z.literal(""), z.string().email("Invalid email address").max(255, "Must be 255 characters or fewer")]).optional(),
   // Optional: blank clears it (getChurchSettings falls back to env / hides the
   // link), otherwise must be a valid URL. Drives the membership + family-update
   // "visit our website" / opt-out links.
-  churchWebsite: z.union([z.literal(""), z.string().url("Enter a valid website URL (including https://)").max(500).refine(isHttpUrl, "Website must start with http:// or https://")]).optional(),
+  churchWebsite: z.union([z.literal(""), z.string().url("Enter a valid website URL (including https://)").max(500, "Must be 500 characters or fewer").refine(isHttpUrl, "Website must start with http:// or https://")]).optional(),
 })
 
 export async function updateChurchInfo(_prev: ActionResultWithSuccess, formData: FormData): Promise<ActionResultWithSuccess> {
@@ -365,8 +365,8 @@ export async function getBirthdayTemplate(): Promise<BirthdayTemplate> {
 }
 
 const BirthdayTemplateSchema = z.object({
-  birthdayEmailSubject: z.string().min(1, "Subject required").max(200),
-  birthdayEmailBody: z.string().min(1, "Body required").max(5000),
+  birthdayEmailSubject: z.string().min(1, "Subject required").max(200, "Must be 200 characters or fewer"),
+  birthdayEmailBody: z.string().min(1, "Body required").max(5000, "Must be 5,000 characters or fewer"),
 })
 
 /** Save the birthday email template. ADMIN; Celebrations must be on. */
@@ -420,7 +420,7 @@ export async function sendTestBirthdayEmail(draft: BirthdayTemplate): Promise<Ac
   )
   const recipient = await testSendRecipient(session)
   if ("error" in recipient) return recipient
-  if (!testSendAllowed(gate.actor)) return TEST_SEND_LIMITED
+  if (!await testSendAllowed(gate.actor)) return TEST_SEND_LIMITED
   const { to } = recipient
   try {
     await sendEmail(to, `[TEST] ${subject}`, html, text, undefined, { alertOwner: false })
@@ -453,8 +453,8 @@ export async function getAnniversaryTemplate(): Promise<AnniversaryTemplate> {
 }
 
 const AnniversaryTemplateSchema = z.object({
-  anniversaryEmailSubject: z.string().min(1, "Subject required").max(200),
-  anniversaryEmailBody: z.string().min(1, "Body required").max(5000),
+  anniversaryEmailSubject: z.string().min(1, "Subject required").max(200, "Must be 200 characters or fewer"),
+  anniversaryEmailBody: z.string().min(1, "Body required").max(5000, "Must be 5,000 characters or fewer"),
 })
 
 /** Save the anniversary email template. ADMIN; Celebrations must be on. */
@@ -507,7 +507,7 @@ export async function sendTestAnniversaryEmail(draft: AnniversaryTemplate): Prom
   )
   const recipient = await testSendRecipient(session)
   if ("error" in recipient) return recipient
-  if (!testSendAllowed(gate.actor)) return TEST_SEND_LIMITED
+  if (!await testSendAllowed(gate.actor)) return TEST_SEND_LIMITED
   const { to } = recipient
   try {
     await sendEmail(to, `[TEST] ${subject}`, html, text, undefined, { alertOwner: false })
@@ -658,21 +658,21 @@ export async function getPettyCashDefaultCustodianId(): Promise<number | null> {
 }
 
 const LetterSettingsSchema = z.object({
-  bankGeneralBank: z.string().max(100),
-  bankGeneralBsb: z.string().max(20),
-  bankGeneralAccount: z.string().max(30),
-  bankGeneralAccountName: z.string().max(120),
-  bankBuildingBank: z.string().max(100),
-  bankBuildingBsb: z.string().max(20),
-  bankBuildingAccount: z.string().max(30),
-  bankBuildingAccountName: z.string().max(120),
-  letterSignerName: z.string().max(120),
-  letterSignerTitle: z.string().max(120),
-  letterIntro: z.string().max(4000),
-  letterContributions: z.string().max(4000),
-  letterClosing: z.string().max(4000),
-  bankGeneralFundLabel: z.string().max(120),
-  bankBuildingFundLabel: z.string().max(120),
+  bankGeneralBank: z.string().max(100, "Must be 100 characters or fewer"),
+  bankGeneralBsb: z.string().max(20, "Must be 20 characters or fewer"),
+  bankGeneralAccount: z.string().max(30, "Must be 30 characters or fewer"),
+  bankGeneralAccountName: z.string().max(120, "Must be 120 characters or fewer"),
+  bankBuildingBank: z.string().max(100, "Must be 100 characters or fewer"),
+  bankBuildingBsb: z.string().max(20, "Must be 20 characters or fewer"),
+  bankBuildingAccount: z.string().max(30, "Must be 30 characters or fewer"),
+  bankBuildingAccountName: z.string().max(120, "Must be 120 characters or fewer"),
+  letterSignerName: z.string().max(120, "Must be 120 characters or fewer"),
+  letterSignerTitle: z.string().max(120, "Must be 120 characters or fewer"),
+  letterIntro: z.string().max(4000, "Must be 4,000 characters or fewer"),
+  letterContributions: z.string().max(4000, "Must be 4,000 characters or fewer"),
+  letterClosing: z.string().max(4000, "Must be 4,000 characters or fewer"),
+  bankGeneralFundLabel: z.string().max(120, "Must be 120 characters or fewer"),
+  bankBuildingFundLabel: z.string().max(120, "Must be 120 characters or fewer"),
 })
 
 /** Save the welcome letter templates and fund labels. ADMIN; Welcome letter must be on. */
@@ -709,7 +709,7 @@ const MembershipSettingsSchema = z.object({
   membershipMinDues: z
     .string()
     .trim()
-    .max(20)
+    .max(20, "Must be 20 characters or fewer")
     .refine(
       (v) => v === "" || (/^\d+(\.\d{1,2})?$/.test(v) && Number(v) <= 100_000),
       "Minimum dues must be a number between 0 and 100000 (max 2 decimals)"

@@ -82,13 +82,13 @@ type BankImportFailureCode =
 
 const RowSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date"),
-  description: z.string().min(1).max(500),
-  details: z.string().max(1000).optional(),
+  description: z.string().min(1).max(500, "Must be 500 characters or fewer"),
+  details: z.string().max(1000, "Must be 1,000 characters or fewer").optional(),
   // Shape only here; positivity/bounds are enforced for imported rows in the
   // superRefine below, so a skipped row (never written) with 0.00 cannot reject the batch.
-  amount: z.string().min(1, "Amount is required").max(15),
+  amount: z.string().min(1, "Amount is required").max(15, "Must be 15 characters or fewer"),
   type: z.enum(["INCOME", "EXPENSE"]),
-  bankRef: z.string().min(1).max(200),
+  bankRef: z.string().min(1).max(200, "Must be 200 characters or fewer"),
   accountId: z.number().int().positive().nullable(),
   skip: z.boolean(),
   // Reviewer un-skipped a row flagged as a duplicate: "import anyway" (AUD-3-14).
@@ -102,12 +102,12 @@ const RowSchema = z.object({
       z.object({
         accountId: z.number().int().positive(),
         // Shape only; checked with moneyAmountSchema in the superRefine for non-skipped rows.
-        amount: z.string().min(1, "Amount is required").max(15),
+        amount: z.string().min(1, "Amount is required").max(15, "Must be 15 characters or fewer"),
         familyId: z.number().int().positive().optional().nullable(),
         personId: z.number().int().positive().optional().nullable(),
       })
     )
-    .max(20)
+    .max(20, "Must have 20 entries or fewer")
     .optional(),
 })
   // Amount rules apply only to rows that will be written.
@@ -139,7 +139,7 @@ const BodySchema = z.union([
   RowsSchema,
   z.object({
     rows: RowsSchema,
-    accountToken: z.string().min(1).max(MAX_ACCOUNT_TOKEN_LENGTH).optional(),
+    accountToken: z.string().min(1).max(MAX_ACCOUNT_TOKEN_LENGTH, `Must be ${MAX_ACCOUNT_TOKEN_LENGTH} characters or fewer`).optional(),
   }),
 ])
 

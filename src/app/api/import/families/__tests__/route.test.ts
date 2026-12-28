@@ -3,21 +3,21 @@ import { POST } from "../route"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { parseCsv } from "@/lib/csv"
-import { rateLimit } from "@/lib/rateLimit"
+import { rateLimit, auditGate } from "@/lib/rateLimit"
 import { logAudit } from "@/lib/audit"
 import { logger } from "@/lib/logger"
 import { exceedsBodyLimit } from "@/lib/bodyLimit"
 
 // Locks in the /api/import/families POST gates (401/403/429/413) plus the
-// batch-import behaviour: the row cap, one upsert per distinct family,
+// batch-import behaviour: the row cap, one insert per distinct family,
 // re-import skipping existing members (never overwrite,/), and
-// per-row error reporting on a family upsert failure ( PII-free detail).
+// per-row error reporting on a family insert failure ( PII-free detail).
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn().mockResolvedValue(undefined) }))
 jest.mock("@/lib/logger", () => ({ logger: { warn: jest.fn(), error: jest.fn() } }))
 jest.mock("@/lib/csv", () => ({ parseCsv: jest.fn() }))
-jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn(() => true) }))
+jest.mock("@/lib/rateLimit", () => ({ rateLimit: jest.fn(async () => true), auditGate: jest.fn(async () => true) }))
 jest.mock("@/lib/bodyLimit", () => ({ exceedsBodyLimit: jest.fn(() => false) }))
 jest.mock("@/lib/crypto", () => ({
   encrypt: jest.fn((v: string) => `enc:${v}`),
@@ -27,7 +27,7 @@ jest.mock("@/lib/crypto", () => ({
 }))
 jest.mock("@/lib/prisma", () => {
   const client: Record<string, unknown> = {
-    family: { upsert: jest.fn() },
+    family: { createMany: jest.fn(), findFirst: jest.fn() },
     person: { findMany: jest.fn(), createMany: jest.fn() },
   }
   // The transaction client is the same mocked client: callbacks run inline.
@@ -65,10 +65,11 @@ function req() {
 beforeEach(() => {
   jest.clearAllMocks()
   mockAuth.mockResolvedValue({ user: { id: "1", role: "ADMIN" } })
-  ;(rateLimit as jest.Mock).mockReturnValue(true)
+  ;(rateLimit as jest.Mock).mockResolvedValue(true)
   ;(exceedsBodyLimit as jest.Mock).mockReturnValue(false)
   mockParse.mockReturnValue({ rows: [], errors: [] })
-  ;(prisma.family.upsert as jest.Mock).mockResolvedValue({ id: 10 })
+  ;(prisma.family.createMany as jest.Mock).mockResolvedValue({ count: 1 })
+  ;(prisma.family.findFirst as jest.Mock).mockResolvedValue({ id: 10 })
   ;(prisma.person.findMany as jest.Mock).mockResolvedValue([])
   ;(prisma.person.createMany as jest.Mock).mockResolvedValue({ count: 0 })
 })
@@ -86,25 +87,25 @@ it("403 when the session is not ADMIN", async () => {
 
 it("two 403s write one audit row", async () => {
   mockAuth.mockResolvedValue({ user: { id: "1", role: "OFFICE_ADMIN" } })
-  ;(rateLimit as jest.Mock).mockReturnValueOnce(true).mockReturnValueOnce(false)
+  ;(auditGate as jest.Mock).mockResolvedValueOnce(true).mockResolvedValueOnce(false)
   expect((await POST(req())).status).toBe(403)
   expect((await POST(req())).status).toBe(403)
-  expect(rateLimit).toHaveBeenCalledWith("import:families:forbidden-audit:1", 1, 60_000)
+  expect(auditGate).toHaveBeenCalledWith("import:families:forbidden-audit:1", 60_000)
   expect(logAudit).toHaveBeenCalledTimes(1)
 })
 
 it("429 when rate-limited", async () => {
-  ;(rateLimit as jest.Mock).mockReturnValue(false)
+  ;(rateLimit as jest.Mock).mockResolvedValue(false)
   expect((await POST(req())).status).toBe(429)
 })
 
 it("audits only the first 429 per window", async () => {
   // main bucket denies; audit bucket allows once, then denies
-  ;(rateLimit as jest.Mock).mockReturnValueOnce(false).mockReturnValueOnce(true)
-  ;(rateLimit as jest.Mock).mockReturnValueOnce(false).mockReturnValueOnce(false)
+  ;(rateLimit as jest.Mock).mockResolvedValue(false)
+  ;(auditGate as jest.Mock).mockResolvedValueOnce(true).mockResolvedValueOnce(false)
   expect((await POST(req())).status).toBe(429)
   expect((await POST(req())).status).toBe(429)
-  expect(rateLimit).toHaveBeenNthCalledWith(2, "import:families:throttle-audit:1", 1, 60_000)
+  expect(auditGate).toHaveBeenCalledWith("import:families:throttle-audit:1", 60_000)
   const rateAudits = (logAudit as jest.Mock).mock.calls.filter((c) => c[4]?.reason === "rate limited")
   expect(rateAudits).toHaveLength(1)
 })
@@ -113,22 +114,22 @@ it("413 when the row cap is exceeded", async () => {
   mockParse.mockReturnValue({ rows: Array.from({ length: 5001 }, (_, i) => row("F", `P${i}`)), errors: [] })
   const res = await POST(req())
   expect(res.status).toBe(413)
-  expect(prisma.family.upsert).not.toHaveBeenCalled()
+  expect(prisma.family.createMany).not.toHaveBeenCalled()
 })
 
-it("upserts each distinct family once, not once per member", async () => {
+it("inserts each distinct family once, not once per member", async () => {
   mockParse.mockReturnValue({ rows: [row("Smith", "A"), row("Smith", "B")], errors: [] })
   ;(prisma.person.createMany as jest.Mock).mockResolvedValue({ count: 2 })
   const res = await POST(req())
   const body = await res.json()
-  expect(prisma.family.upsert).toHaveBeenCalledTimes(1)
+  expect(prisma.family.createMany).toHaveBeenCalledTimes(1)
   expect(body).toMatchObject({ imported: 2, skipped: 0 })
 })
 
-it("scopes the upsert match to non-archived families", async () => {
+it("scopes the family match to non-archived families", async () => {
   mockParse.mockReturnValue({ rows: [row("Smith", "A")], errors: [] })
   await POST(req())
-  expect(prisma.family.upsert).toHaveBeenCalledWith(
+  expect(prisma.family.findFirst).toHaveBeenCalledWith(
     expect.objectContaining({ where: { name: "Smith", archivedAt: null } })
   )
 })
@@ -136,12 +137,11 @@ it("scopes the upsert match to non-archived families", async () => {
 it("surfaces a row error instead of resurrecting members when the name collides with an archived family", async () => {
   mockParse.mockReturnValue({ rows: [row("Smith", "A")], errors: [] })
   // Name is globally unique — scoping the upsert match to archivedAt: null
-  // means an archived "Smith" no longer matches, so the create() attempt
-  // hits the unique constraint instead of silently resurrecting a member
+  // means an archived "Smith" no longer matches, so the createMany insert
+  // is skipped (count 0) and no active family matches, so it errors instead of silently resurrecting a member
   // under the frozen archived family.
-  ;(prisma.family.upsert as jest.Mock).mockRejectedValue(
-    new Error("Unique constraint failed on the fields: (`name`)")
-  )
+  ;(prisma.family.createMany as jest.Mock).mockResolvedValue({ count: 0 })
+  ;(prisma.family.findFirst as jest.Mock).mockResolvedValue(null)
   const res = await POST(req())
   const body = await res.json()
   expect(body.imported).toBe(0)
@@ -160,11 +160,38 @@ it("skips a member that already exists — never overwrites", async () => {
   expect(createArg.map((d: { firstName: string }) => d.firstName)).toEqual(["B"])
 })
 
-it("runs the family upsert and member insert in one transaction per family", async () => {
+it("runs the family insert and member insert in one transaction per family", async () => {
   mockParse.mockReturnValue({ rows: [row("Smith", "A"), row("Jones", "B")], errors: [] })
   ;(prisma.person.createMany as jest.Mock).mockResolvedValue({ count: 1 })
   await POST(req())
   expect(prisma.$transaction).toHaveBeenCalledTimes(2)
+})
+
+it("records a family id as created only when its insert wrote the row", async () => {
+  mockParse.mockReturnValue({ rows: [row("Smith", "A"), row("Jones", "B")], errors: [] })
+  // Smith: this import inserted it (count 1). Jones: a racing import won the insert (count 0).
+  ;(prisma.family.createMany as jest.Mock).mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 })
+  ;(prisma.family.findFirst as jest.Mock).mockResolvedValueOnce({ id: 10 }).mockResolvedValueOnce({ id: 11 })
+  ;(prisma.person.createMany as jest.Mock).mockResolvedValue({ count: 1 })
+  await POST(req())
+  expect(prisma.family.createMany).toHaveBeenCalledWith(expect.objectContaining({ skipDuplicates: true }))
+  expect(logAudit).toHaveBeenCalledWith(
+    1,
+    "IMPORT_CSV",
+    "Family",
+    undefined,
+    expect.objectContaining({ createdFamilyIds: [10], familiesProcessed: 2 }),
+    undefined
+  )
+})
+
+it("reports a member-number clash when nothing was inserted and no active family matches", async () => {
+  mockParse.mockReturnValue({ rows: [{ ...row("Smith", "A"), family: { ...row("Smith", "A").family, memberNo: "M1" } }], errors: [] })
+  ;(prisma.family.createMany as jest.Mock).mockResolvedValue({ count: 0 })
+  ;(prisma.family.findFirst as jest.Mock).mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 99 })
+  const body = await (await POST(req())).json()
+  expect(body.errors[0].message).toBe("A X: member number already in use")
+  expect(prisma.person.createMany).not.toHaveBeenCalled()
 })
 
 it("reports row errors for the whole family when the member insert fails", async () => {
@@ -182,9 +209,9 @@ it("audits a row-cap rejection", async () => {
 })
 
 it("audits a rate-limit rejection", async () => {
-  ;(rateLimit as jest.Mock).mockReturnValueOnce(false).mockReturnValueOnce(true)
+  ;(rateLimit as jest.Mock).mockResolvedValueOnce(false)
   expect((await POST(req())).status).toBe(429)
-  expect(logger.warn).toHaveBeenCalledWith("CSV import rejected: rate limited", {})
+  expect(logger.warn).toHaveBeenCalledWith("CSV import rejected: rate limited", { actor: 1 })
   expect(logAudit).toHaveBeenCalledWith(
     expect.anything(), "IMPORT_CSV_REJECTED", "Family", undefined, { reason: "rate limited" }, undefined
   )
@@ -231,9 +258,9 @@ it("does not report a timeout for a non-P2028 error whose message mentions a clo
   expect(body.errors[0].message).not.toContain("timed out")
 })
 
-it("reports a PII-free row error when a family upsert fails on a memberNo clash", async () => {
+it("reports a PII-free row error when a family insert fails on a memberNo clash", async () => {
   mockParse.mockReturnValue({ rows: [row("Smith", "A")], errors: [] })
-  ;(prisma.family.upsert as jest.Mock).mockRejectedValue(
+  ;(prisma.family.createMany as jest.Mock).mockRejectedValue(
     new Error("Unique constraint failed on the fields: (`memberNo`)")
   )
   const res = await POST(req())

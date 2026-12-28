@@ -32,7 +32,7 @@ import {
 import type { ActionResultWithSuccess } from "./types"
 
 const emptyToNull = (max: number) =>
-  z.string().max(max, "Too long").optional().transform((v) => v?.trim() || null)
+  z.string().max(max, `Must be ${max} characters or fewer`).optional().transform((v) => v?.trim() || null)
 
 const UsageSchema = z
   .object({
@@ -500,7 +500,7 @@ async function emailCancellation(settings: VenueUsageSettings, rows: VenueUsageL
   return {}
 }
 
-const OptionalEmail = z.union([z.literal(""), z.string().max(254).refine(isValidEmail, "Enter a valid email address")])
+const OptionalEmail = z.union([z.literal(""), z.string().max(254, "Must be 254 characters or fewer").refine(isValidEmail, "Enter a valid email address")])
 
 /**
  * Comma/semicolon/newline-separated address list, validated and normalised to "a@x.com, b@y.com".

@@ -50,7 +50,7 @@ export async function sendFamilyUpdateInvite(
   // An archived family's link would only show "expired": refuse instead of wasting an email.
   if (!family || family.archivedAt) return { error: "Family not found" }
 
-  const parsedEmail = z.string().email().max(255).safeParse(email.trim())
+  const parsedEmail = z.string().email("Invalid email address").max(255, "Must be 255 characters or fewer").safeParse(email.trim())
   if (!parsedEmail.success) return { error: "A valid email address is required" }
 
   // One unreviewed submission at a time: if a member already submitted an
@@ -155,7 +155,7 @@ export async function submitFamilyUpdate(input: SubmitInput): Promise<ActionResu
   // so one visitor cannot exhaust every family's allowance.
   const tokenKey = hashInviteToken(input.token).slice(0, 16)
   const rateKey = ip === "unknown" ? `familyUpdate:unknown:${tokenKey}` : `familyUpdate:${ip}`
-  if (!rateLimit(rateKey, 5, 10 * 60_000)) return { error: "Too many requests" }
+  if (!await rateLimit(rateKey, 5, 10 * 60_000)) return { error: "Too many requests" }
   // Public form: generic message, never the admin wording.
   if (await featureGuard("familyUpdates")) return { error: PUBLIC_FEATURE_OFF_MESSAGE }
 
