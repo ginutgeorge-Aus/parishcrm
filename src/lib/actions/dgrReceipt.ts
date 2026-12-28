@@ -595,7 +595,32 @@ function alreadyHandled(message: string): boolean {
 }
 
 /**
+ * Pick the unsent receipts for one bulk run: up to BULK_SEND_CAP + 1 rows (the extra one signals "more remain").
+ * Never-attempted drafts go first; failed receipts only use the capacity left over, so a run of
+ * persistently failing receipts can never keep later drafts from being attempted.
+ */
+async function selectBulkSendRows(year: number): Promise<{ id: number; receiptNo: string }[]> {
+  const drafts = await prisma.dgrReceipt.findMany({
+    where: { fyEndYear: year, status: DGR_STATUS.DRAFT },
+    orderBy: { seq: "asc" },
+    take: BULK_SEND_CAP + 1,
+    select: { id: true, receiptNo: true },
+  })
+  if (drafts.length > BULK_SEND_CAP) return drafts
+  // A concurrent send can move a selected draft to FAILED between the two reads: exclude those ids so the
+  // same receipt is never counted twice (which would fake a "more remain" signal at exactly the cap).
+  const retries = await prisma.dgrReceipt.findMany({
+    where: { fyEndYear: year, status: DGR_STATUS.FAILED, id: { notIn: drafts.map((d) => d.id) } },
+    orderBy: { seq: "asc" },
+    take: BULK_SEND_CAP + 1 - drafts.length,
+    select: { id: true, receiptNo: true },
+  })
+  return [...drafts, ...retries]
+}
+
+/**
  * Email every unsent (DRAFT or FAILED) DGR receipt of one financial year, one after another.
+ * DRAFT receipts are attempted before FAILED ones, so failures that keep recurring cannot starve later drafts.
  * ADMIN/PASTOR only. Each receipt goes through {@link sendDgrReceipt}, so claiming, freezing,
  * audit and failure handling are identical to a single send; a failure on one receipt never stops the rest.
  *
@@ -611,12 +636,7 @@ export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error
     },
     [fyEndYear],
     async (_ctx, [year]) => {
-      const rows = await prisma.dgrReceipt.findMany({
-        where: { fyEndYear: year, status: { in: [DGR_STATUS.DRAFT, DGR_STATUS.FAILED] } },
-        orderBy: { seq: "asc" },
-        take: BULK_SEND_CAP + 1,
-        select: { id: true, receiptNo: true },
-      })
+      const rows = await selectBulkSendRows(year)
       if (rows.length === 0) return { error: "There are no unsent receipts for this financial year." }
       const batch = rows.slice(0, BULK_SEND_CAP)
       const more = rows.length > BULK_SEND_CAP
