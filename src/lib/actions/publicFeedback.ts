@@ -12,6 +12,7 @@ import { escapeLine, buildIssueTitle, buildIssueBody, type IssueClientContext } 
 import type { ActionResultWithSuccess } from "./types"
 import { APP_LOCALE, APP_TIMEZONE } from "@/lib/appConfig"
 import { zoneLabel } from "@/lib/dates"
+import { feedbackClientSchema } from "@/lib/feedbackClientSchema"
 import { redactPagePath } from "@/lib/redactPagePath"
 import { resolveClientIp } from "@/lib/clientIp"
 import { escapeHtml } from "@/lib/escapeHtml"
@@ -25,25 +26,17 @@ const GLOBAL_WINDOW_MS = 24 * 60 * 60 * 1000
 const guided = (label: string) =>
   z.string().trim().min(1, `${label} is required`).max(500, `${label} is too long`)
 
-const clientSchema = z
-  .object({
-    userAgent: z.string().max(500).optional(),
-    language: z.string().max(50).optional(),
-    viewport: z.string().max(40).optional(),
-    screen: z.string().max(40).optional(),
-    dpr: z.number().finite().optional(),
-  })
-  .optional()
+const clientSchema = feedbackClientSchema
 
 // App-relative pathname only — restrict to safe path chars so nothing can be
 // injected into the **Page:** line. `[` and `]` allowed for redacted paths like /venue/[token].
-const pageUrl = z.string().regex(/^\/[\w\-./?=&%[\]]*$/, "Invalid page URL").max(300).optional()
+const pageUrl = z.string().regex(/^\/[\w\-./?=&%[\]]*$/, "Invalid page URL").max(300, "Must be 300 characters or fewer").optional()
 
 // Empty string is treated as "not provided"; any non-empty value must be a
 // valid email. Bounded length either way.
-const reporterEmail = z.union([z.literal(""), z.string().trim().email("Please enter a valid email").max(200)]).optional()
+const reporterEmail = z.union([z.literal(""), z.string().trim().email("Please enter a valid email").max(200, "Must be 200 characters or fewer")]).optional()
 
-const shared = { reporterEmail, pageUrl, turnstileToken: z.string().max(3000).optional(), website: z.string().max(200).optional(), client: clientSchema }
+const shared = { reporterEmail, pageUrl, turnstileToken: z.string().max(3000, "Must be 3,000 characters or fewer").optional(), website: z.string().max(200, "Must be 200 characters or fewer").optional(), client: clientSchema }
 
 const BugSchema = z.object({
   type: z.literal("BUG"),
@@ -55,7 +48,7 @@ const BugSchema = z.object({
 const FeedbackSchema = z.object({
   type: z.literal("FEEDBACK"),
   what: guided("Your feedback"),
-  why: z.string().trim().max(500, "Too long").optional(),
+  why: z.string().trim().max(500, "Must be 500 characters or fewer").optional(),
   ...shared,
 })
 const Schema = z.discriminatedUnion("type", [BugSchema, FeedbackSchema])

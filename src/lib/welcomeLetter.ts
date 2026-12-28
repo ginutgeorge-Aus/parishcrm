@@ -22,11 +22,11 @@ export type WelcomeLetterModel = {
 // Bound every field before it reaches pdfkit — any canEdit user can POST here,
 // so an unbounded/malformed payload must not throw a 500 or render a huge PDF.
 const BankAccountSchema = z.object({
-  fundLabel: z.string().max(120),
-  bank: z.string().max(100),
-  bsb: z.string().max(20),
-  account: z.string().max(30),
-  accountName: z.string().max(120),
+  fundLabel: z.string().max(120, "Must be 120 characters or fewer"),
+  bank: z.string().max(100, "Must be 100 characters or fewer"),
+  bsb: z.string().max(20, "Must be 20 characters or fewer"),
+  account: z.string().max(30, "Must be 30 characters or fewer"),
+  accountName: z.string().max(120, "Must be 120 characters or fewer"),
   taxDeductible: z.boolean(),
 })
 
@@ -38,25 +38,25 @@ const MAX_LETTER_BODY = 20000
 
 /** Zod schema bounding every WelcomeLetterModel field before rendering/sending. */
 export const ModelSchema = z.object({
-  date: z.string().max(40),
-  addresseeName: z.string().max(400),
-  addressLines: z.array(z.string().max(500)).max(10),
-  greetingName: z.string().max(400),
-  memberNo: z.string().max(50).nullable(),
+  date: z.string().max(40, "Must be 40 characters or fewer"),
+  addresseeName: z.string().max(400, "Must be 400 characters or fewer"),
+  addressLines: z.array(z.string().max(500, "Must be 500 characters or fewer")).max(10, "Must have 10 entries or fewer"),
+  greetingName: z.string().max(400, "Must be 400 characters or fewer"),
+  memberNo: z.string().max(50, "Must be 50 characters or fewer").nullable(),
   includeTransfer: z.boolean(),
-  transferChurch: z.string().max(400),
-  members: z.array(z.string().max(400)).max(MAX_LETTER_MEMBERS),
-  bodyIntro: z.string().max(MAX_LETTER_BODY),
-  contributionsIntro: z.string().max(MAX_LETTER_BODY),
-  bodyClosing: z.string().max(MAX_LETTER_BODY),
-  bankAccounts: z.array(BankAccountSchema).max(4),
-  signerName: z.string().max(120),
-  signerTitle: z.string().max(120),
+  transferChurch: z.string().max(400, "Must be 400 characters or fewer"),
+  members: z.array(z.string().max(400, "Must be 400 characters or fewer")).max(MAX_LETTER_MEMBERS, `Must have ${MAX_LETTER_MEMBERS} entries or fewer`),
+  bodyIntro: z.string().max(MAX_LETTER_BODY, `Must be ${MAX_LETTER_BODY} characters or fewer`),
+  contributionsIntro: z.string().max(MAX_LETTER_BODY, `Must be ${MAX_LETTER_BODY} characters or fewer`),
+  bodyClosing: z.string().max(MAX_LETTER_BODY, `Must be ${MAX_LETTER_BODY} characters or fewer`),
+  bankAccounts: z.array(BankAccountSchema).max(4, "Must have 4 entries or fewer"),
+  signerName: z.string().max(120, "Must be 120 characters or fewer"),
+  signerTitle: z.string().max(120, "Must be 120 characters or fewer"),
   church: z.object({
-    name: z.string().max(200),
-    address: z.string().max(500),
-    abn: z.string().max(40),
-    email: z.string().max(255),
+    name: z.string().max(200, "Must be 200 characters or fewer"),
+    address: z.string().max(500, "Must be 500 characters or fewer"),
+    abn: z.string().max(40, "Must be 40 characters or fewer"),
+    email: z.string().max(255, "Must be 255 characters or fewer"),
   }),
 })
 
