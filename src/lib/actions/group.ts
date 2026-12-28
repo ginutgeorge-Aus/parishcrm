@@ -192,7 +192,7 @@ export async function searchGroupCandidates(groupId: number, query: string): Pro
   // A retained organiser link must not search for an archived group.
   const live = await prisma.group.findFirst({ where: { id: groupId, archivedAt: null }, select: { id: true } })
   if (!live) return { error: GROUP_GONE }
-  if (!rateLimit(`group-search:${g.actor}`, SEARCH_LIMIT, SEARCH_WINDOW_MS)) return { error: TOO_MANY_SEARCHES }
+  if (!await rateLimit(`group-search:${g.actor}`, SEARCH_LIMIT, SEARCH_WINDOW_MS)) return { error: TOO_MANY_SEARCHES }
   const terms = q.split(/\s+/).slice(0, 3)
   const people = await prisma.person.findMany({
     where: {

@@ -36,7 +36,7 @@ export async function GET(
 
   // Each hit decrypts a blob + filename server-side — every sibling
   // export route caps per-user volume the same way; this one had no throttle.
-  if (!rateLimit(`attachment:${actorId(session)}`, 30, 60_000)) {
+  if (!await rateLimit(`attachment:${actorId(session)}`, 30, 60_000)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 })
   }
 

@@ -1,5 +1,6 @@
 /** @jest-environment node */
 
+jest.mock("@/lib/rateLimit", () => jest.requireActual("@/test-utils/memoryRateLimit"))
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({
   prisma: {
@@ -18,7 +19,7 @@ import { GET } from "@/app/api/people/[id]/export/route"
 import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { logAudit } from "@/lib/audit"
-import { __resetRateLimit } from "@/lib/rateLimit"
+import { __resetRateLimit } from "@/test-utils/memoryRateLimit"
 import { NextRequest } from "next/server"
 
 const mockAuth = auth as jest.Mock

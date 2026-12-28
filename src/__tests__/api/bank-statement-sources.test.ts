@@ -1,4 +1,5 @@
 /** @jest-environment node */
+jest.mock("@/lib/rateLimit", () => jest.requireActual("@/test-utils/memoryRateLimit"))
 
 jest.mock("@/lib/featureFlags")
 import { POST } from "@/app/api/import/bank-statement/route"

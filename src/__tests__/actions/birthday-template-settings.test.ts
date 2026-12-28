@@ -1,5 +1,6 @@
 /** @jest-environment node */
 jest.mock("@/lib/featureFlags")
+jest.mock("@/lib/rateLimit", () => jest.requireActual("@/test-utils/memoryRateLimit"))
 import { updateBirthdayTemplate, getBirthdayTemplate, sendTestBirthdayEmail, sendTestAnniversaryEmail } from "@/lib/actions/settings"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
@@ -21,7 +22,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { sendEmail } from "@/lib/email"
 import { logAudit } from "@/lib/audit"
-import { __resetRateLimit } from "@/lib/rateLimit"
+import { __resetRateLimit } from "@/test-utils/memoryRateLimit"
 
 const fd = (o: Record<string, string>) => {
   const f = new FormData()

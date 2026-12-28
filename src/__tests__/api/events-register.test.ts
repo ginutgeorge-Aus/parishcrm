@@ -1,4 +1,5 @@
 /** @jest-environment node */
+jest.mock("@/lib/rateLimit", () => jest.requireActual("@/test-utils/memoryRateLimit"))
 jest.mock("@/lib/featureFlags")
 import { POST } from "@/app/api/events/[slug]/register/route"
 import { prisma } from "@/lib/prisma"
@@ -21,10 +22,21 @@ jest.mock("@/lib/prisma", () => ({
     $transaction: jest.fn(),
   },
 }))
-jest.mock("@/lib/dbRateLimit", () => ({
-  dbRateLimit: jest.fn(() => Promise.resolve(true)),
-  dbRateLimitCharge: jest.fn(async () => ({ allowed: true, windowResetAt: null })),
-}))
+jest.mock("@/lib/dbRateLimit", () => {
+  // Counting fake so the per-recipient cap (5/hr) is enforced; event/global budgets stay far above test volume.
+  const counts = new Map<string, number>()
+  return {
+    dbRateLimit: jest.fn(() => Promise.resolve(true)),
+    dbRateLimitCharge: jest.fn(async (key: string, limit: number) => {
+      const n = (counts.get(key) ?? 0) + 1
+      if (n > limit) return { allowed: false, windowResetAt: null }
+      counts.set(key, n)
+      return { allowed: true, windowResetAt: new Date(0) }
+    }),
+    dbRateLimitRefund: jest.fn(() => Promise.resolve()),
+    __resetCounts: () => counts.clear(),
+  }
+})
 jest.mock("@/lib/crypto", () => ({
   encrypt: jest.fn((v: string) => `enc:${v}`),
   decrypt: jest.fn((v: string) => v.replace(/^enc:/, "")),
@@ -36,6 +48,9 @@ jest.mock("@/lib/crypto", () => ({
 jest.mock("@/lib/email", () => ({
   sendRegistrationConfirmationEmail: jest.fn(async () => {}),
 }))
+
+// The counting fake persists across tests; start each from an empty per-recipient count.
+beforeEach(() => (jest.requireMock("@/lib/dbRateLimit") as { __resetCounts: () => void }).__resetCounts())
 
 // Unique IP per request (keeps recipient/IP keys independent across tests).
 // Pass an explicit ip to assert the limiter key.

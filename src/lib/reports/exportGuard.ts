@@ -17,7 +17,7 @@ export async function guardAccountingExport(key: string): Promise<NextResponse |
     return NextResponse.json({ error: "Forbidden" }, { status: 403 })
   }
   const actor = actorId(session)
-  if (!rateLimit(`export:${key}:${actor}`, 10, 60_000)) {
+  if (!await rateLimit(`export:${key}:${actor}`, 10, 60_000)) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 })
   }
   return { actor }
