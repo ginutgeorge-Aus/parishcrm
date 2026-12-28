@@ -47,9 +47,9 @@ const ymd = (label: string) =>
   z.string().refine(isRealCalendarDate, `Invalid ${label}`)
 
 const InvoiceLineInputSchema = z.object({
-  description: z.string().trim().min(1, "Each line needs a description").max(500, "Too long"),
+  description: z.string().trim().min(1, "Each line needs a description").max(500, "Must be 500 characters or fewer"),
   qty: z.coerce.string().regex(/^(?!0+$)\d{1,4}$/, "Quantity must be a whole number from 1 to 9999"),
-  unitPrice: z.string().max(12, "Too long").regex(MONEY_DECIMAL_RE, "Unit price must be a dollar amount with up to 2 decimals"),
+  unitPrice: z.string().max(12, "Must be 12 characters or fewer").regex(MONEY_DECIMAL_RE, "Unit price must be a dollar amount with up to 2 decimals"),
   gst: z.boolean(),
 })
 
@@ -57,17 +57,17 @@ const InvoiceDraftSchema = z
   .object({
     recipientKind: z.enum(["person", "customer", "none"]),
     recipientId: z.string(),
-    recipientName: z.string().trim().min(1, "Recipient name is required").max(200, "Too long"),
-    recipientEmail: z.string().trim().max(254, "Too long")
+    recipientName: z.string().trim().min(1, "Recipient name is required").max(200, "Must be 200 characters or fewer"),
+    recipientEmail: z.string().trim().max(254, "Must be 254 characters or fewer")
       .refine((e) => e === "" || isValidEmail(e), "Enter a valid email"),
-    recipientAddress: z.string().trim().max(500, "Too long"),
+    recipientAddress: z.string().trim().max(500, "Must be 500 characters or fewer"),
     recipientAbn: z.string().trim().transform((v) => v.replace(/\s/g, ""))
       .refine((v) => v === "" || /^\d{11}$/.test(v), "ABN must be 11 digits").optional(),
     issueDate: ymd("issue date"),
     dueDate: ymd("due date"),
     accountId: z.string().regex(/^\d+$/, "Choose an income account"),
     fundId: z.string().regex(/^\d*$/, "Invalid fund"),
-    notes: z.string().trim().max(2000, "Too long"),
+    notes: z.string().trim().max(2000, "Must be 2,000 characters or fewer"),
     lines: z.array(InvoiceLineInputSchema).min(1, "Add at least one line").max(INVOICE_MAX_LINES, "Too many lines"),
   })
   .refine((d) => d.dueDate >= d.issueDate, { message: "Due date must be on or after the issue date" })

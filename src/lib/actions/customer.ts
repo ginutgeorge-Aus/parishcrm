@@ -23,12 +23,12 @@ export type CustomerView = {
 }
 
 const CustomerSchema = z.object({
-  name: z.string().trim().min(1, "Name is required").max(200, "Too long"),
+  name: z.string().trim().min(1, "Name is required").max(200, "Must be 200 characters or fewer"),
   abn: z.string().trim().transform((v) => v.replace(/\s/g, "")).refine((v) => v === "" || /^\d{11}$/.test(v), "ABN must be 11 digits"),
-  email: z.string().trim().max(254, "Too long").refine((v) => v === "" || isValidEmail(v), "Enter a valid email"),
-  phone: z.string().trim().max(40, "Too long"),
-  address: z.string().trim().max(500, "Too long"),
-  notes: z.string().trim().max(2000, "Too long"),
+  email: z.string().trim().max(254, "Must be 254 characters or fewer").refine((v) => v === "" || isValidEmail(v), "Enter a valid email"),
+  phone: z.string().trim().max(40, "Must be 40 characters or fewer"),
+  address: z.string().trim().max(500, "Must be 500 characters or fewer"),
+  notes: z.string().trim().max(2000, "Must be 2,000 characters or fewer"),
 })
 
 

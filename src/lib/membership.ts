@@ -11,40 +11,40 @@ const emailRule = z.string().trim().max(255, EMAIL_MSG).refine(isValidEmail, EMA
 // requires .max() on all Zod strings on public/action surfaces).
 
 const person = z.object({
-  name: z.string().trim().min(1).max(200, "Too long"),
+  name: z.string().trim().min(1).max(200, "Must be 200 characters or fewer"),
   gender: z.enum(["MALE", "FEMALE", "OTHER"]).nullable(),
-  dateOfBirth: z.string().max(30, "Too long").nullable(),
+  dateOfBirth: z.string().max(30, "Must be 30 characters or fewer").nullable(),
   email: emailRule,
-  mobile: z.string().max(50, "Too long").nullable(),
-  address: z.string().trim().min(1).max(500, "Too long"),
-  suburb: z.string().trim().min(1).max(200, "Too long"),
-  state: z.string().trim().min(1).max(100, "Too long"),
-  postcode: z.string().trim().min(1).max(20, "Too long"),
-  qualificationProfession: z.string().max(500, "Too long").nullable(),
-  motherParish: z.string().max(200, "Too long").nullable(),
-  addressInIndia: z.string().max(500, "Too long").nullable(),
-  dateOfArrivalNsw: z.string().max(50, "Too long").nullable(),
+  mobile: z.string().max(50, "Must be 50 characters or fewer").nullable(),
+  address: z.string().trim().min(1).max(500, "Must be 500 characters or fewer"),
+  suburb: z.string().trim().min(1).max(200, "Must be 200 characters or fewer"),
+  state: z.string().trim().min(1).max(100, "Must be 100 characters or fewer"),
+  postcode: z.string().trim().min(1).max(20, "Must be 20 characters or fewer"),
+  qualificationProfession: z.string().max(500, "Must be 500 characters or fewer").nullable(),
+  motherParish: z.string().max(200, "Must be 200 characters or fewer").nullable(),
+  addressInIndia: z.string().max(500, "Must be 500 characters or fewer").nullable(),
+  dateOfArrivalNsw: z.string().max(50, "Must be 50 characters or fewer").nullable(),
   maritalStatus: z.enum(["MARRIED", "UNMARRIED"]).nullable(),
   transferCertFurnished: z.boolean().nullable(),
 })
 
-const row = z.object({ name: z.string().trim().min(1).max(200, "Too long"), sex: z.string().max(20, "Too long").nullable(), dateOfBirth: z.string().max(30, "Too long").nullable() })
+const row = z.object({ name: z.string().trim().min(1).max(200, "Must be 200 characters or fewer"), sex: z.string().max(20, "Must be 20 characters or fewer").nullable(), dateOfBirth: z.string().max(30, "Must be 30 characters or fewer").nullable() })
 
 export const membershipPayloadSchema = z.object({
   personal: person,
   spouse: z
-    .object({ name: z.string().trim().min(1).max(200, "Too long"), dateOfBirth: z.string().max(30, "Too long").nullable(),
+    .object({ name: z.string().trim().min(1).max(200, "Must be 200 characters or fewer"), dateOfBirth: z.string().max(30, "Must be 30 characters or fewer").nullable(),
       // dateOfMarriage is converted with `new Date()` before storage; a malformed
       // string yields an Invalid Date that Prisma rejects with an unhandled 500.
       // Reject it here so a direct API caller gets a clean validation error.
       // Strict YYYY-MM-DD calendar check: a rollover like 2025-02-31 is finite
       // but new Date() silently shifts it to March.
-      dateOfMarriage: z.string().max(50, "Too long").nullable().refine((v) => v === null || isRealCalendarDate(v), DATE_MSG),
-      parish: z.string().max(200, "Too long").nullable(), working: z.boolean().nullable(), email: emailRule.nullable() })
+      dateOfMarriage: z.string().max(50, "Must be 50 characters or fewer").nullable().refine((v) => v === null || isRealCalendarDate(v), DATE_MSG),
+      parish: z.string().max(200, "Must be 200 characters or fewer").nullable(), working: z.boolean().nullable(), email: emailRule.nullable() })
     .nullable(),
-  children: z.array(row.extend({ occupation: z.string().max(200, "Too long").nullable(), phoneEmail: z.string().max(255, "Too long").nullable() })).max(8, "Too many entries"),
-  dependents: z.array(row.extend({ relationship: z.string().max(200, "Too long").nullable(), phoneEmail: z.string().max(255, "Too long").nullable() })).max(8, "Too many entries"),
-  relativesInAustralia: z.array(z.object({ name: z.string().trim().min(1).max(200, "Too long"), place: z.string().max(200, "Too long").nullable(), relationship: z.string().max(200, "Too long").nullable(), phoneEmail: z.string().max(255, "Too long").nullable() })).max(6, "Too many entries"),
+  children: z.array(row.extend({ occupation: z.string().max(200, "Must be 200 characters or fewer").nullable(), phoneEmail: z.string().max(255, "Must be 255 characters or fewer").nullable() })).max(8, "Must have 8 entries or fewer"),
+  dependents: z.array(row.extend({ relationship: z.string().max(200, "Must be 200 characters or fewer").nullable(), phoneEmail: z.string().max(255, "Must be 255 characters or fewer").nullable() })).max(8, "Must have 8 entries or fewer"),
+  relativesInAustralia: z.array(z.object({ name: z.string().trim().min(1).max(200, "Must be 200 characters or fewer"), place: z.string().max(200, "Must be 200 characters or fewer").nullable(), relationship: z.string().max(200, "Must be 200 characters or fewer").nullable(), phoneEmail: z.string().max(255, "Must be 255 characters or fewer").nullable() })).max(6, "Must have 6 entries or fewer"),
   // Bounded like family.ts's MAX_MONTHLY_DUES_DOLLARS — an unbounded number
   // (e.g. 1e20) passes Zod, then overflows the Decimal(10,2) column at write
   // and throws inside an un-try/catched create(), crashing the public submit
@@ -52,15 +52,15 @@ export const membershipPayloadSchema = z.object({
   // Floor is the configurable membershipMinDues, enforced in
   // submitMembershipApplication — not here, because readPayload re-validates
   // stored payloads with this schema and must stay lenient.
-  subscription: z.object({ monthlyAmount: z.number().min(0).max(100_000, "Value is too large").finite() }),
+  subscription: z.object({ monthlyAmount: z.number().min(0).max(100_000, "Must be 100,000 or less").finite() }),
   // declaration.date is converted with `new Date()` before storage (signedDate);
   // guard the Invalid-Date crash the same way, matching family.ts's joinedDate
   // refine.
-  declaration: z.object({ place: z.string().max(200, "Too long").nullable(), date: z.string().max(50, "Too long").nullable().refine((v) => v === null || isRealCalendarDate(v), DATE_MSG) }),
+  declaration: z.object({ place: z.string().max(200, "Must be 200 characters or fewer").nullable(), date: z.string().max(50, "Must be 50 characters or fewer").nullable().refine((v) => v === null || isRealCalendarDate(v), DATE_MSG) }),
   // Overseas-field labels the applicant actually saw, stamped server-side by
   // submitMembershipApplication (client value ignored) so a later settings
   // change doesn't relabel old answers. Absent on pre- payloads.
-  fieldLabels: z.object({ homeAddress: z.string().max(80, "Too long").nullable(), arrivalDate: z.string().max(80, "Too long").nullable() }).optional(),
+  fieldLabels: z.object({ homeAddress: z.string().max(80, "Must be 80 characters or fewer").nullable(), arrivalDate: z.string().max(80, "Must be 80 characters or fewer").nullable() }).optional(),
 })
 
 export type MembershipPayload = z.infer<typeof membershipPayloadSchema>

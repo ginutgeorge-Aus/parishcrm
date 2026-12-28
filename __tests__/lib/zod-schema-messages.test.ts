@@ -47,7 +47,7 @@ function isZodChain(expr: ts.Expression): boolean {
  */
 function missingMessages(file: string): string[] {
   const text = fs.readFileSync(file, "utf8")
-  if (!/\.(max|email)\(/.test(text)) return []
+  if (!/\.\s*(max|email)\b/.test(text)) return []
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
   const bad: string[] = []
   const visit = (n: ts.Node): void => {
@@ -64,7 +64,27 @@ function missingMessages(file: string): string[] {
   return bad
 }
 
+/**
+ * Parse `code` as a standalone file and report offenders.
+ * @param code TS source
+ */
+function missingIn(code: string): string[] {
+  const f = path.join(process.cwd(), "fixture-zod.ts")
+  const spy = jest.spyOn(fs, "readFileSync").mockReturnValueOnce(code)
+  try {
+    return missingMessages(f)
+  } finally {
+    spy.mockRestore()
+  }
+}
+
 describe("zod schema messages", () => {
+  it("catches calls with whitespace before the parenthesis", () => {
+    expect(missingIn('import { z } from "zod"; const s = z.string().max (5)')).toHaveLength(1)
+    expect(missingIn('import { z } from "zod"; const s = z.string().email ()')).toHaveLength(1)
+    expect(missingIn('import { z } from "zod"; const s = z.string().max(5, "msg")')).toHaveLength(0)
+  })
+
   it("every z...max(n) and z...email() has a schema-level message", () => {
     const bad = sourceFiles(SRC).flatMap(missingMessages)
     expect(bad).toEqual([])

@@ -11,10 +11,10 @@ import { featureGuard } from "@/lib/featureFlags"
 import { isValidPgId } from "@/lib/validation"
 
 const NameKindSchema = z.object({
-  name: z.string().trim().min(1, "Name is required").max(60, "Too long"),
+  name: z.string().trim().min(1, "Name is required").max(60, "Must be 60 characters or fewer"),
   kind: z.enum(["BANK", "CASH"]),
 })
-const NameSchema = z.object({ name: z.string().trim().min(1, "Name is required").max(60, "Too long") })
+const NameSchema = z.object({ name: z.string().trim().min(1, "Name is required").max(60, "Must be 60 characters or fewer") })
 
 const BUSY = "Couldn't save the account. Try again."
 

@@ -30,13 +30,13 @@ const clientSchema = feedbackClientSchema
 
 // App-relative pathname only — restrict to safe path chars so nothing can be
 // injected into the **Page:** line. `[` and `]` allowed for redacted paths like /venue/[token].
-const pageUrl = z.string().regex(/^\/[\w\-./?=&%[\]]*$/, "Invalid page URL").max(300, "Too long").optional()
+const pageUrl = z.string().regex(/^\/[\w\-./?=&%[\]]*$/, "Invalid page URL").max(300, "Must be 300 characters or fewer").optional()
 
 // Empty string is treated as "not provided"; any non-empty value must be a
 // valid email. Bounded length either way.
-const reporterEmail = z.union([z.literal(""), z.string().trim().email("Please enter a valid email").max(200, "Too long")]).optional()
+const reporterEmail = z.union([z.literal(""), z.string().trim().email("Please enter a valid email").max(200, "Must be 200 characters or fewer")]).optional()
 
-const shared = { reporterEmail, pageUrl, turnstileToken: z.string().max(3000, "Too long").optional(), website: z.string().max(200, "Too long").optional(), client: clientSchema }
+const shared = { reporterEmail, pageUrl, turnstileToken: z.string().max(3000, "Must be 3,000 characters or fewer").optional(), website: z.string().max(200, "Must be 200 characters or fewer").optional(), client: clientSchema }
 
 const BugSchema = z.object({
   type: z.literal("BUG"),
@@ -48,7 +48,7 @@ const BugSchema = z.object({
 const FeedbackSchema = z.object({
   type: z.literal("FEEDBACK"),
   what: guided("Your feedback"),
-  why: z.string().trim().max(500, "Too long").optional(),
+  why: z.string().trim().max(500, "Must be 500 characters or fewer").optional(),
   ...shared,
 })
 const Schema = z.discriminatedUnion("type", [BugSchema, FeedbackSchema])

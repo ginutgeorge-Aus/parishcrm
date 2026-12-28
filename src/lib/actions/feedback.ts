@@ -24,7 +24,7 @@ const clientSchema = feedbackClientSchema
 
 // Client sends an app-relative pathname; restrict to safe path characters so
 // arbitrary markdown can't be injected into the **Page:** line.
-const pageUrl = z.string().regex(/^\/[\w\-./?=&%]*$/, "Invalid page URL").max(300, "Too long").optional()
+const pageUrl = z.string().regex(/^\/[\w\-./?=&%]*$/, "Invalid page URL").max(300, "Must be 300 characters or fewer").optional()
 
 const BugSchema = z.object({
   type: z.literal("BUG"),
@@ -38,7 +38,7 @@ const BugSchema = z.object({
 const IdeaSchema = z.object({
   type: z.enum(["FEATURE", "SUGGESTION"]),
   what: guidedField("Your request"),
-  why: z.string().trim().max(500, "Too long").optional(),
+  why: z.string().trim().max(500, "Must be 500 characters or fewer").optional(),
   pageUrl,
   client: clientSchema,
 })

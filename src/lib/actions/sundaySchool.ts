@@ -368,7 +368,7 @@ export async function searchEnrolCandidates(
       guard: canManageSundaySchool,
       feature: "sundaySchool",
       blockInDemo: true,
-      args: z.tuple([pgIdArg, z.string().max(200, "Too long"), z.boolean()]),
+      args: z.tuple([pgIdArg, z.string().max(200, "Must be 200 characters or fewer"), z.boolean()]),
     },
     [classId, query, childrenOnly],
     async ({ session }, [classId, query, childrenOnly]) => {

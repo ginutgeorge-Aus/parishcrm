@@ -67,4 +67,26 @@ function F() { const [s, a] = React.useActionState(act, undefined); return <form
   it("passes defaultValue without useActionState", () => {
     expect(count(`function F() { return <input defaultValue="x" /> }`)).toBe(0)
   })
+
+  it("flags an aliased useActionState import", () => {
+    expect(
+      count(`import { useActionState as useFormAction } from "react"
+function F() { useFormAction(act, undefined); return <input defaultValue="x" /> }`),
+    ).toBe(1)
+  })
+
+  it("passes a namespace-imported retaining hook", () => {
+    expect(
+      count(`import * as Forms from "@/components/shared/useRetainedForm"
+import React from "react"
+function F() { React.useActionState(act, undefined); Forms.useRetainedForm(act); return <input defaultValue="x" /> }`),
+    ).toBe(0)
+  })
+
+  it("passes an aliased retaining hook", () => {
+    expect(
+      count(`import { useKeepFormValues as keepVals } from "@/components/shared/useKeepFormValues"
+function F() { useActionState(act, undefined); keepVals(act); return <input defaultValue="x" /> }`),
+    ).toBe(0)
+  })
 })

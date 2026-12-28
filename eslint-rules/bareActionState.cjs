@@ -35,18 +35,28 @@ const rule = {
     const actionStateCalls = []
     let hasDefaultAttr = false
     let usesRetainingHook = false
+    // Local names bound to useActionState (aliased imports) and to the retaining
+    // hooks. Unaliased names always count, so files that do not import them
+    // through a named import (re-exports, test doubles) behave as before.
+    const actionStateNames = new Set(["useActionState"])
+    const retainingNames = new Set(RETAINING_HOOKS)
     return {
+      ImportDeclaration(node) {
+        for (const spec of node.specifiers) {
+          if (spec.type !== "ImportSpecifier") continue
+          const imported = spec.imported.type === "Identifier" ? spec.imported.name : spec.imported.value
+          if (imported === "useActionState") actionStateNames.add(spec.local.name)
+          else if (RETAINING_HOOKS.has(imported)) retainingNames.add(spec.local.name)
+        }
+      },
       CallExpression(node) {
         const callee = node.callee
         if (callee.type === "Identifier") {
-          if (callee.name === "useActionState") actionStateCalls.push(node)
-          else if (RETAINING_HOOKS.has(callee.name)) usesRetainingHook = true
-        } else if (
-          callee.type === "MemberExpression" &&
-          callee.property.type === "Identifier" &&
-          callee.property.name === "useActionState"
-        ) {
-          actionStateCalls.push(node)
+          if (actionStateNames.has(callee.name)) actionStateCalls.push(node)
+          else if (retainingNames.has(callee.name)) usesRetainingHook = true
+        } else if (callee.type === "MemberExpression" && callee.property.type === "Identifier") {
+          if (callee.property.name === "useActionState") actionStateCalls.push(node)
+          else if (RETAINING_HOOKS.has(callee.property.name)) usesRetainingHook = true
         }
       },
       JSXAttribute(node) {

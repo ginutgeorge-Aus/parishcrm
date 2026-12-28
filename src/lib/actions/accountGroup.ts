@@ -11,9 +11,9 @@ import { redirect } from "next/navigation"
 import { isValidPgId, isP2002, isP2034 } from "@/lib/validation"
 
 const AccountGroupSchema = z.object({
-  name: z.string().min(1, "Name is required").max(100, "Too long"),
+  name: z.string().min(1, "Name is required").max(100, "Must be 100 characters or fewer"),
   type: z.enum(["INCOME", "EXPENSE"]),
-  sortOrder: z.coerce.number().int().min(0).max(999, "Value is too large").default(0),
+  sortOrder: z.coerce.number().int().min(0).max(999, "Must be 999 or less").default(0),
 })
 
 import type { ActionResult } from "./types"
