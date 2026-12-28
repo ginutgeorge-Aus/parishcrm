@@ -658,7 +658,7 @@ export async function sendDgrReceiptsForYear(
       feature: "dgrReceipts",
       args: z.tuple([
         z.number({ error: "Choose a financial year." }).int({ error: "Choose a financial year." }).min(MIN_YEAR, { error: "Choose a financial year." }).max(MAX_YEAR, { error: "Choose a financial year." }),
-        z.number().int().min(0).max(2147483647).optional(),
+        z.number().int({ error: "Invalid continuation cursor." }).min(0, { error: "Invalid continuation cursor." }).max(2147483647, { error: "Invalid continuation cursor." }).optional(),
       ]),
     },
     [fyEndYear, failedAfterSeq],
@@ -697,7 +697,18 @@ export async function sendDgrReceiptsForYear(
       if (processed < batch.length) message += ` Stopped early after a delivery problem; ${batch.length - processed} receipts were not attempted.`
       if (more) message += ` More unsent receipts remain; run it again.`
       // Anything other than a complete run is returned as an error so the confirm dialog stays open and shows it.
-      const complete = failed.length === 0 && check.length === 0 && processed === batch.length && !more
+      let complete = failed.length === 0 && check.length === 0 && processed === batch.length && !more
+      // The cursor-filtered tail finished, but failed receipts at or before the cursor were skipped: report them
+      // as remaining work (no cursor, so the next run retries from the oldest failure).
+      if (complete && !wrapped && (cursor ?? 0) > 0) {
+        const skipped = await prisma.dgrReceipt.count({
+          where: { fyEndYear: year, status: DGR_STATUS.FAILED, seq: { lte: cursor ?? 0 } },
+        })
+        if (skipped > 0) {
+          complete = false
+          message += ` ${skipped} earlier failed receipts were skipped and still need sending; run it again.`
+        }
+      }
       const next = more && nextCursor > 0 ? { nextFailedAfterSeq: nextCursor } : {}
       return complete ? { success: message } : { error: message, ...next }
     }
