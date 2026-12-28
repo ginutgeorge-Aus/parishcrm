@@ -11,7 +11,7 @@ jest.mock("@/lib/stripe", () => {
   const webhooks = { constructEvent: jest.fn() }
   const refunds = { create: jest.fn() }
   const checkout = { sessions: { list: jest.fn() } }
-  return { getStripe: () => ({ webhooks, refunds, checkout }), STRIPE_API_VERSION: "2026-11-18.endive" }
+  return { getStripe: () => ({ webhooks, refunds, checkout }), STRIPE_API_VERSION: "2026-12-16.endive" }
 })
 jest.mock("@/lib/eventRegistrationPersist", () => ({ persistRegistration: jest.fn() }))
 // No fundraiser checkouts in this flow; the stale-price retry is covered in fundraiserCheckout.test.ts.
