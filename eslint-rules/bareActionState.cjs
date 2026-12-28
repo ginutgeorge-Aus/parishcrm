@@ -54,7 +54,7 @@ const rule = {
         if (callee.type === "Identifier") {
           if (actionStateNames.has(callee.name)) actionStateCalls.push(node)
           else if (retainingNames.has(callee.name)) usesRetainingHook = true
-        } else if (callee.type === "MemberExpression" && callee.property.type === "Identifier") {
+        } else if (callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier") {
           if (callee.property.name === "useActionState") actionStateCalls.push(node)
           else if (RETAINING_HOOKS.has(callee.property.name)) usesRetainingHook = true
         }

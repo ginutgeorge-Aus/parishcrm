@@ -89,4 +89,10 @@ function F() { React.useActionState(act, undefined); Forms.useRetainedForm(act);
 function F() { useActionState(act, undefined); keepVals(act); return <input defaultValue="x" /> }`),
     ).toBe(0)
   })
+
+  it("does not treat a computed key variable as a retaining hook", () => {
+    expect(
+      count(`function F() { useActionState(act, undefined); helpers[useRetainedForm](); return <input defaultValue="x" /> }`),
+    ).toBe(1)
+  })
 })
