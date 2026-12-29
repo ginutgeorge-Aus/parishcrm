@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation"
 import Link from "next/link"
 import { auth } from "@/auth"
+import { prisma } from "@/lib/prisma"
 import { actorId } from "@/lib/actor"
 import { canViewAccounting, canAccessAccounting } from "@/lib/roleGuard"
 import { logAudit } from "@/lib/audit"
@@ -44,8 +45,12 @@ export default async function DgrReceiptsPage(props: Readonly<Props>) {
   const rows = result
 
   const canManage = canAccessAccounting(session?.user?.role)
-  // Drives the bulk-send button; only meaningful when one year is selected (the list is capped, so it may undercount on huge years).
-  const unsentCount = rows.filter((r) => r.status === "DRAFT" || r.status === "FAILED").length
+  // Drives the bulk-send button for one selected year. Counted in the database: the list above is capped
+  // and could miss an older unsent receipt.
+  const unsentCount =
+    canManage && fyEndYear
+      ? await prisma.dgrReceipt.count({ where: { fyEndYear, status: { in: ["DRAFT", "FAILED"] } } })
+      : 0
   const fyOptions = Array.from({ length: 6 }, (_, i) => fyEndNow - i)
 
   return (
@@ -54,7 +59,7 @@ export default async function DgrReceiptsPage(props: Readonly<Props>) {
         <h2 className="text-2xl font-semibold text-foreground">DGR Receipts</h2>
         {canManage && (
           <div className="flex flex-wrap items-center gap-2">
-            {fyEndYear && unsentCount > 0 && (
+            {fyEndYear && (
               <DgrBulkSendButton fyEndYear={fyEndYear} fyText={fyLabel(fyEndYear)} unsentCount={unsentCount} />
             )}
             <Button asChild>
