@@ -523,6 +523,7 @@ async function sendDgrReceiptImpl(
       status: DGR_STATUS.SENDING,
       errorMessage: null,
       sentAt: claimAt,
+      lastAttemptAt: claimAt,
       ...(possiblyDelivered ? {} : { issuer: toIssuerSnapshot(model) }),
     },
   })
@@ -626,46 +627,31 @@ function alreadyHandled(message: string): boolean {
   return message === SEND_RACE_ERROR || message === SEND_SENT_ERROR
 }
 
-/** One receipt picked for a bulk run; `retry` marks a previously FAILED receipt (vs a draft). */
-type BulkRow = { id: number; receiptNo: string; seq: number; retry: boolean }
-
 /**
  * Pick the unsent receipts for one bulk run: up to BULK_SEND_CAP + 1 rows (the extra one signals "more remain").
  * Drafts (including an edited, previously failed receipt) go first; failed receipts only use the capacity left over, so a run of
- * persistently failing receipts can never keep later drafts from being attempted. Failed receipts at or
- * before `failedAfterSeq` (already retried by an earlier run of the same session) are skipped, so repeat
- * runs advance past persistent failures instead of re-attempting the same oldest ones.
+ * persistently failing receipts can never keep later drafts from being attempted. Failed receipts go
+ * least recently attempted first, so repeat runs rotate through all of them.
  *
  * @param year Financial year end.
- * @param failedAfterSeq Continuation cursor: only retry FAILED receipts with a higher seq (0 = from the start).
  */
-async function selectBulkSendRows(year: number, failedAfterSeq = 0): Promise<BulkRow[]> {
+async function selectBulkSendRows(year: number): Promise<{ id: number; receiptNo: string }[]> {
   const drafts = await prisma.dgrReceipt.findMany({
     where: { fyEndYear: year, status: DGR_STATUS.DRAFT },
     orderBy: { seq: "asc" },
     take: BULK_SEND_CAP + 1,
-    select: { id: true, receiptNo: true, seq: true },
+    select: { id: true, receiptNo: true },
   })
-  if (drafts.length > BULK_SEND_CAP) return drafts.map((d) => ({ ...d, retry: false }))
-  const draftRows = drafts.map((d) => ({ ...d, retry: false }))
+  if (drafts.length > BULK_SEND_CAP) return drafts
   // A concurrent send can move a selected draft to FAILED between the two reads: exclude those ids so the
   // same receipt is never counted twice (which would fake a "more remain" signal at exactly the cap).
-  const findRetries = (afterSeq: number) =>
-    prisma.dgrReceipt.findMany({
-      where: {
-        fyEndYear: year,
-        status: DGR_STATUS.FAILED,
-        id: { notIn: drafts.map((d) => d.id) },
-        ...(afterSeq > 0 ? { seq: { gt: afterSeq } } : {}),
-      },
-      orderBy: { seq: "asc" },
-      take: BULK_SEND_CAP + 1 - drafts.length,
-      select: { id: true, receiptNo: true, seq: true },
-    })
-  let retries = await findRetries(failedAfterSeq)
-  // Past the last failed receipt after the cursor: wrap around to the start so every one gets another try.
-  if (retries.length === 0 && failedAfterSeq > 0) retries = await findRetries(0)
-  return [...draftRows, ...retries.map((r) => ({ ...r, retry: true }))]
+  const retries = await prisma.dgrReceipt.findMany({
+    where: { fyEndYear: year, status: DGR_STATUS.FAILED, id: { notIn: drafts.map((d) => d.id) } },
+    orderBy: [{ lastAttemptAt: { sort: "asc", nulls: "first" } }, { seq: "asc" }],
+    take: BULK_SEND_CAP + 1 - drafts.length,
+    select: { id: true, receiptNo: true },
+  })
+  return [...drafts, ...retries]
 }
 
 /** Running outcome of one bulk send: counts and receipt numbers per outcome. */
@@ -748,70 +734,32 @@ function buildBulkSendResult(tally: BulkTally, batchSize: number, more: boolean)
 }
 
 /**
- * A cursor-filtered run finished cleanly: report failed receipts at or before the cursor as remaining work.
- *
- * @param year Financial year of the run.
- * @param cursor Continuation cursor the run started from.
- * @param message Success summary of the run.
- * @returns The success unchanged, or an error when receipts remain or could not be counted.
- */
-async function reportPassedOver(year: number, cursor: number, message: string): Promise<{ error: string } | { success: string }> {
-  try {
-    const passedOver = await prisma.dgrReceipt.count({
-      where: { fyEndYear: year, status: DGR_STATUS.FAILED, seq: { lte: cursor } },
-    })
-    if (passedOver === 0) return { success: message }
-    return { error: `${message} ${passedOver} earlier failed receipts were skipped and still need sending; run it again.` }
-  } catch (err) {
-    // Emails have already gone out: never replace the summary with a generic failure.
-    logger.error("Bulk DGR skipped-failure count threw", { type: err instanceof Error ? err.name : "unknown" })
-    return { error: `${message} Could not check for earlier failed receipts; run it again.` }
-  }
-}
-
-/**
  * Email every unsent (DRAFT or FAILED) DGR receipt of one financial year, one after another.
  * DRAFT receipts are attempted before FAILED ones, so failures that keep recurring cannot starve later drafts.
  * ADMIN/PASTOR only. Each receipt goes through {@link sendDgrReceipt}, so claiming, freezing,
  * audit and failure handling are identical to a single send; a failure on one receipt never stops the rest.
  *
  * @param fyEndYear Calendar year the financial year ends in.
- * @param failedAfterSeq Optional continuation cursor from the previous run's `nextFailedAfterSeq`; failed
- *   receipts up to it are skipped so later ones get their turn. Omit to start from the oldest failed receipt.
- * @returns A summary message (sent / failed counts) plus `nextFailedAfterSeq` when the caller's cursor must change
- *   (0 = start over), or an error without it when nothing could be started.
+ * @returns A summary message with the sent / failed counts.
  */
-export async function sendDgrReceiptsForYear(
-  fyEndYear: number,
-  failedAfterSeq?: number
-): Promise<{ error: string; nextFailedAfterSeq?: number } | { success: string; nextFailedAfterSeq?: number }> {
+export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error: string } | { success: string }> {
   return guardedAction(
     {
       guard: canAccessAccounting,
       feature: "dgrReceipts",
       args: z.tuple([
         z.number({ error: "Choose a financial year." }).int({ error: "Choose a financial year." }).min(MIN_YEAR, { error: "Choose a financial year." }).max(MAX_YEAR, { error: "Choose a financial year." }),
-        z.number().int({ error: "Invalid continuation cursor." }).min(0, { error: "Invalid continuation cursor." }).max(2147483647, { error: "Invalid continuation cursor." }).optional(),
       ]),
     },
-    [fyEndYear, failedAfterSeq],
-    async (_ctx, [year, cursor]) => {
-      const rows = await selectBulkSendRows(year, cursor ?? 0)
+    [fyEndYear],
+    async (_ctx, [year]) => {
+      const rows = await selectBulkSendRows(year)
       if (rows.length === 0) return { error: "There are no unsent receipts for this financial year." }
       const batch = rows.slice(0, BULK_SEND_CAP)
-      const more = rows.length > BULK_SEND_CAP
 
       const tally = await runBulkSend(batch)
       revalidatePath(LIST_PATH)
-      let result = buildBulkSendResult(tally, batch.length, more)
-      // A wrapped selection restarted from the oldest failed receipt, so the cursor must restart with it.
-      const wrapped = rows.some((r) => r.retry && r.seq <= (cursor ?? 0))
-      if ("success" in result && !wrapped && cursor) result = await reportPassedOver(year, cursor, result.success)
-      const nextCursor = Math.max(wrapped ? 0 : (cursor ?? 0), ...batch.slice(0, tally.processed).filter((r) => r.retry).map((r) => r.seq))
-      // Refusals omit the field so the caller keeps its cursor; a run that ends a sequence returns 0 to reset it.
-      let next: { nextFailedAfterSeq?: number } = cursor ? { nextFailedAfterSeq: 0 } : {}
-      if ((more || tally.processed < batch.length) && nextCursor > 0) next = { nextFailedAfterSeq: nextCursor }
-      return { ...result, ...next }
+      return buildBulkSendResult(tally, batch.length, rows.length > BULK_SEND_CAP)
     }
   )
 }

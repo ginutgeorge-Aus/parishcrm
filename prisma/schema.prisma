@@ -1249,6 +1249,8 @@ model DgrReceipt {
   /// The PDF as emailed, stored as `Buffer.from(encrypt(base64), "utf8")` (same as
   /// Invoice.frozenPdf). Written in the SENDING to SENT update. Null for drafts and legacy rows.
   frozenPdf    Bytes?
+  /// Last time a send claimed this receipt. Bulk send retries FAILED receipts oldest attempt first.
+  lastAttemptAt DateTime?
 
   @@unique([fyEndYear, seq])
   // One DGR receipt per donor per FY is enforced only at the app level
