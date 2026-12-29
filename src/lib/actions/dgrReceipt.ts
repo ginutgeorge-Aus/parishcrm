@@ -650,6 +650,85 @@ async function selectBulkSendRows(year: number): Promise<{ id: number; receiptNo
   return [...drafts, ...retries]
 }
 
+/** Running outcome of one bulk send: counts and receipt numbers per outcome. */
+type BulkTally = { sent: number; processed: number; failed: string[]; check: string[]; skipped: string[] }
+
+/**
+ * Record one receipt's send result into the tally.
+ *
+ * @param tally Tally to update in place.
+ * @param receiptNo Receipt number the result belongs to.
+ * @param res Result of the single send.
+ * @returns True when the run must stop (mail provider may be down).
+ */
+function recordBulkResult(tally: BulkTally, receiptNo: string, res: Awaited<ReturnType<typeof sendDgrReceiptImpl>>): boolean {
+  if (!("error" in res)) {
+    tally.sent++
+    return false
+  }
+  if (res.error === BULK_CHECK_ERROR) {
+    // Left UNKNOWN/SENDING by another send after the batch was selected: staff must check it, not us.
+    tally.check.push(receiptNo)
+    return false
+  }
+  if (mayHaveBeenDelivered(res.error)) {
+    tally.check.push(receiptNo)
+    // The mail provider may be down or dropping connections: stop rather than freeze more receipts as UNKNOWN.
+    return !res.error.includes("email was sent")
+  }
+  if (alreadyHandled(res.error)) {
+    // Claimed or sent by another send after the batch was selected: not our failure, but not our send either.
+    tally.skipped.push(receiptNo)
+    return false
+  }
+  tally.failed.push(`${receiptNo} (${res.error})`)
+  return false
+}
+
+/**
+ * Send each receipt of the batch in order, stopping early on a delivery problem.
+ *
+ * @param batch Receipts to send.
+ * @returns The tally of outcomes.
+ */
+async function runBulkSend(batch: { id: number; receiptNo: string }[]): Promise<BulkTally> {
+  const tally: BulkTally = { sent: 0, processed: 0, failed: [], check: [], skipped: [] }
+  for (const r of batch) {
+    tally.processed++
+    let res: Awaited<ReturnType<typeof sendDgrReceiptImpl>>
+    try {
+      res = await sendDgrReceiptImpl(r.id, undefined, true)
+    } catch (err) {
+      // An unexpected throw may have happened after the email left: report it and stop, never lose the summary.
+      logger.error("Bulk DGR send threw", { receiptNo: r.receiptNo, type: err instanceof Error ? err.name : "unknown" })
+      tally.check.push(r.receiptNo)
+      break
+    }
+    if (recordBulkResult(tally, r.receiptNo, res)) break
+  }
+  return tally
+}
+
+/**
+ * Build the summary message for a bulk run. Anything other than a complete run is an error so the confirm dialog stays open.
+ *
+ * @param tally Outcomes of the run.
+ * @param batchSize Receipts selected for this run.
+ * @param more True when unsent receipts remain beyond the cap.
+ * @returns Success only for a complete run, else an error carrying the same message.
+ */
+function buildBulkSendResult(tally: BulkTally, batchSize: number, more: boolean): { error: string } | { success: string } {
+  const { sent, processed, failed, check, skipped } = tally
+  let message = `Sent ${sent} of ${batchSize} receipts.`
+  if (failed.length > 0) message += ` Not sent: ${failed.join("; ")}.`
+  if (check.length > 0) message += ` May already have been delivered, check before resending: ${check.join(", ")}.`
+  if (skipped.length > 0) message += ` Skipped, already being sent or sent by another send: ${skipped.join(", ")}.`
+  if (processed < batchSize) message += ` Stopped early after a delivery problem; ${batchSize - processed} receipts were not attempted.`
+  if (more) message += ` More unsent receipts remain; run it again. A receipt that keeps failing needs fixing, or send the later ones on their own.`
+  const complete = failed.length === 0 && check.length === 0 && skipped.length === 0 && processed === batchSize && !more
+  return complete ? { success: message } : { error: message }
+}
+
 /**
  * Email every unsent (DRAFT or FAILED) DGR receipt of one financial year, one after another.
  * DRAFT receipts are attempted before FAILED ones, so failures that keep recurring cannot starve later drafts.
@@ -673,49 +752,9 @@ export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error
       const batch = rows.slice(0, BULK_SEND_CAP)
       const more = rows.length > BULK_SEND_CAP
 
-      let sent = 0
-      let processed = 0
-      const failed: string[] = []
-      const check: string[] = []
-      const skipped: string[] = []
-      for (const r of batch) {
-        processed++
-        let res: Awaited<ReturnType<typeof sendDgrReceiptImpl>>
-        try {
-          res = await sendDgrReceiptImpl(r.id, undefined, true)
-        } catch (err) {
-          // An unexpected throw may have happened after the email left: report it and stop, never lose the summary.
-          logger.error("Bulk DGR send threw", { receiptNo: r.receiptNo, type: err instanceof Error ? err.name : "unknown" })
-          check.push(r.receiptNo)
-          break
-        }
-        if (!("error" in res)) {
-          sent++
-        } else if (res.error === BULK_CHECK_ERROR) {
-          // Left UNKNOWN/SENDING by another send after the batch was selected: staff must check it, not us.
-          check.push(r.receiptNo)
-        } else if (mayHaveBeenDelivered(res.error)) {
-          check.push(r.receiptNo)
-          // The mail provider may be down or dropping connections: stop rather than freeze more receipts as UNKNOWN.
-          if (!res.error.includes("email was sent")) break
-        } else if (alreadyHandled(res.error)) {
-          // Claimed or sent by another send after the batch was selected: not our failure, but not our send either.
-          skipped.push(r.receiptNo)
-        } else {
-          failed.push(`${r.receiptNo} (${res.error})`)
-        }
-      }
-
+      const tally = await runBulkSend(batch)
       revalidatePath(LIST_PATH)
-      let message = `Sent ${sent} of ${batch.length} receipts.`
-      if (failed.length > 0) message += ` Not sent: ${failed.join("; ")}.`
-      if (check.length > 0) message += ` May already have been delivered, check before resending: ${check.join(", ")}.`
-      if (skipped.length > 0) message += ` Skipped, already being sent or sent by another send: ${skipped.join(", ")}.`
-      if (processed < batch.length) message += ` Stopped early after a delivery problem; ${batch.length - processed} receipts were not attempted.`
-      if (more) message += ` More unsent receipts remain; run it again. A receipt that keeps failing needs fixing, or send the later ones on their own.`
-      // Anything other than a complete run is returned as an error so the confirm dialog stays open and shows it.
-      const complete = failed.length === 0 && check.length === 0 && skipped.length === 0 && processed === batch.length && !more
-      return complete ? { success: message } : { error: message }
+      return buildBulkSendResult(tally, batch.length, more)
     }
   )
 }
