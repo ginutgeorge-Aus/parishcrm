@@ -23,7 +23,7 @@ export function DgrBulkSendButton({
   /** Runs the bulk send; an error keeps the dialog open so the failed receipt numbers stay visible. */
   async function handleSend(): Promise<{ error?: string } | void> {
     const res = await sendDgrReceiptsForYear(fyEndYear, cursor.current)
-    cursor.current = res.nextFailedAfterSeq
+    if (res.nextFailedAfterSeq !== undefined) cursor.current = res.nextFailedAfterSeq
     if ("error" in res) return { error: res.error }
   }
 

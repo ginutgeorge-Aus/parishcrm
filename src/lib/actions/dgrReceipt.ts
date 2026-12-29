@@ -645,8 +645,8 @@ async function selectBulkSendRows(year: number, failedAfterSeq = 0): Promise<Bul
  * @param fyEndYear Calendar year the financial year ends in.
  * @param failedAfterSeq Optional continuation cursor from the previous run's `nextFailedAfterSeq`; failed
  *   receipts up to it are skipped so later ones get their turn. Omit to start from the oldest failed receipt.
- * @returns A summary message (sent / failed counts) plus `nextFailedAfterSeq` when more remain, or an error
- *   when nothing could be started.
+ * @returns A summary message (sent / failed counts) plus `nextFailedAfterSeq` when the caller's cursor must change
+ *   (0 = start over), or an error without it when nothing could be started.
  */
 export async function sendDgrReceiptsForYear(
   fyEndYear: number,
@@ -709,8 +709,10 @@ export async function sendDgrReceiptsForYear(
           message += ` ${skipped} earlier failed receipts were skipped and still need sending; run it again.`
         }
       }
-      const next = more && nextCursor > 0 ? { nextFailedAfterSeq: nextCursor } : {}
-      return complete ? { success: message } : { error: message, ...next }
+      // Refusals omit the field so the caller keeps its cursor; a run that ends a sequence returns 0 to reset it.
+      let next: { nextFailedAfterSeq?: number } = cursor ? { nextFailedAfterSeq: 0 } : {}
+      if (more && nextCursor > 0) next = { nextFailedAfterSeq: nextCursor }
+      return complete ? { success: message, ...next } : { error: message, ...next }
     }
   )
 }
