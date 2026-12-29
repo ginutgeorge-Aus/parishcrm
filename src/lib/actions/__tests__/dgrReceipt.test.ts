@@ -57,6 +57,7 @@ jest.mock("@/lib/prisma", () => ({
     person: { findUnique: jest.fn() },
     dgrReceipt: {
       aggregate: jest.fn(),
+      count: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
       updateMany: jest.fn(),
@@ -1145,6 +1146,20 @@ describe("sendDgrReceiptsForYear", () => {
     ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue(null)
     const res = await sendDgrReceiptsForYear(2025)
     expect(res).toEqual({ error: expect.stringContaining("More unsent receipts remain"), nextFailedAfterSeq: 50 })
+  })
+
+  it("reports failed receipts at or before the cursor as remaining and resets the cursor", async () => {
+    queue([], [{ id: 9, receiptNo: "DGR-2025-009" }])
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockResolvedValue(draft(9, "FAILED"))
+    ;(prisma.dgrReceipt.count as jest.Mock).mockResolvedValue(2)
+    mockRenderPdf.mockResolvedValue(Buffer.from("pdf"))
+    mockSendEmail.mockResolvedValue(undefined)
+    const res = await sendDgrReceiptsForYear(2025, 8)
+    expect(res).toEqual({
+      error: "Sent 1 of 1 receipts. 2 earlier failed receipts were skipped and still need sending; run it again.",
+      nextFailedAfterSeq: 0,
+    })
+    expect(prisma.dgrReceipt.count).toHaveBeenCalledWith({ where: { fyEndYear: 2025, status: "FAILED", seq: { lte: 8 } } })
   })
 
   it.each(["VIEWER", "AUDITOR", "OFFICE_ADMIN"])("rejects %s", async (role) => {
