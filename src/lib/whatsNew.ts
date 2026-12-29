@@ -20,6 +20,18 @@ export type WhatsNewEntry = {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: "v1.24.0",
+    date: "2026-12-29",
+    highlights: [
+      "Accounting: reverse a ledger entry and re-enter it, see outstanding items while reconciling, and send all unsent DGR receipts for a financial year in one go.",
+      "Petty cash shows one cash-on-hand figure and flags any difference from the cash ledger.",
+      "People: mark someone as deceased so they stop receiving birthday and anniversary emails.",
+      "Events: the waitlist is emailed when a cancellation frees a seat, and door check-in is faster.",
+      "Sunday school: restore archived classes and exams, preview and undo a roll over; card payments now add the processing fee at checkout (bank transfer does not).",
+      "Easier family search, optional bank account names on payment pages, and retrying failed group emails.",
+    ],
+  },
+  {
     version: "v1.23.0",
     date: "2026-12-22",
     highlights: [
