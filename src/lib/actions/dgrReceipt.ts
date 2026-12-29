@@ -749,17 +749,24 @@ export async function sendDgrReceiptsForYear(
       // The cursor-filtered tail finished, but failed receipts at or before the cursor were skipped: report them
       // as remaining work (no cursor, so the next run retries from the oldest failure).
       if (complete && !wrapped && (cursor ?? 0) > 0) {
-        const passedOver = await prisma.dgrReceipt.count({
-          where: { fyEndYear: year, status: DGR_STATUS.FAILED, seq: { lte: cursor ?? 0 } },
-        })
-        if (passedOver > 0) {
+        try {
+          const passedOver = await prisma.dgrReceipt.count({
+            where: { fyEndYear: year, status: DGR_STATUS.FAILED, seq: { lte: cursor ?? 0 } },
+          })
+          if (passedOver > 0) {
+            complete = false
+            message += ` ${passedOver} earlier failed receipts were skipped and still need sending; run it again.`
+          }
+        } catch (err) {
+          // Emails have already gone out: never replace the summary with a generic failure.
+          logger.error("Bulk DGR skipped-failure count threw", { type: err instanceof Error ? err.name : "unknown" })
           complete = false
-          message += ` ${passedOver} earlier failed receipts were skipped and still need sending; run it again.`
+          message += " Could not check for earlier failed receipts; run it again."
         }
       }
       // Refusals omit the field so the caller keeps its cursor; a run that ends a sequence returns 0 to reset it.
       let next: { nextFailedAfterSeq?: number } = cursor ? { nextFailedAfterSeq: 0 } : {}
-      if (more && nextCursor > 0) next = { nextFailedAfterSeq: nextCursor }
+      if ((more || processed < batch.length) && nextCursor > 0) next = { nextFailedAfterSeq: nextCursor }
       return complete ? { success: message, ...next } : { error: message, ...next }
     }
   )
