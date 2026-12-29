@@ -60,7 +60,7 @@ export default async function DgrReceiptsPage(props: Readonly<Props>) {
         {canManage && (
           <div className="flex flex-wrap items-center gap-2">
             {fyEndYear && (
-              <DgrBulkSendButton fyEndYear={fyEndYear} fyText={fyLabel(fyEndYear)} unsentCount={unsentCount} />
+              <DgrBulkSendButton key={fyEndYear} fyEndYear={fyEndYear} fyText={fyLabel(fyEndYear)} unsentCount={unsentCount} />
             )}
             <Button asChild>
               <Link href="/accounting/dgr-receipts/new">New DGR Receipt</Link>

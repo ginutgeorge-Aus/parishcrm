@@ -20,7 +20,7 @@ test("after a successful send the retained count is cleared", async () => {
   const { rerender, container } = render(<DgrBulkSendButton fyEndYear={2025} fyText="FY2025" unsentCount={1} />)
   fireEvent.click(screen.getByRole("button", { name: "Send all unsent (1)" }))
   fireEvent.click(await screen.findByRole("button", { name: "Send all" }))
-  await waitFor(() => expect(send).toHaveBeenCalledWith(2025))
+  await waitFor(() => expect(send).toHaveBeenCalledWith(2025, undefined))
   // Server revalidation now reports zero unsent receipts.
   rerender(<DgrBulkSendButton fyEndYear={2025} fyText="FY2025" unsentCount={0} />)
   await waitFor(() => expect(container).toBeEmptyDOMElement())
@@ -45,7 +45,18 @@ it("tells the user drafts go first, then failed ones, and sends the year on conf
   expect(dialog).toHaveTextContent("drafts first, then failed ones")
   expect(sendDgrReceiptsForYear).not.toHaveBeenCalled()
   fireEvent.click(within(dialog).getByRole("button", { name: "Send all" }))
-  await waitFor(() => expect(sendDgrReceiptsForYear).toHaveBeenCalledWith(2026))
+  await waitFor(() => expect(sendDgrReceiptsForYear).toHaveBeenCalledWith(2026, undefined))
+})
+
+it("passes the previous run's cursor to the next run so failed receipts already retried are skipped", async () => {
+  ;(sendDgrReceiptsForYear as jest.Mock).mockResolvedValue({ error: "More unsent receipts remain", nextFailedAfterSeq: 50 })
+  render(<DgrBulkSendButton fyEndYear={2026} fyText="2025-26" unsentCount={60} />)
+  fireEvent.click(screen.getByRole("button", { name: /Send all unsent/ }))
+  const dialog = await screen.findByRole("alertdialog")
+  fireEvent.click(within(dialog).getByRole("button", { name: "Send all" }))
+  const again = await within(dialog).findByRole("button", { name: "Send all" })
+  fireEvent.click(again)
+  await waitFor(() => expect(sendDgrReceiptsForYear).toHaveBeenLastCalledWith(2026, 50))
 })
 
 it("names the cap when more receipts are unsent than one run handles, and shows an error", async () => {
@@ -56,4 +67,18 @@ it("names the cap when more receipts are unsent than one run handles, and shows 
   expect(dialog).toHaveTextContent(`the first ${DGR_BULK_SEND_CAP} of ${DGR_BULK_SEND_CAP + 5}`)
   fireEvent.click(within(dialog).getByRole("button", { name: "Send all" }))
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("Not sent: DGR-1")
+})
+
+it("keeps the cursor when a later attempt is refused before it starts", async () => {
+  ;(sendDgrReceiptsForYear as jest.Mock)
+    .mockResolvedValueOnce({ error: "More unsent receipts remain", nextFailedAfterSeq: 50 })
+    .mockResolvedValue({ error: "Unauthorized" })
+  render(<DgrBulkSendButton fyEndYear={2026} fyText="2025-26" unsentCount={60} />)
+  fireEvent.click(screen.getByRole("button", { name: /Send all unsent/ }))
+  const dialog = await screen.findByRole("alertdialog")
+  for (const calls of [1, 2, 3]) {
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Send all" }))
+    await waitFor(() => expect(sendDgrReceiptsForYear).toHaveBeenCalledTimes(calls))
+  }
+  expect(sendDgrReceiptsForYear).toHaveBeenLastCalledWith(2026, 50)
 })

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { sendDgrReceiptsForYear } from "@/lib/actions/dgrReceipt"
 import { DGR_BULK_SEND_CAP } from "@/lib/dgr"
 import { DeleteConfirmButton } from "@/components/shared/DeleteConfirmButton"
@@ -17,13 +17,17 @@ export function DgrBulkSendButton({
   fyText,
   unsentCount,
 }: Readonly<{ fyEndYear: number; fyText: string; unsentCount: number }>) {
+  // Continuation cursor from the previous run, so a repeat run moves past failed receipts already retried.
+  const cursor = useRef<number | undefined>(undefined)
+
   // Keeps the dialog mounted while a run's result is shown, even when unsentCount drops to zero.
   const [retained, setRetained] = useState(false)
 
   /** Runs the bulk send; an error keeps the dialog open so the failed receipt numbers stay visible. */
   async function handleSend(): Promise<{ error?: string } | void> {
     setRetained(true)
-    const res = await sendDgrReceiptsForYear(fyEndYear)
+    const res = await sendDgrReceiptsForYear(fyEndYear, cursor.current)
+    if (res.nextFailedAfterSeq !== undefined) cursor.current = res.nextFailedAfterSeq
     if ("error" in res) return { error: res.error }
     // Success closes the dialog without onClose, so stop retaining here.
     setRetained(false)
