@@ -26,7 +26,7 @@ export const TEST_CHECKPOINTS: TestCheckpoint[] = [
     area: "Accounting",
     title: "Reverse and re-enter a transaction",
     steps:
-      "On Accounting → Transactions, as ADMIN or PASTOR, reverse an unreconciled entry and choose re-enter → confirm an offsetting negative entry is dated today and the new-transaction form is pre-filled.",
+      "On Accounting → Transactions, signed in as an administrator or pastor, reverse an unreconciled entry and choose re-enter → confirm an offsetting negative entry is dated today and the new-transaction form is pre-filled.",
   },
   {
     id: "v1.24.0-dgr-bulk-send",
