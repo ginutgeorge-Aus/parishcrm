@@ -21,6 +21,78 @@ export type TestCheckpoint = {
 
 export const TEST_CHECKPOINTS: TestCheckpoint[] = [
   {
+    id: "v1.24.0-accounting-reverse",
+    version: "v1.24.0",
+    area: "Accounting",
+    title: "Reverse and re-enter a transaction",
+    steps:
+      "On Accounting → Transactions, as ADMIN or PASTOR, reverse an unreconciled entry and choose re-enter → confirm an offsetting negative entry is dated today and the new-transaction form is pre-filled.",
+  },
+  {
+    id: "v1.24.0-dgr-bulk-send",
+    version: "v1.24.0",
+    area: "Accounting",
+    title: "Bulk send unsent DGR receipts",
+    steps:
+      "Open the DGR receipts page → pick a financial year → use the bulk send action → confirm unsent receipts are emailed and already-sent ones are not sent again.",
+  },
+  {
+    id: "v1.24.0-reconcile-outstanding",
+    version: "v1.24.0",
+    area: "Accounting",
+    title: "Outstanding items while reconciling",
+    steps:
+      "Open a reconciliation → save a statement balance → confirm the Outstanding items panel shows unreconciled deposits, payments and the difference from the book balance.",
+  },
+  {
+    id: "v1.24.0-petty-cash-on-hand",
+    version: "v1.24.0",
+    area: "Petty Cash",
+    title: "Cash-on-hand figure",
+    steps:
+      "Open the Petty Cash list → confirm one cash-on-hand figure shows and does not change with list filters → where it differs from the cash ledger, the difference is shown.",
+  },
+  {
+    id: "v1.24.0-deceased-flag",
+    version: "v1.24.0",
+    area: "People",
+    title: "Deceased flag stops greetings",
+    steps:
+      "Open a test person → Mark deceased → confirm the badge shows and they are gone from the Birthdays and Anniversaries lists → Clear deceased.",
+  },
+  {
+    id: "v1.24.0-waitlist-email",
+    version: "v1.24.0",
+    area: "Events",
+    title: "Waitlist email on cancellation",
+    steps:
+      "On a full capacity-limited ticket type with a test waitlist entry, cancel a registration as staff → confirm the waitlisted address receives an email.",
+  },
+  {
+    id: "v1.24.0-door-checkin",
+    version: "v1.24.0",
+    area: "Events",
+    title: "Faster door check-in",
+    steps:
+      "On an event check-in screen, search by registrant name → confirm unpaid registrations show a badge and Check in all appears when one registration matches.",
+  },
+  {
+    id: "v1.24.0-ss-restore-rollover",
+    version: "v1.24.0",
+    area: "Sunday school",
+    title: "Restore and roll over preview",
+    steps:
+      "Archive a test class → restore it from the class list → start a roll over and confirm the preview shows counts before anything changes.",
+  },
+  {
+    id: "v1.24.0-ss-card-fee",
+    version: "v1.24.0",
+    area: "Sunday school",
+    title: "Card fee shown at checkout",
+    steps:
+      "Register a test child and choose card payment → confirm checkout shows a separate card processing fee line; bank transfer adds no fee.",
+  },
+  {
     id: "v1.23.0-ss-qr-checkin",
     version: "v1.23.0",
     area: "Sunday school",
