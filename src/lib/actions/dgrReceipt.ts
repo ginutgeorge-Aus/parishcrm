@@ -416,7 +416,14 @@ async function sendDgrReceiptImpl(
   if (!isValidPgId(id)) return { error: "Invalid ID" }
   const uid = gate.actor
 
-  const row = await prisma.dgrReceipt.findUnique({ where: { id } })
+  // Nothing is claimed or emailed yet, so a failed read is a plain "not sent", never "check before resending".
+  let row: Awaited<ReturnType<typeof prisma.dgrReceipt.findUnique>>
+  try {
+    row = await prisma.dgrReceipt.findUnique({ where: { id } })
+  } catch {
+    logger.error("sendDgrReceipt could not read receipt", { id })
+    return { error: "Could not read the receipt. Try again." }
+  }
   if (!row) return { error: "Receipt not found." }
   // a SENT receipt is a legal ATO tax receipt already delivered to the
   // donor — a double-click or retry must never re-email it or overwrite

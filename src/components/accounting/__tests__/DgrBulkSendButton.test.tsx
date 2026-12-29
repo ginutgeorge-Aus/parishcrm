@@ -26,7 +26,7 @@ test("after a successful send the retained count is cleared", async () => {
   await waitFor(() => expect(container).toBeEmptyDOMElement())
 })
 
-test("after a failed send the retained count keeps the dialog result visible", async () => {
+test("after a failed send the result stays visible and the label shows the refreshed count", async () => {
   send.mockResolvedValue({ error: "Sent 0 of 1 receipts. May already have been delivered, check before resending: DGR-1." })
   const { rerender } = render(<DgrBulkSendButton fyEndYear={2025} fyText="FY2025" unsentCount={1} />)
   fireEvent.click(screen.getByRole("button", { name: "Send all unsent (1)" }))
@@ -34,6 +34,7 @@ test("after a failed send the retained count keeps the dialog result visible", a
   expect(await screen.findByText(/check before resending/)).toBeInTheDocument()
   rerender(<DgrBulkSendButton fyEndYear={2025} fyText="FY2025" unsentCount={0} />)
   expect(screen.getByText(/check before resending/)).toBeInTheDocument()
+  expect(screen.getByRole("alertdialog")).toHaveTextContent("Email 0 unsent receipts")
 })
 
 it("tells the user drafts go first, then failed ones, and sends the year on confirm", async () => {

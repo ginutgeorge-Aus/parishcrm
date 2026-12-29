@@ -17,34 +17,32 @@ export function DgrBulkSendButton({
   fyText,
   unsentCount,
 }: Readonly<{ fyEndYear: number; fyText: string; unsentCount: number }>) {
-  // Set while a run's dialog is open, so the result (which lists receipts to check) stays visible
-  // even when the run leaves no DRAFT or FAILED receipt and unsentCount drops to zero.
-  const [shownCount, setShownCount] = useState<number | null>(null)
+  // Keeps the dialog mounted while a run's result is shown, even when unsentCount drops to zero.
+  const [retained, setRetained] = useState(false)
 
   /** Runs the bulk send; an error keeps the dialog open so the failed receipt numbers stay visible. */
   async function handleSend(): Promise<{ error?: string } | void> {
-    setShownCount(unsentCount)
+    setRetained(true)
     const res = await sendDgrReceiptsForYear(fyEndYear)
     if ("error" in res) return { error: res.error }
-    // Success closes the dialog without onClose, so release the retained count here.
-    setShownCount(null)
+    // Success closes the dialog without onClose, so stop retaining here.
+    setRetained(false)
   }
 
-  if (unsentCount === 0 && shownCount === null) return null
-  const count = shownCount ?? unsentCount
+  if (unsentCount === 0 && !retained) return null
 
   return (
     <DeleteConfirmButton
       onConfirm={handleSend}
       title={`Send all unsent receipts for ${fyText}?`}
-      description={`Email ${count > DGR_BULK_SEND_CAP ? `the first ${DGR_BULK_SEND_CAP} of ${count}` : count} unsent receipt${count === 1 ? "" : "s"} for ${fyText} (drafts first, then failed ones) to the email address saved on each one. Each sent receipt is permanently frozen and can no longer be edited or deleted. Check the drafts and donor emails first.`}
-      triggerLabel={`Send all unsent (${count})`}
+      description={`Email ${unsentCount > DGR_BULK_SEND_CAP ? `the first ${DGR_BULK_SEND_CAP} of ${unsentCount}` : unsentCount} unsent receipt${unsentCount === 1 ? "" : "s"} for ${fyText} (drafts first, then failed ones) to the email address saved on each one. Each sent receipt is permanently frozen and can no longer be edited or deleted. Check the drafts and donor emails first.`}
+      triggerLabel={`Send all unsent (${unsentCount})`}
       triggerVariant="outline"
       triggerSize="default"
       triggerClassName=""
       confirmLabel="Send all"
       pendingLabel="Sending…"
-      onClose={() => setShownCount(null)}
+      onClose={() => setRetained(false)}
     />
   )
 }

@@ -1208,7 +1208,7 @@ describe("sendDgrReceiptsForYear", () => {
     expect(mockSendEmail).toHaveBeenCalledTimes(1)
   })
 
-  it("keeps the summary and stops when a receipt lookup throws", async () => {
+  it("lists a receipt whose lookup throws as not sent and carries on", async () => {
     queue([
       { id: 1, receiptNo: "DGR-2025-001" },
       { id: 2, receiptNo: "DGR-2025-002" },
@@ -1221,10 +1221,10 @@ describe("sendDgrReceiptsForYear", () => {
     mockRenderPdf.mockResolvedValue(Buffer.from("pdf"))
     mockSendEmail.mockResolvedValue(undefined)
     const res = await sendDgrReceiptsForYear(2025)
-    expect(res).toEqual({ error: expect.stringContaining("Sent 1 of 3 receipts.") })
-    expect(res).toEqual({ error: expect.stringContaining("check before resending: DGR-2025-002") })
-    expect(res).toEqual({ error: expect.stringContaining("1 receipts were not attempted") })
-    expect(mockSendEmail).toHaveBeenCalledTimes(1)
+    expect(res).toEqual({ error: expect.stringContaining("Sent 2 of 3 receipts.") })
+    expect(res).toEqual({ error: expect.stringContaining("Not sent: DGR-2025-002 (Could not read the receipt. Try again.)") })
+    expect(res).toEqual({ error: expect.not.stringContaining("check before resending") })
+    expect(mockSendEmail).toHaveBeenCalledTimes(2)
   })
 
   it("lists a receipt for checking when recording SENT throws after the email left", async () => {
