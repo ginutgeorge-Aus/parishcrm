@@ -55,7 +55,7 @@
     "lucide-react": "^1.94.0",
     "next": "^16.5.3",
     "next-auth": "^5.0.0-beta.32",
-    "nodemailer": "^10.6.8",
+    "nodemailer": "^10.6.10",
     "otpauth": "^9.6.0",
     "pdfjs-dist": "^6.5.438",
     "pdfkit": "^0.21.0",
