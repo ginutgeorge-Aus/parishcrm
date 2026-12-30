@@ -2,6 +2,7 @@
 
 import { z } from "zod"
 import { requireRole, requireRoleOnly } from "@/lib/requireRole"
+import { actorId } from "@/lib/actor"
 import { prisma } from "@/lib/prisma"
 import type { DgrReceiptStatus } from "@/lib/generated/prisma/enums"
 import { logger } from "@/lib/logger"
@@ -358,6 +359,19 @@ const SEND_NO_SNAPSHOT_ERROR =
 const SEND_STALE_ERROR = "This receipt was edited while it was being prepared. Review the changes and send it again."
 
 /**
+ * Why a send did not succeed, for the cases the bulk send treats differently. No code means a definite failure.
+ * - `needsCheck`: skipped by the bulk send; staff must check it before any resend.
+ * - `deliveryUnknown`: the donor may hold the receipt and the mail provider may be down.
+ * - `sentNotRecorded`: the email left but the status write matched no row.
+ * - `handledElsewhere`: another send claimed or sent it.
+ * - `denied`: the caller lost access or the feature was turned off.
+ */
+type SendCode = "needsCheck" | "deliveryUnknown" | "sentNotRecorded" | "handledElsewhere" | "denied"
+
+/** Outcome of the shared send path. `code` stays internal to this module. */
+type SendResult = { success: string } | { error: string; code?: SendCode }
+
+/**
  * Explain why a send's claim matched no row, by re-reading the receipt's current status.
  *
  * @param id Receipt id.
@@ -366,14 +380,14 @@ const SEND_STALE_ERROR = "This receipt was edited while it was being prepared. R
  *   our read; editing a FAILED row resets it to DRAFT), not-found when the row is gone, the
  *   "already sent" error when it is now SENT, else the "already being sent" error.
  */
-async function claimLostError(id: number, readStatus: DgrReceiptStatus): Promise<{ error: string }> {
+async function claimLostError(id: number, readStatus: DgrReceiptStatus): Promise<SendResult> {
   const now = await prisma.dgrReceipt.findUnique({ where: { id }, select: { status: true } })
   if (!now) return { error: "Receipt not found." }
-  if (now.status === DGR_STATUS.SENT) return { error: SEND_SENT_ERROR }
+  if (now.status === DGR_STATUS.SENT) return { error: SEND_SENT_ERROR, code: "handledElsewhere" }
   // A SENDING row that is still SENDING was re-claimed by another send, not edited.
-  if (readStatus === DGR_STATUS.SENDING && now.status === DGR_STATUS.SENDING) return { error: SEND_RACE_ERROR }
+  if (readStatus === DGR_STATUS.SENDING && now.status === DGR_STATUS.SENDING) return { error: SEND_RACE_ERROR, code: "handledElsewhere" }
   if (now.status === readStatus || now.status === DGR_STATUS.DRAFT) return { error: SEND_STALE_ERROR }
-  return { error: SEND_RACE_ERROR }
+  return { error: SEND_RACE_ERROR, code: "handledElsewhere" }
 }
 
 /**
@@ -390,7 +404,8 @@ export async function sendDgrReceipt(id: number, confirmedEmail?: string | null)
   if ("error" in gate) return gate
   const off = await featureGuard("dgrReceipts")
   if (off) return off
-  return sendDgrReceiptImpl(id, confirmedEmail, false)
+  const res = await sendDgrReceiptImpl(id, confirmedEmail)
+  return "error" in res ? { error: res.error } : res
 }
 
 /** Error for a receipt the bulk send skips because staff must check it before any resend. */
@@ -401,18 +416,20 @@ const BULK_CHECK_ERROR = "This receipt needs a manual check before it can be res
  *
  * @param id Receipt id.
  * @param confirmedEmail See {@link sendDgrReceipt}.
- * @param bulkOnly When true only a DRAFT or FAILED receipt is sent; UNKNOWN and stale SENDING rows
- *   (possibly delivered) are refused so a bulk run never resends them without a staff check.
+ * @param bulk Set by the bulk send. Only a DRAFT or FAILED receipt is then sent; UNKNOWN and stale SENDING
+ *   rows (possibly delivered) are refused so a bulk run never resends them without a staff check.
+ *   `bulk.claimStarted` is set just before the claim write: a throw while it is false sent nothing.
+ * @returns The outcome, with a {@link SendCode} where the bulk send needs to tell cases apart.
  */
 async function sendDgrReceiptImpl(
   id: number,
   confirmedEmail: string | null | undefined,
-  bulkOnly: boolean
-): Promise<{ error: string } | { success: string }> {
+  bulk?: { claimStarted: boolean }
+): Promise<SendResult> {
   const gate = await requireRole(canAccessAccounting)
-  if ("error" in gate) return gate
+  if ("error" in gate) return { error: gate.error, code: "denied" }
   const off = await featureGuard("dgrReceipts")
-  if (off) return off
+  if (off) return { error: off.error, code: "denied" }
   if (!isValidPgId(id)) return { error: "Invalid ID" }
   const uid = gate.actor
 
@@ -428,11 +445,11 @@ async function sendDgrReceiptImpl(
   // a SENT receipt is a legal ATO tax receipt already delivered to the
   // donor — a double-click or retry must never re-email it or overwrite
   // sentAt/sentById. Same freeze rule as updateDgrReceipt/deleteDgrReceipt.
-  if (row.status === DGR_STATUS.SENT) return { error: "This receipt has already been sent." }
+  if (row.status === DGR_STATUS.SENT) return { error: SEND_SENT_ERROR, code: "handledElsewhere" }
   // UNKNOWN, or a SENDING claim gone stale (crashed send): may already have reached the donor.
   const possiblyDelivered = isDgrPossiblyDelivered(row.status, row.sentAt)
-  if (bulkOnly && possiblyDelivered) return { error: BULK_CHECK_ERROR }
-  if (row.status === DGR_STATUS.SENDING && !possiblyDelivered) return { error: SEND_RACE_ERROR }
+  if (bulk && possiblyDelivered) return { error: BULK_CHECK_ERROR, code: "needsCheck" }
+  if (row.status === DGR_STATUS.SENDING && !possiblyDelivered) return { error: SEND_RACE_ERROR, code: "handledElsewhere" }
   if (confirmedEmail != null) {
     const stored = safeDecrypt(row.donorEmail).trim().toLowerCase()
     if (stored !== confirmedEmail.trim().toLowerCase())
@@ -501,12 +518,13 @@ async function sendDgrReceiptImpl(
   // Claim only the status this document was built from: if a parallel send moved the row
   // (e.g. DRAFT to UNKNOWN with its own stored PDF) after our read, we must not email a different document.
   const claimable: DgrReceiptStatus[] = [DGR_STATUS.DRAFT, DGR_STATUS.FAILED, DGR_STATUS.UNKNOWN, DGR_STATUS.SENDING]
-  if (!claimable.includes(row.status)) return { error: SEND_RACE_ERROR }
+  if (!claimable.includes(row.status)) return { error: SEND_RACE_ERROR, code: "handledElsewhere" }
   // Claim only the content this document was built from (#914): an edit landing between the
   // read and the claim must not let us freeze and email the old copy. updateDgrReceipt is the
   // only content writer and always re-encrypts donorEmail with a fresh random IV, so the stored
   // ciphertext changes on every edit and works as a version token without a schema column.
   // donorName and totalAmount are matched too, as a cheap guard should a future writer skip the email.
+  if (bulk) bulk.claimStarted = true
   const claim = await prisma.dgrReceipt.updateMany({
     // A stale SENDING row is matched on its claim time too, so a fresh claim by another send is not taken over.
     where: {
@@ -564,7 +582,7 @@ async function sendDgrReceiptImpl(
       })
       await logAudit(uid, "DGR_RECEIPT_FAILED", "DgrReceipt", id, { receiptNo: row.receiptNo, outcome: "unknown" })
       revalidatePath(LIST_PATH)
-      return { error: message }
+      return { error: message, code: "deliveryUnknown" }
     }
     if (possiblyDelivered) {
       // This was a resend of a possibly-delivered receipt: a definite failure now says
@@ -576,7 +594,7 @@ async function sendDgrReceiptImpl(
       })
       await logAudit(uid, "DGR_RECEIPT_FAILED", "DgrReceipt", id, { receiptNo: row.receiptNo, outcome: "unknown" })
       revalidatePath(LIST_PATH)
-      return { error: message }
+      return { error: message, code: "deliveryUnknown" }
     }
     // Terminal-state recovery: write FAILED unconditionally and audit best-effort. A rolled-back
     // flip would leave the row wedged in SENDING (a stale SENDING claim is resendable, a live one is not).
@@ -607,7 +625,7 @@ async function sendDgrReceiptImpl(
     logger.error("sendDgrReceipt could not record SENT", { receiptNo: row.receiptNo })
     await logAudit(uid, "DGR_RECEIPT_SENT", "DgrReceipt", id, { receiptNo: row.receiptNo, statusRecorded: false })
     revalidatePath(LIST_PATH)
-    return { error: "The email was sent, but the receipt status could not be updated. Check it before resending." }
+    return { error: "The email was sent, but the receipt status could not be updated. Check it before resending.", code: "sentNotRecorded" }
   }
   await logAudit(uid, "DGR_RECEIPT_SENT", "DgrReceipt", id, { receiptNo: row.receiptNo })
   revalidatePath(LIST_PATH)
@@ -616,16 +634,6 @@ async function sendDgrReceiptImpl(
 
 /** Most receipts one bulk send will process, so a single request stays bounded. */
 const BULK_SEND_CAP = DGR_BULK_SEND_CAP
-
-/** True for a send error that means the donor may already hold the receipt (not a definite failure). */
-function mayHaveBeenDelivered(message: string): boolean {
-  return /may have been delivered|delivery status unknown|email was sent/i.test(message)
-}
-
-/** True when the receipt was not sent because another send already took it (so it is not a failure). */
-function alreadyHandled(message: string): boolean {
-  return message === SEND_RACE_ERROR || message === SEND_SENT_ERROR
-}
 
 /**
  * Pick the unsent receipts for one bulk run: up to BULK_SEND_CAP + 1 rows (the extra one signals "more remain").
@@ -655,7 +663,7 @@ async function selectBulkSendRows(year: number): Promise<{ id: number; receiptNo
 }
 
 /** Running outcome of one bulk send: counts and receipt numbers per outcome. */
-type BulkTally = { sent: number; processed: number; failed: string[]; check: string[]; skipped: string[] }
+type BulkTally = { sent: number; processed: number; failed: string[]; check: string[]; skipped: string[]; denied: boolean }
 
 /**
  * Record one receipt's send result into the tally.
@@ -663,50 +671,59 @@ type BulkTally = { sent: number; processed: number; failed: string[]; check: str
  * @param tally Tally to update in place.
  * @param receiptNo Receipt number the result belongs to.
  * @param res Result of the single send.
- * @returns True when the run must stop (mail provider may be down).
+ * @returns True when the run must stop (mail provider may be down, or access was lost).
  */
-function recordBulkResult(tally: BulkTally, receiptNo: string, res: Awaited<ReturnType<typeof sendDgrReceiptImpl>>): boolean {
+function recordBulkResult(tally: BulkTally, receiptNo: string, res: SendResult): boolean {
   if (!("error" in res)) {
     tally.sent++
     return false
   }
-  if (res.error === BULK_CHECK_ERROR) {
-    // Left UNKNOWN/SENDING by another send after the batch was selected: staff must check it, not us.
-    tally.check.push(receiptNo)
-    return false
+  switch (res.code) {
+    case "needsCheck":
+    case "sentNotRecorded":
+      tally.check.push(receiptNo)
+      return false
+    case "deliveryUnknown":
+      // The mail provider may be down or dropping connections: stop rather than freeze more receipts as UNKNOWN.
+      tally.check.push(receiptNo)
+      return true
+    case "handledElsewhere":
+      // Claimed or sent by another send after the batch was selected: not our failure, but not our send either.
+      tally.skipped.push(receiptNo)
+      return false
+    case "denied":
+      tally.denied = true
+      tally.failed.push(`${receiptNo} (${res.error})`)
+      return true
+    default:
+      tally.failed.push(`${receiptNo} (${res.error})`)
+      return false
   }
-  if (mayHaveBeenDelivered(res.error)) {
-    tally.check.push(receiptNo)
-    // The mail provider may be down or dropping connections: stop rather than freeze more receipts as UNKNOWN.
-    return !res.error.includes("email was sent")
-  }
-  if (alreadyHandled(res.error)) {
-    // Claimed or sent by another send after the batch was selected: not our failure, but not our send either.
-    tally.skipped.push(receiptNo)
-    return false
-  }
-  tally.failed.push(`${receiptNo} (${res.error})`)
-  return false
 }
 
 /**
- * Send each receipt of the batch in order, stopping early on a delivery problem.
+ * Send each receipt of the batch in order, stopping early on a delivery problem or lost access.
  *
  * @param batch Receipts to send.
  * @returns The tally of outcomes.
  */
 async function runBulkSend(batch: { id: number; receiptNo: string }[]): Promise<BulkTally> {
-  const tally: BulkTally = { sent: 0, processed: 0, failed: [], check: [], skipped: [] }
+  const tally: BulkTally = { sent: 0, processed: 0, failed: [], check: [], skipped: [], denied: false }
   for (const r of batch) {
     tally.processed++
-    let res: Awaited<ReturnType<typeof sendDgrReceiptImpl>>
+    const progress = { claimStarted: false }
+    let res: SendResult
     try {
-      res = await sendDgrReceiptImpl(r.id, undefined, true)
+      res = await sendDgrReceiptImpl(r.id, undefined, progress)
     } catch (err) {
-      // An unexpected throw may have happened after the email left: report it and stop, never lose the summary.
       logger.error("Bulk DGR send threw", { receiptNo: r.receiptNo, type: err instanceof Error ? err.name : "unknown" })
-      tally.check.push(r.receiptNo)
-      break
+      if (progress.claimStarted) {
+        // The throw may have happened after the email left: report it and stop, never lose the summary.
+        tally.check.push(r.receiptNo)
+        break
+      }
+      // Nothing was claimed or emailed. Carry on, so one unpreparable receipt cannot block the rest.
+      res = { error: "Could not prepare the receipt. Try again." }
     }
     if (recordBulkResult(tally, r.receiptNo, res)) break
   }
@@ -714,30 +731,34 @@ async function runBulkSend(batch: { id: number; receiptNo: string }[]): Promise<
 }
 
 /**
- * Build the summary message for a bulk run. Anything other than a complete run is an error so the confirm dialog stays open.
+ * Build the summary message for a bulk run. A failure, a receipt to check or an unfinished run is an error, so the
+ * confirm dialog stays open. Receipts skipped because another send took them are not a problem on their own.
  *
  * @param tally Outcomes of the run.
  * @param batchSize Receipts selected for this run.
  * @param more True when unsent receipts remain beyond the cap.
- * @returns Success only for a complete run, else an error carrying the same message.
+ * @returns Success or an error, both carrying the same message.
  */
 function buildBulkSendResult(tally: BulkTally, batchSize: number, more: boolean): { error: string } | { success: string } {
-  const { sent, processed, failed, check, skipped } = tally
+  const { sent, processed, failed, check, skipped, denied } = tally
   let message = `Sent ${sent} of ${batchSize} receipts.`
   if (failed.length > 0) message += ` Not sent: ${failed.join("; ")}.`
   if (check.length > 0) message += ` May already have been delivered, check before resending: ${check.join(", ")}.`
   if (skipped.length > 0) message += ` Skipped, already being sent or sent by another send: ${skipped.join(", ")}.`
-  if (processed < batchSize) message += ` Stopped early after a delivery problem; ${batchSize - processed} receipts were not attempted.`
+  const stopReason = denied ? "" : " after a delivery problem"
+  if (processed < batchSize) message += ` Stopped early${stopReason}; ${batchSize - processed} receipts were not attempted.`
   if (more) message += ` More unsent receipts remain; run it again. A receipt that keeps failing needs fixing, or send the later ones on their own.`
-  const complete = failed.length === 0 && check.length === 0 && skipped.length === 0 && processed === batchSize && !more
+  const complete = failed.length === 0 && check.length === 0 && processed === batchSize && !more
   return complete ? { success: message } : { error: message }
 }
 
 /**
  * Email every unsent (DRAFT or FAILED) DGR receipt of one financial year, one after another.
  * DRAFT receipts are attempted before FAILED ones, so failures that keep recurring cannot starve later drafts.
- * ADMIN/PASTOR only. Each receipt goes through {@link sendDgrReceipt}, so claiming, freezing,
- * audit and failure handling are identical to a single send; a failure on one receipt never stops the rest.
+ * ADMIN/PASTOR only. Each receipt goes through {@link sendDgrReceiptImpl}, the path behind {@link sendDgrReceipt},
+ * so claiming, freezing, per-receipt audit and failure handling are identical to a single send. A definite failure
+ * on one receipt does not stop the rest; the run stops early when delivery becomes uncertain or access is lost.
+ * One bulk-level audit entry records the year, the attempted and sent counts and the actor.
  *
  * @param fyEndYear Calendar year the financial year ends in.
  * @returns A summary message with the sent / failed counts.
@@ -752,12 +773,15 @@ export async function sendDgrReceiptsForYear(fyEndYear: number): Promise<{ error
       ]),
     },
     [fyEndYear],
-    async (_ctx, [year]) => {
+    async ({ session }, [year]) => {
+      // Resolved before any send, so a malformed session can never lose the summary of a finished run.
+      const uid = actorId(session)
       const rows = await selectBulkSendRows(year)
       if (rows.length === 0) return { error: "There are no unsent receipts for this financial year." }
       const batch = rows.slice(0, BULK_SEND_CAP)
 
       const tally = await runBulkSend(batch)
+      await logAudit(uid, "DGR_RECEIPT_BULK_SEND", "DgrReceipt", undefined, { fyEndYear: year, attempted: tally.processed, sent: tally.sent })
       revalidatePath(LIST_PATH)
       return buildBulkSendResult(tally, batch.length, rows.length > BULK_SEND_CAP)
     }
