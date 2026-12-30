@@ -21,6 +21,14 @@ export type TestCheckpoint = {
 
 export const TEST_CHECKPOINTS: TestCheckpoint[] = [
   {
+    id: "v1.24.1-dgr-bulk-retry",
+    version: "v1.24.1",
+    area: "Accounting",
+    title: "Bulk DGR send retries failed receipts in turn",
+    steps:
+      "Open the DGR receipts page → run the bulk send for a financial year where at least one receipt cannot be delivered → reload and run it again → confirm other unsent receipts are still attempted and already-sent ones are not sent again.",
+  },
+  {
     id: "v1.24.0-accounting-reverse",
     version: "v1.24.0",
     area: "Accounting",

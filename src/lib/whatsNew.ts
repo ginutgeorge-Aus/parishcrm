@@ -20,6 +20,13 @@ export type WhatsNewEntry = {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: "v1.24.1",
+    date: "2026-12-30",
+    highlights: [
+      "DGR bulk send: receipts that fail to send now take turns on later runs, so one failing receipt no longer holds back the rest.",
+    ],
+  },
+  {
     version: "v1.24.0",
     date: "2026-12-29",
     highlights: [
