@@ -12,6 +12,14 @@ short, plain-English, user-facing highlights, on the release PR's branch.
 Also add checkpoints for that version to `TEST_CHECKPOINTS` in
 `src/lib/testCheckpoints.ts` (the `/verify` page); a test fails until you do.
 
+## [1.24.1](https://github.com/ginutgeorge-Aus/parishcrm/compare/v1.24.0...v1.24.1) (2026-12-30)
+
+
+### Fixed
+
+* **deps:** bump mysql2 to 3.27.0 for CVE-2026-139877 ([#1385](https://github.com/ginutgeorge-Aus/parishcrm/issues/1385)) ([f73c2ed](https://github.com/ginutgeorge-Aus/parishcrm/commit/f73c2ed6c121d1cf44c95aca47d27789d9660f7c))
+* **dgr:** rotate failed receipts in bulk send by last attempt ([#1383](https://github.com/ginutgeorge-Aus/parishcrm/issues/1383)) ([80bb330](https://github.com/ginutgeorge-Aus/parishcrm/commit/80bb330c745f784bda615afda555f5cf1c687698))
+
 ## [1.24.0](https://github.com/ginutgeorge-Aus/parishcrm/compare/v1.23.0...v1.24.0) (2026-12-29)
 
 
