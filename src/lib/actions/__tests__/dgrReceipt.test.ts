@@ -14,6 +14,7 @@ import { logAudit, logAuditTx } from "@/lib/audit"
 import { AUDIT_FAILED_ERROR } from "@/lib/auditGuard"
 import { sendDgrReceiptEmail } from "@/lib/email"
 import { renderDgrReceiptPdf } from "@/lib/pdf/DgrReceiptPdf"
+import { getReceiptSettings } from "@/lib/receiptSettings"
 
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/audit", () => ({ logAudit: jest.fn(), logAuditTx: jest.fn() }))
@@ -1273,9 +1274,65 @@ describe("sendDgrReceiptsForYear", () => {
     mockRenderPdf.mockResolvedValue(Buffer.from("pdf"))
     mockSendEmail.mockResolvedValue(undefined)
     const res = await sendDgrReceiptsForYear(2025)
-    expect(res).toEqual({ error: expect.stringContaining("Sent 1 of 2 receipts.") })
-    expect(res).toEqual({ error: expect.stringContaining("Skipped, already being sent or sent by another send: DGR-2025-001.") })
+    // Nothing failed or needs a check, so a skip alone is not an error.
+    expect(res).toEqual({ success: "Sent 1 of 2 receipts. Skipped, already being sent or sent by another send: DGR-2025-001." })
     expect(mockSendEmail).toHaveBeenCalledTimes(1)
+  })
+  const two = [
+    { id: 1, receiptNo: "DGR-2025-001" },
+    { id: 2, receiptNo: "DGR-2025-002" },
+  ]
+  /** Queue two drafts that would both send cleanly. */
+  const queueTwoSendable = () => {
+    queue(two)
+    ;(prisma.dgrReceipt.findUnique as jest.Mock).mockImplementation(async ({ where }: { where: { id: number } }) => draft(where.id))
+    mockRenderPdf.mockResolvedValue(Buffer.from("pdf"))
+    mockSendEmail.mockResolvedValue(undefined)
+  }
+
+  it("carries on after an email left but SENT could not be recorded, listing it for checking", async () => {
+    queueTwoSendable()
+    let sentWrites = 0
+    ;(prisma.dgrReceipt.updateMany as jest.Mock).mockImplementation(async ({ data }: { data: { status?: string } }) =>
+      ({ count: data.status === "SENT" && sentWrites++ === 0 ? 0 : 1 })
+    )
+    const res = await sendDgrReceiptsForYear(2025)
+    expect(res).toEqual({ error: "Sent 1 of 2 receipts. May already have been delivered, check before resending: DGR-2025-001." })
+    expect(mockSendEmail).toHaveBeenCalledTimes(2)
+  })
+
+  it("reports a throw before the claim as not sent, not as possibly delivered, and carries on", async () => {
+    queueTwoSendable()
+    ;(getReceiptSettings as jest.Mock).mockRejectedValueOnce(new Error("db down"))
+    const res = await sendDgrReceiptsForYear(2025)
+    expect(res).toEqual({ error: "Sent 1 of 2 receipts. Not sent: DGR-2025-001 (Could not prepare the receipt. Try again.)." })
+    expect(mockSendEmail).toHaveBeenCalledTimes(1)
+  })
+
+  it("treats a throw from the claim write as needing a check and stops", async () => {
+    queueTwoSendable()
+    ;(prisma.dgrReceipt.updateMany as jest.Mock).mockRejectedValueOnce(new Error("connection lost"))
+    const res = await sendDgrReceiptsForYear(2025)
+    expect(res).toEqual({ error: expect.stringContaining("check before resending: DGR-2025-001") })
+    expect(mockSendEmail).not.toHaveBeenCalled()
+  })
+
+  it("stops the run when access is lost part way through", async () => {
+    queueTwoSendable()
+    const admin = { user: { id: "1", role: "ADMIN" } }
+    // Calls: the bulk action's own gate, then one per receipt.
+    mockAuth.mockReset()
+    mockAuth.mockResolvedValueOnce(admin).mockResolvedValue({ user: { id: "1", role: "VIEWER" } })
+    const res = await sendDgrReceiptsForYear(2025)
+    expect(res).toEqual({ error: "Sent 0 of 2 receipts. Not sent: DGR-2025-001 (Unauthorized). Stopped early; 1 receipts were not attempted." })
+    expect(mockSendEmail).not.toHaveBeenCalled()
+  })
+
+  it("writes one bulk-level audit entry with the year, counts and actor", async () => {
+    queueTwoSendable()
+    await sendDgrReceiptsForYear(2025)
+    const bulk = mockLogAudit.mock.calls.filter((c) => c[1] === "DGR_RECEIPT_BULK_SEND")
+    expect(bulk).toEqual([[1, "DGR_RECEIPT_BULK_SEND", "DgrReceipt", undefined, { fyEndYear: 2025, attempted: 2, sent: 2 }]])
   })
 })
 
