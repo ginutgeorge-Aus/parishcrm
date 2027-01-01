@@ -103,16 +103,16 @@ const seed = (): Row[] => [
 it("dry run (default) counts legacy rows without writing", async () => {
   const db = fakeDb(seed())
   const res = await mod.hashBankRefs({ delegate: db.delegate, people: db.people, runWrites: db.runWrites, apply: false })
-  expect(res).toEqual({ changed: 4, conflicts: 0, collisions: 0 })
+  expect(res).toEqual({ changed: 5, conflicts: 0, collisions: 0 })
   expect(db.runWrites).not.toHaveBeenCalled()
   expect(db.rows.get(1)!.bankRef).toContain(ACCT)
 })
 
-it("apply rewrites ANZ, split siblings, XFER_OUT pairs and OFX; leaves QIF/manual refs alone", async () => {
+it("apply rewrites ANZ, split siblings, XFER_OUT pairs and OFX; hashes QIF descriptions, leaves manual refs alone", async () => {
   const db = fakeDb(seed())
   const before = seed()
   const res = await mod.hashBankRefs({ delegate: db.delegate, people: db.people, runWrites: db.runWrites, apply: true })
-  expect(res).toEqual({ changed: 4, conflicts: 0, collisions: 0 })
+  expect(res).toEqual({ changed: 5, conflicts: 0, collisions: 0 })
   for (const r of before) expect(db.rows.get(r.id)!.bankRef).toBe(r.bankRef === null ? null : hashStoredBankRef(r.bankRef))
   for (const r of db.rows.values()) {
     expect(r.bankRef ?? "").not.toContain(ACCT)
@@ -121,7 +121,8 @@ it("apply rewrites ANZ, split siblings, XFER_OUT pairs and OFX; leaves QIF/manua
   expect(db.rows.get(2)!.bankRef).toMatch(/#2$/)
   // The XFER_OUT leg = XFER_OUT_ + the hashed deposit ref, so xferOutRef() pairing holds.
   expect(db.rows.get(3)!.bankRef).toBe(`XFER_OUT_${hashStoredBankRef(before[2].bankRef!.slice("XFER_OUT_".length))}`)
-  expect(db.rows.get(5)!.bankRef).toBe("QIF_PA3_20260905_10.00_SHOP_1")
+  expect(db.rows.get(5)!.bankRef).toMatch(/^QIF_PA3_20260905_10\.00_d[0-9a-f]{16}_1$/)
+  expect(db.rows.get(6)!.bankRef).toBe("PC_R_12")
 })
 
 it("pins updatedAt: the backfill never bumps the optimistic-concurrency token", async () => {
@@ -195,7 +196,7 @@ describe("deposit + XFER_OUT_ leg pairing", () => {
 
 describe("v1 key check (apply only)", () => {
   it("does not run the canary when there is nothing to rewrite (#514)", async () => {
-    const db = fakeDb([legacy(5, "QIF_PA3_20260905_10.00_SHOP_1"), legacy(6, "PC_R_12")], {}, () => [], () => [])
+    const db = fakeDb([legacy(5, "QIF_PA3_20260905_10.00__1"), legacy(6, "PC_R_12")], {}, () => [], () => [])
     const res = await mod.hashBankRefs({ delegate: db.delegate, people: db.people, runWrites: db.runWrites, apply: true })
     expect(res).toEqual({ changed: 0, conflicts: 0, collisions: 0 })
     expect(db.runWrites).not.toHaveBeenCalled()
@@ -243,7 +244,7 @@ describe("v1 key check (apply only)", () => {
       const v2Only = [{ id: 900, description: encrypt("Opening balance") }]
       const db = fakeDb(seed(), {}, () => v2Only, () => persons)
       const res = await mod.hashBankRefs({ delegate: db.delegate, people: db.people, runWrites: db.runWrites, apply: true })
-      expect(res.changed).toBe(4)
+      expect(res.changed).toBe(5)
       expect(db.rows.get(1)!.bankRef).not.toContain(ACCT)
     })
 
@@ -252,7 +253,7 @@ describe("v1 key check (apply only)", () => {
       const persons = [{ ...person(11), email: null, emailHash: null }]
       const db = fakeDb(seed(), {}, () => [], () => persons)
       await expect(mod.hashBankRefs({ delegate: db.delegate, people: db.people, runWrites: db.runWrites, apply: true })).resolves.toMatchObject({
-        changed: 4,
+        changed: 5,
       })
     })
 
@@ -287,7 +288,7 @@ describe("v1 key check (apply only)", () => {
   it("the dry run does not need the key check", async () => {
     const db = fakeDb(seed(), {}, () => [])
     await expect(mod.hashBankRefs({ delegate: db.delegate, people: db.people, runWrites: db.runWrites, apply: false })).resolves.toEqual({
-      changed: 4,
+      changed: 5,
       conflicts: 0,
       collisions: 0,
     })

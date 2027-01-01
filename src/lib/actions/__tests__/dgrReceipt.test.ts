@@ -1418,6 +1418,30 @@ describe("listDgrReceipts", () => {
     )
   })
 
+  it.each([
+    ["AUDITOR", null],
+    ["OFFICE_ADMIN", "g@x.com"],
+    ["ADMIN", "g@x.com"],
+  ])("returns the donor email to %s as %s (data minimisation)", async (role, expected) => {
+    mockAuth.mockResolvedValue({ user: { id: "1", role } })
+    ;(prisma.dgrReceipt.findMany as jest.Mock).mockResolvedValue([
+      {
+        id: 5,
+        receiptNo: "DGR-2025-003",
+        fyEndYear: 2025,
+        donorName: "Alex Sample",
+        donorEmail: "enc:g@x.com",
+        totalAmount: { toString: () => "100.00" },
+        status: "SENT",
+        sentAt: null,
+      },
+    ])
+
+    const res = await listDgrReceipts(2025)
+
+    expect(res).toEqual([expect.objectContaining({ donorEmail: expected })])
+  })
+
   it("caps the all-years query with a bounded take (no unbounded full-table load)", async () => {
     mockAuth.mockResolvedValue({ user: { id: "1", role: "AUDITOR" } })
     ;(prisma.dgrReceipt.findMany as jest.Mock).mockResolvedValue([])

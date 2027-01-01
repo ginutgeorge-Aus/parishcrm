@@ -335,3 +335,69 @@ export function accountOfStoredBankRef(ref: string): string | null {
   if (!parts || parts.head === "" || MASK_SEGMENT_RE.test(parts.head) || HASHED_ACCOUNT_RE.test(parts.head)) return null
   return parts.head
 }
+
+// ── At-rest description segment ─────────────────────────────────────────────
+// The description segment (payer/payee text) of a stored ref or content key is
+// replaced with `d<first 16 hex of hmacBankRefDesc(segment)>`. The input is the
+// segment AFTER account hashing, so a legacy ref and an account-only-hashed ref
+// upgrade to the same value. Parsers upper-case the text, so a lower-case `d` +
+// hex can never be a real description.
+
+/** A hashed description segment: `d` + 16 lowercase hex. */
+export const HASHED_DESC_RE = /^d[0-9a-f]{16}$/
+
+/** Split a ref (optionally `XFER_OUT_`, prefixed or a bare content key) around its description segment. */
+function splitDescSegment(value: string, isRef: boolean): { head: string; desc: string; tail: string } | null {
+  let lead = ""
+  let body = value
+  if (isRef) {
+    if (body.startsWith(XFER_OUT_REF_PREFIX)) lead = XFER_OUT_REF_PREFIX
+    body = body.slice(lead.length)
+    const prefix = IMPORT_REF_PREFIX_RE.exec(body)
+    if (!prefix) return null
+    lead += prefix[0]
+    body = body.slice(prefix[0].length)
+  }
+  const parts = body.split("_")
+  if (parts.length <= DESC_SEGMENT_INDEX) return null
+  // A `#n` / `#dup` sibling suffix stays outside the digest.
+  const segment = parts[DESC_SEGMENT_INDEX]
+  const hashAt = segment.indexOf("#")
+  const desc = hashAt < 0 ? segment : segment.slice(0, hashAt)
+  if (desc === "" || HASHED_DESC_RE.test(desc)) return null
+  const after = parts.slice(DESC_SEGMENT_INDEX + 1)
+  return {
+    head: `${lead}${parts.slice(0, DESC_SEGMENT_INDEX).join("_")}_`,
+    desc,
+    tail: (hashAt < 0 ? "" : segment.slice(hashAt)) + (after.length ? `_${after.join("_")}` : ""),
+  }
+}
+
+/** Replace the description segment with its token; unchanged when there is none to hash. */
+function hashDesc(value: string, isRef: boolean, digest: (desc: string) => string): string {
+  const s = splitDescSegment(value, isRef)
+  return s ? `${s.head}d${digest(s.desc).slice(0, HASH_TOKEN_HEX)}${s.tail}` : value
+}
+
+/**
+ * Hash the description segment of an import bankRef (incl. `XFER_OUT_` legs).
+ * @param ref - bankRef, account already hashed where applicable
+ * @param digest - returns the hex keyed digest of a segment
+ */
+export function hashBankRefDescWith(ref: string, digest: (desc: string) => string): string {
+  return hashDesc(ref, true, digest)
+}
+
+/**
+ * Hash the description segment of a content key (ParsedRow.dedupKey form).
+ * @param key - content key, account already hashed where applicable
+ * @param digest - returns the hex keyed digest of a segment
+ */
+export function hashContentKeyDescWith(key: string, digest: (desc: string) => string): string {
+  return hashDesc(key, false, digest)
+}
+
+/** True when a stored bankRef still holds plaintext description text (key-free). */
+export function hasPlaintextDesc(ref: string): boolean {
+  return splitDescSegment(ref, true) !== null
+}

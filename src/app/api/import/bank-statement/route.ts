@@ -199,13 +199,16 @@ function validateParsedStatement(result: ParseResult): RouteFailure | { ok: true
  */
 async function findDuplicateBankRefs(rows: ParsedRow[], accountNumber: string): Promise<string[]> {
   const hasher = createBankRefHasher()
-  const forms = rows.map((r) => ({
-    // Per row, exactly as confirm hashes it (#514): the account comes from the ref itself.
-    refs: dedupForms(r.bankRef, hasher.stored(r.bankRef)),
+  const forms = rows.map((r) => {
     // The content key is hashed under the ref's own account (as confirm and the
     // stored refs do), falling back to the statement's when the ref carries none.
-    keys: dedupForms(r.dedupKey, hasher.key(r.dedupKey, accountOfStoredBankRef(r.bankRef) ?? accountNumber)),
-  }))
+    const account = accountOfStoredBankRef(r.bankRef) ?? accountNumber
+    return {
+      // Per row, exactly as confirm hashes it (#514): the account comes from the ref itself.
+      refs: dedupForms(r.bankRef, hasher.stored(r.bankRef), undefined, hasher.accountStored(r.bankRef)),
+      keys: dedupForms(r.dedupKey, hasher.key(r.dedupKey, account), undefined, hasher.accountKey(r.dedupKey, account)),
+    }
+  })
   const bankRefs = [...new Set(forms.flatMap((f) => f.refs))]
   const importTimes = rows.map((r) => new Date(r.date).getTime()).filter((n) => !Number.isNaN(n))
   const DAY_MS = 24 * 60 * 60 * 1000

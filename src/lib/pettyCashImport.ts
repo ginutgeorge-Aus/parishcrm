@@ -1,5 +1,5 @@
 // Shared types for the petty cash CSV import pipeline
-import { MONTH_ABBR, toCents, type Money } from "@/lib/formatting"
+import { MONTH_ABBR } from "@/lib/formatting"
 
 export type RowType = "receipt" | "expense"
 
@@ -160,16 +160,6 @@ export function resolveAccount(
 
 export function sessionTitle(date: Date): string {
   return `${String(date.getUTCDate()).padStart(2, "0")}-${MONTH_ABBR[date.getUTCMonth()]}-${date.getUTCFullYear()}`
-}
-
-// Identity for idempotent re-import: a row equals an existing entry when date,
-// type, account, amount and the free-text (notes for receipts / payee for
-// expenses) all match.
-export function dedupeKey(e: { date: Date; type: RowType; accountId: number; amount: Money; text: string }): string {
-  // Key on exact integer cents: a CSV row carries its raw amount string
-  // and an existing DB entry its Decimal — both normalise to the same cents, so
-  // a re-import is recognised as a duplicate regardless of float representation.
-  return [e.date.toISOString().slice(0, 10), e.type, e.accountId, toCents(e.amount), e.text.trim().toLowerCase()].join("|")
 }
 
 function fullName(p: PersonInfo): string {

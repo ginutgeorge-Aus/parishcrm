@@ -48,6 +48,7 @@ const PLAIN_ON_PURPOSE: Record<string, string[]> = {
   paymentReminderSend: ["errorMessage"],
   person: ["firstName", "lastName", "middleName", "title", "suffix", "emailHash", "mobileHash", "photoUrl", "motherParish", "bankingName"],
   personClearance: ["documentType"],
+  // importKey: its free-text part is a keyed digest (src/lib/pettyCashImportKey.ts).
   pettyCashExpense: ["receiptRef", "importKey"],
   pettyCashReceipt: ["importKey"],
   pettyCashSession: ["title"], // notes encrypted since AUD-3-04

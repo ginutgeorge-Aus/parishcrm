@@ -71,6 +71,14 @@ Check the project's `CHANGELOG.md` for what changed in each release —
 notable user-facing changes are also surfaced in-app under **Help → What's
 New** after you sign in (see [Help and What's New](/parishcrm/docs/help-and-whats-new/)).
 
+### Data minimisation in import keys
+
+Bank import references and petty-cash CSV import keys now store a keyed hash in place of payer, payee and donor text.
+New records use the new form straight away. To convert existing records, **deploy the new version first**, then run
+`hash-bankref-account` and `hash-pettycash-importkey` (dry run, then `--apply --yes`). Do not run them while an older
+version is still serving, and do not roll back to an older version and import files after running them. Full steps are
+in the repository's `docs/operations.md`.
+
 ## If something goes wrong
 
 - If `prisma migrate deploy` fails partway, don't try to hand-edit migration

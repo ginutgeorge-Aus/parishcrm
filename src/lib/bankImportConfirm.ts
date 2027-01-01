@@ -180,17 +180,17 @@ function restoreMaskedBankRefs(rows: ConfirmRow[], accountToken: string | undefi
  * the account number in each ref is read from its own first segment, so this
  * also covers bare-array bodies with no token. Returns a lookup from a
  * (hashed) ref to every form it may already be stored under: itself plus its
- * legacy full-number ref, for dual-format dedup until the backfill has run.
+ * earlier forms, for multi-format dedup until the backfill has run.
  *
  * @param rows - confirm rows with restored (full-number) refs
- * @returns ref → [ref, legacy ref] (just [ref] when hashing changed nothing or LEGACY_BANKREF_DEDUP is off)
+ * @returns ref → [ref, account-only ref, legacy ref] (just [ref] when hashing changed nothing or LEGACY_BANKREF_DEDUP is off)
  */
 function hashRowBankRefs(rows: ConfirmRow[]): (ref: string) => string[] {
   const hasher = createBankRefHasher()
-  const legacyOf = new Map<string, string>()
+  const legacyOf = new Map<string, { plain: string; accountOnly: string }>()
   for (const r of rows) {
     const hashed = hasher.stored(r.bankRef)
-    if (hashed !== r.bankRef) legacyOf.set(hashed, r.bankRef)
+    if (hashed !== r.bankRef) legacyOf.set(hashed, { plain: r.bankRef, accountOnly: hasher.accountStored(r.bankRef) })
     r.bankRef = hashed
   }
   // Legacy-form dedup is controlled solely by LEGACY_BANKREF_DEDUP (see dedupForms).
@@ -199,7 +199,8 @@ function hashRowBankRefs(rows: ConfirmRow[]): (ref: string) => string[] {
   return (ref) => {
     let forms = memo.get(ref)
     if (!forms) {
-      forms = dedupForms(legacyOf.get(ref) ?? ref, ref)
+      const earlier = legacyOf.get(ref)
+      forms = dedupForms(earlier?.plain ?? ref, ref, undefined, earlier?.accountOnly)
       memo.set(ref, forms)
     }
     return forms

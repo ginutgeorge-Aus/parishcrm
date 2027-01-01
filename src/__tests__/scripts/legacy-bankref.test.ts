@@ -51,11 +51,12 @@ it("counts only rows the backfill would rewrite, never returning refs", async ()
     { id: 4, bankRef: "QIF_PA3_20260905_10.00_SHOP_1" },
     { id: 5, bankRef: null },
     { id: 6, bankRef: `OFX_000111224821_20260902_200.00_TRANSFER_1` },
+    { id: 7, bankRef: "PC_R_12" },
   ]
   const res = await mod.countLegacyBankRefs(delegateOf(rows), 2)
-  expect(res).toEqual({ count: 3, sampleIds: [1, 2, 6] })
+  expect(res).toEqual({ count: 4, sampleIds: [1, 2, 4, 6] })
   // Exactly the rows the backfill's planBankRefRewrite would rewrite.
-  expect(rows.filter((r) => mod.planBankRefRewrite(r.bankRef) !== null).map((r) => r.id)).toEqual([1, 2, 6])
+  expect(rows.filter((r) => mod.planBankRefRewrite(r.bankRef) !== null).map((r) => r.id)).toEqual([1, 2, 4, 6])
 })
 
 it("reports zero once every ref is hashed (the go-ahead to drop legacy matching)", async () => {
@@ -78,5 +79,5 @@ it("audit count works without ENCRYPTION_KEY (key-free predicate, never touches 
     { id: 1, bankRef: deposit },
     { id: 2, bankRef: "QIF_PA3_20260905_10.00_SHOP_1" },
   ]
-  await expect(mod.countLegacyBankRefs(delegateOf(rows))).resolves.toEqual({ count: 1, sampleIds: [1] })
+  await expect(mod.countLegacyBankRefs(delegateOf(rows))).resolves.toEqual({ count: 2, sampleIds: [1, 2] })
 })
