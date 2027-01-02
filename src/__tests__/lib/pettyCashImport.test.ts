@@ -1,4 +1,4 @@
-import { parseCsv, parseRows, resolveAccount, sessionTitle, dedupeKey, matchDonor } from "@/lib/pettyCashImport"
+import { parseCsv, parseRows, resolveAccount, sessionTitle, matchDonor } from "@/lib/pettyCashImport"
 
 describe("parseCsv", () => {
   it("splits simple rows and trims the trailing newline", () => {
@@ -108,25 +108,6 @@ describe("resolveAccount", () => {
 describe("sessionTitle", () => {
   it("formats a UTC date as DD-MMM-YYYY", () => {
     expect(sessionTitle(new Date("2025-09-07T00:00:00.000Z"))).toBe("07-SEP-2025")
-  })
-})
-
-describe("dedupeKey", () => {
-  it("is stable across equal entries and varies by field", () => {
-    const a = dedupeKey({ date: new Date("2025-09-07T00:00:00Z"), type: "receipt", accountId: 1, amount: 122, text: "" })
-    const b = dedupeKey({ date: new Date("2025-09-07T00:00:00Z"), type: "receipt", accountId: 1, amount: 122, text: "" })
-    const c = dedupeKey({ date: new Date("2025-09-07T00:00:00Z"), type: "receipt", accountId: 1, amount: 50, text: "" })
-    expect(a).toBe(b)
-    expect(a).not.toBe(c)
-  })
-
-  it("keys on exact integer cents, so string, number and Decimal amounts collide", () => {
-    const base = { date: new Date("2025-09-07T00:00:00Z"), type: "receipt" as const, accountId: 1, text: "" }
-    const fromString = dedupeKey({ ...base, amount: "122.00" })
-    const fromNumber = dedupeKey({ ...base, amount: 122 })
-    const fromDecimal = dedupeKey({ ...base, amount: { toString: () => "122.00" } })
-    expect(fromString).toBe(fromNumber)
-    expect(fromDecimal).toBe(fromNumber)
   })
 })
 

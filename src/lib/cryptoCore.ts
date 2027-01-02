@@ -264,7 +264,7 @@ export function decryptBytes(blob: Uint8Array): Buffer<ArrayBuffer> {
 // domain-separated from the encryption key. CAVEAT: v1 can NOT be retired just
 // because rotation reports 0 v1-encrypted rows. emailHash/mobileHash can be
 // rebuilt from a new root (the plaintext is recoverable), but stored
-// Transaction.bankRef account hashes cannot (the account number is gone, see
+// Transaction.bankRef hashes, petty-cash importKey hashes cannot (the account number is gone, see
 // scripts/hash-bankref-account.ts) — retiring v1 permanently loses bank-import
 // dedup against them and makes imports fail closed.
 function blindIndexKey(label: string): Buffer {
@@ -381,6 +381,29 @@ export function hmacBankAccount(accountNumber: string): string {
  */
 export function hmacBankRefAccount(accountNumber: string): string {
   return createHmac("sha256", blindIndexKey("bank-ref-at-rest")).update(accountNumber).digest("hex")
+}
+
+/**
+ * Keyed digest of the description segment of an import `Transaction.bankRef`
+ * (own domain label). Deterministic, so exact-ref and content-key dedup hold.
+ * Same v1-derived blind-index pattern; same key caveat as hmacBankRefAccount.
+ *
+ * @param segment - the normalised description segment
+ * @returns 64 lowercase hex characters
+ */
+export function hmacBankRefDesc(segment: string): string {
+  return createHmac("sha256", blindIndexKey("bank-ref-desc")).update(segment).digest("hex")
+}
+
+/**
+ * Keyed digest of the free text (payee/donor/notes) inside a petty-cash
+ * `importKey` (own domain label, v1-derived like the other blind indexes).
+ *
+ * @param text - trimmed, lower-cased text
+ * @returns 64 lowercase hex characters
+ */
+export function hmacPettyCashImportText(text: string): string {
+  return createHmac("sha256", blindIndexKey("petty-cash-import")).update(text).digest("hex")
 }
 
 function isWeakKey(key: Buffer): boolean {

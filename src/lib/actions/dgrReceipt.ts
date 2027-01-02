@@ -1,5 +1,6 @@
 "use server"
 
+import { UserRole } from "@/lib/generated/prisma/enums"
 import { z } from "zod"
 import { requireRole, requireRoleOnly } from "@/lib/requireRole"
 import { actorId } from "@/lib/actor"
@@ -809,7 +810,7 @@ export type DgrReceiptListRow = {
   receiptNo: string
   fyLabel: string
   donorName: string
-  /** Decrypted; shown only in the send-confirm dialog to accounting users. */
+  /** Decrypted; null for AUDITOR. Shown only in the send-confirm dialog to accounting editors. */
   donorEmail: string | null
   total: number
   status: DgrReceiptStatus
@@ -824,6 +825,8 @@ export async function listDgrReceipts(
   if ("error" in gate) return gate
   const off = await featureGuard("dgrReceipts")
   if (off) return off
+  // AUDITOR sees no member contact details (same masking as invoices).
+  const masked = gate.session.user?.role === UserRole.AUDITOR
 
   // Only a whole-number year in range filters; anything else (a filter object, NaN) means "all years".
   const fy = typeof fyEndYear === "number" && Number.isInteger(fyEndYear) && fyEndYear >= MIN_YEAR && fyEndYear <= MAX_YEAR ? fyEndYear : undefined
@@ -849,7 +852,7 @@ export async function listDgrReceipts(
     receiptNo: r.receiptNo,
     fyLabel: fyLabel(r.fyEndYear),
     donorName: r.donorName,
-    donorEmail: r.donorEmail ? safeDecrypt(r.donorEmail) : null,
+    donorEmail: !masked && r.donorEmail ? safeDecrypt(r.donorEmail) : null,
     total: Number(r.totalAmount),
     status: r.status,
     sentAt: r.sentAt,

@@ -7,7 +7,8 @@ if (!process.env.DATABASE_URL) {
 import { PrismaClient } from "../src/lib/generated/prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { keyIdOf } from "../src/lib/cryptoCore"
-import { countLegacyBankRefs } from "./lib/legacy-bankref"
+import { countLegacyBankRefs, countLegacyDepositLinks } from "./lib/legacy-bankref"
+import { countPlaintextImportKeys } from "./hash-pettycash-importkey"
 import { dbHost } from "./lib/script-helpers"
 
 // Read-only data-integrity audit. Runs count/groupBy/batched-scan
@@ -131,12 +132,20 @@ async function main() {
   await scanEncrypted("PettyCashTransfer", "notes", async (skip) =>
     (await prisma.pettyCashTransfer.findMany({ where: { notes: { not: null } }, orderBy: { id: "asc" }, skip, take: BATCH, select: { id: true, notes: true } })).map(r => ({ id: r.id, v: r.notes })),
   )
-  // #459: imported bankRefs must hold the hashed account (`h<hex>`), never the
-  // number. Same detection as the hash-bankref-account dry run (shared module),
+  // Imported bankRefs must hold digests (`h<hex>`, `d<hex>`), never the account
+  // number or description. Same detection as the hash-bankref-account dry run,
   // so 0 here is the go-ahead to drop the legacy-form dedup lookups.
   const legacyRefs = await countLegacyBankRefs(prisma.transaction, BATCH)
-  if (legacyRefs.count === 0) ok("Transaction.bankRef", "no plaintext account numbers")
-  else bad("Transaction.bankRef PLAINTEXT account number", legacyRefs.count, `ids e.g. ${legacyRefs.sampleIds.join(", ")} — run hash-bankref-account`)
+  if (legacyRefs.count === 0) ok("Transaction.bankRef", "no plaintext account numbers or descriptions")
+  else bad("Transaction.bankRef PLAINTEXT account number/description", legacyRefs.count, `ids e.g. ${legacyRefs.sampleIds.join(", ")} — run hash-bankref-account`)
+  const legacyLinks = await countLegacyDepositLinks(prisma.pettyCashTransfer)
+  if (legacyLinks.count === 0) ok("PettyCashTransfer.linkedDepositBankRef")
+  else bad("PettyCashTransfer.linkedDepositBankRef PLAINTEXT", legacyLinks.count, `ids e.g. ${legacyLinks.sampleIds.join(", ")} — run hash-bankref-account`)
+  for (const [name, delegate] of [["PettyCashReceipt", prisma.pettyCashReceipt], ["PettyCashExpense", prisma.pettyCashExpense]] as const) {
+    const keys = await countPlaintextImportKeys(delegate, BATCH)
+    if (keys.count === 0) ok(`${name}.importKey`)
+    else bad(`${name}.importKey PLAINTEXT text`, keys.count, `ids e.g. ${keys.sampleIds.join(", ")} — run hash-pettycash-importkey`)
+  }
 
   // ── 2. Blind-index (emailHash) completeness ───────────────────────────────
   console.log("\n2. Blind-index completeness (email present ⇒ emailHash set)")

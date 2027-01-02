@@ -1,5 +1,5 @@
-// __tests__/actions/petty-cash-import.test.ts
 /** @jest-environment node */
+// __tests__/actions/petty-cash-import.test.ts
 jest.mock("@/lib/featureFlags")
 jest.mock("@/auth", () => ({ auth: jest.fn() }))
 jest.mock("@/lib/prisma", () => ({
@@ -36,7 +36,7 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { previewImport, commitImport } from "@/lib/actions/pettyCashImport"
 import { assertUnlockedTx, getAccountingLockDate } from "@/lib/accountingLock"
-import { dedupeKey } from "@/lib/pettyCashImport"
+import { dedupeKey } from "@/lib/pettyCashImportKey"
 import { decrypt, safeDecrypt } from "@/lib/crypto"
 import { logAuditTx } from "@/lib/audit"
 import { AUDIT_FAILED_ERROR } from "@/lib/auditGuard"
@@ -328,6 +328,29 @@ describe("commitImport", () => {
         findMany: jest.fn().mockResolvedValue([]),
         upsert: jest.fn(async ({ create }: any) => ({ id: 100, status: "OPEN", ...create })),
         // Pre-insert lock recheck — default to a winning match (still OPEN).
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      pettyCashReceipt: { createManyAndReturn: jest.fn() },
+      pettyCashExpense: { createManyAndReturn: jest.fn() },
+      transaction: { createMany: jest.fn() },
+    }
+    mockTx.mockImplementation(async (cb: any) => cb(fakeTx))
+    ;(prisma.person.findFirst as jest.Mock).mockResolvedValue({ id: 5 })
+
+    const res = await commitImport(commitFd(`${HEADER}\n2025-09-07,receipt,Sunday Offertory,Amy Taylor,122,`))
+
+    expect(res).toMatchObject({ success: expect.stringMatching(/skipped 1 duplicate/) })
+    expect(fakeTx.pettyCashReceipt.createManyAndReturn).not.toHaveBeenCalled()
+  })
+
+  it("skips re-import of a row whose stored importKey predates text hashing", async () => {
+    mockRcptFind.mockResolvedValue([
+      { date: new Date("2025-09-07T00:00:00.000Z"), accountId: 1, amount: 122, notes: "EDITED LATER", importKey: "2025-09-07|receipt|1|12200|amy taylor" },
+    ])
+    const fakeTx = {
+      pettyCashSession: {
+        findMany: jest.fn().mockResolvedValue([]),
+        upsert: jest.fn(async ({ create }: any) => ({ id: 100, status: "OPEN", ...create })),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       pettyCashReceipt: { createManyAndReturn: jest.fn() },

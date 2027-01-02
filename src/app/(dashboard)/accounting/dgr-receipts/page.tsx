@@ -135,7 +135,7 @@ export default async function DgrReceiptsPage(props: Readonly<Props>) {
                         id={r.id}
                         receiptNo={r.receiptNo}
                         donorName={r.donorName}
-                        donorEmail={r.donorEmail}
+                        donorEmail={canManage ? r.donorEmail : null}
                         status={r.status}
                         {...dgrSendAction(r.status, r.sentAt)}
                         canManage={canManage}
@@ -172,7 +172,7 @@ export default async function DgrReceiptsPage(props: Readonly<Props>) {
                     id={r.id}
                     receiptNo={r.receiptNo}
                     donorName={r.donorName}
-                    donorEmail={r.donorEmail}
+                    donorEmail={canManage ? r.donorEmail : null}
                     status={r.status}
                     {...dgrSendAction(r.status, r.sentAt)}
                     canManage={canManage}

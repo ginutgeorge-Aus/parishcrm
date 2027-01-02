@@ -6,27 +6,30 @@ if (!process.env.DATABASE_URL) {
 
 import { PrismaClient } from "../src/lib/generated/prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
-import { decrypt, hmacEmail, hmacMobile, keyIdOf } from "../src/lib/cryptoCore"
 import { isP2002 } from "../src/lib/validation"
 import { XFER_OUT_PREFIX, depositRefOfLeg, xferOutRef } from "../src/lib/xferRefs"
 import { BankRefHashError, createBankRefHasher, type BankRefHasher } from "../src/lib/bankRefHash"
 import { CANDIDATE_PREFIXES, planBankRefRewrite } from "./lib/legacy-bankref"
+import { assertV1KeyMatches } from "./lib/v1-key-check"
 import { applyFlags, dbHost, parseScriptArgs, requireConfirmation, requireHost } from "./lib/script-helpers"
 
-export { planBankRefRewrite }
+export { assertV1KeyMatches, planBankRefRewrite }
 
-// One-off backfill for #459: imported Transaction.bankRef values (ANZ_/ANZTR_/
-// OFX_, their `#n` split siblings and `XFER_OUT_` petty-cash paired legs) still
-// embed the bank account number in plaintext. This rewrites each to the hashed
-// at-rest format (`h<hmacBankRefAccount(acct)[0..16]>` in place of every
-// occurrence; account number read from the ref's first segment), the same
-// format new imports write.
+// One-off backfill: imported Transaction.bankRef values (ANZ_/ANZTR_/OFX_/QIF_,
+// their `#n` split siblings and `XFER_OUT_` petty-cash paired legs, plus the
+// copy in PettyCashTransfer.linkedDepositBankRef) may still embed the bank
+// account number (#459) or the payee description in plaintext. This rewrites
+// each to the hashed
+// at-rest format (`h<16 hex>` in place of every account-number occurrence,
+// `d<16 hex>` in place of the description segment), the same format new imports
+// write. RUN ONLY AFTER the new app version is deployed: an older app cannot
+// match the hashed values and would import the same lines again.
 //
 //   npx tsx scripts/hash-bankref-account.ts --host <host:port>                # dry run (default)
 //   npx tsx scripts/hash-bankref-account.ts --host <host:port> --apply --yes  # write
 //
 // Safe to run with the app live and to re-run:
-//   - idempotent: hashed, QIF, petty-cash (PC_*) and manual refs are skipped;
+//   - idempotent: hashed, petty-cash (PC_*) and manual refs are skipped;
 //   - refuses to --apply unless this run's v1-derived blind-index key matches
 //     the database's (a stored Person emailHash/mobileHash recomputes from its
 //     decrypted value; fallback: a v1-encrypted Transaction.description
@@ -53,8 +56,6 @@ const { apply: APPLY, confirmed: CONFIRMED, batchSize: BATCH } = parseScriptArgs
 
 // Times a write unit whose rows changed between read and write is re-read and retried.
 const MAX_CONFLICT_RETRIES = 3
-// Rows scanned per key-check canary source (blind index, then v1 description).
-const CANARY_SCAN = 100
 // A full batch is up to 100 sequential guarded updateMany calls — far past
 // Prisma's 5s interactive-transaction default on a slow or remote database.
 const TX_TIMEOUT_MS = 60_000
@@ -64,7 +65,7 @@ type Row = { id: number; bankRef: string | null; updatedAt: Date }
 type Delegate = { findMany(args: unknown): Promise<unknown[]> }
 // `updatedAt` is pinned to the value read: a bulk write would otherwise bump the
 // @updatedAt column, which transaction.ts uses as its optimistic-concurrency token.
-type Write = { where: { id: number; bankRef: string | null }; data: { bankRef: string; updatedAt: Date } }
+type Write = { where: { id: number; bankRef: string }; data: { bankRef: string; updatedAt: Date } }
 /** Commits every write or none; throws StaleWriteError when a guarded write matched no row. */
 type RunWrites = (writes: Write[]) => Promise<void>
 type HashOpts = { delegate?: Delegate; people?: Delegate; runWrites?: RunWrites; apply?: boolean; batchSize?: number }
@@ -88,6 +89,33 @@ function prisma(): PrismaClient {
   return prismaClient
 }
 
+/** The two delegates a write transaction needs. */
+type WriteTx = {
+  transaction: { updateMany(args: Write): Promise<{ count: number }> }
+  pettyCashTransfer: { updateMany(args: LinkMove): Promise<{ count: number }> }
+}
+type LinkMove = { where: { linkedDepositBankRef: string }; data: { linkedDepositBankRef: string } }
+
+/**
+ * Apply guarded writes inside a transaction. Each rewritten ref also moves the
+ * session transfer linked to it (`linkedDepositBankRef`), so the link never
+ * points at a ref that no longer exists.
+ *
+ * @param tx - transaction client
+ * @param writes - guarded updateMany args
+ * @throws StaleWriteError when a guarded write matched no row
+ */
+export async function applyWrites(tx: WriteTx, writes: Write[]): Promise<void> {
+  for (const w of writes) {
+    const { count } = await tx.transaction.updateMany(w)
+    if (count !== 1) throw new StaleWriteError(w.where.id)
+    await tx.pettyCashTransfer.updateMany({
+      where: { linkedDepositBankRef: w.where.bankRef },
+      data: { linkedDepositBankRef: w.data.bankRef },
+    })
+  }
+}
+
 /**
  * Production RunWrites: one interactive transaction that rolls back unless
  * every guarded write hits exactly one row.
@@ -95,12 +123,7 @@ function prisma(): PrismaClient {
  * @param writes - guarded updateMany args
  */
 async function prismaRunWrites(writes: Write[]): Promise<void> {
-  await prisma().$transaction(async (tx) => {
-    for (const w of writes) {
-      const { count } = await tx.transaction.updateMany(w)
-      if (count !== 1) throw new StaleWriteError(w.where.id)
-    }
-  }, { timeout: TX_TIMEOUT_MS, maxWait: TX_MAX_WAIT_MS })
+  await prisma().$transaction((tx) => applyWrites(tx, writes), { timeout: TX_TIMEOUT_MS, maxWait: TX_MAX_WAIT_MS })
 }
 
 /**
@@ -111,7 +134,7 @@ async function prismaRunWrites(writes: Write[]): Promise<void> {
  * @returns updateMany args (updatedAt pinned to its current value)
  */
 function guardedWrite(p: Pending): Write {
-  return { where: { id: p.row.id, bankRef: p.row.bankRef }, data: { bankRef: p.next, updatedAt: p.row.updatedAt } }
+  return { where: { id: p.row.id, bankRef: p.row.bankRef! }, data: { bankRef: p.next, updatedAt: p.row.updatedAt } }
 }
 
 /**
@@ -142,95 +165,6 @@ export function safeErrorText(e: unknown): string {
   const label = typeof code === "string" ? code : e instanceof Error ? e.name : "Error"
   const msg = e instanceof Error ? e.message : String(e)
   return `${label}: ${msg.replace(REF_IN_TEXT_RE, "<bankRef>")}`
-}
-
-type PersonCanary = { id: number; email: string | null; emailHash: string | null; mobile: string | null; mobileHash: string | null }
-
-/**
- * Blind-index key check: re-hash the oldest Person emails/mobiles that carry a
- * stored emailHash/mobileHash with this run's v1-derived key. Works after
- * rotate-encryption-key (no row need still be v1-encrypted): the value
- * decrypts with whichever key its id names, and the blind index is always
- * keyed on v1 — the same root the bankRef hash uses.
- *
- * @param people - Person delegate
- * @returns "match" when any stored hash recomputes, "mismatch" when values were
- *   checked but none did (wrong v1 key, or the keyring cannot decrypt them),
- *   "none" when no row carries an encrypted value with its hash
- */
-async function blindIndexCanary(people: Delegate): Promise<"match" | "mismatch" | "none"> {
-  const rows = (await people.findMany({
-    where: {
-      OR: [
-        { email: { startsWith: "enc:" }, emailHash: { not: null } },
-        { mobile: { startsWith: "enc:" }, mobileHash: { not: null } },
-      ],
-    },
-    orderBy: { id: "asc" },
-    take: CANARY_SCAN,
-    select: { id: true, email: true, emailHash: true, mobile: true, mobileHash: true },
-  })) as PersonCanary[]
-  let checked = 0
-  for (const r of rows) {
-    const pairs: [string | null, string | null, (v: string) => string][] = [
-      [r.email, r.emailHash, hmacEmail],
-      [r.mobile, r.mobileHash, hmacMobile],
-    ]
-    for (const [value, hash, hmac] of pairs) {
-      if (!value || !hash || keyIdOf(value) === null) continue
-      checked++
-      let plain: string
-      try {
-        plain = decrypt(value)
-      } catch {
-        continue // undecryptable with this keyring — counts as checked, not matched
-      }
-      if (hmac(plain) === hash) return "match"
-    }
-  }
-  return checked > 0 ? "mismatch" : "none"
-}
-
-/**
- * Refuse to write unless this run's v1 key is the database's. The bankRef hash
- * is keyed on the v1-derived blind-index key, and a wrong key would
- * irreversibly store hashes the app can never reproduce. Primary check: a
- * stored Person emailHash/mobileHash recomputes (see blindIndexCanary). Only
- * when no such row exists, fall back to a v1-encrypted Transaction.description
- * (oldest first) that must decrypt. Neither available → refuse (fail-safe).
- * Errors name row ids only — never a value, hash or key.
- *
- * @param delegate - Transaction delegate
- * @param people - Person delegate
- * @throws when the key does not match or nothing exists to check it against
- */
-export async function assertV1KeyMatches(delegate: Delegate, people: Delegate): Promise<void> {
-  const blind = await blindIndexCanary(people)
-  if (blind === "match") return
-  if (blind === "mismatch") {
-    throw new Error(
-      `Key check failed: no stored Person emailHash/mobileHash (oldest ${CANARY_SCAN} checked) matches its value re-hashed with this run's ENCRYPTION_KEY_V1 — not the app's key. Refusing to --apply.`,
-    )
-  }
-  const rows = (await delegate.findMany({
-    where: { description: { startsWith: "enc:" } },
-    orderBy: { id: "asc" },
-    take: CANARY_SCAN,
-    select: { id: true, description: true },
-  })) as { id: number; description: string | null }[]
-  const canary = rows.find((r) => r.description !== null && keyIdOf(r.description) === "v1")
-  if (!canary) {
-    throw new Error(
-      "Key check failed: no Person emailHash/mobileHash and no v1-encrypted Transaction.description found to verify ENCRYPTION_KEY(_V1) against — refusing to --apply.",
-    )
-  }
-  try {
-    decrypt(canary.description!)
-  } catch {
-    throw new Error(
-      `Key check failed: Transaction #${canary.id} does not decrypt with this run's ENCRYPTION_KEY(_V1) — not the app's key. Refusing to --apply.`,
-    )
-  }
 }
 
 /**
@@ -438,16 +372,101 @@ export async function hashBankRefs(opts: HashOpts = {}): Promise<HashResult> {
   return result
 }
 
+type LinkRow = { id: number; linkedDepositBankRef: string | null }
+type LinkDelegate = Delegate & {
+  updateMany(args: { where: { id: number; linkedDepositBankRef: string }; data: { linkedDepositBankRef: string } }): Promise<{ count: number }>
+}
+type LinkOpts = { transfers?: LinkDelegate; delegate?: Delegate; people?: Delegate; apply?: boolean; batchSize?: number }
+
+/**
+ * Second pass: transfer links whose deposit row is gone (a link moves with its
+ * deposit in applyWrites, so only orphans should remain). A link whose deposit
+ * row still holds the old ref is left alone so the pair stays matched.
+ *
+ * @param opts - test seams, as for hashBankRefs
+ * @returns links (that would be) rewritten, and links left for a re-run / review
+ */
+export async function hashDepositLinks(opts: LinkOpts = {}): Promise<{ changed: number; skipped: number }> {
+  const transfers = opts.transfers ?? (prisma().pettyCashTransfer as unknown as LinkDelegate)
+  const delegate = opts.delegate ?? (prisma().transaction as unknown as Delegate)
+  const people = opts.people ?? (prisma().person as unknown as Delegate)
+  const apply = opts.apply ?? APPLY
+  const batchSize = opts.batchSize ?? BATCH
+  const hasher = createBankRefHasher()
+  const result = { changed: 0, skipped: 0 }
+  let keyChecked = false
+  let lastId = 0
+  for (;;) {
+    const rows = (await transfers.findMany({
+      where: { id: { gt: lastId }, linkedDepositBankRef: { not: null } },
+      orderBy: { id: "asc" },
+      take: batchSize,
+      select: { id: true, linkedDepositBankRef: true },
+    })) as LinkRow[]
+    if (rows.length === 0) break
+    lastId = rows[rows.length - 1].id
+    const plan = () =>
+      rows.flatMap((r) => {
+        const prev = r.linkedDepositBankRef
+        const next = planBankRefRewrite(prev, hasher)
+        return prev === null || next === null ? [] : [{ id: r.id, prev, next }]
+      })
+    let pending: ReturnType<typeof plan>
+    try {
+      pending = plan()
+    } catch (e) {
+      // As in hashBankRefs: surface the actionable key-check failure first.
+      if (apply && e instanceof BankRefHashError) await assertV1KeyMatches(delegate, people)
+      throw e
+    }
+    const deposits = pending.length
+      ? ((await delegate.findMany({ where: { bankRef: { in: pending.map((p) => p.prev) } }, select: { bankRef: true } })) as { bankRef: string }[])
+      : []
+    const stillStored = new Set(deposits.map((d) => d.bankRef))
+    for (const p of pending) {
+      if (stillStored.has(p.prev)) {
+        // In a dry run the deposit (counted above) would carry this link with it.
+        if (apply) {
+          result.skipped++
+          console.warn(`PettyCashTransfer #${p.id}: its deposit row is not hashed yet — skipped`)
+        }
+        continue
+      }
+      if (!apply) {
+        result.changed++
+        continue
+      }
+      if (!keyChecked) {
+        await assertV1KeyMatches(delegate, people)
+        keyChecked = true
+      }
+      try {
+        const { count } = await transfers.updateMany({ where: { id: p.id, linkedDepositBankRef: p.prev }, data: { linkedDepositBankRef: p.next } })
+        if (count === 1) result.changed++
+        else result.skipped++
+      } catch (e) {
+        if (!isUniqueViolation(e)) throw e
+        result.skipped++
+        console.warn(`PettyCashTransfer #${p.id}: its hashed link already exists — skipped (review by hand)`)
+      }
+    }
+    if (rows.length < batchSize) break
+  }
+  console.log(`PettyCashTransfer.linkedDepositBankRef: ${result.changed} link(s) without a deposit row ${apply ? "hashed" : "would be hashed"}, ${result.skipped} skipped`)
+  return result
+}
+
 /** CLI entry: dry run unless `--apply --yes`; non-zero exit when any row was skipped. */
 async function main() {
-  console.log(`Hashing account numbers in Transaction.bankRef — ${APPLY ? "APPLY" : "DRY RUN"}`)
+  console.log(`Hashing account numbers and descriptions in Transaction.bankRef — ${APPLY ? "APPLY" : "DRY RUN"}`)
   console.log(`Target DB host: ${dbHost(process.env.DATABASE_URL)}`)
   await requireHost(() => prisma().$disconnect())
   await requireConfirmation(APPLY, CONFIRMED, () => prisma().$disconnect())
   const { conflicts, collisions } = await hashBankRefs()
+  const { skipped } = await hashDepositLinks()
   console.log(APPLY ? "Done. Re-run (dry run) and audit-data-integrity to confirm 0 rows remain." : `Dry run complete. Re-run with ${applyFlags()} to write.`)
   await prisma().$disconnect()
-  if (conflicts > 0 || collisions > 0) process.exit(1)
+  if (conflicts > 0 || collisions > 0 || skipped > 0) process.exit(1)
 }
 
 // Jest sets NODE_ENV=test; skip the auto-run so the module can be imported.

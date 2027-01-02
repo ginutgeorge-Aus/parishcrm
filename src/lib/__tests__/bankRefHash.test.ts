@@ -11,6 +11,7 @@ const ACCT = "987654321"
 const hashBankRef = (ref: string, acct: string) => createBankRefHasher().ref(ref, acct)
 const hashContentKey = (key: string, acct: string) => createBankRefHasher().key(key, acct)
 const hashStoredBankRef = (ref: string) => createBankRefHasher().stored(ref)
+const accountOnlyRef = (ref: string, acct: string) => createBankRefHasher().accountRef(ref, acct)
 const tok = () => `h${hmacBankRefAccount(ACCT).slice(0, 16)}`
 
 describe("pure hash rewrite (bankRefMask)", () => {
@@ -61,7 +62,8 @@ describe("pure hash rewrite (bankRefMask)", () => {
 
 describe("keyed hash (bankRefHash)", () => {
   it("token is h + the first 16 hex of hmacBankRefAccount", () => {
-    expect(hashBankRef(`ANZ_${ACCT}_1_2_3_4`, ACCT)).toBe(`ANZ_${tok()}_1_2_3_4`)
+    expect(accountOnlyRef(`ANZ_${ACCT}_1_2_3_4`, ACCT)).toBe(`ANZ_${tok()}_1_2_3_4`)
+    expect(hashBankRef(`ANZ_${ACCT}_1_2_3_4`, ACCT)).toMatch(new RegExp(`^ANZ_${tok()}_1_2_d[0-9a-f]{16}_4$`))
     expect(tok()).toMatch(HASHED_ACCOUNT_RE)
     expect(hashBankRef("ANZ_123456789_1_2_3_4", "123456789")).not.toBe(hashBankRef(`ANZ_${ACCT}_1_2_3_4`, ACCT))
   })
@@ -89,7 +91,7 @@ describe("keyed hash (bankRefHash)", () => {
     expect(hashStoredBankRef(h)).toBe(h)
     expect(hashStoredBankRef(`XFER_OUT_${ref}`)).toBe(`XFER_OUT_${h}`)
     expect(hashStoredBankRef(`${ref}#2`)).toBe(`${h}#2`)
-    expect(hashStoredBankRef("QIF_PA3_20260905_10.00_SHOP_1")).toBe("QIF_PA3_20260905_10.00_SHOP_1")
+    expect(hashStoredBankRef("QIF_PA3_20260905_10.00_SHOP_1")).toMatch(/^QIF_PA3_20260905_10\.00_d[0-9a-f]{16}_1$/)
     expect(hashStoredBankRef("PC_E_4")).toBe("PC_E_4")
   })
 

@@ -7,7 +7,7 @@
 
 Run via `npx tsx scripts/<name>.ts`. Backfills are **idempotent + dry-run by default** — pass the write flag only after a dry run looks right.
 
-**`--host` is mandatory** on every `encrypt-*` script, `rehash-mobile`, `backfill-email-hash`, `backfill-mobile-hash`, `backfill-suburb-hash`, `backfill-intake-notes` and `hash-bankref-account`, dry runs included. Pass the `host:port` of the `DATABASE_URL` you mean to hit (e.g. `--host db.example.com:5432`; the port is part of the value, as the script prints it on its `Target DB host:` line). A port left out of `DATABASE_URL` counts as `PGPORT` if that is set, else `5432` (the pg driver's rule), so state the port in `DATABASE_URL` and in `--host`. A `DATABASE_URL` with no host (`postgresql:///db`) is refused. If `DATABASE_URL` repeats `?host=` or `?port=`, the last value counts, as the pg driver uses it. A missing or unparseable `DATABASE_URL`, a missing flag, or a value that does not match makes the script exit non-zero before it reads or writes anything.
+**`--host` is mandatory** on every `encrypt-*` script, `rehash-mobile`, `backfill-email-hash`, `backfill-mobile-hash`, `backfill-suburb-hash`, `backfill-intake-notes`, `hash-pettycash-importkey` and `hash-bankref-account`, dry runs included. Pass the `host:port` of the `DATABASE_URL` you mean to hit (e.g. `--host db.example.com:5432`; the port is part of the value, as the script prints it on its `Target DB host:` line). A port left out of `DATABASE_URL` counts as `PGPORT` if that is set, else `5432` (the pg driver's rule), so state the port in `DATABASE_URL` and in `--host`. A `DATABASE_URL` with no host (`postgresql:///db`) is refused. If `DATABASE_URL` repeats `?host=` or `?port=`, the last value counts, as the pg driver uses it. A missing or unparseable `DATABASE_URL`, a missing flag, or a value that does not match makes the script exit non-zero before it reads or writes anything.
 
 | Script | Purpose |
 |--------|---------|
@@ -16,7 +16,8 @@ Run via `npx tsx scripts/<name>.ts`. Backfills are **idempotent + dry-run by def
 | `rotate-encryption-key` | Re-encrypt all fields under a new key (usage in the script header). Safe with the app running: each write is conditional on the ciphertext it read, so a concurrent edit is never reverted. A changed row is re-read and retried (3x); rows that keep changing are reported as conflicts and the run exits non-zero — re-run to finish |
 | `backfill-petty-cash-sundays` | Backfill the weekly petty-cash session for past Sundays that never had one auto-opened |
 | `backfill-petty-cash-xfer-legs` | Backfill (#487): set `paymentAccountId` to the cash account on legacy `XFER_OUT_` petty-cash legs where it is null. Always prints the count; writes only with `--apply --yes` and exactly one active CASH account. Idempotent, dry-run default |
-| `hash-bankref-account` | Backfill (#459): rewrite legacy `Transaction.bankRef` values that embed the bank account number to the hashed at-rest format. Idempotent, dry-run default, conflict-safe; see [Bank import: `bankRef` at rest](#bank-import-bankref-at-rest) |
+| `hash-bankref-account` | Backfill (#459): rewrite legacy `Transaction.bankRef` values (and `PettyCashTransfer.linkedDepositBankRef`) that embed the bank account number or payee description to the hashed at-rest format. Idempotent, dry-run default, conflict-safe; see [Bank import: `bankRef` at rest](#bank-import-bankref-at-rest) |
+| `hash-pettycash-importkey` | Backfill: replace the payee/donor text inside petty-cash `importKey` with a keyed digest. Idempotent, dry-run default; see [Upgrading: digests in import keys](#upgrading-digests-in-import-keys) |
 | `check-pettycash-importkey-dups` | **Read-only** pre-migration safety check — reports duplicate `PettyCashReceipt`/`Expense` `importKey` values before a `@unique` is added |
 | `seed-bank-import-rules` | Seed the bank-import memory (`BankImportRule`) from past bank-imported transactions so the review pre-fills category and member. Counting only: a payee becomes a rule when one category holds >= 80% of >= 2 of its rows. Dry run prints rule count, skipped payees (`--show-skipped`) and 12-month coverage; `--apply --yes` writes and never overwrites an existing rule. The dry run prints payee text from the decrypted ledger, so keep the output out of public issues. Run once after the release with the `BankImportRule` migration; the app then keeps learning from every confirmed import |
 | `backfill-email-hash` | Populate `Person.emailHash` / `Registration.emailHash` blind index for pre-existing rows |
@@ -56,6 +57,8 @@ of the 20-char description). The hash is keyed (v1-derived blind index under its
 draft fingerprint) and deterministic, so exact-ref and cross-format content-key dedup still
 work. The browser never sees either form: parse responses mask every occurrence to `*<last4>`, and
 confirm restores the real ref from a sealed token, then hashes it before any dedup or insert.
+
+The description segment (payer/payee text) is stored the same way, as `d<16 hex>`.
 
 **Never retire `ENCRYPTION_KEY_V1`.** The bankRef hash is a blind index tied to v1, like `emailHash`/`mobileHash`.
 Unlike those, it cannot be rebuilt from a new key once the backfill has run (the account number is gone), so
@@ -104,6 +107,31 @@ Migration status:
 `src/__tests__/scripts/hash-bankref-account.test.ts` covers the backfill's idempotency, conflict
 safety and key check; `src/__tests__/scripts/legacy-bankref.test.ts` covers the shared legacy-ref
 detection the audit uses.
+
+## Upgrading: digests in import keys
+
+Bank import `bankRef` values and petty-cash CSV `importKey` values no longer hold payer, payee or donor text; new
+writes store a keyed digest (v1-derived blind index, so `ENCRYPTION_KEY_V1` must be kept). No schema migration.
+
+Order matters:
+
+1. **Deploy this version first**, and let every replica of the older one stop. It matches both the old and new
+   forms, so duplicate detection keeps working before, during and after the backfill.
+2. Back up the database.
+3. Run each backfill: dry run, then `--apply --yes`, then a dry run again (expect 0).
+
+   ```bash
+   npx tsx scripts/hash-bankref-account.ts --host <host:port>
+   npx tsx scripts/hash-bankref-account.ts --host <host:port> --apply --yes
+   npx tsx scripts/hash-pettycash-importkey.ts --host <host:port>
+   npx tsx scripts/hash-pettycash-importkey.ts --host <host:port> --apply --yes
+   npx tsx scripts/audit-data-integrity.ts
+   ```
+
+An older version cannot match digests and would import repeated lines again. That applies to anything the new version
+writes, not only to backfilled rows: do not import bank statements or petty-cash files while replicas of both versions
+are serving, and after a rollback do not re-import files that overlap ones already imported on the new version. Do not
+run the backfills while an older version is serving. The backfills are one-way.
 
 ## Upgrading: raw-token fallbacks removed (breaking)
 

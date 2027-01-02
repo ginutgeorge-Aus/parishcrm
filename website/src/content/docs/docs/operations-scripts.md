@@ -17,7 +17,7 @@ review the dry-run output, then pass the script's write flag (commonly
 `--apply`, sometimes with `--yes` to skip a confirmation prompt) to actually
 write.
 
-The encryption and hashing scripts (`encrypt-*`, `rehash-mobile`, `backfill-email-hash`, `backfill-mobile-hash`, `backfill-suburb-hash`, `hash-bankref-account`) also **require `--host <host:port>`**, even for a dry run. Pass the host and port of your `DATABASE_URL` (the script prints it on its `Target DB host:` line). If the flag is missing or does not match, the script exits with an error before touching any data.
+The encryption and hashing scripts (`encrypt-*`, `rehash-mobile`, `backfill-email-hash`, `backfill-mobile-hash`, `backfill-suburb-hash`, `hash-pettycash-importkey`, `hash-bankref-account`) also **require `--host <host:port>`**, even for a dry run. Pass the host and port of your `DATABASE_URL` (the script prints it on its `Target DB host:` line). If the flag is missing or does not match, the script exits with an error before touching any data.
 
 | Script | Purpose |
 |---|---|

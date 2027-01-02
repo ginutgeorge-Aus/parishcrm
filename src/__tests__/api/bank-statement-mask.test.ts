@@ -290,7 +290,7 @@ describe("other client-bound fields (#449)", () => {
     const inserted: string[] = createMany.mock.calls[0][0].data.map((d: { bankRef: string }) => d.bankRef)
     expect(inserted).toEqual(parseOfx(ofxWithAcctInText(OFX_ACCT)).rows.map((r) => hashBankRef(r.bankRef, OFX_ACCT)))
     const h = accountHashToken(OFX_ACCT)
-    expect(inserted[0]).toBe(`OFX_${h}_20260902_200.00_TRANSFERFROMJCITIZEN_${h}0001`)
+    expect(inserted[0]).toMatch(new RegExp(`^OFX_${h}_20260902_200\\.00_d[0-9a-f]{16}_${h}0001$`))
     for (const ref of inserted) expect(ref).not.toContain(OFX_ACCT)
   })
 
@@ -341,6 +341,15 @@ describe("at-rest bankRef format: hashed writes, dual-format dedup (#459)", () =
     expect(exactLookup[0].where.bankRef.in).toEqual(
       expect.arrayContaining([...stored.map((s) => s.bankRef), ...parseAnzStatement(ANZ_TEXT).rows.map((r) => r.bankRef)])
     )
+  })
+
+  it("rows with a hashed account but plaintext description are still all duplicates", async () => {
+    const stored = parseAnzStatement(ANZ_TEXT).rows.map((r) => ({ bankRef: createBankRefHasher().accountRef(r.bankRef, ACCT), type: r.type, date: new Date(r.date), amount: r.amount }))
+    txFindMany.mockResolvedValue(stored)
+    const { body } = await parse("%PDF-1.4", "s.pdf", "anz")
+    expect(body.duplicateBankRefs).toEqual(body.rows.map((r: { bankRef: string }) => r.bankRef))
+    const result = await confirmBankImport({ rows: toConfirmRows(body.rows), accountToken: body.accountToken })
+    expect(result).toEqual({ ok: true, imported: 0, skipped: 0, duplicates: 2 })
   })
 
   it("hashed DB rows: cross-format (ANZTR_ hashed) still dedups a statement re-import", async () => {

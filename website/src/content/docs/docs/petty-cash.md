@@ -63,7 +63,7 @@ Editing or deleting a petty cash entry re-asserts, inside the same database tran
 
 ### Import dedup
 
-The CSV importer stamps each created row with an immutable `importKey` at creation time and checks new rows against it on any later re-import — this is what lets an operator re-upload a corrected or overlapping CSV without double-posting rows that were already imported.
+The CSV importer stamps each created row with an immutable `importKey` (the payee or donor text inside it is stored only as a keyed hash) at creation time and checks new rows against it on any later re-import — this is what lets an operator re-upload a corrected or overlapping CSV without double-posting rows that were already imported.
 
 ## Configuration
 

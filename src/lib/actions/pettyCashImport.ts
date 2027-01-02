@@ -10,9 +10,9 @@ import {
   parseRows,
   resolveRows,
   sessionTitle,
-  dedupeKey,
   type ResolvedRow,
 } from "@/lib/pettyCashImport"
+import { dedupeKey, hashStoredImportKey } from "@/lib/pettyCashImportKey"
 import { receiptCreateData, expenseCreateData, receiptMirrorData, expenseMirrorData, SessionClosedError } from "./pettyCashEntry"
 import { getCashAccount } from "@/lib/paymentAccounts"
 import type { Prisma } from "@/lib/generated/prisma/client"
@@ -383,17 +383,6 @@ export async function commitImport(formData: FormData): Promise<CommitResult> {
     prisma.pettyCashReceipt.findMany({ where: { date: { gte: minDate, lte: maxDate } }, select: { date: true, accountId: true, amount: true, notes: true, importKey: true } }),
     prisma.pettyCashExpense.findMany({ where: { date: { gte: minDate, lte: maxDate } }, select: { date: true, accountId: true, amount: true, payee: true, importKey: true } }),
   ])
-  // Dedupe on the immutable importKey stamped at import; legacy rows
-  // (null importKey) fall back to the computed-from-mutable-fields key.
-  const seen = new Set<string>([
-    // notes/payee are encrypted at rest; decrypt before keying so the
-    // fallback dedupe key matches the plaintext-derived key used at import time.
-    // safeDecrypt (not raw decrypt) so one rotated-out-key/corrupt row degrades
-    // gracefully instead of aborting the whole import.
-    ...existingR.map((r) => r.importKey ?? dedupeKey({ date: r.date, type: "receipt", accountId: r.accountId, amount: r.amount, text: r.notes ? safeDecrypt(r.notes) : "" })),
-    ...existingE.map((e) => e.importKey ?? dedupeKey({ date: e.date, type: "expense", accountId: e.accountId, amount: e.amount, text: safeDecrypt(e.payee) })),
-  ])
-
   let receipts = 0, expenses = 0, skipped = 0
   // Resolved once for the whole batch, not per row — mirrors the
   // xferAccountId/cashAccount pattern in the single-entry actions.
@@ -404,6 +393,19 @@ export async function commitImport(formData: FormData): Promise<CommitResult> {
   try {
     // Actor validated by requireRole before the tx (a malformed session id is denied up front).
     const userId = gate.actor
+    // Inside the try: keying needs the v1 blind-index key, so a keyring fault
+    // is answered as a failed import rather than an unhandled error.
+    // Dedupe on the immutable importKey stamped at import; legacy rows
+    // (null importKey) fall back to the computed-from-mutable-fields key.
+    // Stored keys not yet backfilled still hold the text, so hash them on read.
+    const seen = new Set<string>([
+      // notes/payee are encrypted at rest; decrypt before keying so the
+      // fallback dedupe key matches the plaintext-derived key used at import time.
+      // safeDecrypt (not raw decrypt) so one rotated-out-key/corrupt row degrades
+      // gracefully instead of aborting the whole import.
+      ...existingR.map((r) => r.importKey ? hashStoredImportKey(r.importKey) : dedupeKey({ date: r.date, type: "receipt", accountId: r.accountId, amount: r.amount, text: r.notes ? safeDecrypt(r.notes) : "" })),
+      ...existingE.map((e) => e.importKey ? hashStoredImportKey(e.importKey) : dedupeKey({ date: e.date, type: "expense", accountId: e.accountId, amount: e.amount, text: safeDecrypt(e.payee) })),
+    ])
     await prisma.$transaction(async (tx) => {
       // First statement (AUD-3-08): takes the shared accounting advisory lock before the session upserts/row locks,
       // so lock order matches the other writers. Re-checks the lock on the earliest row date (the lock is inclusive).
