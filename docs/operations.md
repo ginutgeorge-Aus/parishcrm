@@ -128,9 +128,10 @@ Order matters:
    npx tsx scripts/audit-data-integrity.ts
    ```
 
-Do not run them while an older version is serving: it cannot match digests and would import repeated lines again.
-For the same reason, once they have run, do not roll back to an older version and then import bank statements or
-petty-cash files. The change is one-way.
+An older version cannot match digests and would import repeated lines again. That applies to anything the new version
+writes, not only to backfilled rows: do not import bank statements or petty-cash files while replicas of both versions
+are serving, and after a rollback do not re-import files that overlap ones already imported on the new version. Do not
+run the backfills while an older version is serving. The backfills are one-way.
 
 ## Upgrading: raw-token fallbacks removed (breaking)
 
